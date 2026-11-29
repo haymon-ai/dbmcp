@@ -11,7 +11,7 @@ use dbmcp_server::{ErrorContext, Server};
 use dbmcp_sql::error_kind;
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_ssh::Tunnel;
-use dbmcp_types::{Config, Transport, database};
+use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::info;
 
 use crate::error::ErrorKind;
@@ -59,12 +59,12 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         None => None,
     };
     let server = match &tunnel {
-        None => build_server(config)?,
+        None => build_server(&config.database, config.privacy.as_ref())?,
         Some(tunnel) => {
             let local_addr = tunnel.local_addr();
-            let mut tunnelled = config.clone();
-            tunnelled.database.host = local_addr.ip().to_string();
-            tunnelled.database.port = local_addr.port();
+            let mut tunnelled = config.database.clone();
+            tunnelled.host = local_addr.ip().to_string();
+            tunnelled.port = local_addr.port();
             let last_error = tunnel.last_error().clone();
             let context = ErrorContext::new(move |error| {
                 (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
@@ -72,7 +72,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
                     .flatten()
                     .map(|cause| format!("SSH tunnel: {cause}"))
             });
-            build_server(&tunnelled)?.with_error_context(context)
+            build_server(&tunnelled, config.privacy.as_ref())?.with_error_context(context)
         }
     };
 
@@ -92,13 +92,16 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     result
 }
 
-/// Builds the backend adapter selected by `config.database.backend`.
+/// Builds the backend adapter selected by `database.backend`.
 #[allow(clippy::result_large_err)]
-pub(crate) fn build_server(config: &Config) -> Result<Server, ErrorKind> {
-    match config.database.backend {
-        database::Backend::Sqlite => init(SqliteHandler::new(config)),
-        database::Backend::Postgres => init(PostgresHandler::new(config)),
-        database::Backend::Mysql | database::Backend::Mariadb => init(MysqlHandler::new(config)),
+pub(crate) fn build_server(
+    database: &database::Config,
+    privacy: Option<&privacy::Config>,
+) -> Result<Server, ErrorKind> {
+    match database.backend {
+        database::Backend::Sqlite => init(SqliteHandler::new(database, privacy)),
+        database::Backend::Postgres => init(PostgresHandler::new(database, privacy)),
+        database::Backend::Mysql | database::Backend::Mariadb => init(MysqlHandler::new(database, privacy)),
     }
 }
 

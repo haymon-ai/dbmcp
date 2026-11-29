@@ -6,7 +6,7 @@
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
 use dbmcp_sql::Connection;
-use dbmcp_types::{Config, database, privacy};
+use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::ServerConfig;
 use rmcp::{ServerHandler, tool_handler};
@@ -77,14 +77,17 @@ impl MysqlHandler {
     ///
     /// Returns the [`dbmcp_privacy::RedactorInitError`] from
     /// [`dbmcp_privacy::Redactor::from_config`] (fail-closed startup).
-    pub fn new(config: &Config) -> Result<Self, dbmcp_privacy::RedactorInitError> {
-        let policy = config.privacy.clone().filter(|privacy| !privacy.rules.is_empty());
+    pub fn new(
+        database: &database::Config,
+        privacy: Option<&privacy::Config>,
+    ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
-            config: config.database.clone(),
-            connection: MysqlConnection::new(&config.database, policy.is_some()),
-            redactor: Redactor::from_config(config.privacy.as_ref())?,
+            config: database.clone(),
+            connection: MysqlConnection::new(database, policy.is_some()),
+            redactor: Redactor::from_config(privacy)?,
             policy,
-            tool_router: ToolRouter::from_specs(TOOLS, config.database.read_only, config.database.name.is_some()),
+            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         })
     }
 }
@@ -147,49 +150,40 @@ mod tests {
     }
 
     fn handler(read_only: bool) -> MysqlHandler {
-        MysqlHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        MysqlHandler::new(
+            &database::Config {
                 read_only,
                 ..base_config()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test")
     }
 
     /// Handler whose config pins a specific database name.
     fn pinned_handler(read_only: bool) -> MysqlHandler {
-        MysqlHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        MysqlHandler::new(
+            &database::Config {
                 read_only,
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test")
     }
 
     #[test]
     fn policy_exists_only_with_column_rules() {
         let with = |rules| {
-            MysqlHandler::new(&Config {
-                transport: dbmcp_types::Transport::Stdio,
-                database: base_config(),
-                http: None,
-                privacy: Some(privacy::Config {
+            MysqlHandler::new(
+                &base_config(),
+                Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
                     rules,
                     ..privacy::Config::default()
                 }),
-                ssh: None,
-            })
+            )
             .expect("handler builds in test")
         };
         assert!(handler(false).policy.is_none());

@@ -6,30 +6,24 @@ mod common;
 
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_server::Server;
-use dbmcp_types::{Config, Transport, database};
+use dbmcp_types::database;
 
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
 fn server(read_only: bool, pinned: bool) -> Server {
-    let config = Config {
-        transport: Transport::Stdio,
-        database: database::Config {
-            backend: database::Backend::Mysql,
-            host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
-            port: std::env::var("DBMCP_DB_PORT")
-                .expect("DBMCP_DB_PORT must be set")
-                .parse()
-                .expect("DBMCP_DB_PORT must be a valid port number"),
-            name: pinned.then(|| "app".into()),
-            read_only,
-            ..database::Config::default()
-        },
-        http: None,
-        privacy: None,
-        ssh: None,
+    let database = database::Config {
+        backend: database::Backend::Mysql,
+        host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
+        port: std::env::var("DBMCP_DB_PORT")
+            .expect("DBMCP_DB_PORT must be set")
+            .parse()
+            .expect("DBMCP_DB_PORT must be a valid port number"),
+        name: pinned.then(|| "app".into()),
+        read_only,
+        ..database::Config::default()
     };
-    MysqlHandler::new(&config).expect("handler builds").into()
+    MysqlHandler::new(&database, None).expect("handler builds").into()
 }
 
 #[tokio::test]

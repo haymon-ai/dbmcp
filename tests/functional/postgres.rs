@@ -12,7 +12,7 @@ mod rows;
 
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
-use dbmcp_types::{Config, Transport, database, privacy};
+use dbmcp_types::{database, privacy};
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -48,7 +48,7 @@ fn base_db_config(read_only: bool) -> database::Config {
 
 /// Handler without a pinned database, so `objects` offers `kind: database`.
 fn unpinned_handler(page_size: u16) -> PostgresHandler {
-    handler_with(database::Config {
+    handler_with(&database::Config {
         page_size,
         name: None,
         ..base_db_config(false)
@@ -56,21 +56,14 @@ fn unpinned_handler(page_size: u16) -> PostgresHandler {
 }
 
 fn handler_with_page_size(page_size: u16) -> PostgresHandler {
-    handler_with(database::Config {
+    handler_with(&database::Config {
         page_size,
         ..base_db_config(false)
     })
 }
 
-fn handler_with(config: database::Config) -> PostgresHandler {
-    PostgresHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds")
+fn handler_with(database: &database::Config) -> PostgresHandler {
+    PostgresHandler::new(database, None).expect("handler builds")
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -131,7 +124,7 @@ fn single_connection_config(query_timeout: u64) -> database::Config {
 
 /// Builds a size-1 pool handler with the given query timeout.
 fn single_connection_handler(query_timeout: u64) -> PostgresHandler {
-    handler_with(single_connection_config(query_timeout))
+    handler_with(&single_connection_config(query_timeout))
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
@@ -149,7 +142,7 @@ async fn assert_timed_out<T>(handler: &PostgresHandler, result: Result<T, rmcp::
 }
 
 fn handler(read_only: bool) -> PostgresHandler {
-    handler_with(base_db_config(read_only))
+    handler_with(&base_db_config(read_only))
 }
 
 #[tokio::test]
@@ -451,7 +444,7 @@ async fn test_server_timeout_mapped_under_zero() {
 
 #[tokio::test]
 async fn test_session_timeout_set_from_query_timeout() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         ..base_db_config(true)
     });
@@ -462,7 +455,7 @@ async fn test_session_timeout_set_from_query_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_sets_session_timeout() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -486,7 +479,7 @@ async fn test_read_query_timeout_sets_session_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_above_cap_is_rejected() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -500,7 +493,7 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_explain_query_timeout_raises_the_limit() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 1,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -517,7 +510,7 @@ async fn test_explain_query_timeout_raises_the_limit() {
 
 #[tokio::test]
 async fn test_explain_query_timeout_above_cap_is_rejected() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -531,7 +524,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_query_timeout_zero_leaves_server_defaults() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 0,
         ..base_db_config(true)
     });
@@ -4005,35 +3998,29 @@ async fn test_list_tables_detailed_key_order_matches_brief_order() {
     );
 }
 
-fn handler_with_redaction(redact_privacy: bool) -> PostgresHandler {
-    PostgresHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
+fn replace_privacy(on: bool) -> Option<privacy::Config> {
+    on.then(|| privacy::Config {
+        operator: privacy::Operator::Replace,
+        ..privacy::Config::default()
     })
-    .expect("handler builds")
+}
+
+fn handler_with_redaction(redact_privacy: bool) -> PostgresHandler {
+    PostgresHandler::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("handler builds")
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn handler_with_operator(operator: privacy::Operator) -> PostgresHandler {
-    PostgresHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: Some(privacy::Config {
+    PostgresHandler::new(
+        &base_db_config(false),
+        Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -4691,20 +4678,14 @@ async fn test_write_query_reports_rows_affected() {
 }
 
 fn handler_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> PostgresHandler {
-    PostgresHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    PostgresHandler::new(
+        &database::Config {
             max_cell_chars,
             max_response_chars,
             ..base_db_config(false)
         },
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
-    })
+        replace_privacy(redact_privacy).as_ref(),
+    )
     .expect("handler builds")
 }
 
@@ -4993,21 +4974,18 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
 /// A handler connected as `user` (the default user when `None`) under `rules`.
 fn ruled_handler(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRule>) -> PostgresHandler {
     let base = base_db_config(false);
-    PostgresHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    PostgresHandler::new(
+        &database::Config {
             page_size,
             user: user.map_or(base.user.clone(), Into::into),
             ..base
         },
-        http: None,
-        privacy: Some(privacy::Config {
+        Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules,
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -5810,20 +5788,17 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     let events_name_ruled_in = |catalog: &str| {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
         rule.key[0] = catalog.into();
-        PostgresHandler::new(&Config {
-            transport: Transport::Stdio,
-            database: database::Config {
+        PostgresHandler::new(
+            &database::Config {
                 name: None,
                 ..base_db_config(false)
             },
-            http: None,
-            privacy: Some(privacy::Config {
+            Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
                 rules: vec![rule],
                 ..privacy::Config::default()
             }),
-            ssh: None,
-        })
+        )
         .expect("handler builds")
     };
     let analytics = || Some("analytics".into());

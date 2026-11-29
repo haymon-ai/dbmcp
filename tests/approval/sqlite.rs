@@ -7,7 +7,7 @@ mod common;
 
 use dbmcp_server::Server;
 use dbmcp_sqlite::SqliteHandler;
-use dbmcp_types::{Config, Transport, database, privacy};
+use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, JsonObject, ProtocolVersion,
@@ -21,20 +21,14 @@ fn server(read_only: bool) -> Server {
 }
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
-fn server_with_privacy(read_only: bool, privacy: Option<privacy::Config>) -> Server {
-    let config = Config {
-        transport: Transport::Stdio,
-        database: database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
-            read_only,
-            ..database::Config::default()
-        },
-        http: None,
-        privacy,
-        ssh: None,
+fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server {
+    let database = database::Config {
+        backend: database::Backend::Sqlite,
+        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        read_only,
+        ..database::Config::default()
     };
-    SqliteHandler::new(&config).expect("handler builds").into()
+    SqliteHandler::new(&database, privacy).expect("handler builds").into()
 }
 
 /// Calls tool `name` through the client and returns its completed result.
@@ -137,8 +131,8 @@ async fn test_call_tool_error_is_returned_in_band() {
 
 #[tokio::test]
 async fn test_call_tool_error_is_redacted_when_pii_enabled() {
-    let privacy = Some(privacy::Config::default());
-    common::run_with_client(server_with_privacy(true, privacy), |peer| async move {
+    let privacy = privacy::Config::default();
+    common::run_with_client(server_with_privacy(true, Some(&privacy)), |peer| async move {
         let result = call_tool(
             &peer,
             "read",

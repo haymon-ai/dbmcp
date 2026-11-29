@@ -169,7 +169,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
-    use dbmcp_types::{Config, Transport, database};
+    use dbmcp_types::database;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
@@ -200,14 +200,7 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let config = Config {
-            transport: Transport::Stdio,
-            database: sqlite_memory_db_config(),
-            http: None,
-            privacy: None,
-            ssh: None,
-        };
-        let server = crate::server::build_server(&config).expect("server builds in test");
+        let server = crate::server::build_server(&sqlite_memory_db_config(), None).expect("server builds in test");
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }
