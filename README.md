@@ -249,6 +249,10 @@ Returns the execution plan for a SQL query. Supports an optional `analyze` param
 - **ML/NER redaction** *(opt-in at runtime, off by default)* — adds `PERSON`, `LOCATION`, `ORGANIZATION`, `NATIONALITY_RELIGION_POLITICS`, and `FACILITY` detection that regex cannot catch, turned on under `full` by setting a user-supplied model directory in `DBMCP_PRIVACY_MODEL` (`privacy.model`). Which entities are produced depends on the model's labels (CoNLL models give person/location/organization; OntoNotes-class models add NRP and facility). Inference uses **ONNX Runtime** (model directory holds `config.json`, `tokenizer.json`, `model.onnx`; recommended: the MIT-licensed [`optimum/bert-base-NER`](https://huggingface.co/optimum/bert-base-NER), an ONNX export of `dslim/bert-base-NER`; an int8-quantized export runs about 3.5× faster). Fail-closed: a model that cannot load aborts startup and an inference error fails the request — never a silent fallback. Respects `privacy.categories`. Model-agnostic: multilingual models such as `Davlan/bert-base-multilingual-cased-ner-hrl` work once exported to ONNX.
 - **Credential redaction** — database password is never shown in logs or debug output
 
+## Telemetry 📊
+
+dbmcp sends usage metrics (counts only; no SQL, no data, no identifiers) to its maintainers. Turn it off with `DBMCP_TELEMETRY_MODE=off`, in CI too. See [Telemetry](https://dbmcp.haymon.ai/telemetry) for the full payload.
+
 ## Testing 🧪
 
 ```bash

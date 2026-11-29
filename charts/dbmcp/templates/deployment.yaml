@@ -55,6 +55,8 @@ spec:
               value: {{ .Values.service.port | quote }}
             - name: DBMCP_HTTP_ALLOWED_HOSTS
               value: {{ include "dbmcp.allowedHosts" . | quote }}
+            - name: DBMCP_INSTALL_CHANNEL
+              value: helm
             {{- if .Values.auth.dangerouslyAllowUnauthenticated }}
             - name: DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED
               value: "true"
