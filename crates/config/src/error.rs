@@ -116,6 +116,32 @@ pub enum ConfigError {
         other: String,
     },
 
+    /// `telemetry.endpoint` is not an absolute `http` or `https` URL.
+    #[error("telemetry.endpoint: must be a valid absolute http or https URL")]
+    TelemetryEndpointNotHttp,
+
+    /// `telemetry.endpoint` carries a user name or password.
+    #[error("telemetry.endpoint: must not contain a user name or password")]
+    TelemetryEndpointUserinfo,
+
+    /// `telemetry.endpoint` already ends in the `/v1/metrics` dbmcp appends.
+    #[error("telemetry.endpoint: must be a base URL; dbmcp appends /v1/metrics itself")]
+    TelemetryEndpointSignalPath,
+
+    /// `telemetry.headers` sets a header the client owns.
+    #[error("telemetry.headers: header {0} is set by dbmcp")]
+    ReservedTelemetryHeader(&'static str),
+
+    /// A `telemetry.headers` entry is invalid HTTP or repeats a name.
+    ///
+    /// Names compare case-insensitively.
+    #[error("telemetry.headers: an entry is not a valid HTTP header")]
+    InvalidTelemetryHeader,
+
+    /// `telemetry.resource_attributes` sets a `dbmcp.` key.
+    #[error("telemetry.resource_attributes: keys starting with dbmcp. are reserved")]
+    ReservedTelemetryAttribute,
+
     /// SSH tunnelling was requested for the `SQLite` backend.
     #[error("ssh.host: not supported with the sqlite backend")]
     SshSqliteUnsupported,

@@ -79,6 +79,7 @@ pub(crate) mod tests {
             http: None,
             privacy: None,
             ssh: None,
+            telemetry: None,
         }
     }
 

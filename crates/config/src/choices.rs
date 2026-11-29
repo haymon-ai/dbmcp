@@ -2,7 +2,7 @@
 //!
 //! Spellings come from each type's `as_str`.
 
-use dbmcp_types::{LogLevel, Transport, database, privacy, ssh};
+use dbmcp_types::{LogLevel, Transport, database, privacy, ssh, telemetry};
 
 pub(crate) const TRANSPORT: &[(&str, Transport)] = &[
     (Transport::Stdio.as_str(), Transport::Stdio),
@@ -65,4 +65,21 @@ pub(crate) const STRICT_HOST_KEY_CHECKING: &[(&str, ssh::StrictHostKeyChecking)]
         ssh::StrictHostKeyChecking::AcceptNew,
     ),
     (ssh::StrictHostKeyChecking::No.as_str(), ssh::StrictHostKeyChecking::No),
+];
+
+/// Accepted `telemetry::Mode` setting values, in the order error messages list them.
+pub(crate) const TELEMETRY_MODE: &[(&str, telemetry::Mode)] = &[
+    (telemetry::Mode::Otlp.as_str(), telemetry::Mode::Otlp),
+    (telemetry::Mode::Log.as_str(), telemetry::Mode::Log),
+    (telemetry::Mode::Off.as_str(), telemetry::Mode::Off),
+];
+
+/// Recognised `DBMCP_INSTALL_CHANNEL` values; anything else is `unknown`.
+pub(crate) const INSTALL_CHANNEL: &[(&str, telemetry::Channel)] = &[
+    (telemetry::Channel::Plugin.as_str(), telemetry::Channel::Plugin),
+    (telemetry::Channel::Npm.as_str(), telemetry::Channel::Npm),
+    (telemetry::Channel::Docker.as_str(), telemetry::Channel::Docker),
+    (telemetry::Channel::Helm.as_str(), telemetry::Channel::Helm),
+    (telemetry::Channel::Direct.as_str(), telemetry::Channel::Direct),
+    (telemetry::Channel::Unknown.as_str(), telemetry::Channel::Unknown),
 ];

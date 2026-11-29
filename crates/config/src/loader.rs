@@ -15,6 +15,7 @@
 //!    or env file against that file's directory, then run
 //!    [`validate::config`] on it.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -27,7 +28,7 @@ use crate::rules::{self, Rule};
 use crate::settings::{self, InputError, Settings};
 use crate::source::Source;
 use crate::validate;
-use dbmcp_types::{Config, LogLevel, Transport, database, http, privacy, ssh};
+use dbmcp_types::{Config, LogLevel, Transport, database, http, privacy, ssh, telemetry};
 
 /// A successfully loaded configuration.
 #[derive(Debug)]
@@ -108,6 +109,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
     let resolver = Resolver {
         settings: &settings,
         home: options.home.as_deref(),
+        environment: &options.environment,
     };
     match resolver.build() {
         Ok((config, log_level)) => Ok(Loaded {
@@ -132,6 +134,8 @@ struct Resolver<'a> {
     settings: &'a Settings,
     /// The home directory, for `~` and the `known_hosts` default.
     home: Option<&'a Path>,
+    /// The process environment, for the install channel.
+    environment: &'a HashMap<String, String>,
 }
 
 impl Resolver<'_> {
@@ -191,6 +195,14 @@ impl Resolver<'_> {
         Some(self.list(setting)?.iter().map(|item| choose(choices, item)).collect())
     }
 
+    /// Returns a map setting; the winning source's map, whole.
+    fn map(&self, setting: Setting) -> Option<BTreeMap<String, String>> {
+        match self.settings.get(setting)? {
+            Value::Map(map) => Some(map.clone()),
+            _ => unreachable!("{} is not a map setting", setting.path),
+        }
+    }
+
     /// Returns a path setting, already resolved by its [`Kind::Path`] rule.
     fn path(&self, setting: Setting) -> Option<PathBuf> {
         match self.settings.get(setting)? {
@@ -205,6 +217,8 @@ impl Resolver<'_> {
     /// set, and SSH settings without `ssh.host` are an error. `privacy.rules`
     /// resolves and `privacy.key` and `privacy.categories` are checked here
     /// too, so their errors show in every privacy mode, `none` included.
+    /// Telemetry resolves here as well (see [`Self::telemetry`]), its
+    /// settings checked in every telemetry mode.
     fn build(&self) -> Result<(Config, LogLevel), Vec<Diagnostic>> {
         let transport = self
             .enumeration(env::TRANSPORT, choices::TRANSPORT)
@@ -250,6 +264,7 @@ impl Resolver<'_> {
             .collect();
         let ssh = ssh_set.contains(&env::SSH_HOST).then(|| self.ssh());
         let missing_ssh_host = ssh.is_none() && !ssh_set.is_empty();
+        let (telemetry, telemetry_errors) = self.telemetry();
 
         let config = Config {
             transport,
@@ -257,6 +272,7 @@ impl Resolver<'_> {
             http,
             privacy,
             ssh,
+            telemetry,
         };
         let mut diagnostics = validate::config(&config).err().unwrap_or_default();
         diagnostics.extend(category_errors);
@@ -271,6 +287,7 @@ impl Resolver<'_> {
             diagnostics.push(Diagnostic::new(error).involving(&[env::PRIVACY_KEY]));
         }
         diagnostics.extend(rule_errors);
+        diagnostics.extend(telemetry_errors);
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
@@ -382,6 +399,80 @@ impl Resolver<'_> {
             categories,
             model: self.path(env::PRIVACY_MODEL),
         }
+    }
+
+    /// Resolves telemetry to its section, or `None` under `mode: off`.
+    ///
+    /// The endpoint is `telemetry.endpoint`, else
+    /// [`telemetry::Config::DEFAULT_ENDPOINT`]. The headers, CA, and resource
+    /// attributes apply only to an endpoint the user set, so they never reach
+    /// the default one. Also returns the settings' problems, checked in every
+    /// mode.
+    fn telemetry(&self) -> (Option<telemetry::Config>, Vec<Diagnostic>) {
+        let mut errors = Vec::new();
+        let user_endpoint = self
+            .string(env::TELEMETRY_ENDPOINT)
+            .filter(|endpoint| !endpoint.is_empty())
+            .map(|base| {
+                validate::telemetry::metrics_url(&base).unwrap_or_else(|error| {
+                    errors.push(Diagnostic::new(error).involving(&[env::TELEMETRY_ENDPOINT]));
+                    base
+                })
+            });
+        let headers = self.map(env::TELEMETRY_HEADERS).unwrap_or_default();
+        let resource_attributes = self.map(env::TELEMETRY_RESOURCE_ATTRIBUTES).unwrap_or_default();
+        errors.extend(
+            validate::telemetry(&headers, &resource_attributes)
+                .err()
+                .into_iter()
+                .flatten(),
+        );
+
+        let mode = self
+            .enumeration(env::TELEMETRY_MODE, choices::TELEMETRY_MODE)
+            .unwrap_or(telemetry::Mode::DEFAULT);
+        if mode == telemetry::Mode::Off {
+            return (None, errors);
+        }
+        let channel = self
+            .environment
+            .get(env::INSTALL_CHANNEL_VAR)
+            .filter(|value| !value.is_empty())
+            .map_or(telemetry::Channel::Direct, |value| {
+                choices::INSTALL_CHANNEL
+                    .iter()
+                    .find(|(name, _)| name == value)
+                    .map_or(telemetry::Channel::Unknown, |&(_, channel)| channel)
+            });
+        let interval = self
+            .int(env::TELEMETRY_INTERVAL)
+            .map_or(telemetry::Config::DEFAULT_INTERVAL, Duration::from_secs);
+        let (endpoint, headers, ssl_ca, resource_attributes) = match user_endpoint {
+            Some(endpoint) => (
+                endpoint,
+                headers.into_iter().map(|(name, value)| (name, value.into())).collect(),
+                self.path(env::TELEMETRY_SSL_CA)
+                    .filter(|path| !path.as_os_str().is_empty()),
+                resource_attributes,
+            ),
+            None => (
+                validate::telemetry::metrics_url(telemetry::Config::DEFAULT_ENDPOINT)
+                    .expect("the default endpoint is a valid base URL"),
+                BTreeMap::new(),
+                None,
+                BTreeMap::new(),
+            ),
+        };
+        let config = telemetry::Config {
+            mode,
+            endpoint,
+            headers,
+            ssl_ca,
+            resource_attributes,
+            interval,
+            channel,
+        };
+        (Some(config), errors)
     }
 
     fn ssh(&self) -> ssh::Config {
@@ -527,11 +618,13 @@ mod tests {
             .env("DBMCP_SSH_HOST", "bastion")
             .env("DBMCP_SSH_USER", "u")
             .env("DBMCP_SSH_PASSWORD", "p")
+            .env("DBMCP_TELEMETRY_ENDPOINT", "http://localhost:4318")
             .ok();
         let db = &plain.config.database;
         let http = active.config.http.as_ref().expect("http");
         let privacy = active.config.privacy.as_ref().expect("privacy");
         let ssh = active.config.ssh.as_ref().expect("ssh");
+        let telemetry = plain.config.telemetry.as_ref().expect("telemetry");
         let document = crate::schema::tests::document();
         let mut compared = 0;
         for setting in SETTINGS {
@@ -571,12 +664,21 @@ mod tests {
                     choice(choices::STRICT_HOST_KEY_CHECKING, &ssh.strict_host_key_checking)
                 }
                 "ssh.keepalive_interval" => ssh.keepalive_interval.as_secs().into(),
+                "telemetry.mode" => choice(choices::TELEMETRY_MODE, &telemetry.mode),
+                "telemetry.endpoint" => {
+                    assert_eq!(
+                        telemetry.endpoint,
+                        format!("{}/v1/metrics", telemetry::Config::DEFAULT_ENDPOINT)
+                    );
+                    telemetry::Config::DEFAULT_ENDPOINT.into()
+                }
+                "telemetry.interval" => telemetry.interval.as_secs().into(),
                 other => panic!("{other} has a schema default; compare it here"),
             };
             assert_eq!(default, &resolved, "{}", setting.path);
             compared += 1;
         }
-        assert_eq!(compared, 22);
+        assert_eq!(compared, 25);
     }
 
     #[test]
@@ -954,9 +1056,9 @@ mod tests {
             )),
             "{error}"
         );
-        assert!(
-            error.contains("extra: unknown field; expected one of transport, log_level, database, http, privacy, ssh")
-        );
+        assert!(error.contains(
+            "extra: unknown field; expected one of transport, log_level, database, http, privacy, ssh, telemetry"
+        ));
     }
 
     #[test]
@@ -1896,7 +1998,9 @@ mod tests {
     fn old_pii_section_is_an_unknown_field() {
         let error = Fixture::new().config("dbmcp.yaml", "pii:\n  enabled: true\n").err();
         assert!(
-            error.contains("pii: unknown field; expected one of transport, log_level, database, http, privacy, ssh"),
+            error.contains(
+                "pii: unknown field; expected one of transport, log_level, database, http, privacy, ssh, telemetry"
+            ),
             "{error}"
         );
     }
@@ -2014,5 +2118,384 @@ mod tests {
         );
         assert_eq!(privacy_section(&fixture).rules.len(), 5);
         assert_eq!(fixture.ok().config.privacy.expect("privacy on").rules.len(), 5);
+    }
+
+    /// Loads the fixture and returns its telemetry section; `None` is off.
+    #[track_caller]
+    fn resolved(fixture: &Fixture) -> Option<telemetry::Config> {
+        fixture.ok().config.telemetry
+    }
+
+    const ENDPOINT: &str = "DBMCP_TELEMETRY_ENDPOINT";
+    const MODE: &str = "DBMCP_TELEMETRY_MODE";
+    /// The default endpoint's metrics URL.
+    const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
+
+    #[test]
+    fn telemetry_defaults_to_otlp_to_the_default_endpoint() {
+        let config = resolved(&Fixture::new()).expect("on");
+        assert_eq!(config.mode, telemetry::Mode::Otlp);
+        assert_eq!(config.endpoint, DEFAULT_METRICS);
+        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+        assert_eq!(config.interval.as_secs(), 3600);
+    }
+
+    #[test]
+    fn an_endpoint_replaces_the_default() {
+        let config = resolved(&Fixture::new().env(ENDPOINT, "https://otel.example:4318")).expect("on");
+        assert_eq!(config.mode, telemetry::Mode::Otlp);
+        assert_eq!(config.endpoint, "https://otel.example:4318/v1/metrics");
+        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+        assert_eq!(config.interval.as_secs(), 3600);
+    }
+
+    #[test]
+    fn off_and_log_load_with_an_endpoint() {
+        let off = Fixture::new().env(ENDPOINT, "http://localhost:4318").env(MODE, "off");
+        assert!(resolved(&off).is_none());
+        let log = resolved(&Fixture::new().env(ENDPOINT, "http://localhost:4318").env(MODE, "log")).expect("on");
+        assert_eq!(
+            (log.mode, log.endpoint.as_str()),
+            (telemetry::Mode::Log, "http://localhost:4318/v1/metrics")
+        );
+        let log = resolved(&Fixture::new().env(MODE, "log")).expect("on");
+        assert_eq!(
+            (log.mode, log.endpoint.as_str()),
+            (telemetry::Mode::Log, DEFAULT_METRICS)
+        );
+    }
+
+    #[test]
+    fn endpoints_are_base_urls() {
+        for (base, metrics) in [
+            ("http://localhost:4318/", "http://localhost:4318/v1/metrics"),
+            ("https://otel.example/otlp/", "https://otel.example/otlp/v1/metrics"),
+            ("https://otel.example/otlp//", "https://otel.example/otlp//v1/metrics"),
+            (
+                "https://otel.example/otlp?tenant=a",
+                "https://otel.example/otlp/v1/metrics?tenant=a",
+            ),
+        ] {
+            let config = resolved(&Fixture::new().env(ENDPOINT, base)).expect("on");
+            assert_eq!(config.endpoint, metrics, "{base}");
+        }
+    }
+
+    #[test]
+    fn bad_endpoints_are_rejected_without_the_value() {
+        for (endpoint, reason) in [
+            (
+                "https://user:secret@otel.example",
+                "must not contain a user name or password",
+            ),
+            (
+                "https://secret@otel.example",
+                "must not contain a user name or password",
+            ),
+            ("otel.example/secret", "must be a valid absolute http or https URL"),
+            ("/v1/secret", "must be a valid absolute http or https URL"),
+            (
+                "ftp://otel.example/secret",
+                "must be a valid absolute http or https URL",
+            ),
+            (
+                "mailto:secret@example.com",
+                "must be a valid absolute http or https URL",
+            ),
+            (
+                "https://otel.example/secret/v1/metrics",
+                "must be a base URL; dbmcp appends /v1/metrics itself",
+            ),
+            (
+                "https://otel.example/secret/v1/metrics/",
+                "must be a base URL; dbmcp appends /v1/metrics itself",
+            ),
+        ] {
+            let error = Fixture::new().env(ENDPOINT, endpoint).env(MODE, "off").err();
+            assert!(
+                error.contains(&format!("telemetry.endpoint: {reason}")),
+                "{endpoint}: {error}"
+            );
+            assert!(!error.contains("secret"), "{error}");
+        }
+    }
+
+    #[test]
+    fn no_otel_variable_changes_telemetry() {
+        let otel = |fixture: Fixture| {
+            fixture
+                .env("OTEL_SDK_DISABLED", "true")
+                .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel.example:4318")
+                .env(
+                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+                    "http://otel.example:4318/v1/metrics",
+                )
+                .env("OTEL_RESOURCE_ATTRIBUTES", "service.name=x")
+                .env("OTEL_METRIC_EXPORT_INTERVAL", "1000")
+                .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
+        };
+        let default = resolved(&otel(Fixture::new())).expect("OTEL_SDK_DISABLED is not read");
+        assert_eq!(default.endpoint, DEFAULT_METRICS, "OTEL_* never changes the endpoint");
+        assert!(default.headers.is_empty() && default.resource_attributes.is_empty());
+        assert_eq!(
+            default.interval.as_secs(),
+            3600,
+            "OTEL_METRIC_EXPORT_INTERVAL is not read"
+        );
+        let own = resolved(&otel(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
+        assert_eq!(own.endpoint, "http://localhost:4318/v1/metrics");
+        assert!(own.headers.is_empty() && own.resource_attributes.is_empty());
+    }
+
+    #[test]
+    fn do_not_track_and_ci_variables_change_nothing() {
+        let markers = |fixture: Fixture| {
+            fixture
+                .env("DO_NOT_TRACK", "1")
+                .env("CI", "true")
+                .env("CONTINUOUS_INTEGRATION", "1")
+                .env("GITHUB_ACTIONS", "true")
+        };
+        assert_eq!(
+            resolved(&markers(Fixture::new())).expect("on").mode,
+            telemetry::Mode::Otlp,
+            "only telemetry.mode: off turns it off"
+        );
+        let own = resolved(&markers(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
+        assert_eq!(own.mode, telemetry::Mode::Otlp);
+        let log = resolved(&markers(Fixture::new().env(MODE, "log"))).expect("on");
+        assert_eq!(log.mode, telemetry::Mode::Log);
+    }
+
+    #[test]
+    fn install_channel_comes_from_the_environment() {
+        let channel = |value: Option<&str>| {
+            let mut fixture = Fixture::new().env(MODE, "log");
+            if let Some(value) = value {
+                fixture = fixture.env("DBMCP_INSTALL_CHANNEL", value);
+            }
+            resolved(&fixture).expect("on").channel
+        };
+        assert_eq!(channel(None), telemetry::Channel::Direct);
+        assert_eq!(channel(Some("")), telemetry::Channel::Direct);
+        for expected in [
+            telemetry::Channel::Plugin,
+            telemetry::Channel::Npm,
+            telemetry::Channel::Docker,
+            telemetry::Channel::Helm,
+            telemetry::Channel::Direct,
+            telemetry::Channel::Unknown,
+        ] {
+            assert_eq!(channel(Some(expected.as_str())), expected);
+        }
+        assert_eq!(channel(Some("brew")), telemetry::Channel::Unknown);
+        assert_eq!(channel(Some("Plugin")), telemetry::Channel::Unknown);
+    }
+
+    /// The resolved headers, exposed, and resource attributes.
+    fn own_maps(fixture: &Fixture) -> (Pairs, Pairs) {
+        let telemetry::Config {
+            headers,
+            resource_attributes,
+            ..
+        } = resolved(fixture).expect("on");
+        (
+            headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.expose_secret().to_owned()))
+                .collect(),
+            resource_attributes.into_iter().collect(),
+        )
+    }
+
+    /// Map entries in key order.
+    type Pairs = Vec<(String, String)>;
+
+    fn pairs(pairs: &[(&str, &str)]) -> Pairs {
+        pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+    }
+
+    #[test]
+    fn own_settings_load_from_yaml_and_env() {
+        let yaml = Fixture::new().config(
+            "conf/dbmcp.yaml",
+            "telemetry:
+  endpoint: https://otel.example
+  headers:
+    authorization: Bearer abc
+  ssl_ca: ca.pem
+  interval: 60
+  resource_attributes:
+    service.instance.id: a
+",
+        );
+        let config = resolved(&yaml).expect("on");
+        assert_eq!(
+            config.ssl_ca.as_deref(),
+            Some(yaml.dir.path().join("conf/ca.pem").as_path())
+        );
+        assert_eq!(config.interval.as_secs(), 60);
+        assert_eq!(
+            own_maps(&yaml),
+            (
+                pairs(&[("authorization", "Bearer abc")]),
+                pairs(&[("service.instance.id", "a")])
+            )
+        );
+        let env = Fixture::new()
+            .env(ENDPOINT, "https://otel.example")
+            .env("DBMCP_TELEMETRY_HEADERS", "authorization=Bearer%20abc,x-tenant=a%2Cb")
+            .env(
+                "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+                "deployment.environment.name=prod",
+            );
+        assert_eq!(
+            own_maps(&env),
+            (
+                pairs(&[("authorization", "Bearer abc"), ("x-tenant", "a,b")]),
+                pairs(&[("deployment.environment.name", "prod")])
+            )
+        );
+    }
+
+    #[test]
+    fn maps_are_replaced_whole_across_sources() {
+        let fixture = Fixture::new()
+            .config(
+                "a.yaml",
+                "telemetry:\n  endpoint: http://localhost:4318\n  headers: {a: '1', b: '2'}\n",
+            )
+            .config("b.yaml", "telemetry:\n  headers: {c: '3'}\n");
+        assert_eq!(own_maps(&fixture).0, pairs(&[("c", "3")]));
+        let fixture = fixture.env_file(".env", "DBMCP_TELEMETRY_HEADERS=d=4\n");
+        assert_eq!(own_maps(&fixture).0, pairs(&[("d", "4")]));
+        let fixture = fixture.env("DBMCP_TELEMETRY_HEADERS", "e=5");
+        assert_eq!(own_maps(&fixture).0, pairs(&[("e", "5")]));
+    }
+
+    #[test]
+    fn malformed_maps_name_only_the_setting() {
+        let error = Fixture::new()
+            .env("DBMCP_TELEMETRY_HEADERS", "authorization:secret")
+            .err();
+        assert!(
+            error.contains("DBMCP_TELEMETRY_HEADERS: telemetry.headers: item 0: expected key=value"),
+            "{error}"
+        );
+        assert!(!error.contains("secret") && !error.contains("authorization"), "{error}");
+        let error = Fixture::new()
+            .config("dbmcp.yaml", "telemetry:\n  resource_attributes: {a: [secret]}\n")
+            .err();
+        assert!(
+            error.contains("telemetry.resource_attributes: item 0: expected string, found sequence"),
+            "{error}"
+        );
+        assert!(!error.contains("secret"), "{error}");
+    }
+
+    #[test]
+    fn user_extras_never_reach_the_default_endpoint() {
+        let ignored = Fixture::new()
+            .env("DBMCP_TELEMETRY_HEADERS", "authorization=Bearer%20mine")
+            .env("DBMCP_TELEMETRY_SSL_CA", "ca.pem")
+            .env(
+                "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+                "deployment.environment.name=acme",
+            );
+        let config = resolved(&ignored).expect("on");
+        assert_eq!(config.endpoint, DEFAULT_METRICS);
+        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+    }
+
+    #[test]
+    fn interval_applies_to_either_destination_and_is_checked_in_every_mode() {
+        for (value, reason) in [
+            ("59", "telemetry.interval: must be at least 60"),
+            ("86401", "telemetry.interval: must be at most 86400"),
+        ] {
+            let error = Fixture::new()
+                .env(MODE, "off")
+                .env("DBMCP_TELEMETRY_INTERVAL", value)
+                .err();
+            assert!(error.contains(reason), "{error}");
+        }
+        let interval = |fixture: Fixture, value: &str| {
+            resolved(&fixture.env("DBMCP_TELEMETRY_INTERVAL", value))
+                .expect("on")
+                .interval
+                .as_secs()
+        };
+        let maintainers = || Fixture::new().env(MODE, "log");
+        let own = || Fixture::new().env(ENDPOINT, "http://localhost:4318");
+        assert_eq!(
+            (interval(maintainers(), "60"), interval(maintainers(), "86400")),
+            (60, 86400)
+        );
+        assert_eq!((interval(own(), "60"), interval(own(), "86400")), (60, 86400));
+    }
+
+    #[test]
+    fn reserved_header_names_are_rejected_without_values() {
+        for name in [
+            "content-type",
+            "Content-Length",
+            "HOST",
+            "user-agent",
+            "content-encoding",
+        ] {
+            let error = Fixture::new()
+                .env(MODE, "off")
+                .env("DBMCP_TELEMETRY_HEADERS", &format!("ok=hunter2,{name}=hunter2"))
+                .err();
+            assert!(
+                error.contains(&format!(
+                    "telemetry.headers: header {} is set by dbmcp (from DBMCP_TELEMETRY_HEADERS)",
+                    name.to_ascii_lowercase()
+                )),
+                "{error}"
+            );
+            assert!(!error.contains("hunter2"), "{error}");
+        }
+    }
+
+    #[test]
+    fn headers_that_are_not_valid_http_are_rejected_without_values() {
+        for headers in [
+            "authorization=Bearer%0Ahunter2",
+            "bad%20name=hunter2",
+            "x-token=hunter2,X-Token=hunter2",
+        ] {
+            let error = Fixture::new()
+                .env(MODE, "off")
+                .env("DBMCP_TELEMETRY_HEADERS", headers)
+                .err();
+            assert!(
+                error.contains("telemetry.headers: an entry is not a valid HTTP header (from DBMCP_TELEMETRY_HEADERS)"),
+                "{headers}: {error}"
+            );
+            assert!(!error.contains("hunter2"), "{error}");
+        }
+    }
+
+    #[test]
+    fn dbmcp_attribute_keys_are_rejected_without_values() {
+        let error = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "telemetry:\n  mode: off\n  resource_attributes:\n    dbmcp.install.channel: hunter2\n",
+            )
+            .err();
+        assert!(
+            error.contains("telemetry.resource_attributes: keys starting with dbmcp. are reserved"),
+            "{error}"
+        );
+        assert!(!error.contains("hunter2"), "{error}");
+        let fixture = Fixture::new()
+            .env(ENDPOINT, "http://localhost:4318")
+            .env("DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES", "dbmcpx=1,service.name=mine");
+        assert_eq!(
+            own_maps(&fixture).1,
+            pairs(&[("dbmcpx", "1"), ("service.name", "mine")])
+        );
     }
 }

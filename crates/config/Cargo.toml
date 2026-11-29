@@ -12,11 +12,13 @@ boon = { workspace = true }
 dbmcp-types = { workspace = true }
 http = { workspace = true }
 indexmap = { workspace = true }
+percent-encoding = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -1,15 +1,17 @@
-//! Top-level [`Config`] composing the transport and the database, http, privacy, and ssh sections.
+//! Top-level [`Config`] composing the transport and the database, http, privacy, ssh, and telemetry sections.
 
 use crate::transport::Transport;
-use crate::{database, http, privacy, ssh};
+use crate::{database, http, privacy, ssh, telemetry};
 
 /// Runtime configuration for the MCP server.
 ///
 /// Composes the selected [`Transport`] with [`database::Config`] and the
-/// optional [`http::Config`], [`privacy::Config`], and [`ssh::Config`] sections.
+/// optional [`http::Config`], [`privacy::Config`], [`ssh::Config`], and
+/// [`telemetry::Config`] sections.
 /// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
 /// privacy config only when `privacy.mode` / `DBMCP_PRIVACY_MODE` is not `none`; SSH
-/// config only when `ssh.host` / `DBMCP_SSH_HOST` is set.
+/// config only when `ssh.host` / `DBMCP_SSH_HOST` is set; telemetry config only
+/// when telemetry resolves on.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// MCP transport the server runs on.
@@ -26,4 +28,7 @@ pub struct Config {
 
     /// SSH tunnel settings (`None` = connect to the database directly).
     pub ssh: Option<ssh::Config>,
+
+    /// Telemetry settings (`None` = telemetry resolved off).
+    pub telemetry: Option<telemetry::Config>,
 }

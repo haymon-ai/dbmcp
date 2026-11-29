@@ -49,6 +49,7 @@ mod tests {
             http: None,
             privacy: None,
             ssh: None,
+            telemetry: None,
         }
     }
 
@@ -177,6 +178,7 @@ mod tests {
                 local_port: None,
             }),
             privacy: None,
+            telemetry: None,
         };
         let debug = format!("{config:?}");
         assert!(!debug.contains("hunter2"), "secret leaked: {debug}");
