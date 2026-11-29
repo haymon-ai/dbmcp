@@ -525,6 +525,78 @@
           "maximum": 65535
         }
       }
+    },
+    "telemetry": {
+      "description": "Usage metrics over OTLP/HTTP: to the dbmcp maintainers, to your own collector, printed to stderr, or off.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "otlp: export over OTLP/HTTP; log: print the request to stderr, send nothing; off: build nothing. Unset with an endpoint: otlp to that endpoint.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "otlp",
+            "log",
+            "off",
+            null
+          ],
+          "default": "otlp"
+        },
+        "endpoint": {
+          "description": "Base http or https URL of the OTLP collector; /v1/metrics is appended. Defaults to the dbmcp maintainers' collector; set it to send to your own instead.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "https://telemetry.haymon.ai"
+        },
+        "headers": {
+          "description": "Request headers for your own collector: a mapping, or k=v,k=v with percent-encoded keys and values. Keep secrets in an env file.",
+          "type": [
+            "object",
+            "string",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ssl_ca": {
+          "description": "Extra CA certificate for an https endpoint, relative to this file; ignored for http.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interval": {
+          "description": "Export interval in seconds, to the dbmcp maintainers or your own collector.",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "minimum": 60,
+          "maximum": 86400,
+          "default": 3600
+        },
+        "resource_attributes": {
+          "description": "Extra resource attributes for your own collector: a mapping, or k=v,k=v with percent-encoded keys and values. Keys starting with dbmcp. are reserved.",
+          "type": [
+            "object",
+            "string",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

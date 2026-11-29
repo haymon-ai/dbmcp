@@ -9,7 +9,11 @@
 //! rules are stated here and nowhere else, and [`Kind::check`] applies them
 //! to values from every source.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
+use serde_saphyr::{Location, Spanned};
 
 use crate::choices;
 use crate::node::Node;
@@ -21,6 +25,9 @@ pub const CONFIG_FILE_VAR: &str = "DBMCP_CONFIG_FILE";
 
 /// Env var naming the dotenv files; a loader input, not a setting.
 pub const ENV_FILE_VAR: &str = "DBMCP_ENV_FILE";
+
+/// Env var naming the install channel; read by the loader, not a setting.
+pub(crate) const INSTALL_CHANNEL_VAR: &str = "DBMCP_INSTALL_CHANNEL";
 
 /// Removed `DBMCP_PII_*` env names, each with the setting that replaced it.
 ///
@@ -80,6 +87,11 @@ pub enum Kind {
     },
     /// The `privacy.rules` map of named column rules (YAML only).
     Rules,
+    /// A string-to-string map: a YAML mapping, or `k=v,k=v` text.
+    ///
+    /// Each key and value of the text form is trimmed and percent-decoded.
+    /// The winning source's map replaces lower ones whole.
+    Map,
 }
 
 /// A raw setting value: process env or env-file text, or a YAML node.
@@ -120,13 +132,15 @@ pub(crate) enum Value {
     List(Vec<String>),
     /// A [`Kind::Rules`] value, in file order.
     Rules(Vec<Rule>),
+    /// A [`Kind::Map`] value.
+    Map(BTreeMap<String, String>),
 }
 
 impl Kind {
     /// Casts `raw` to this kind and checks it against the kind's rules.
     ///
     /// Returns `Ok(None)` for an unset value: YAML `null`, or empty text at
-    /// an integer, boolean, or list. YAML strings are cast like env text;
+    /// an integer, boolean, list, or map. YAML strings are cast like env text;
     /// list text is split on commas. Paths are resolved by their
     /// [`Kind::Path`] rule, expanding `~` against `home`.
     ///
@@ -146,7 +160,7 @@ impl Kind {
             (_, Some(Node::Str(text))) => Some(text.as_str()),
             _ => None,
         };
-        if text == Some("") && matches!(self, Self::Int { .. } | Self::Bool | Self::List { .. }) {
+        if text == Some("") && matches!(self, Self::Int { .. } | Self::Bool | Self::List { .. } | Self::Map) {
             return Ok(None);
         }
         let found = || node.map_or("string", Node::kind);
@@ -197,6 +211,11 @@ impl Kind {
                 Some(Node::Map(entries)) => Value::Rules(rules::cast(entries)?),
                 _ => return Err(format!("expected mapping, found {}", found())),
             },
+            Self::Map => match (node, text) {
+                (Some(Node::Map(entries)), _) => Value::Map(cast_map(entries)?),
+                (_, Some(text)) => Value::Map(parse_map(text)?),
+                _ => return Err(format!("expected mapping or string, found {}", found())),
+            },
             Self::List { choices } => {
                 let items: Vec<&str> = match (node, text) {
                     (Some(Node::Seq(items)), _) => items
@@ -227,6 +246,68 @@ impl Kind {
         };
         Ok(Some(value))
     }
+}
+
+/// Casts a YAML mapping of strings to a map.
+///
+/// Errors name the entry's position, never its key or value.
+fn cast_map(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    for (i, (key, (_, value))) in entries.iter().enumerate() {
+        let value = match &value.value {
+            Node::Str(value) => value.clone(),
+            Node::Unsupported(tag) => return Err(format!("item {i}: {}", unsupported_tag(tag))),
+            other => return Err(format!("item {i}: expected string, found {}", other.kind())),
+        };
+        if key.is_empty() {
+            return Err(format!("item {i}: empty key"));
+        }
+        map.insert(key.clone(), value);
+    }
+    Ok(map)
+}
+
+/// Parses `k=v,k=v` text, trimming and percent-decoding each key and value.
+///
+/// Errors name the item's position, never its text.
+fn parse_map(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    for (i, item) in text.split(',').enumerate() {
+        if item.trim().is_empty() {
+            return Err("empty item in comma-separated map".into());
+        }
+        let (key, value) = item
+            .split_once('=')
+            .ok_or_else(|| format!("item {i}: expected key=value"))?;
+        let decode =
+            |part: &str| percent_decode(part.trim()).ok_or_else(|| format!("item {i}: invalid percent-encoding"));
+        let (key, value) = (decode(key)?, decode(value)?);
+        if key.is_empty() {
+            return Err(format!("item {i}: empty key"));
+        }
+        if map.insert(key, value).is_some() {
+            return Err(format!("item {i}: repeats an earlier key"));
+        }
+    }
+    Ok(map)
+}
+
+/// Percent-decodes `text`; `None` for a bad `%` escape or non-UTF-8 result.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let well_formed = bytes.iter().enumerate().all(|(i, byte)| {
+        *byte != b'%'
+            || bytes
+                .get(i + 1..i + 3)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    });
+    if !well_formed {
+        return None;
+    }
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8()
+        .ok()
+        .map(Into::into)
 }
 
 /// Returns the entry of `choices` equal to `text`.
@@ -311,6 +392,7 @@ const DB_BACKEND_NAMES: [&str; choices::DB_BACKEND.len()] = names(choices::DB_BA
 pub(crate) const PRIVACY_OPERATOR_NAMES: [&str; choices::PRIVACY_OPERATOR.len()] = names(choices::PRIVACY_OPERATOR);
 const PRIVACY_MODE_NAMES: [&str; choices::PRIVACY_MODE.len()] = names(choices::PRIVACY_MODE);
 const PRIVACY_CATEGORY_NAMES: [&str; choices::PRIVACY_CATEGORY.len()] = names(choices::PRIVACY_CATEGORY);
+const TELEMETRY_MODE_NAMES: [&str; choices::TELEMETRY_MODE.len()] = names(choices::TELEMETRY_MODE);
 const STRICT_HOST_KEY_CHECKING_NAMES: [&str; choices::STRICT_HOST_KEY_CHECKING.len()] =
     names(choices::STRICT_HOST_KEY_CHECKING);
 
@@ -470,6 +552,22 @@ pub const SSH_KEEPALIVE_INTERVAL: Setting = setting(
 );
 /// `ssh.local_port` / `DBMCP_SSH_LOCAL_PORT`.
 pub const SSH_LOCAL_PORT: Setting = setting("ssh.local_port", "DBMCP_SSH_LOCAL_PORT", int(1, u16::MAX as u64));
+/// `telemetry.mode` / `DBMCP_TELEMETRY_MODE`.
+pub const TELEMETRY_MODE: Setting = setting("telemetry.mode", "DBMCP_TELEMETRY_MODE", choice(&TELEMETRY_MODE_NAMES));
+/// `telemetry.endpoint` / `DBMCP_TELEMETRY_ENDPOINT`.
+pub const TELEMETRY_ENDPOINT: Setting = setting("telemetry.endpoint", "DBMCP_TELEMETRY_ENDPOINT", Kind::Text);
+/// `telemetry.headers` / `DBMCP_TELEMETRY_HEADERS`.
+pub const TELEMETRY_HEADERS: Setting = setting("telemetry.headers", "DBMCP_TELEMETRY_HEADERS", Kind::Map);
+/// `telemetry.ssl_ca` / `DBMCP_TELEMETRY_SSL_CA`.
+pub const TELEMETRY_SSL_CA: Setting = setting("telemetry.ssl_ca", "DBMCP_TELEMETRY_SSL_CA", FILE_PATH);
+/// `telemetry.interval` / `DBMCP_TELEMETRY_INTERVAL`, in seconds.
+pub const TELEMETRY_INTERVAL: Setting = setting("telemetry.interval", "DBMCP_TELEMETRY_INTERVAL", int(60, 86_400));
+/// `telemetry.resource_attributes` / `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES`.
+pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
+    "telemetry.resource_attributes",
+    "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+    Kind::Map,
+);
 
 /// Every setting, in documentation order.
 pub const SETTINGS: &[Setting] = &[
@@ -517,6 +615,12 @@ pub const SETTINGS: &[Setting] = &[
     SSH_STRICT_HOST_KEY_CHECKING,
     SSH_KEEPALIVE_INTERVAL,
     SSH_LOCAL_PORT,
+    TELEMETRY_MODE,
+    TELEMETRY_ENDPOINT,
+    TELEMETRY_HEADERS,
+    TELEMETRY_SSL_CA,
+    TELEMETRY_INTERVAL,
+    TELEMETRY_RESOURCE_ATTRIBUTES,
 ];
 
 #[cfg(test)]
@@ -703,7 +807,7 @@ mod tests {
     #[test]
     fn every_config_field_has_a_setting() {
         // One row per leaf field of `Config` plus the top-level log level.
-        assert_eq!(SETTINGS.len(), 44);
+        assert_eq!(SETTINGS.len(), 50);
     }
 
     #[test]
@@ -717,6 +821,60 @@ mod tests {
             Err("YAML tag !reset is not supported".into())
         );
     }
+    fn map(pairs: &[(&str, &str)]) -> Value {
+        Value::Map(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
+    }
+
+    #[test]
+    fn maps_parse_from_text_and_yaml() {
+        assert_eq!(
+            text(Kind::Map, "a=1, b = x%2Cy "),
+            Ok(Some(map(&[("a", "1"), ("b", "x,y")])))
+        );
+        assert_eq!(text(Kind::Map, "k%3D=v=w"), Ok(Some(map(&[("k=", "v=w")]))));
+        assert_eq!(text(Kind::Map, "a="), Ok(Some(map(&[("a", "")]))));
+        assert_eq!(env_file(Kind::Map, "a=1"), Ok(Some(map(&[("a", "1")]))));
+        assert_eq!(
+            yaml(Kind::Map, "{a: \"1\", b: x%2C}"),
+            Ok(Some(map(&[("a", "1"), ("b", "x%2C")])))
+        );
+        assert_eq!(
+            yaml(Kind::Map, "\"a=1,b=%20\""),
+            Ok(Some(map(&[("a", "1"), ("b", " ")])))
+        );
+        assert_eq!(yaml(Kind::Map, "{}"), Ok(Some(map(&[]))));
+        assert_eq!(text(Kind::Map, ""), Ok(None));
+        assert_eq!(yaml(Kind::Map, "~"), Ok(None));
+    }
+
+    #[test]
+    fn malformed_maps_name_the_reason_without_the_text() {
+        let cases = [
+            (text(Kind::Map, "secret"), "item 0: expected key=value"),
+            (text(Kind::Map, "a=1,,b=2"), "empty item in comma-separated map"),
+            (text(Kind::Map, "=secret"), "item 0: empty key"),
+            (text(Kind::Map, "a=%zzsecret"), "item 0: invalid percent-encoding"),
+            (text(Kind::Map, "a=%FFsecret"), "item 0: invalid percent-encoding"),
+            (text(Kind::Map, "a=1,a=secret"), "item 1: repeats an earlier key"),
+            (yaml(Kind::Map, "{a: 1}"), "item 0: expected string, found integer"),
+            (
+                yaml(Kind::Map, "{a: [secret]}"),
+                "item 0: expected string, found sequence",
+            ),
+            (
+                yaml(Kind::Map, "[secret]"),
+                "expected mapping or string, found sequence",
+            ),
+            (
+                yaml(Kind::Map, "{a: !x secret}"),
+                "item 0: YAML tag !x is not supported",
+            ),
+        ];
+        for (result, reason) in cases {
+            assert_eq!(result, Err(reason.into()));
+        }
+    }
+
     fn path(result: Result<Option<Value>, String>) -> PathBuf {
         match result {
             Ok(Some(Value::Path(path))) => path,

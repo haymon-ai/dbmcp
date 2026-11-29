@@ -1038,12 +1038,14 @@ dependencies = [
  "dbmcp-types",
  "http",
  "indexmap",
+ "percent-encoding",
  "secrecy",
  "serde",
  "serde-saphyr",
  "serde_json",
  "tempfile",
  "thiserror",
+ "url",
 ]
 
 [[package]]
