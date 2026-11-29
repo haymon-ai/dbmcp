@@ -45,8 +45,8 @@ base64 = "0.23"
 bech32 = "0.12"
 bigdecimal = "0.4"
 boon = "0.6"
-bytes = "1"
 bs58 = { version = "0.5", features = ["check"] }
+bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 fancy-regex = "0.20"
 futures-util = { version = "0.3", default-features = false }
@@ -58,7 +58,10 @@ mimalloc = "0.1"
 moka = { version = "0.12", features = ["future"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"] }
 opentelemetry-http = { version = "0.33.1", default-features = false }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "metrics"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = [
+    "http-proto",
+    "metrics",
+] }
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = [
     "gen-tonic-messages",
     "metrics",
