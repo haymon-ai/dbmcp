@@ -2,8 +2,34 @@
 
 use rmcp::model::ErrorData;
 
-/// `ErrorData::data` marker identifying [`SqlError::Connection`] failures.
-const CONNECTION_KIND: &str = "connection";
+/// The value-free class of a failed statement, carried in `ErrorData::data`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// dbmcp refused the statement before or instead of running it.
+    Refused,
+    /// The database reported an error, or its detail was withheld.
+    DbError,
+    /// The statement outlasted the query timeout.
+    Timeout,
+    /// The database could not be reached.
+    Connection,
+}
+
+impl ErrorKind {
+    /// Every kind, in declaration order.
+    const ALL: [Self; 4] = [Self::Refused, Self::DbError, Self::Timeout, Self::Connection];
+
+    /// Returns the `kind` marker spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::DbError => "db_error",
+            Self::Timeout => "timeout",
+            Self::Connection => "connection",
+        }
+    }
+}
 
 /// Errors produced by SQL validation, identifier checking, and query execution.
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +86,12 @@ pub enum SqlError {
     #[error("Database error: {0}")]
     Query(String),
 
+    /// dbmcp's own parser rejected the SQL before any database saw it.
+    ///
+    /// Renders like [`SqlError::Query`]; only the classification differs.
+    #[error("Database error: {0}")]
+    Parse(String),
+
     /// The database could not be reached (I/O, TLS, protocol, or pool failure).
     ///
     /// Renders like [`SqlError::Query`]; only the classification differs.
@@ -70,29 +102,62 @@ pub enum SqlError {
     #[error("Table not found: {0}")]
     TableNotFound(String),
 
-    /// Column rules stopped the statement, or its rows could not be redacted.
+    /// Column rules stopped the statement.
     ///
     /// The message names no value.
     #[error("{0}")]
     ColumnPolicy(String),
+
+    /// A statement under column rules failed in the database.
+    ///
+    /// The message is the error's text, or a value-free label when withheld.
+    #[error("{0}")]
+    Withheld(String),
+
+    /// The rows of a statement under column rules could not be redacted.
+    ///
+    /// The message names no value. The only variant without an [`ErrorKind`].
+    #[error("{0}")]
+    Redaction(String),
+}
+
+impl SqlError {
+    /// Returns the value-free class of this error, `None` for a redaction failure.
+    #[must_use]
+    pub const fn kind(&self) -> Option<ErrorKind> {
+        Some(match self {
+            Self::ReadOnlyViolation
+            | Self::LoadFileBlocked
+            | Self::DangerousFunctionBlocked(_)
+            | Self::IntoOutfileBlocked
+            | Self::UseBlocked
+            | Self::DiagnosticsBlocked
+            | Self::UnreadableCharacter
+            | Self::ExecutableCommentBlocked
+            | Self::MultiStatement
+            | Self::Parse(_)
+            | Self::ColumnPolicy(_) => ErrorKind::Refused,
+            Self::Query(_) | Self::TableNotFound(_) | Self::Withheld(_) => ErrorKind::DbError,
+            Self::QueryTimeout { .. } => ErrorKind::Timeout,
+            Self::Connection(_) => ErrorKind::Connection,
+            Self::Redaction(_) => return None,
+        })
+    }
 }
 
 impl From<SqlError> for ErrorData {
-    /// Converts to an internal error; connection failures carry a `kind` marker.
+    /// Converts to an internal error carrying the value-free `kind` marker.
     fn from(e: SqlError) -> Self {
-        let data = matches!(e, SqlError::Connection(_)).then(|| serde_json::json!({ "kind": CONNECTION_KIND }));
+        let data = e.kind().map(|kind| serde_json::json!({ "kind": kind.as_str() }));
         Self::internal_error(e.to_string(), data)
     }
 }
 
-/// Returns whether `error` came from a [`SqlError::Connection`].
+/// Returns the [`ErrorKind`] marked on `error`, if it came from a [`SqlError`].
 #[must_use]
-pub fn is_connection_error(error: &ErrorData) -> bool {
-    error
-        .data
-        .as_ref()
-        .and_then(|data| data.get("kind"))
-        .is_some_and(|kind| kind == CONNECTION_KIND)
+pub fn error_kind(error: &ErrorData) -> Option<ErrorKind> {
+    let kind = error.data.as_ref()?.get("kind")?.as_str()?;
+    ErrorKind::ALL.into_iter().find(|candidate| candidate.as_str() == kind)
 }
 
 #[cfg(test)]
@@ -113,15 +178,77 @@ mod tests {
         assert!(message.contains("the explain tool"), "{message}");
     }
 
+    fn kind_of(error: SqlError) -> Option<ErrorKind> {
+        error_kind(&ErrorData::from(error))
+    }
+
     #[test]
-    fn only_connection_errors_are_marked() {
+    fn every_refusal_is_marked_refused() {
+        let refusals = [
+            SqlError::ReadOnlyViolation,
+            SqlError::LoadFileBlocked,
+            SqlError::DangerousFunctionBlocked("pg_read_file".into()),
+            SqlError::IntoOutfileBlocked,
+            SqlError::UseBlocked,
+            SqlError::DiagnosticsBlocked,
+            SqlError::UnreadableCharacter,
+            SqlError::ExecutableCommentBlocked,
+            SqlError::MultiStatement,
+            SqlError::Parse("SQL parse error: unexpected token".into()),
+            SqlError::ColumnPolicy("denied".into()),
+        ];
+        for error in refusals {
+            let shown = error.to_string();
+            assert_eq!(kind_of(error), Some(ErrorKind::Refused), "{shown}");
+        }
+    }
+
+    #[test]
+    fn database_errors_are_marked_db_error() {
+        for error in [
+            SqlError::Query("syntax".into()),
+            SqlError::TableNotFound("users".into()),
+            SqlError::Withheld("query failed (SQLSTATE 23505)".into()),
+        ] {
+            let shown = error.to_string();
+            assert_eq!(kind_of(error), Some(ErrorKind::DbError), "{shown}");
+        }
+    }
+
+    #[test]
+    fn timeout_and_connection_errors_are_marked() {
+        let timeout = SqlError::QueryTimeout {
+            elapsed_secs: 1.0,
+            sql: "SELECT 1".into(),
+        };
+        assert_eq!(kind_of(timeout), Some(ErrorKind::Timeout));
+
         let connection = ErrorData::from(SqlError::Connection("reset".into()));
         assert_eq!(connection.message, "Database error: reset");
-        assert!(is_connection_error(&connection));
+        assert_eq!(error_kind(&connection), Some(ErrorKind::Connection));
+    }
 
-        for error in [SqlError::Query("syntax".into()), SqlError::ReadOnlyViolation] {
-            assert!(!is_connection_error(&ErrorData::from(error)));
-        }
-        assert!(!is_connection_error(&ErrorData::internal_error("other", None)));
+    #[test]
+    fn redaction_failures_and_other_errors_carry_no_kind() {
+        let redaction = ErrorData::from(SqlError::Redaction("unexpected shape".into()));
+        assert_eq!(redaction.data, None);
+        assert_eq!(error_kind(&redaction), None);
+        assert_eq!(error_kind(&ErrorData::internal_error("other", None)), None);
+        let unknown = ErrorData::internal_error("other", Some(serde_json::json!({ "kind": "spoof" })));
+        assert_eq!(error_kind(&unknown), None);
+    }
+
+    #[test]
+    fn markers_spell_each_kind() {
+        let spelled = ErrorKind::ALL.map(ErrorKind::as_str);
+        assert_eq!(spelled, ["refused", "db_error", "timeout", "connection"]);
+    }
+
+    #[test]
+    fn withheld_renders_its_text_unchanged() {
+        let error = ErrorData::from(SqlError::Withheld(
+            "query failed (SQLSTATE 23505): detail withheld".into(),
+        ));
+        assert_eq!(error.message, "query failed (SQLSTATE 23505): detail withheld");
     }
 }

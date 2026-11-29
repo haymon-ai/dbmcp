@@ -154,9 +154,9 @@ pub fn validate_write(sql: &str, dialect: &impl dialect::Dialect) -> Result<(), 
 /// # Errors
 ///
 /// Returns [`SqlError::MultiStatement`] if the input holds more than one
-/// statement, or [`SqlError::Query`] if it is empty or fails to parse.
+/// statement, or [`SqlError::Parse`] if it is empty or fails to parse.
 pub fn validate_single_statement(sql: &str, dialect: &impl dialect::Dialect) -> Result<(), SqlError> {
-    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Query("Query must contain a statement".into()))?;
+    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))?;
     Ok(())
 }
 
@@ -171,13 +171,13 @@ fn parse_single(sql: &str, dialect: &impl dialect::Dialect) -> Result<Option<Sta
         if ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
             return Err(SqlError::ExecutableCommentBlocked);
         }
-        if unreadable(sql, dialect).map_err(|e| SqlError::Query(format!("SQL parse error: {e}")))? {
+        if unreadable(sql, dialect).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))? {
             return Err(SqlError::UnreadableCharacter);
         }
     }
 
     let mut statements =
-        Parser::parse_sql(dialect, sql).map_err(|e| SqlError::Query(format!("SQL parse error: {e}")))?;
+        Parser::parse_sql(dialect, sql).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?;
 
     if statements.len() > 1 {
         return Err(SqlError::MultiStatement);
@@ -902,7 +902,7 @@ mod tests {
     fn single_statement_rejects_empty_input() {
         for sql in ["", "   ", ";"] {
             assert!(
-                matches!(validate_single_statement(sql, &POSTGRES), Err(SqlError::Query(_))),
+                matches!(validate_single_statement(sql, &POSTGRES), Err(SqlError::Parse(_))),
                 "expected error for {sql:?}"
             );
         }

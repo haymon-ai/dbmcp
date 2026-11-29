@@ -176,19 +176,23 @@ impl Admitted<'_> {
     /// # Errors
     ///
     /// Returns [`SqlError::ColumnPolicy`] with the reason the column rules
-    /// stopped the statement or the redactor's error, else the [`SqlError`]
-    /// of anything else that failed.
+    /// or the backend stopped the statement, [`SqlError::Withheld`] for a
+    /// database error (withheld or not), [`SqlError::Redaction`] with the
+    /// redactor's error, else the [`SqlError`] of anything else that failed.
     pub async fn finish<E: std::fmt::Display>(
         self,
         ran: Result<Result<Run<'_>, Stop<E>>, SqlError>,
         window: &mut Window,
     ) -> Result<Enforced, SqlError> {
-        let Run { planned, executed } = ran?.map_err(|stop| SqlError::ColumnPolicy(stop.to_string()))?;
+        let Run { planned, executed } = ran?.map_err(|stop| match stop {
+            Stop::Rejected(_) | Stop::Unfit(_) | Stop::Refused(_) => SqlError::ColumnPolicy(stop.to_string()),
+            Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(stop.to_string()),
+        })?;
         let rows = mem::take(&mut window.items).into_iter().map(values).collect();
         let rows = planned
             .redact(self.redactor, executed.names, rows)
             .await
-            .map_err(|error| SqlError::ColumnPolicy(error.to_string()))?;
+            .map_err(|error| SqlError::Redaction(error.to_string()))?;
         Ok(Enforced {
             rows,
             rows_affected: executed.rows_affected,
@@ -217,6 +221,7 @@ mod tests {
     use super::*;
     use crate::plan::Families;
     use crate::planned::Mode;
+    use dbmcp_privacy::cells::Plan;
 
     type TestStop = Stop<Infallible>;
 
@@ -408,5 +413,61 @@ mod tests {
         let refused = Err(TestStop::Unfit(Unfit::Unplanned(3)));
         let error = admitted.finish(Ok(refused), &mut window).await.expect_err("stopped");
         assert_eq!(error.to_string(), Unfit::Unplanned(3).to_string());
+    }
+
+    #[tokio::test]
+    async fn database_errors_finish_as_withheld_with_their_text() {
+        let config = privacy::Config::default();
+        let redactor = redactor(&config);
+        let mut window = Window::new(0, None, Caps::default());
+        for stop in [
+            TestStop::Withheld("code X".into()),
+            TestStop::Sql(sqlx::Error::RowNotFound),
+        ] {
+            let text = stop.to_string();
+            let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+            let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
+            assert!(matches!(error, SqlError::Withheld(_)), "{error:?}");
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[tokio::test]
+    async fn refusals_finish_as_column_policy() {
+        let config = privacy::Config::default();
+        let redactor = redactor(&config);
+        let mut window = Window::new(0, None, Caps::default());
+        for stop in [
+            Stop::Unfit(Unfit::Unplanned(0)),
+            Stop::Refused("backend refused".to_owned()),
+        ] {
+            let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+            let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
+            assert!(matches!(error, SqlError::ColumnPolicy(_)), "{error:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn redaction_failures_finish_without_a_kind() {
+        let config = privacy::Config::default();
+        let redactor = redactor(&config);
+        let mut window = Window::new(0, None, Caps::default());
+        window.push(json!(["plain"]));
+        let run = Run {
+            planned: Planned::new(
+                Mode::Positional(Plan { columns: Vec::new() }),
+                &config,
+                Families::new(),
+                true,
+            ),
+            executed: executed(),
+        };
+        let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+        let error = admitted
+            .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
+            .await
+            .expect_err("unchecked rows are refused");
+        assert!(matches!(error, SqlError::Redaction(_)), "{error:?}");
+        assert_eq!(error.kind(), None);
     }
 }
