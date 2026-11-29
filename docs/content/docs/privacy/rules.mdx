@@ -95,7 +95,7 @@ Every non-null value of a ruled output column is rendered as text (JSON values i
 
 JSON stored as text is rendered this way only when it parses without loss. A document with a duplicate key at any depth, a number that would print as another value (an integer outside the 64-bit range, a decimal with more digits than a double keeps), or nesting 128 or more levels deep is used as written, as is text holding a JSON scalar (`123`, `"abc"`, `true`) or no JSON at all. Either way the value is still replaced whole: this only decides which token it gets, never whether it is hidden.
 
-A JSON type arrives already normalized by its server, which can go further than key order: PostgreSQL `jsonb` keeps only the last of duplicate keys and prints `1e2` as `100`. Such a document can hash differently from the same text stored as text. A JSON-typed string scalar holding JSON text, such as the `jsonb` string `"{\"a\":1}"`, is rendered like that text and gets the same token as the object `{"a":1}`.
+A JSON type arrives already normalized by its server (PostgreSQL `jsonb` keeps only the last of duplicate keys and prints `1e2` as `100`), so such a document can hash differently from the same text stored as text.
 
 <Callout type="warn">
 Before 0.22.0 JSON stored as text was always used as written. Upgrading to 0.22.0 changes, once, the `hash` tokens and `mask` lengths of ruled JSON stored as text.

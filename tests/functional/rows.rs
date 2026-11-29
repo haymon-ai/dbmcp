@@ -11,3 +11,9 @@ pub fn assert_cells(query: &str, rows: &[Value], expected: &[Value]) {
     let expected: Vec<&Value> = expected.iter().collect();
     assert_eq!(cells, expected, "{query}");
 }
+
+/// Asserts that both `policy_json` rows hash to the token every backend gives the document.
+pub fn assert_json_doc_tokens(rows: &[Value]) {
+    let tokens: Vec<&Value> = rows.iter().map(|row| &row["doc"]).collect();
+    assert_eq!(tokens, [&Value::from("<EMAIL_ADDRESS_99d56b6c8655cf90>"); 2]);
+}

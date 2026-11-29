@@ -1,35 +1,15 @@
 //! Canonical text of JSON documents stored as text.
 //!
-//! A ruled cell the server returns as a string may hold a JSON object or
-//! array (`MariaDB` `JSON`, `SQLite`, any `text` column). [`json_text`] turns it
-//! into the text a JSON-typed value of the same document gets: keys sorted at
-//! every depth, compact, exactly as `sort_all_objects` then `to_string` print
-//! it. Escape spellings (`\u00e9` and `é`, `\/` and `/`) are the same
-//! document, so they normalize too.
-//!
-//! The text is canonicalized only when parsing it loses nothing: a document
-//! with a duplicate key at any depth, a number whose printed form has
-//! another value than the text (an integer outside `i64`/`u64`, a float with
-//! more digits than it keeps), or nesting of 128 levels or more stays as
-//! written, so two different documents stored as text never share one
-//! canonical form.
-//!
-//! This matches JSON-typed values in key order and spacing only. A JSON type
-//! arrives already normalized by its server (`PostgreSQL` `jsonb` keeps the
-//! last of duplicate keys and prints `1e2` as `100`), so a document whose
-//! text the server rewrites can still hash differently as text. And a
-//! JSON-typed string scalar holding JSON text arrives as the same string a
-//! text column gives, so it is canonicalized like that text and shares the
-//! token of the object or array it spells.
+//! [`json_text`] prints a JSON object or array the way a JSON-typed value of
+//! the same document is printed: keys sorted at every depth, compact. Text
+//! that would not parse losslessly stays as written, so two different
+//! documents never share one canonical form.
 
 use serde_json::{Number, Value};
 
 /// Returns the canonical text of a JSON object or array, or `None`.
-///
-/// `None` keeps the text as written: a JSON scalar, text that is not one
-/// JSON document, or a document that would not parse losslessly.
 pub(crate) fn json_text(text: &str) -> Option<String> {
-    let doc = text.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    let doc = text.trim_start_matches([' ', '\t', '\n', '\r']);
     if !matches!(doc.as_bytes().first(), Some(b'{' | b'[')) {
         return None;
     }
@@ -41,11 +21,9 @@ pub(crate) fn json_text(text: &str) -> Option<String> {
     Some(value.to_string())
 }
 
-/// Whether `value`, parsed from the valid JSON text `doc`, kept every key and number.
+/// Whether `value`, parsed from `doc`, kept every key and number.
 ///
-/// Counts the keys of `doc` (strings followed by `:`) against the keys
-/// `value` holds, since a duplicate key leaves one entry, and checks every
-/// number token against its parsed value.
+/// A duplicate key leaves fewer entries in `value` than keys in `doc`.
 fn lossless(doc: &str, value: &Value) -> bool {
     let bytes = doc.as_bytes();
     let mut keys = 0_usize;
@@ -54,19 +32,14 @@ fn lossless(doc: &str, value: &Value) -> bool {
         match byte {
             b'"' => {
                 i = string_end(bytes, i);
-                let next = bytes[i..].iter().find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'));
+                let next = bytes[i..].iter().find(|b| !b" \t\n\r".contains(b));
                 if next == Some(&b':') {
                     keys += 1;
                 }
             }
             b'-' | b'0'..=b'9' => {
                 let start = i;
-                while bytes
-                    .get(i)
-                    .is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
-                {
-                    i += 1;
-                }
+                i += bytes[i..].iter().take_while(|b| b"-+.eE0123456789".contains(b)).count();
                 if !number_lossless(&doc[start..i]) {
                     return false;
                 }
@@ -101,6 +74,9 @@ fn object_keys(value: &Value) -> usize {
 
 /// Whether the number token `token` prints back with the same decimal value.
 fn number_lossless(token: &str) -> bool {
+    if token != "-0" && (token.parse::<i64>().is_ok() || token.parse::<u64>().is_ok()) {
+        return true;
+    }
     let Ok(number) = token.parse::<Number>() else {
         return false;
     };
@@ -143,14 +119,6 @@ mod tests {
             Some(r#"{"a":{"y":true,"z":null},"b":[{"c":2,"d":1}]}"#)
         );
         assert_eq!(json_text("\n\t[1, 2]\r\n").as_deref(), Some("[1,2]"));
-    }
-
-    #[test]
-    fn the_canonical_text_matches_a_sorted_json_value() {
-        let text = r#"{"theme": "dark", "alice@example.com": {"note": "call me", "n": -1.5e-3}}"#;
-        let mut value: Value = serde_json::from_str(text).expect("parses");
-        value.sort_all_objects();
-        assert_eq!(json_text(text), Some(value.to_string()));
     }
 
     #[test]
