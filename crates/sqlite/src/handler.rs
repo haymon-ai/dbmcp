@@ -6,7 +6,7 @@
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
 use dbmcp_sql::Connection;
-use dbmcp_types::{Config, database, privacy};
+use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::ServerConfig;
 use rmcp::{ServerHandler, tool_handler};
@@ -67,14 +67,17 @@ impl SqliteHandler {
     ///
     /// Returns the [`dbmcp_privacy::RedactorInitError`] from
     /// [`dbmcp_privacy::Redactor::from_config`] (fail-closed startup).
-    pub fn new(config: &Config) -> Result<Self, dbmcp_privacy::RedactorInitError> {
-        let policy = config.privacy.clone().filter(|privacy| !privacy.rules.is_empty());
+    pub fn new(
+        database: &database::Config,
+        privacy: Option<&privacy::Config>,
+    ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
-            config: config.database.clone(),
-            connection: SqliteConnection::new(&config.database, policy.is_some()),
-            redactor: Redactor::from_config(config.privacy.as_ref())?,
+            config: database.clone(),
+            connection: SqliteConnection::new(database, policy.is_some()),
+            redactor: Redactor::from_config(privacy)?,
             policy,
-            tool_router: ToolRouter::from_specs(TOOLS, config.database.read_only, false),
+            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
         })
     }
 }
@@ -121,18 +124,15 @@ mod tests {
     use super::*;
 
     fn handler(read_only: bool) -> SqliteHandler {
-        SqliteHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        SqliteHandler::new(
+            &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
                 read_only,
                 ..database::Config::default()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test")
     }
 

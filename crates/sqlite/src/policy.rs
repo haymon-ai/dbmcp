@@ -380,7 +380,6 @@ mod tests {
     use dbmcp_policy::{NamePart, Unfit};
     use dbmcp_privacy::cells::ShapeError;
     use dbmcp_sql::SqlError;
-    use dbmcp_types::{Config, Transport};
     use sqlx::{AssertSqlSafe, Connection as _};
 
     use super::*;
@@ -449,18 +448,15 @@ mod tests {
 
     /// Builds a handler on a fresh in-memory database holding [`SETUP`] when writable.
     async fn handler(read_only: bool, privacy: privacy::Config) -> SqliteHandler {
-        let handler = SqliteHandler::new(&Config {
-            transport: Transport::Stdio,
-            database: database::Config {
+        let handler = SqliteHandler::new(
+            &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
                 read_only,
                 ..database::Config::default()
             },
-            http: None,
-            privacy: Some(privacy),
-            ssh: None,
-        })
+            Some(&privacy),
+        )
         .expect("handler builds");
         if !read_only {
             sqlx::raw_sql(SETUP)

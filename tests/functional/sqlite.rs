@@ -15,7 +15,7 @@ mod rows;
 
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
-use dbmcp_types::{Config, Transport, database, privacy};
+use dbmcp_types::{database, privacy};
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
@@ -32,30 +32,18 @@ fn base_db_config(read_only: bool) -> database::Config {
 }
 
 fn handler(read_only: bool) -> SqliteHandler {
-    let config = base_db_config(read_only);
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds")
+    handler_with(&base_db_config(read_only))
+}
+
+fn handler_with(database: &database::Config) -> SqliteHandler {
+    SqliteHandler::new(database, None).expect("handler builds")
 }
 
 fn handler_with_page_size(page_size: u16) -> SqliteHandler {
-    let config = database::Config {
+    handler_with(&database::Config {
         page_size,
         ..base_db_config(false)
-    };
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
     })
-    .expect("handler builds")
 }
 
 #[tokio::test]
@@ -183,18 +171,10 @@ async fn test_blocks_writes_in_read_only_mode() {
 
 #[tokio::test]
 async fn test_query_timeout_fast_query_succeeds() {
-    let config = database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 5,
         ..base_db_config(false)
-    };
-    let handler = SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds");
+    });
     let request = ReadRequest {
         query: "SELECT 1 AS value".into(),
         cursor: None,
@@ -207,19 +187,11 @@ async fn test_query_timeout_fast_query_succeeds() {
 
 #[tokio::test]
 async fn test_read_query_timeout_argument() {
-    let config = database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 5,
         max_query_timeout: 10,
         ..base_db_config(false)
-    };
-    let handler = SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds");
+    });
     let request = |timeout| ReadRequest {
         query: "SELECT 1 AS value".into(),
         cursor: None,
@@ -234,18 +206,10 @@ async fn test_read_query_timeout_argument() {
 
 #[tokio::test]
 async fn test_query_timeout_disabled_with_zero() {
-    let config = database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 0,
         ..base_db_config(false)
-    };
-    let handler = SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds");
+    });
     let request = ReadRequest {
         query: "SELECT * FROM users ORDER BY id".into(),
         cursor: None,
@@ -258,18 +222,10 @@ async fn test_query_timeout_disabled_with_zero() {
 
 #[tokio::test]
 async fn test_query_timeout_stops_long_statement() {
-    let config = database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 1,
         ..base_db_config(true)
-    };
-    let handler = SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds");
+    });
     // Counting an endless recursive CTE yields no row until the statement ends.
     let endless = ReadRequest {
         query: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) AS n FROM c".into(),
@@ -1964,35 +1920,29 @@ async fn test_list_triggers_detailed_omits_null_sql_rows_brief_lists_them() {
         .expect("writable_schema off");
 }
 
-fn handler_with_redaction(redact_privacy: bool) -> SqliteHandler {
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
+fn replace_privacy(on: bool) -> Option<privacy::Config> {
+    on.then(|| privacy::Config {
+        operator: privacy::Operator::Replace,
+        ..privacy::Config::default()
     })
-    .expect("handler builds")
+}
+
+fn handler_with_redaction(redact_privacy: bool) -> SqliteHandler {
+    SqliteHandler::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("handler builds")
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn handler_with_operator(operator: privacy::Operator) -> SqliteHandler {
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: Some(privacy::Config {
+    SqliteHandler::new(
+        &base_db_config(false),
+        Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -2466,20 +2416,14 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 }
 
 fn handler_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> SqliteHandler {
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    SqliteHandler::new(
+        &database::Config {
             max_cell_chars,
             max_response_chars,
             ..base_db_config(false)
         },
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
-    })
+        replace_privacy(redact_privacy).as_ref(),
+    )
     .expect("handler builds")
 }
 
@@ -2681,14 +2625,12 @@ fn column_rule(
 /// A handler whose rules hash e-mails (`users`, `orders`, the `policy_hashed*`
 /// tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs, and replace card numbers.
 fn handler_with_rules(page_size: u16) -> SqliteHandler {
-    SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    SqliteHandler::new(
+        &database::Config {
             page_size,
             ..base_db_config(false)
         },
-        http: None,
-        privacy: Some(privacy::Config {
+        Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: vec![
                 column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash),
@@ -2724,8 +2666,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
             ],
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -3375,20 +3316,17 @@ async fn column_rules_replace_and_drop_views() {
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("copy.db");
     std::fs::copy(std::env::var("DB_PATH").expect("DB_PATH must be set"), &copy).expect("copy fixture database");
-    let handler = SqliteHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    let handler = SqliteHandler::new(
+        &database::Config {
             name: Some(copy.display().to_string()),
             ..base_db_config(false)
         },
-        http: None,
-        privacy: Some(privacy::Config {
+        Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: vec![column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash)],
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds");
     // SQLite has no `CREATE OR REPLACE VIEW`: a view is replaced by dropping and recreating it.
     for query in [

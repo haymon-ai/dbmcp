@@ -14,7 +14,7 @@ mod rows;
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
 use dbmcp_sql::support::Line;
-use dbmcp_types::{Config, Transport, database, privacy};
+use dbmcp_types::{database, privacy};
 use serde_json::Value;
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -52,18 +52,11 @@ fn base_db_config(read_only: bool) -> database::Config {
 }
 
 fn handler(read_only: bool) -> MysqlHandler {
-    handler_with(base_db_config(read_only))
+    handler_with(&base_db_config(read_only))
 }
 
-fn handler_with(config: database::Config) -> MysqlHandler {
-    MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: config,
-        http: None,
-        privacy: None,
-        ssh: None,
-    })
-    .expect("handler builds")
+fn handler_with(database: &database::Config) -> MysqlHandler {
+    MysqlHandler::new(database, None).expect("handler builds")
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -127,7 +120,7 @@ fn single_connection_config(query_timeout: u64) -> database::Config {
 
 /// Builds a size-1 pool handler with the given query timeout.
 fn single_connection_handler(query_timeout: u64) -> MysqlHandler {
-    handler_with(single_connection_config(query_timeout))
+    handler_with(&single_connection_config(query_timeout))
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
@@ -146,7 +139,7 @@ async fn assert_timed_out<T>(handler: &MysqlHandler, result: Result<T, rmcp::Err
 
 /// Handler without a pinned database, so `objects` offers `kind: database`.
 fn unpinned_handler(page_size: u16) -> MysqlHandler {
-    handler_with(database::Config {
+    handler_with(&database::Config {
         page_size,
         name: None,
         ..base_db_config(false)
@@ -154,7 +147,7 @@ fn unpinned_handler(page_size: u16) -> MysqlHandler {
 }
 
 fn handler_with_page_size(page_size: u16) -> MysqlHandler {
-    handler_with(database::Config {
+    handler_with(&database::Config {
         page_size,
         ..base_db_config(false)
     })
@@ -458,7 +451,7 @@ async fn test_server_timeout_mapped_under_zero() {
 
 #[tokio::test]
 async fn test_session_timeout_set_from_query_timeout() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         ..base_db_config(true)
     });
@@ -473,7 +466,7 @@ async fn test_session_timeout_set_from_query_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_sets_session_timeout() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -501,7 +494,7 @@ async fn test_read_query_timeout_sets_session_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_above_cap_is_rejected() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -520,7 +513,7 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_explain_query_timeout_above_cap_is_rejected() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -534,7 +527,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_query_timeout_zero_leaves_server_defaults() {
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         query_timeout: 0,
         ..base_db_config(true)
     });
@@ -598,7 +591,7 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
     }
     // Backend mismatch: MariaDB rejects max_execution_time, so the SET only warns
     // and the backstop fires at the timeout, without grace.
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         backend: database::Backend::Mysql,
         ..single_connection_config(1)
     });
@@ -4783,35 +4776,29 @@ async fn test_list_views_detailed_session_context_fields_populated() {
     }
 }
 
-fn handler_with_redaction(redact_privacy: bool) -> MysqlHandler {
-    MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
+fn replace_privacy(on: bool) -> Option<privacy::Config> {
+    on.then(|| privacy::Config {
+        operator: privacy::Operator::Replace,
+        ..privacy::Config::default()
     })
-    .expect("handler builds")
+}
+
+fn handler_with_redaction(redact_privacy: bool) -> MysqlHandler {
+    MysqlHandler::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("handler builds")
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn handler_with_operator(operator: privacy::Operator) -> MysqlHandler {
-    MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: base_db_config(false),
-        http: None,
-        privacy: Some(privacy::Config {
+    MysqlHandler::new(
+        &base_db_config(false),
+        Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -5301,20 +5288,14 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 }
 
 fn handler_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> MysqlHandler {
-    MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    MysqlHandler::new(
+        &database::Config {
             max_cell_chars,
             max_response_chars,
             ..base_db_config(false)
         },
-        http: None,
-        privacy: redact_privacy.then(|| privacy::Config {
-            operator: privacy::Operator::Replace,
-            ..privacy::Config::default()
-        }),
-        ssh: None,
-    })
+        replace_privacy(redact_privacy).as_ref(),
+    )
     .expect("handler builds")
 }
 
@@ -5559,17 +5540,14 @@ fn ruled_handler(user: Option<&str>, page_size: u16) -> MysqlHandler {
         },
         None => database::Config { page_size, ..base },
     };
-    MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database,
-        http: None,
-        privacy: Some(privacy::Config {
+    MysqlHandler::new(
+        &database,
+        Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: standard_rules(),
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds")
 }
 
@@ -6007,20 +5985,17 @@ async fn column_rules_read_query_json_explain_of_ruled_relations_returns_pruned_
 #[tokio::test]
 async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
     // One pooled connection, so every call reuses the session the pin touched.
-    let handler = MysqlHandler::new(&Config {
-        transport: Transport::Stdio,
-        database: database::Config {
+    let handler = MysqlHandler::new(
+        &database::Config {
             max_pool_size: 1,
             ..base_db_config(false)
         },
-        http: None,
-        privacy: Some(privacy::Config {
+        Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: standard_rules(),
             ..privacy::Config::default()
         }),
-        ssh: None,
-    })
+    )
     .expect("handler builds");
     let unruled = async |handler: &MysqlHandler| {
         let response = handler
@@ -6538,7 +6513,7 @@ async fn test_objects_kind_database_treats_blank_search_as_unset() {
 async fn test_write_drop_database_evicts_its_pool() {
     // One session per pool: the session that drops its own default database
     // is the one a later call on that database would reuse.
-    let handler = handler_with(database::Config {
+    let handler = handler_with(&database::Config {
         max_pool_size: 1,
         ..base_db_config(false)
     });

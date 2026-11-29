@@ -6,7 +6,7 @@
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
 use dbmcp_sql::Connection;
-use dbmcp_types::{Config, database, privacy};
+use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::ServerConfig;
 use rmcp::{ServerHandler, tool_handler};
@@ -80,14 +80,17 @@ impl PostgresHandler {
     ///
     /// Returns the [`dbmcp_privacy::RedactorInitError`] from
     /// [`dbmcp_privacy::Redactor::from_config`] (fail-closed startup).
-    pub fn new(config: &Config) -> Result<Self, dbmcp_privacy::RedactorInitError> {
-        let policy = config.privacy.clone().filter(|privacy| !privacy.rules.is_empty());
+    pub fn new(
+        database: &database::Config,
+        privacy: Option<&privacy::Config>,
+    ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
-            config: config.database.clone(),
-            connection: PostgresConnection::new(&config.database, policy.is_some()),
-            redactor: Redactor::from_config(config.privacy.as_ref())?,
+            config: database.clone(),
+            connection: PostgresConnection::new(database, policy.is_some()),
+            redactor: Redactor::from_config(privacy)?,
             policy,
-            tool_router: ToolRouter::from_specs(TOOLS, config.database.read_only, config.database.name.is_some()),
+            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         })
     }
 }
@@ -150,47 +153,38 @@ mod tests {
     }
 
     fn handler(read_only: bool) -> PostgresHandler {
-        PostgresHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        PostgresHandler::new(
+            &database::Config {
                 read_only,
                 ..base_config()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test")
     }
 
     /// Handler whose config pins a specific database name.
     fn pinned_handler(read_only: bool) -> PostgresHandler {
-        PostgresHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        PostgresHandler::new(
+            &database::Config {
                 read_only,
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test")
     }
 
     #[tokio::test]
     async fn handler_exposes_connection_default_db() {
-        let handler = PostgresHandler::new(&Config {
-            transport: dbmcp_types::Transport::Stdio,
-            database: database::Config {
+        let handler = PostgresHandler::new(
+            &database::Config {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            http: None,
-            privacy: None,
-            ssh: None,
-        })
+            None,
+        )
         .expect("handler builds in test");
         assert_eq!(handler.connection.default_database_name(), "mydb");
     }
