@@ -8,7 +8,8 @@
 //! - `Action`: every non-null value is replaced whole by the rule's operator,
 //!   labelled with its entity. A string is rewritten from its text, anything
 //!   else (numbers, booleans, `json`/`jsonb`, keys included) from its compact
-//!   JSON text, object keys sorted. `NULL` stays `null`.
+//!   JSON text, object keys sorted. Under `hash` and `mask`, JSON stored as
+//!   text is canonicalized the same way first. `NULL` stays `null`.
 //! - `Placeholder`: every value, `NULL` included, becomes the entity's
 //!   placeholder (`<EMAIL_ADDRESS>`); no operator runs.
 //!
@@ -20,6 +21,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use dbmcp_types::privacy;
 use serde_json::Value;
 
+use crate::canonical;
 use crate::redact::{Frame, log_redactions};
 use crate::{Entity, Operator, RedactionError, RedactionStats, Redactor};
 
@@ -258,6 +260,9 @@ enum Action {
 fn rewrite_whole(value: &mut Value, operator: &Operator, entity: Entity) -> bool {
     let text = match &mut *value {
         Value::Null => return false,
+        Value::String(text) if matches!(operator, Operator::Hash { .. } | Operator::Mask { .. }) => {
+            canonical::json_text(text).unwrap_or_else(|| std::mem::take(text))
+        }
         Value::String(text) => std::mem::take(text),
         other => {
             other.sort_all_objects();
@@ -596,6 +601,58 @@ mod tests {
         let redactor = keyed(privacy::Operator::Mask);
         let values = redact(&redactor, vec![MASKED], vec![json!({"b": 1, "a": {"d": 2, "c": 3}})]);
         assert_eq!(values[0], json!("*".repeat(SORTED.len())));
+    }
+
+    /// Rewrites each value under one `operator` rule and returns the results.
+    fn ruled(operator: privacy::Operator, values: Vec<Value>) -> Vec<Value> {
+        let position = Position::Action(operator, Entity::EmailAddress);
+        redact(&keyed(operator), vec![position; values.len()], values)
+    }
+
+    #[test]
+    fn a_ruled_json_text_cell_hashes_like_its_json_value() {
+        let values = ruled(
+            privacy::Operator::Hash,
+            vec![
+                json!(SORTED),
+                json!(r#"{"b": 1, "a": {"d": 2, "c": 3}}"#),
+                json!(" \n{ \"a\" : { \"d\" : 2 , \"c\" : 3 } , \"b\" : 1 }\t"),
+                json!({"b": 1, "a": {"d": 2, "c": 3}}),
+            ],
+        );
+        assert!(values.iter().all(|value| *value == values[0]), "{values:?}");
+    }
+
+    #[test]
+    fn a_ruled_json_text_cell_masks_to_its_canonical_length() {
+        let values = ruled(
+            privacy::Operator::Mask,
+            vec![json!(r#"{"b": 1, "a": {"d": 2, "c": 3}}"#)],
+        );
+        assert_eq!(values[0], json!("*".repeat(SORTED.len())));
+    }
+
+    #[test]
+    fn a_ruled_text_cell_that_is_not_a_json_document_is_used_as_written() {
+        for text in [
+            "123",
+            r#""abc""#,
+            "true",
+            "null",
+            "call me at jane.doe@example.com",
+            r#"{"a": 1, "a": 2}"#,
+            r#"{"id": 18446744073709551616}"#,
+        ] {
+            let values = ruled(privacy::Operator::Mask, vec![json!(text)]);
+            assert_eq!(values[0], json!("*".repeat(text.chars().count())), "{text}");
+        }
+        let hashed = ruled(
+            privacy::Operator::Hash,
+            vec![json!(r#"{"a": 1, "a": 2}"#), json!(r#"{"a":2}"#)],
+        );
+        assert_ne!(hashed[0], hashed[1]);
+        let hashed = ruled(privacy::Operator::Hash, vec![json!("[ 123 ]"), json!("123")]);
+        assert_ne!(hashed[0], hashed[1]);
     }
 
     #[tokio::test]

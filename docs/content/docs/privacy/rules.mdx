@@ -91,7 +91,17 @@ Rules name **table** columns. A query that reads through a view gets the rules o
 
 ## How values are rewritten
 
-Every non-null value of a ruled output column is rendered as text (JSON values included, keys and all) and replaced whole, so the result is always a string. JSON the server returns as a JSON type (MySQL `JSON`, PostgreSQL `json`/`jsonb`) has its keys sorted first; JSON stored as text (MariaDB `JSON`, SQLite) is used as written:
+Every non-null value of a ruled output column is rendered as text (JSON values included, keys and all) and replaced whole, so the result is always a string. Under `hash` and `mask`, JSON is rendered compactly with its keys sorted at every depth, so a document's `hash` token and `mask` length do not depend on its key order or spacing. This covers JSON the server returns as a JSON type (MySQL `JSON`, PostgreSQL `json`/`jsonb`) and JSON stored as text (MariaDB `JSON`, SQLite, any text column) whose whole value, outer whitespace aside, is one JSON object or array.
+
+JSON stored as text is rendered this way only when it parses without loss. A document with a duplicate key at any depth, a number that would print as another value (an integer outside the 64-bit range, a decimal with more digits than a double keeps), or nesting 128 or more levels deep is used as written, as is text holding a JSON scalar (`123`, `"abc"`, `true`) or no JSON at all. Either way the value is still replaced whole: this only decides which token it gets, never whether it is hidden.
+
+A JSON type arrives already normalized by its server (PostgreSQL `jsonb` keeps only the last of duplicate keys and prints `1e2` as `100`), so such a document can hash differently from the same text stored as text.
+
+<Callout type="warn">
+Before 0.22.0 JSON stored as text was always used as written. Upgrading to 0.22.0 changes, once, the `hash` tokens and `mask` lengths of ruled JSON stored as text.
+</Callout>
+
+The operators:
 
 | Operator | Result for `jane.doe@example.com` |
 |----------|-----------------------------------|
