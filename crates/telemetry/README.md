@@ -1,0 +1,24 @@
+# dbmcp-telemetry
+
+[![Crates.io](https://img.shields.io/crates/v/dbmcp-telemetry.svg)](https://crates.io/crates/dbmcp-telemetry)
+[![Docs.rs](https://docs.rs/dbmcp-telemetry/badge.svg)](https://docs.rs/dbmcp-telemetry)
+[![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
+
+OTLP usage metrics for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
+
+This crate is an internal component of `dbmcp` and is not intended for direct use. Install the server with `cargo install dbmcp` instead.
+
+## What you get
+
+- `start()` builds an OTLP/HTTP (protobuf, delta temporality) meter provider from the resolved telemetry settings; no global provider is installed
+- Four counters under the scope `dbmcp`: `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.tool.calls`, `dbmcp.uptime`
+- `tool_call()` recorder, taking the caller's database line and tier; a no-op while telemetry is off
+- Value-free attributes only: closed value lists and a guarded client name; never SQL, data, error text, or identifiers
+- An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 64 KiB request cap, no redirects, rustls
+- `log` mode prints the exact request and a decoded JSON view to stderr and sends nothing
+- `Telemetry::shutdown` flushes within two seconds, so a hung collector never delays exit
+
+What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/telemetry).
+
+See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)
