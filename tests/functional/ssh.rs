@@ -49,7 +49,7 @@ fn command() -> tokio::process::Command {
         std::env::var("CARGO_BIN_EXE_dbmcp")
             .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
     );
-    command.env("DBMCP_DB_NAME", "app");
+    command.env("DBMCP_DB_NAME", "app").env("DBMCP_TELEMETRY_MODE", "off");
     command
 }
 

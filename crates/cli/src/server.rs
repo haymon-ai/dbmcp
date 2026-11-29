@@ -5,12 +5,14 @@
 //! over the selected transport until shutdown.
 //! [`shutdown_signal`] resolves on Ctrl-C or `SIGTERM`.
 
+use std::io::Write as _;
+
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server};
-use dbmcp_sql::error_kind;
+use dbmcp_sql::{error_kind, support};
 use dbmcp_sqlite::SqliteHandler;
-use dbmcp_ssh::Tunnel;
+use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::info;
 
@@ -32,6 +34,9 @@ use crate::{http, stdio};
 /// left alone. The pools are shut down on every exit path once the
 /// transport stops, including when it fails.
 ///
+/// Telemetry's [`notice`](dbmcp_telemetry::Telemetry::notice) goes to stderr
+/// at every log level; telemetry shuts down on every exit path.
+///
 /// # Errors
 ///
 /// Returns [`ErrorKind::Init`] when the SSH tunnel cannot start or a
@@ -48,31 +53,21 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
 
-    // Pools close through the tunnel, so it is declared before the server
-    // and therefore dropped after it on every return path.
-    let tunnel = match &config.ssh {
-        Some(ssh) => Some(
-            Tunnel::start(ssh, &config.database.host, config.database.port)
-                .await
-                .map_err(|e| ErrorKind::Init(e.to_string()))?,
-        ),
-        None => None,
-    };
-    let server = match &tunnel {
-        None => build_server(&config.database, config.privacy.as_ref())?,
-        Some(tunnel) => {
-            let local_addr = tunnel.local_addr();
-            let mut tunnelled = config.database.clone();
-            tunnelled.host = local_addr.ip().to_string();
-            tunnelled.port = local_addr.port();
-            let last_error = tunnel.last_error().clone();
-            let context = ErrorContext::new(move |error| {
-                (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
-                    .then(|| last_error.get())
-                    .flatten()
-                    .map(|cause| format!("SSH tunnel: {cause}"))
-            });
-            build_server(&tunnelled, config.privacy.as_ref())?.with_error_context(context)
+    let telemetry = dbmcp_telemetry::start(config.telemetry.as_ref(), config.database.backend, || {
+        support::observed().map(|observed| dbmcp_telemetry::Server {
+            line: observed.line.as_deref(),
+            tier: observed.tier,
+        })
+    });
+    // Bypass the subscriber so no log level hides the notice.
+    let _ = writeln!(std::io::stderr().lock(), "{}", telemetry.notice());
+
+    let (tunnel, server) = match connect(config).await {
+        Ok(connected) => connected,
+        Err(error) => {
+            // A dropped provider would export without the 2 s bound.
+            telemetry.shutdown().await;
+            return Err(error);
         }
     };
 
@@ -87,9 +82,36 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         }
     };
 
-    server.shutdown().await;
+    tokio::join!(telemetry.shutdown(), server.shutdown());
     info!("All connection pools closed.");
+    // Pools close through the tunnel, so the server goes first.
+    drop(server);
+    drop(tunnel);
     result
+}
+
+/// Starts the SSH tunnel when configured and builds the backend adapter over it.
+#[allow(clippy::result_large_err)]
+async fn connect(config: &Config) -> Result<(Option<TunnelHandle>, Server), ErrorKind> {
+    let Some(ssh) = &config.ssh else {
+        return Ok((None, build_server(&config.database, config.privacy.as_ref())?));
+    };
+    let tunnel = Tunnel::start(ssh, &config.database.host, config.database.port)
+        .await
+        .map_err(|e| ErrorKind::Init(e.to_string()))?;
+    let local_addr = tunnel.local_addr();
+    let mut tunnelled = config.database.clone();
+    tunnelled.host = local_addr.ip().to_string();
+    tunnelled.port = local_addr.port();
+    let last_error = tunnel.last_error().clone();
+    let context = ErrorContext::new(move |error| {
+        (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
+            .then(|| last_error.get())
+            .flatten()
+            .map(|cause| format!("SSH tunnel: {cause}"))
+    });
+    let server = build_server(&tunnelled, config.privacy.as_ref())?.with_error_context(context);
+    Ok((Some(tunnel), server))
 }
 
 /// Builds the backend adapter selected by `database.backend`.
@@ -140,5 +162,33 @@ pub(crate) async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => info!("Ctrl-C received, shutting down..."),
         () = terminate => info!("SIGTERM received, shutting down..."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dbmcp_sql::ErrorKind;
+    use dbmcp_telemetry::Outcome;
+
+    /// The outcome each error kind must count as; a new kind fails to compile here.
+    const fn counted(kind: ErrorKind) -> Outcome {
+        match kind {
+            ErrorKind::Refused => Outcome::Refused,
+            ErrorKind::DbError => Outcome::DbError,
+            ErrorKind::Timeout => Outcome::Timeout,
+            ErrorKind::Connection => Outcome::Connection,
+        }
+    }
+
+    #[test]
+    fn every_error_kind_counts_as_its_outcome() {
+        for kind in [
+            ErrorKind::Refused,
+            ErrorKind::DbError,
+            ErrorKind::Timeout,
+            ErrorKind::Connection,
+        ] {
+            assert_eq!(Outcome::from_kind(kind.as_str()), Some(counted(kind)), "{kind:?}");
+        }
     }
 }

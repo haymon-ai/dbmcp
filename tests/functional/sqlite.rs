@@ -2098,10 +2098,7 @@ async fn hash_operator_error_token_matches_row_token() {
 
 /// Returns a `dbmcp` command pointed at the `SQLite` fixture through env vars.
 fn sqlite_command() -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
+    let mut command = probe::dbmcp();
     command
         .env("DBMCP_DB_BACKEND", "sqlite")
         .env("DBMCP_DB_NAME", std::env::var("DB_PATH").expect("DB_PATH must be set"));
@@ -2200,20 +2197,14 @@ async fn test_config_file_and_env_file_set_settings() {
     )
     .expect("write env file");
 
-    let mut command = tokio::process::Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
+    let mut command = probe::dbmcp();
     command.arg("--env-file").arg(&env_file);
     assert!(
         exposes_write_query_with(command).await,
         "the env file must name the config file and feed its ${{}} values"
     );
 
-    let mut command = tokio::process::Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
+    let mut command = probe::dbmcp();
     command
         .arg("--env-file")
         .arg(&env_file)
@@ -2260,15 +2251,18 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let local = local_dir.join("local.yaml");
     std::fs::write(&local, "database:\n  name: copy.db\n").expect("write local config");
 
-    let mut command = tokio::process::Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
+    let mut command = probe::dbmcp();
     // Inherited DBMCP_* values would beat the config files under test.
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("DBMCP_")) {
         command.env_remove(name);
     }
-    command.arg("--config-file").arg(&base).arg("--config-file").arg(&local);
+    // Set again: the loop also removes an inherited `DBMCP_TELEMETRY_MODE`.
+    command
+        .arg("--config-file")
+        .arg(&base)
+        .arg("--config-file")
+        .arg(&local)
+        .env("DBMCP_TELEMETRY_MODE", "off");
     let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
     let client = ().serve(transport).await.expect("mcp handshake");
     let tools = client.list_all_tools().await.expect("tools/list");
@@ -2340,6 +2334,48 @@ async fn test_version_reports_binary_name_and_version() {
         .expect("run dbmcp --version");
     assert!(output.status.success(), "--version must succeed");
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
+#[tokio::test]
+async fn log_mode_prints_the_decoded_preview_at_exit_within_two_seconds() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let started = std::time::Instant::now();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits once stdin closes");
+    let elapsed = started.elapsed();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("telemetry: log mode, printing usage metrics"),
+        "the notice line is missing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("telemetry: POST ") && stderr.contains("\"dbmcp.process.starts\""),
+        "the decoded preview is missing:\n{stderr}"
+    );
+    assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
+}
+
+#[tokio::test]
+async fn telemetry_that_fails_to_start_says_why_at_every_log_level() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ca = dir.path().join("ca.pem");
+    std::fs::write(&ca, "not a certificate").expect("write ca");
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "otlp")
+        .env("DBMCP_TELEMETRY_ENDPOINT", "https://127.0.0.1:1")
+        .env("DBMCP_TELEMETRY_SSL_CA", &ca)
+        .env("DBMCP_LOG_LEVEL", "error");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits once stdin closes");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)"),
+        "the notice line is missing:\n{stderr}"
+    );
 }
 
 #[tokio::test]

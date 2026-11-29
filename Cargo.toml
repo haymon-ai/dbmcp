@@ -153,6 +153,7 @@ dbmcp-postgres = { workspace = true }
 dbmcp-server = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sqlite = { workspace = true }
+dbmcp-telemetry = { workspace = true }
 dbmcp-types = { workspace = true }
 indexmap = { workspace = true }
 insta = { workspace = true }
@@ -176,6 +177,10 @@ path = "tests/functional/sqlite.rs"
 [[test]]
 name = "functional_ssh"
 path = "tests/functional/ssh.rs"
+
+[[test]]
+name = "functional_telemetry"
+path = "tests/functional/telemetry.rs"
 
 [[test]]
 name = "approval_mysql"

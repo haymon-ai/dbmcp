@@ -17,16 +17,19 @@
 //! wrapped in `<untrusted-data-{id}>` boundaries with a fresh random id per
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
+//!
+//! Every routed call is counted by `dbmcp-telemetry`; an error's value-free
+//! `kind` marker classifies it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
 
+use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart, schema_for_empty_input};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
-use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, Tool};
 use uuid::Uuid;
 
 /// Backend handler hooks the tool registry calls at tool-call time.
@@ -65,16 +68,28 @@ impl ErrorContext {
     }
 }
 
-/// Extractor for the request's [`ErrorContext`], if any.
+/// Extractor for the request's [`ErrorContext`] and the client's raw name.
 ///
 /// Unlike rmcp's `Extensions` extractor, it does not clone the whole map.
-struct ErrorContextPart(Option<ErrorContext>);
+#[derive(Default)]
+struct CallPart {
+    context: Option<ErrorContext>,
+    /// The request's `_meta` client info, else the peer's `initialize` one;
+    /// stateless HTTP reports rmcp's own name, counted as unknown.
+    client: Option<String>,
+}
 
-impl<C: AsRequestContext> FromContextPart<C> for ErrorContextPart {
+impl<C: AsRequestContext> FromContextPart<C> for CallPart {
     fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
-        Ok(Self(
-            context.as_request_context().extensions.get::<ErrorContext>().cloned(),
-        ))
+        let context = context.as_request_context();
+        let client = match context.meta.client_info() {
+            Some(info) => Some(info.name),
+            None => context.peer.peer_info().map(|info| info.client_info.name.clone()),
+        };
+        Ok(Self {
+            context: context.extensions.get::<ErrorContext>().cloned(),
+            client,
+        })
     }
 }
 
@@ -181,65 +196,88 @@ fn attribute<T: ToolBase>() -> Tool {
 /// Boxed future returned by the tool invoke wrappers.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
-/// Runs tool `T` with arguments extracted from the request.
-fn invoke<H: ToolHandler, T: AsyncTool<H>>(
-    handler: &H,
-    Parameters(params): Parameters<T::Parameter>,
-    ErrorContextPart(context): ErrorContextPart,
-) -> ToolFuture<'_> {
-    run::<H, T>(handler, params, context)
+/// Parses `arguments` and runs tool `T`.
+///
+/// A rejection is counted, then returned as rmcp's parameter error, which
+/// rmcp reports to the client as an `isError` result.
+fn invoke<H: ToolHandler, T: AsyncTool<H>>(handler: &H, arguments: JsonObject, part: CallPart) -> ToolFuture<'_> {
+    match parse_json_object(arguments) {
+        Ok(params) => run::<H, T>(handler, params, part),
+        Err(error) => {
+            dbmcp_telemetry::tool_call(T::name(), outcome(&error), part.client.as_deref());
+            Box::pin(async move { Err(error) })
+        }
+    }
 }
 
 /// Runs tool `T` with the call's `arguments`, minus a sent `database`.
 fn invoke_pinned<H: ToolHandler, T: AsyncTool<H>>(
     handler: &H,
     mut arguments: JsonObject,
-    ErrorContextPart(context): ErrorContextPart,
+    part: CallPart,
 ) -> ToolFuture<'_> {
     arguments.shift_remove("database");
-    match parse_json_object(arguments) {
-        Ok(params) => run::<H, T>(handler, params, context),
-        Err(error) => Box::pin(async move { Err(error) }),
-    }
+    invoke::<H, T>(handler, arguments, part)
 }
 
 /// Runs argument-less tool `T` with its default parameter value.
-fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(
-    handler: &H,
-    ErrorContextPart(context): ErrorContextPart,
-) -> ToolFuture<'_> {
-    run::<H, T>(handler, T::Parameter::default(), context)
+fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: CallPart) -> ToolFuture<'_> {
+    run::<H, T>(handler, T::Parameter::default(), part)
 }
 
-/// Runs tool `T` and marks its result's text content untrusted.
+/// Runs tool `T`, counts the call, and marks its result's text content untrusted.
 ///
-/// A tool error becomes a [`CallToolResult`] with `isError: true`. Only a
-/// failure to serialize the output is returned as a protocol error.
-fn run<H: ToolHandler, T: AsyncTool<H>>(
-    handler: &H,
-    params: T::Parameter,
-    context: Option<ErrorContext>,
-) -> ToolFuture<'_> {
+/// A tool error becomes an `isError` result carrying only the message; only
+/// a failure to serialize the output is a protocol error.
+fn run<H: ToolHandler, T: AsyncTool<H>>(handler: &H, params: T::Parameter, part: CallPart) -> ToolFuture<'_> {
     Box::pin(async move {
-        let mut result = match T::invoke(handler, params).await {
-            Ok(output) => {
-                let value = serde_json::to_value(output).map_err(|error| {
-                    ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None)
-                })?;
-                CallToolResult::structured(value)
-            }
-            Err(error) => {
-                let error = error.into();
-                let message = match &context {
-                    Some(context) => context.annotate(error),
-                    None => error.message.into_owned(),
-                };
-                CallToolResult::error(vec![ContentBlock::text(handler.redact_error(&message))])
-            }
-        };
+        let (outcome, result) = call::<H, T>(handler, params, part.context.as_ref()).await;
+        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref());
+        let mut result = result?;
         mark_untrusted(&mut result);
         Ok(result)
     })
+}
+
+async fn call<H: ToolHandler, T: AsyncTool<H>>(
+    handler: &H,
+    params: T::Parameter,
+    context: Option<&ErrorContext>,
+) -> (Outcome, Result<CallToolResult, ErrorData>) {
+    match T::invoke(handler, params).await {
+        Ok(output) => match serde_json::to_value(output) {
+            Ok(value) => (Outcome::Ok, Ok(CallToolResult::structured(value))),
+            Err(error) => (
+                Outcome::ToolError,
+                Err(ErrorData::internal_error(
+                    format!("Failed to serialize structured content: {error}"),
+                    None,
+                )),
+            ),
+        },
+        Err(error) => {
+            let error = error.into();
+            let outcome = outcome(&error);
+            let message = match context {
+                Some(context) => context.annotate(error),
+                None => error.message.into_owned(),
+            };
+            let result = CallToolResult::error(vec![ContentBlock::text(handler.redact_error(&message))]);
+            (outcome, Ok(result))
+        }
+    }
+}
+
+fn outcome(error: &ErrorData) -> Outcome {
+    if error.code == ErrorCode::INVALID_PARAMS {
+        return Outcome::Invalid;
+    }
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("kind")?.as_str())
+        .and_then(Outcome::from_kind)
+        .unwrap_or(Outcome::ToolError)
 }
 
 /// Extends [`ToolRouter`] with declarative construction from a [`ToolSpec`] table.
@@ -443,8 +481,7 @@ mod tests {
     #[tokio::test]
     async fn tool_error_becomes_tool_result_with_is_error() {
         let handler = Handler { redact: false };
-        let output =
-            invoke::<Handler, FailingTool>(&handler, Parameters(Request::default()), ErrorContextPart(None)).await;
+        let output = invoke::<Handler, FailingTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), ERROR);
     }
@@ -452,8 +489,7 @@ mod tests {
     #[tokio::test]
     async fn tool_error_passes_through_redact_error_hook() {
         let handler = Handler { redact: true };
-        let output =
-            invoke::<Handler, FailingTool>(&handler, Parameters(Request::default()), ErrorContextPart(None)).await;
+        let output = invoke::<Handler, FailingTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), REDACTED);
     }
@@ -464,8 +500,11 @@ mod tests {
         let context = ErrorContext::new(|_| Some("SSH tunnel: auth failed for jane@doe.com".into()));
         let output = invoke::<Handler, FailingTool>(
             &handler,
-            Parameters(Request::default()),
-            ErrorContextPart(Some(context)),
+            JsonObject::new(),
+            CallPart {
+                context: Some(context),
+                client: None,
+            },
         )
         .await;
 
@@ -480,8 +519,11 @@ mod tests {
         let handler = Handler { redact: false };
         let output = invoke::<Handler, FailingTool>(
             &handler,
-            Parameters(Request::default()),
-            ErrorContextPart(Some(ErrorContext::new(|_| None))),
+            JsonObject::new(),
+            CallPart {
+                context: Some(ErrorContext::new(|_| None)),
+                client: None,
+            },
         )
         .await;
 
@@ -494,8 +536,11 @@ mod tests {
         let context = ErrorContext::new(|error| error.message.contains("Duplicate").then(|| "seen".into()));
         let output = invoke::<Handler, FailingTool>(
             &handler,
-            Parameters(Request::default()),
-            ErrorContextPart(Some(context)),
+            JsonObject::new(),
+            CallPart {
+                context: Some(context),
+                client: None,
+            },
         )
         .await;
 
@@ -506,7 +551,14 @@ mod tests {
     async fn error_context_applies_to_tools_without_input() {
         let handler = Handler { redact: false };
         let context = ErrorContext::new(|_| Some("SSH tunnel: down".into()));
-        let output = invoke_without_params::<Handler, NoInputTool>(&handler, ErrorContextPart(Some(context))).await;
+        let output = invoke_without_params::<Handler, NoInputTool>(
+            &handler,
+            CallPart {
+                context: Some(context),
+                client: None,
+            },
+        )
+        .await;
 
         assert_eq!(error_text(&output), format!("{ERROR} (SSH tunnel: down)"));
     }
@@ -514,7 +566,7 @@ mod tests {
     #[tokio::test]
     async fn no_input_tool_runs_with_default_parameter() {
         let handler = Handler { redact: false };
-        let output = invoke_without_params::<Handler, NoInputTool>(&handler, ErrorContextPart(None)).await;
+        let output = invoke_without_params::<Handler, NoInputTool>(&handler, CallPart::default()).await;
 
         assert_eq!(error_text(&output), ERROR);
     }
@@ -522,8 +574,7 @@ mod tests {
     #[tokio::test]
     async fn tool_output_text_is_wrapped_and_structured_content_kept() {
         let handler = Handler { redact: false };
-        let output =
-            invoke::<Handler, RowsTool>(&handler, Parameters(Request::default()), ErrorContextPart(None)).await;
+        let output = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
         let expected = serde_json::json!({ "note": NOTE });
 
         let (_, data) = unwrapped(&output);
@@ -536,9 +587,8 @@ mod tests {
     #[tokio::test]
     async fn envelope_boundary_differs_per_call() {
         let handler = Handler { redact: false };
-        let first = invoke::<Handler, RowsTool>(&handler, Parameters(Request::default()), ErrorContextPart(None)).await;
-        let second =
-            invoke::<Handler, RowsTool>(&handler, Parameters(Request::default()), ErrorContextPart(None)).await;
+        let first = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
+        let second = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_ne!(unwrapped(&first).0, unwrapped(&second).0);
     }
@@ -601,10 +651,110 @@ mod tests {
             .cloned()
             .expect("object arguments");
         let output =
-            invoke_pinned::<Handler, ScopedTool>(&Handler { redact: false }, arguments, ErrorContextPart(None)).await;
+            invoke_pinned::<Handler, ScopedTool>(&Handler { redact: false }, arguments, CallPart::default()).await;
 
         let result = output.expect("tool result");
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result.structured_content, Some(serde_json::json!({"note": "None"})));
+    }
+
+    fn kinded(message: &str, kind: &str) -> ErrorData {
+        ErrorData::internal_error(message.to_owned(), Some(serde_json::json!({ "kind": kind })))
+    }
+
+    struct OfflineTool;
+
+    impl ToolBase for OfflineTool {
+        type Parameter = Request;
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> Cow<'static, str> {
+            "offline".into()
+        }
+    }
+
+    impl AsyncTool<Handler> for OfflineTool {
+        async fn invoke(_: &Handler, _: Request) -> Result<Response, ErrorData> {
+            Err(kinded("Database error: reset", "connection"))
+        }
+    }
+
+    fn malformed() -> JsonObject {
+        serde_json::json!({"marker": 5, "database": "other"})
+            .as_object()
+            .cloned()
+            .expect("object arguments")
+    }
+
+    /// Asserts rmcp's in-band parameter rejection.
+    fn assert_rejected(output: Result<CallToolResult, ErrorData>) {
+        let error = output.expect_err("rejected before the tool runs");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(
+            error.message.starts_with("failed to deserialize parameters:"),
+            "{}",
+            error.message
+        );
+        assert_eq!(outcome(&error), Outcome::Invalid);
+    }
+
+    #[tokio::test]
+    async fn malformed_parameters_are_rejected_on_the_unpinned_path() {
+        let handler = Handler { redact: false };
+        let output = invoke::<Handler, RowsTool>(&handler, malformed(), CallPart::default()).await;
+
+        assert_rejected(output);
+    }
+
+    #[tokio::test]
+    async fn malformed_parameters_are_rejected_on_the_pinned_path() {
+        let handler = Handler { redact: false };
+        let output = invoke_pinned::<Handler, RowsTool>(&handler, malformed(), CallPart::default()).await;
+
+        assert_rejected(output);
+    }
+
+    #[tokio::test]
+    async fn calls_report_their_outcome() {
+        let handler = Handler { redact: false };
+
+        let (ok, _) = call::<Handler, RowsTool>(&handler, Request::default(), None).await;
+        let (failed, _) = call::<Handler, FailingTool>(&handler, Request::default(), None).await;
+        let (offline, _) = call::<Handler, OfflineTool>(&handler, Request::default(), None).await;
+
+        assert_eq!(
+            [ok, failed, offline],
+            [Outcome::Ok, Outcome::ToolError, Outcome::Connection]
+        );
+    }
+
+    #[test]
+    fn errors_classify_by_code_then_kind() {
+        let rows = [
+            (
+                ErrorData::invalid_params("bad", Some(serde_json::json!({ "kind": "refused" }))),
+                Outcome::Invalid,
+            ),
+            (kinded("refused", "refused"), Outcome::Refused),
+            (kinded("syntax", "db_error"), Outcome::DbError),
+            (kinded("slow", "timeout"), Outcome::Timeout),
+            (kinded("reset", "connection"), Outcome::Connection),
+            (kinded("spoof", "spoof"), Outcome::ToolError),
+            (ErrorData::internal_error("other", None), Outcome::ToolError),
+        ];
+        for (error, expected) in rows {
+            assert_eq!(outcome(&error), expected, "{}", error.message);
+        }
+    }
+
+    #[tokio::test]
+    async fn is_error_results_carry_no_kind() {
+        let handler = Handler { redact: false };
+        let output = invoke::<Handler, OfflineTool>(&handler, JsonObject::new(), CallPart::default()).await;
+
+        assert_eq!(error_text(&output), "Database error: reset");
+        let serialized = serde_json::to_string(&output.expect("tool result")).expect("serializes");
+        assert!(!serialized.contains("kind"), "{serialized}");
     }
 }

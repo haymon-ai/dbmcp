@@ -34,7 +34,7 @@ TEST_TYPE="${TEST_TYPE:-all}"
 # Matrix: service_name:db_type:container_port:newest
 #   service_name    — matches compose.yml service; its prefix before `_` is the
 #                     DBMCP_DB_BACKEND passed to the functional tests
-#   db_type         — mysql, postgres, or sqlite
+#   db_type         — mysql, postgres, sqlite, or telemetry
 #   container_port  — internal port to resolve via `docker compose port`
 #   newest          — `newest` marks the default-run entry per backend
 #
@@ -46,6 +46,7 @@ TEST_TYPE="${TEST_TYPE:-all}"
 #   ssh        → functional_ssh for mysql/postgres, run through the sshd service
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
+#   telemetry  → functional_telemetry against the HTTPS collector (functional only)
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
     "mariadb_11_4:mysql:3306:"
@@ -61,12 +62,14 @@ MATRIX=(
     "postgres_18:postgres:5432:"
     "postgres_19:postgres:5432:newest"
     "sqlite:sqlite:0:newest"
+    "telemetry:telemetry:4318:newest"
 )
 
 declare -a RESULTS=()
 OVERALL_EXIT=0
 
 cleanup() {
+    remove_telemetry_tls
     echo ""
     echo "Cleaning up containers..."
     docker compose -f "$COMPOSE_FILE" down -v --remove-orphans 2>/dev/null || true
@@ -100,6 +103,7 @@ Examples:
   ./tests/run.sh --all-versions --filter postgres        # Every PostgreSQL version
   ./tests/run.sh --all-versions --filter mariadb_10_11   # One specific service
   ./tests/run.sh --filter sqlite                         # SQLite only
+  ./tests/run.sh --filter telemetry                      # HTTPS telemetry collector only
   ./tests/run.sh --type functional                       # Functional tests only
   ./tests/run.sh --type approval                         # Approval/snapshot tests only
 
@@ -154,6 +158,13 @@ wait_for_ready() {
                     return 0
                 fi
                 ;;
+            telemetry)
+                # The image has no shell for a healthcheck; probe TLS from the host.
+                if curl -s -o /dev/null --cacert "$TELEMETRY_TLS/ca.pem" "$TELEMETRY_ENDPOINT/v1/metrics"; then
+                    echo " OK (${elapsed}s)"
+                    return 0
+                fi
+                ;;
         esac
         sleep 1
         elapsed=$((elapsed + 1))
@@ -176,6 +187,104 @@ ensure_sshd() {
     fi
     SSHD_PORT=$(docker compose -f "$COMPOSE_FILE" port sshd 2222 2>/dev/null | cut -d: -f2)
     echo " OK"
+}
+
+# Throwaway CA + 127.0.0.1 cert; world-readable for the non-root collector.
+TELEMETRY_TLS=""
+TELEMETRY_ENDPOINT=""
+make_telemetry_tls() {
+    TELEMETRY_TLS=$(mktemp -d) || return 1
+    local dir="$TELEMETRY_TLS"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=dbmcp test CA" \
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" \
+        -keyout "$dir/ca.key" -out "$dir/ca.pem" >/dev/null 2>&1 || return 1
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=127.0.0.1" \
+        -keyout "$dir/server.key" -out "$dir/server.csr" >/dev/null 2>&1 || return 1
+    openssl x509 -req -in "$dir/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAcreateserial \
+        -days 1 -out "$dir/server.pem" \
+        -extfile <(printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n') \
+        >/dev/null 2>&1 || return 1
+    chmod 755 "$dir"
+    chmod 644 "$dir"/*
+}
+
+remove_telemetry_tls() {
+    [ -n "$TELEMETRY_TLS" ] && rm -rf "$TELEMETRY_TLS"
+    TELEMETRY_TLS=""
+}
+
+# Records `service` as skipped after `start_time` and fails the run.
+skip_telemetry() {
+    RESULTS+=("$1|SKIP|0|$(( $(date +%s) - $2 ))")
+    OVERALL_EXIT=1
+}
+
+run_telemetry() {
+    local service="$1"
+    local container_port="$2"
+    local start_time
+    start_time=$(date +%s)
+
+    echo ""
+    echo "=== Testing ${service} (${TEST_TYPE}) ==="
+    if [ "$TEST_TYPE" = "approval" ]; then
+        echo "  No approval tests; skipped."
+        RESULTS+=("${service}|SKIP|0|0")
+        return
+    fi
+    if ! command -v openssl &>/dev/null || ! command -v curl &>/dev/null; then
+        echo "  openssl and curl are required"
+        skip_telemetry "$service" "$start_time"; return
+    fi
+
+    if ! make_telemetry_tls; then
+        echo "  Generating the test CA with openssl failed"
+        skip_telemetry "$service" "$start_time"; return
+    fi
+    echo -n "  Starting collector..."
+    if ! TELEMETRY_TLS_DIR="$TELEMETRY_TLS" docker compose -f "$COMPOSE_FILE" up -d "$service" 2>/dev/null; then
+        echo " FAILED"
+        skip_telemetry "$service" "$start_time"; return
+    fi
+    local host_port
+    host_port=$(docker compose -f "$COMPOSE_FILE" port "$service" "$container_port" 2>/dev/null | cut -d: -f2)
+    TELEMETRY_ENDPOINT="https://127.0.0.1:${host_port}"
+
+    echo " OK"
+    if ! wait_for_ready "$service" telemetry; then
+        docker compose -f "$COMPOSE_FILE" logs "$service" 2>/dev/null | tail -20
+        docker compose -f "$COMPOSE_FILE" rm -s -f -v "$service" >/dev/null 2>&1 || true
+        skip_telemetry "$service" "$start_time"; return
+    fi
+
+    echo "  Running cargo nextest..."
+    local test_exit=0
+    local test_output
+    # The export goes to loopback; a developer's proxy must not carry it.
+    test_output=$(
+        env -u ALL_PROXY -u all_proxy -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
+        TELEMETRY_ENDPOINT="$TELEMETRY_ENDPOINT" TELEMETRY_CA="$TELEMETRY_TLS/ca.pem" \
+        TELEMETRY_COLLECTOR="$(docker compose -f "$COMPOSE_FILE" ps -q "$service")" \
+        cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::functional_telemetry)" 2>&1
+    ) || test_exit=$?
+    echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
+    local test_count
+    test_count=$(echo "$test_output" | grep -oP '^ *Summary .* \K\d+(?= passed)' | tail -n 1 || true)
+
+    echo -n "  Stopping collector..."
+    docker compose -f "$COMPOSE_FILE" rm -s -f -v "$service" >/dev/null 2>&1 || true
+    remove_telemetry_tls
+    echo " OK"
+
+    local duration=$(( $(date +%s) - start_time ))
+    if [ "$test_exit" -eq 0 ]; then
+        RESULTS+=("${service}|PASS|${test_count:-0}|${duration}")
+    else
+        RESULTS+=("${service}|FAIL|${test_count:-0}|${duration}")
+        OVERALL_EXIT=1
+        echo "$test_output" | tail -40
+        echo "  FAILED — see output above"
+    fi
 }
 
 # Returns space-separated list of test binaries for a given db_type
@@ -403,7 +512,11 @@ done
 
 for entry in "${SELECTED[@]}"; do
     IFS=':' read -r service db_type container_port _ <<< "$entry"
-    run_entry "$service" "$db_type" "$container_port"
+    if [ "$db_type" = "telemetry" ]; then
+        run_telemetry "$service" "$container_port"
+    else
+        run_entry "$service" "$db_type" "$container_port"
+    fi
 done
 
 if [ ${#RESULTS[@]} -eq 0 ]; then

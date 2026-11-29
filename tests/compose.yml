@@ -99,6 +99,16 @@ services:
             timeout: 2s
             retries: 120
 
+    # HTTPS OTLP collector for functional_telemetry; run.sh writes its certs.
+    telemetry:
+        image: otel/opentelemetry-collector:0.165.0
+        command: ["--config=/etc/otelcol/config.yaml"]
+        ports:
+            - "127.0.0.1::4318"
+        volumes:
+            - "./telemetry/otelcol.yaml:/etc/otelcol/config.yaml:ro,z"
+            - "${TELEMETRY_TLS_DIR:-./telemetry/tls}:/tls:ro,z"
+
     sqlite:
         image: alpine/sqlite
         user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
