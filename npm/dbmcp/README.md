@@ -25,6 +25,6 @@ Supported platforms: Linux x64 and arm64 (glibc 2.34+ and libstdc++ from GCC 12+
 
 ## Telemetry
 
-dbmcp sends usage metrics (counts only; no SQL, no data, no identifiers) to its maintainers. Turn it off with `DBMCP_TELEMETRY_MODE=off`, in CI too. See [Telemetry](https://dbmcp.haymon.ai/telemetry) for the full payload.
+dbmcp sends usage metrics (counts only; no SQL, no data, no identifiers) to its maintainers. Turn it off with `DO_NOT_TRACK=1` or `DBMCP_TELEMETRY_MODE=off`, in CI too. See [Telemetry](https://dbmcp.haymon.ai/telemetry) for the full payload.
 
 See the [documentation](https://dbmcp.haymon.ai/) for every setting and the [repository](https://github.com/haymon-ai/dbmcp) for source and issues.

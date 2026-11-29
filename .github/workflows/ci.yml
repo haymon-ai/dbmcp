@@ -14,7 +14,7 @@ env:
   NEXTEST_VERSION: 0.9.152
   NEXTEST_PROFILE: ci
   INSTA_WORKSPACE_ROOT: ${{ github.workspace }}
-  DBMCP_TELEMETRY_MODE: "off"
+  DO_NOT_TRACK: "1"
 
 jobs:
   commits:

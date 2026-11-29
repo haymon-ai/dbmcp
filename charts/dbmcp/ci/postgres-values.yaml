@@ -5,10 +5,10 @@ config:
     host: postgres.default.svc.cluster.local
     user: postgres
     name: postgres
-  # Quoted: a bare off is YAML false.
-  telemetry:
-    mode: "off"
 database:
   password: postgres
 auth:
   token: ci-token
+extraEnv:
+  - name: DO_NOT_TRACK
+    value: "1"

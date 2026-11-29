@@ -122,20 +122,23 @@ impl Telemetry {
 /// Starts telemetry for a `backend` server and counts `dbmcp.process.starts`.
 ///
 /// `server` reports the connected server's line and tier, read on the first
-/// `Ok` tool call. Telemetry is off when `telemetry` is `None` or when the
-/// client or exporter fails to build; [`Telemetry::notice`] then names the
-/// reason. Never installs a global meter provider; only the first started
+/// `Ok` tool call. Telemetry is off when `telemetry` is an
+/// [`Off`](telemetry::Off) reason or the client or exporter fails to build;
+/// [`Telemetry::notice`] then names the reason. Never installs a global meter provider; only the first started
 /// pipeline records.
 pub fn start(
-    telemetry: Option<&telemetry::Config>,
+    telemetry: &Result<telemetry::Config, telemetry::Off>,
     backend: Backend,
     server: fn() -> Option<Server<'static>>,
 ) -> Telemetry {
-    let Some(telemetry) = telemetry else {
-        return Telemetry {
-            live: None,
-            notice: off("telemetry.mode"),
-        };
+    let telemetry = match telemetry {
+        Ok(telemetry) => telemetry,
+        Err(reason) => {
+            return Telemetry {
+                live: None,
+                notice: off(reason.as_str()),
+            };
+        }
     };
     match provider(backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice)) => {
@@ -704,6 +707,16 @@ mod tests {
                         line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr instead \
                         of sending; nothing leaves this machine";
         assert_eq!(log_notice(), expected);
+    }
+
+    #[test]
+    fn off_notice_names_the_reason() {
+        for (off, expected) in [
+            (telemetry::Off::Mode, "telemetry: off (telemetry.mode)"),
+            (telemetry::Off::DoNotTrack, "telemetry: off (DO_NOT_TRACK)"),
+        ] {
+            assert_eq!(start(&Err(off), Backend::Sqlite, || None).notice(), expected);
+        }
     }
 
     #[test]

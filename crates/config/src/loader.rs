@@ -401,12 +401,13 @@ impl Resolver<'_> {
         }
     }
 
-    /// Resolves telemetry to its section, or `None` under `mode: off`.
+    /// Resolves telemetry to its section, or why it is off.
     ///
-    /// A set `telemetry.endpoint` gives [`telemetry::Destination::Own`] with
+    /// Off under `mode: off`, and under `DO_NOT_TRACK` for `otlp` to the
+    /// default collector. A set `telemetry.endpoint` gives [`telemetry::Destination::Own`] with
     /// the user's extras, else [`telemetry::Destination::Default`]. Also
     /// returns the settings' problems, checked in every mode.
-    fn telemetry(&self) -> (Option<telemetry::Config>, Vec<Diagnostic>) {
+    fn telemetry(&self) -> (Result<telemetry::Config, telemetry::Off>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
             .string(env::TELEMETRY_ENDPOINT)
@@ -432,7 +433,7 @@ impl Resolver<'_> {
         {
             telemetry::Mode::Otlp => telemetry::Sink::Otlp,
             telemetry::Mode::Log => telemetry::Sink::Log,
-            telemetry::Mode::Off => return (None, errors),
+            telemetry::Mode::Off => return (Err(telemetry::Off::Mode), errors),
         };
         let channel = self
             .environment
@@ -458,13 +459,20 @@ impl Resolver<'_> {
             },
             None => telemetry::Destination::Default,
         };
+        let do_not_track = self.environment.get(env::DO_NOT_TRACK_VAR).is_some_and(|value| {
+            let value = value.trim();
+            value == "1" || value.eq_ignore_ascii_case("true")
+        });
+        if do_not_track && sink == telemetry::Sink::Otlp && matches!(destination, telemetry::Destination::Default) {
+            return (Err(telemetry::Off::DoNotTrack), errors);
+        }
         let config = telemetry::Config {
             sink,
             destination,
             interval,
             channel,
         };
-        (Some(config), errors)
+        (Ok(config), errors)
     }
 
     fn ssh(&self) -> ssh::Config {
@@ -2115,9 +2123,9 @@ mod tests {
         assert_eq!(fixture.ok().config.privacy.expect("privacy on").rules.len(), 5);
     }
 
-    /// Loads the fixture and returns its telemetry section; `None` is off.
+    /// Loads the fixture and returns its telemetry section, or why it is off.
     #[track_caller]
-    fn resolved(fixture: &Fixture) -> Option<telemetry::Config> {
+    fn resolved(fixture: &Fixture) -> Result<telemetry::Config, telemetry::Off> {
         fixture.ok().config.telemetry
     }
 
@@ -2163,7 +2171,7 @@ mod tests {
     #[test]
     fn off_and_log_load_with_an_endpoint() {
         let off = Fixture::new().env(ENDPOINT, "http://localhost:4318").env(MODE, "off");
-        assert!(resolved(&off).is_none());
+        assert_eq!(resolved(&off).err(), Some(telemetry::Off::Mode));
         let log = resolved(&Fixture::new().env(ENDPOINT, "http://localhost:4318").env(MODE, "log")).expect("on");
         assert_eq!(
             (log.sink, log.destination.endpoint()),
@@ -2258,11 +2266,75 @@ mod tests {
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
     }
 
+    const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
+
     #[test]
-    fn do_not_track_and_ci_variables_change_nothing() {
+    fn do_not_track_turns_off_the_default_collector() {
+        let off = resolved(&Fixture::new().env(DO_NOT_TRACK, "1")).err();
+        assert_eq!(off, Some(telemetry::Off::DoNotTrack));
+    }
+
+    #[test]
+    fn do_not_track_overrides_an_explicit_otlp_mode() {
+        let off = resolved(&Fixture::new().env(MODE, "otlp").env(DO_NOT_TRACK, "1")).err();
+        assert_eq!(off, Some(telemetry::Off::DoNotTrack));
+        let yaml = Fixture::new()
+            .config("dbmcp.yaml", "telemetry:\n  mode: otlp\n")
+            .env(DO_NOT_TRACK, "1");
+        assert_eq!(resolved(&yaml).err(), Some(telemetry::Off::DoNotTrack));
+    }
+
+    #[test]
+    fn do_not_track_leaves_the_users_collector_and_log_mode_on() {
+        let own = resolved(
+            &Fixture::new()
+                .env(ENDPOINT, "http://localhost:4318")
+                .env(DO_NOT_TRACK, "1"),
+        )
+        .expect("on");
+        assert_eq!(own.sink, telemetry::Sink::Otlp);
+        assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
+        let log = resolved(&Fixture::new().env(MODE, "log").env(DO_NOT_TRACK, "1")).expect("on");
+        assert_eq!(log.sink, telemetry::Sink::Log);
+        assert!(matches!(log.destination, telemetry::Destination::Default));
+    }
+
+    #[test]
+    fn mode_off_names_itself_under_do_not_track() {
+        let off = resolved(&Fixture::new().env(MODE, "off").env(DO_NOT_TRACK, "1")).err();
+        assert_eq!(off, Some(telemetry::Off::Mode));
+    }
+
+    #[test]
+    fn do_not_track_in_an_env_file_is_ignored() {
+        let fixture = Fixture::new().env_file(".env", "DO_NOT_TRACK=1\n");
+        assert!(resolved(&fixture).is_ok());
+    }
+
+    #[test]
+    fn settings_are_still_checked_under_do_not_track() {
+        let error = Fixture::new()
+            .env(DO_NOT_TRACK, "1")
+            .env("DBMCP_TELEMETRY_INTERVAL", "59")
+            .err();
+        assert!(error.contains("telemetry.interval: must be at least 60"), "{error}");
+    }
+
+    #[test]
+    fn do_not_track_opts_out_with_one_or_true_in_any_case() {
+        for value in ["1", "true", "TRUE", "True", " 1 ", "\ttrue\n"] {
+            let off = resolved(&Fixture::new().env(DO_NOT_TRACK, value)).err();
+            assert_eq!(off, Some(telemetry::Off::DoNotTrack), "{value:?}");
+        }
+        for value in ["", " ", "0", "false", "yes", "on", "2", "1true"] {
+            assert!(resolved(&Fixture::new().env(DO_NOT_TRACK, value)).is_ok(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn ci_variables_change_nothing() {
         let markers = |fixture: Fixture| {
             fixture
-                .env("DO_NOT_TRACK", "1")
                 .env("CI", "true")
                 .env("CONTINUOUS_INTEGRATION", "1")
                 .env("GITHUB_ACTIONS", "true")

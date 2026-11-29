@@ -49,7 +49,7 @@ mod tests {
             http: None,
             privacy: None,
             ssh: None,
-            telemetry: None,
+            telemetry: Err(dbmcp_types::telemetry::Off::Mode),
         }
     }
 
@@ -178,7 +178,7 @@ mod tests {
                 local_port: None,
             }),
             privacy: None,
-            telemetry: None,
+            telemetry: Err(dbmcp_types::telemetry::Off::Mode),
         };
         let debug = format!("{config:?}");
         assert!(!debug.contains("hunter2"), "secret leaked: {debug}");

@@ -16,11 +16,17 @@ Set `telemetry.mode: off` in the config file, or `DBMCP_TELEMETRY_MODE=off` in t
 - **Helm**: `config.telemetry.mode: "off"`, quoted, because Helm reads a bare `off` as `false`.
 - **Claude Code plugin**: set **Usage metrics** to `off` in `/plugin configure`.
 - **Codex plugin**: add `DBMCP_TELEMETRY_MODE=off` to the plugin's `.env`.
-- **CI**: set `DBMCP_TELEMETRY_MODE=off` in the job's environment. <Dbmcp /> does not read `DO_NOT_TRACK` and does not detect CI.
+- **CI**: set `DO_NOT_TRACK=1` or `DBMCP_TELEMETRY_MODE=off` in the job's environment. <Dbmcp /> does not detect CI.
 
 `off` also stops telemetry to [your own collector](#send-it-to-your-own-collector) and `log` mode.
 
 When telemetry cannot start, it is off and the startup line names the cause, for example `telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)`. The line prints at every log level.
+
+### `DO_NOT_TRACK`
+
+<Dbmcp /> honours the [Console Do Not Track](https://web.archive.org/web/2022/https://consoledonottrack.com/) convention. When the process env sets `DO_NOT_TRACK` to `1` or `true` (any case, surrounding whitespace ignored), nothing is sent to the dbmcp maintainers, whatever `telemetry.mode` says, and the startup line reads `telemetry: off (DO_NOT_TRACK)`. Any other value, `0`, `false`, and empty included, changes nothing.
+
+`DO_NOT_TRACK` only stops telemetry to the maintainers: [your own collector](#send-it-to-your-own-collector) and [`log` mode](#see-it-yourself) keep working. It is read from the process env only, not from env files. When `telemetry.mode` is also `off`, the startup line names `telemetry.mode`.
 
 ## What is sent
 

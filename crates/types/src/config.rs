@@ -11,7 +11,7 @@ use crate::{database, http, privacy, ssh, telemetry};
 /// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
 /// privacy config only when `privacy.mode` / `DBMCP_PRIVACY_MODE` is not `none`; SSH
 /// config only when `ssh.host` / `DBMCP_SSH_HOST` is set; telemetry config only
-/// when telemetry resolves on.
+/// when telemetry resolves on, else the [`telemetry::Off`] reason.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// MCP transport the server runs on.
@@ -29,6 +29,6 @@ pub struct Config {
     /// SSH tunnel settings (`None` = connect to the database directly).
     pub ssh: Option<ssh::Config>,
 
-    /// Telemetry settings (`None` = telemetry resolved off).
-    pub telemetry: Option<telemetry::Config>,
+    /// Telemetry settings, or why telemetry resolved off.
+    pub telemetry: Result<telemetry::Config, telemetry::Off>,
 }

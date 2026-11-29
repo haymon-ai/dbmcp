@@ -79,7 +79,7 @@ pub(crate) mod tests {
             http: None,
             privacy: None,
             ssh: None,
-            telemetry: None,
+            telemetry: Err(dbmcp_types::telemetry::Off::Mode),
         }
     }
 
