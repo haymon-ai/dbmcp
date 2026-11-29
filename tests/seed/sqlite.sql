@@ -218,6 +218,16 @@ BEGIN
     SELECT 1;
 END;
 
+-- A hashed JSON document stored as text, in two key orders and spacings.
+CREATE TABLE IF NOT EXISTS policy_json (
+    id INTEGER PRIMARY KEY,
+    doc TEXT
+);
+
+INSERT INTO policy_json (id, doc) VALUES
+    (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
+    (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
+
 -- Triggers
 
 CREATE TRIGGER IF NOT EXISTS users_before_insert

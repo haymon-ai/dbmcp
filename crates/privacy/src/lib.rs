@@ -25,6 +25,7 @@
 
 pub mod analyzer;
 pub mod anonymizer;
+mod canonical;
 pub mod cells;
 mod codes;
 pub mod context;

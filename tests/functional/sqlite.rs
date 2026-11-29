@@ -2718,6 +2718,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
                     "EMAIL_ADDRESS",
                     privacy::Operator::Hash,
                 ),
+                column_rule("policy_json", "doc", "EMAIL_ADDRESS", privacy::Operator::Hash),
                 column_rule("policy_masked", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked", "note", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked_copy", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
@@ -2843,6 +2844,21 @@ async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
         .expect("orders");
     assert!(is_email_token(&users[0]["email"]));
     assert_eq!(users[0]["email"], orders[0]["customer_email"]);
+}
+
+/// The `hash` token of the `policy_json` document under `PRIVACY_TEST_KEY`, the
+/// same on every backend however the document is stored.
+const JSON_DOC_TOKEN: &str = "<EMAIL_ADDRESS_99d56b6c8655cf90>";
+
+#[tokio::test]
+async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
+    let handler = handler_with_rules(100);
+    let rows = ruled_read(&handler, "SELECT doc FROM policy_json ORDER BY id")
+        .await
+        .expect("policy_json");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["doc"], JSON_DOC_TOKEN);
+    assert_eq!(rows[1]["doc"], JSON_DOC_TOKEN);
 }
 
 #[tokio::test]

@@ -1733,12 +1733,12 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // SHOW TABLES in `app` returns 21 seeded base tables (users, posts, tags,
+    // SHOW TABLES in `app` returns 22 seeded base tables (users, posts, tags,
     // post_tags, temporal, binary_samples, posts_audit, events_by_year,
     // numeric_samples, audit, orders, policy_hashed, policy_hashed_copy,
     // policy_hashed_default, policy_hashed_generated, policy_hashed_on_update,
     // policy_cascade_parent, policy_cascade_child, policy_hashed_trigger,
-    // policy_masked, policy_masked_copy) plus
+    // policy_masked, policy_masked_copy, policy_json) plus
     // 10 seeded views (active_users, active_users_v2, active_orders,
     // active_users_with_check_cascaded, active_users_with_check_local,
     // archived_users, archived_users_invoker, user_metrics_cte,
@@ -1747,8 +1747,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
     let rows = &without_cursor.rows;
     assert_eq!(
         rows.len(),
-        31,
-        "SHOW TABLES must not be paginated: expected all 31 seeded tables+views, got {}",
+        32,
+        "SHOW TABLES must not be paginated: expected all 32 seeded tables+views, got {}",
         rows.len()
     );
 }
@@ -5535,6 +5535,7 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
             privacy::Operator::Hash,
         ),
         column_rule("policy_cascade_child", "k", "EMAIL_ADDRESS", privacy::Operator::Hash),
+        column_rule("policy_json", "doc", "EMAIL_ADDRESS", privacy::Operator::Hash),
         column_rule(
             "policy_hashed_trigger",
             "email",
@@ -5720,6 +5721,21 @@ async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
         .expect("orders");
     assert!(is_email_token(&users[0]["email"]));
     assert_eq!(users[0]["email"], orders[0]["customer_email"]);
+}
+
+/// The `hash` token of the `policy_json` document under `PRIVACY_TEST_KEY`, the
+/// same on every backend however the document is stored.
+const JSON_DOC_TOKEN: &str = "<EMAIL_ADDRESS_99d56b6c8655cf90>";
+
+#[tokio::test]
+async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
+    let handler = ruled_handler(None, 100);
+    let rows = ruled_read(&handler, "SELECT doc FROM policy_json ORDER BY id")
+        .await
+        .expect("policy_json");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["doc"], JSON_DOC_TOKEN);
+    assert_eq!(rows[1]["doc"], JSON_DOC_TOKEN);
 }
 
 #[tokio::test]

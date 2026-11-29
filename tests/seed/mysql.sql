@@ -478,6 +478,17 @@ CREATE TABLE `app`.`policy_hashed_trigger` (
 CREATE TRIGGER `app`.`policy_hashed_trigger_fill` BEFORE INSERT ON `app`.`policy_hashed_trigger`
     FOR EACH ROW SET NEW.`email` = NEW.`email`;
 
+-- A hashed JSON document (MariaDB stores `JSON` as text), in two key orders
+-- and spacings.
+CREATE TABLE `app`.`policy_json` (
+    `id` INT PRIMARY KEY,
+    `doc` JSON
+) ENGINE=InnoDB;
+
+INSERT INTO `app`.`policy_json` (`id`, `doc`) VALUES
+    (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
+    (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
+
 CREATE VIEW `app`.`users_with_ssn` AS
     SELECT `id`, `name` FROM `app`.`users` WHERE `ssn` IS NOT NULL;
 

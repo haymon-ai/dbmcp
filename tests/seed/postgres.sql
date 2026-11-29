@@ -560,6 +560,16 @@ CREATE TRIGGER policy_hashed_trigger_fill
     BEFORE INSERT ON policy_hashed_trigger
     FOR EACH ROW EXECUTE FUNCTION policy_hashed_trigger_fill();
 
+-- A hashed JSON document as `jsonb`, in two key orders and spacings.
+CREATE TABLE policy_json (
+    id INT PRIMARY KEY,
+    doc JSONB
+);
+
+INSERT INTO policy_json (id, doc) VALUES
+    (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
+    (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
+
 -- `policy_deferred` fails every insert at COMMIT with a message quoting the e-mail.
 CREATE TABLE policy_deferred (
     id SERIAL PRIMARY KEY,
