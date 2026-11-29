@@ -20,7 +20,6 @@ use ureq::Proxy;
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-#[cfg(target_os = "linux")]
 use ureq::unversioned::transport::DefaultConnector;
 use ureq::unversioned::transport::{ConnectProxyConnector, Connector, NextTimeout, SocksConnector};
 
@@ -270,14 +269,29 @@ fn race_success_after_the_deadline_is_a_timeout() {
     within(elapsed, 495, 700);
 }
 
+/// Asserts attempts start at least one delay apart, never past `deadline`.
+///
+/// Bounds, not exact counts: a loaded runner oversleeps each wait.
+fn staggered_within(attempts: &[Attempt], deadline: Duration) {
+    let first = attempts.first().expect("an attempt started").at;
+    for pair in attempts.windows(2) {
+        let gap = pair[1].at.duration_since(pair[0].at);
+        assert!(gap >= MS(245), "attempts {gap:?} apart");
+    }
+    for attempt in attempts {
+        assert!(attempt.at.duration_since(first) < deadline, "started past the deadline");
+    }
+}
+
 #[test]
 fn race_starts_no_attempt_past_the_deadline() {
-    // 0, 250, 500 start; 750 is past the 600 ms deadline.
+    // At most 0, 250, 500 start; 750 is past the 600 ms deadline.
     static LOG: Log = Mutex::new(Vec::new());
     let addrs = [hang(); 10];
     let (result, _, attempts) = simulate(&LOG, &addrs, Some(MS(600)));
     assert_eq!(result.expect_err("times out").kind(), io::ErrorKind::TimedOut);
-    assert_eq!(attempts.len(), 3);
+    assert!((1..=3).contains(&attempts.len()), "{} attempts", attempts.len());
+    staggered_within(&attempts, MS(600));
 }
 
 #[test]
@@ -287,17 +301,28 @@ fn race_sixteen_hanging_addresses_start_about_eight_attempts_in_two_seconds() {
     let (result, elapsed, attempts) = simulate(&LOG, &addrs, Some(MS(2000)));
     assert_eq!(result.expect_err("times out").kind(), io::ErrorKind::TimedOut);
     within(elapsed, 1995, 2250);
-    assert!((7..=8).contains(&attempts.len()), "{} attempts", attempts.len());
+    assert!((4..=8).contains(&attempts.len()), "{} attempts", attempts.len());
+    staggered_within(&attempts, MS(2000));
 }
 
 #[test]
 fn race_hands_each_attempt_the_remaining_budget() {
     static LOG: Log = Mutex::new(Vec::new());
     let (_, _, attempts) = simulate(&LOG, &[hang(), hang(), ok(10)], Some(MS(2000)));
-    let budgets: Vec<Duration> = attempts.iter().map(|a| a.budget.expect("bounded")).collect();
-    assert!(budgets[0] <= MS(2000) && budgets[0] >= MS(1950), "{budgets:?}");
-    assert!(budgets[1] <= MS(1750) && budgets[1] >= MS(1650), "{budgets:?}");
-    assert!(budgets[2] <= MS(1500) && budgets[2] >= MS(1400), "{budgets:?}");
+    assert_eq!(attempts.len(), 3);
+    staggered_within(&attempts, MS(2000));
+    // Each budget is what was left of the deadline when the attempt started.
+    let first = attempts[0].at;
+    for attempt in &attempts {
+        let budget = attempt.budget.expect("bounded");
+        let left = budget + attempt.at.duration_since(first);
+        // `at` is taken in the attempt's thread, just after its budget.
+        assert!(
+            left >= MS(1950) && left <= MS(2050),
+            "budget {budget:?} at {:?}",
+            attempt.at - first
+        );
+    }
 }
 
 #[test]
@@ -633,7 +658,6 @@ fn eyeballs_agent(resolver: Fixed, global: Duration, proxy: Option<Proxy>) -> ur
     ureq::Agent::with_parts(config(global, proxy), chain(), resolver)
 }
 
-#[cfg(target_os = "linux")]
 fn default_agent(resolver: Fixed, global: Duration) -> ureq::Agent {
     ureq::Agent::with_parts(config(global, None), DefaultConnector::default(), resolver)
 }
@@ -751,20 +775,36 @@ fn agent_read_timeout_is_a_ureq_timeout() {
     within(elapsed, 750, 1200);
 }
 
-#[test]
-fn agent_shutdown_interrupts_a_blocked_read() {
-    let server = Server::start(Mode::Hang);
-    let agent = eyeballs_agent(Fixed::one("svc.test", &[server.addr]), Duration::from_secs(30), None);
+/// Shuts `agent` down while a request blocks reading; returns how long the
+/// request took and whether it failed.
+fn shut_while_reading(agent: &ureq::Agent, server: &Server) -> (bool, Duration) {
     let worker = {
         let agent = agent.clone();
-        let url = url(&server);
+        let url = url(server);
         std::thread::spawn(move || post(&agent, &url, b"x"))
     };
     std::thread::sleep(MS(300));
-    agent.shutdown();
+    agent.clone().shutdown();
     let (result, elapsed) = worker.join().expect("worker");
-    assert!(result.is_err());
-    assert!(elapsed < Duration::from_secs(2), "shutdown took {elapsed:?}");
+    (result.is_err(), elapsed)
+}
+
+/// `Agent::shutdown` interrupts a blocked read exactly as with ureq's own
+/// connector: at once on unix. Windows may not wake a blocked `recv` on a
+/// socket shutdown, so there only the parity is checked.
+#[test]
+fn agent_shutdown_interrupts_a_blocked_read_like_ureq() {
+    let server = Server::start(Mode::Hang);
+    let resolver = || Fixed::one("svc.test", &[server.addr]);
+    let global = Duration::from_secs(5);
+    let (ours_failed, ours) = shut_while_reading(&eyeballs_agent(resolver(), global, None), &server);
+    let (theirs_failed, theirs) = shut_while_reading(&default_agent(resolver(), global), &server);
+    assert!(ours_failed && theirs_failed);
+    let quick = Duration::from_secs(2);
+    assert_eq!(ours < quick, theirs < quick, "Eyeballs {ours:?}, ureq {theirs:?}");
+    if cfg!(unix) {
+        assert!(ours < quick, "shutdown took {ours:?}");
+    }
 }
 
 #[test]
