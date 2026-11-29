@@ -18,8 +18,9 @@ use crate::{pipeline, resource};
 
 /// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
 ///
-/// Above [`pipeline::EXPORT_TIMEOUT`], so a failed exit export returns its
-/// error, and logs it, inside the bound.
+/// Above [`pipeline::EXPORT_TIMEOUT`], so a failed exit export usually
+/// returns its error, and logs it, inside the bound. A retry started late
+/// gets a fresh export timeout and can run past it, logged as abandoned.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const _: () = assert!(pipeline::EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
@@ -464,6 +465,7 @@ mod tests {
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
+            .without_time()
             .with_writer(move || Sink(Arc::clone(&sink)))
             .finish();
         tracing::subscriber::set_global_default(subscriber).expect("one subscriber per test process");
@@ -540,14 +542,10 @@ mod tests {
     #[test]
     fn refused_exit_export_fails_fast_and_logs_the_kind_alone() {
         let logs = capture();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .expect("bind")
-            .local_addr()
-            .expect("addr")
-            .port();
-        let url = format!("http://127.0.0.1:{port}/secret-path/v1/metrics");
+        // Port 9 (discard): a freed ephemeral port could be taken meanwhile.
+        let url = "http://127.0.0.1:9/secret-path/v1/metrics";
 
-        let elapsed = shut(counted(&otlp(&url, &[])));
+        let elapsed = shut(counted(&otlp(url, &[])));
 
         assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
         let lines = ours(&logs);
@@ -559,7 +557,7 @@ mod tests {
         );
         assert!(lines.iter().any(|l| l.contains("exit export failed")), "{lines:#?}");
         for line in &lines {
-            assert!(!line.contains(&port.to_string()), "port leaked: {line}");
+            assert!(!line.contains(":9"), "port leaked: {line}");
             assert!(!line.contains("secret-path"), "path leaked: {line}");
             assert!(!line.contains("127.0.0.1"), "host leaked: {line}");
         }

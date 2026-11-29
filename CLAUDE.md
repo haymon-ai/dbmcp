@@ -28,7 +28,7 @@ cargo fmt                     # apply formatting
 
 ## Architecture
 
-Cargo workspace: root binary (`dbmcp`) + 15 library crates under `crates/`. Workspace members use `"crates/*"` glob.
+Cargo workspace: root binary (`dbmcp`) + 16 library crates under `crates/`. Workspace members use `"crates/*"` glob.
 
 - **`src/main.rs`** — Binary shim. Installs mimalloc as the global allocator, owns `#[tokio::main]`, and calls `dbmcp_cli::run` with the binary's name and version.
 - **`build.rs`** — Root build script. Passes `-fapple-link-rtlib` on macOS targets so the fat-LTO link keeps clang's builtins for ort's CoreML objects; delete once rust-lang/rust#164915 is fixed.

@@ -5,7 +5,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use ureq::unversioned::transport::{ConnectionDetails, Connector, Either, LazyBuffers, ShutdownHandle, Transport};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, Either, LazyBuffers, ShutdownHandle, Transport, time,
+};
 
 use crate::race::{interleave, race};
 use crate::transport::TcpTransport;
@@ -15,6 +17,9 @@ use crate::transport::TcpTransport;
 /// Passes a transport from an earlier step (a SOCKS connection) through.
 /// Otherwise connects with Happy Eyeballs within the connect timeout and
 /// registers the socket for `Agent::shutdown`.
+///
+/// Set a connect or global timeout: without one, a losing attempt to a
+/// dead address keeps its thread until the OS gives up, often minutes.
 #[derive(Debug, Default)]
 pub struct Eyeballs;
 
@@ -25,10 +30,17 @@ impl<In: Transport> Connector<In> for Eyeballs {
         if let Some(transport) = chained {
             return Ok(Some(Either::A(transport)));
         }
-        if details.timeout.after.is_zero() {
+        // The budget counts from `details.now`, like ureq's `TcpConnector`:
+        // a CONNECT proxy has already spent part of it resolving.
+        let spent = match (details.now, (details.current_time)()) {
+            (time::Instant::Exact(start), time::Instant::Exact(now)) => now.saturating_duration_since(start),
+            _ => Duration::ZERO,
+        };
+        let left = details.timeout.not_zero().map(|after| after.saturating_sub(spent));
+        if details.timeout.after.is_zero() || left == Some(Duration::ZERO) {
             return Err(ureq::Error::Timeout(details.timeout.reason));
         }
-        let deadline = details.timeout.not_zero().map(|after| Instant::now() + *after);
+        let deadline = left.map(|left| Instant::now() + left);
         let stream = race(&interleave(&details.addrs), deadline, connect_tcp).map_err(|error| {
             if error.kind() == io::ErrorKind::TimedOut {
                 ureq::Error::Timeout(details.timeout.reason)

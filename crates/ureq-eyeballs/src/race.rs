@@ -38,8 +38,8 @@ pub(crate) fn interleave(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
 /// # Errors
 ///
 /// `TimedOut` once `deadline` passes, the last attempt's error when every
-/// attempt failed, `InvalidInput` for no addresses, or the error of a
-/// thread that failed to spawn.
+/// attempt failed, `ConnectionRefused` for no addresses (as ureq), or the
+/// error of a thread that failed to spawn.
 pub(crate) fn race<T, F>(addrs: &[SocketAddr], deadline: Option<Instant>, connect: F) -> io::Result<T>
 where
     T: Send + 'static,
@@ -72,7 +72,7 @@ where
         }
         let more = queue.len() > 0;
         if pending == 0 && !more {
-            return Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to connect to")));
+            return Err(last.unwrap_or_else(|| io::ErrorKind::ConnectionRefused.into()));
         }
         let wake = [more.then_some(next_start), deadline].into_iter().flatten().min();
         let outcome = match wake {
