@@ -252,12 +252,9 @@ async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, back
     if checked.swap(true, Ordering::AcqRel) {
         return;
     }
-    let tier = support::classify(
-        backend,
-        Line::from_version_num(num),
-        variant,
-        version::pre_release(&text),
-    );
+    let line = Line::from_version_num(num);
+    let tier = support::classify(backend, line, variant, version::pre_release(&text));
+    support::observe(backend, line, &tier);
     if let Some(warning) = tier.warning(rules) {
         warn!("{warning}");
     }

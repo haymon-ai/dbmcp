@@ -227,7 +227,9 @@ async fn check_version(
             },
             None => None,
         };
-        support::classify(backend, line, variant, false).warning(rules)
+        let tier = support::classify(backend, line, variant, false);
+        support::observe(backend, line, &tier);
+        tier.warning(rules)
     } else {
         debug!("could not parse the server version; skipping the version tier check");
         None

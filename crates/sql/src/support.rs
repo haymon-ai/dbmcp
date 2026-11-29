@@ -7,6 +7,7 @@
 //! one startup warning. Nothing is refused by tier.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use dbmcp_types::database;
 
@@ -165,6 +166,16 @@ pub enum Tier {
 }
 
 impl Tier {
+    /// Returns the tier spelling: `supported`, `best_effort`, or `unsupported`.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Supported => "supported",
+            Self::BestEffort { .. } => "best_effort",
+            Self::Unsupported(_) => "unsupported",
+        }
+    }
+
     /// Returns the startup warning, or `None` when Supported.
     ///
     /// With `rules`, the text adds that column-rule guarantees are not claimed.
@@ -235,6 +246,37 @@ pub fn classify(backend: database::Backend, line: Line, variant: Option<Variant>
         }
     };
     Tier::BestEffort { backend, line, reason }
+}
+
+static OBSERVED: OnceLock<Observed> = OnceLock::new();
+
+/// A classified server: its line when listed, whatever the tier, and its tier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    /// The server's line when [`supported`] lists it, else `None`.
+    pub line: Option<String>,
+    /// The tier's [`Tier::as_str`] spelling.
+    pub tier: &'static str,
+}
+
+impl Observed {
+    fn new(backend: database::Backend, line: Line, tier: &Tier) -> Self {
+        Self {
+            line: supported(backend).contains(&line).then(|| line.to_string()),
+            tier: tier.as_str(),
+        }
+    }
+}
+
+/// Records a `backend` server on `line` classified as `tier`; only the first call counts.
+pub fn observe(backend: database::Backend, line: Line, tier: &Tier) {
+    let _ = OBSERVED.set(Observed::new(backend, line, tier));
+}
+
+/// Returns the server [`observe`] recorded first, if any.
+#[must_use]
+pub fn observed() -> Option<&'static Observed> {
+    OBSERVED.get()
 }
 
 /// Returns the product name of `backend`.
@@ -417,6 +459,63 @@ mod tests {
                  Supported: 10.11, 11.4, 11.8, 12.3, 13.0; column-rule guarantees not claimed"
                     .into()
             )
+        );
+    }
+
+    #[test]
+    fn observed_keeps_a_listed_line_only() {
+        let listed = Line::new(3, 54);
+        let tier = classify(Sqlite, listed, None, false);
+        assert_eq!(
+            Observed::new(Sqlite, listed, &tier),
+            Observed {
+                line: Some("3.54".to_owned()),
+                tier: "supported",
+            }
+        );
+
+        let old = Line::new(3, 40);
+        let tier = classify(Sqlite, old, None, false);
+        assert_eq!(
+            Observed::new(Sqlite, old, &tier),
+            Observed {
+                line: None,
+                tier: "best_effort",
+            }
+        );
+
+        let listed = Line::major(16);
+        let tier = classify(Postgres, listed, Some(Variant::AuroraPostgres), false);
+        assert_eq!(
+            Observed::new(Postgres, listed, &tier),
+            Observed {
+                line: Some("16".to_owned()),
+                tier: "unsupported",
+            }
+        );
+
+        let tier = classify(Postgres, listed, None, true);
+        assert_eq!(
+            Observed::new(Postgres, listed, &tier),
+            Observed {
+                line: Some("16".to_owned()),
+                tier: "best_effort",
+            }
+        );
+    }
+
+    #[test]
+    fn observe_keeps_the_first_record() {
+        let tier = classify(Postgres, Line::major(17), None, false);
+        observe(Postgres, Line::major(17), &tier);
+        observe(Postgres, Line::major(9), &Tier::Unsupported(Variant::Cockroachdb));
+
+        assert_eq!(
+            observed(),
+            Some(&Observed {
+                line: Some("17".to_owned()),
+                tier: "supported",
+            })
         );
     }
 }
