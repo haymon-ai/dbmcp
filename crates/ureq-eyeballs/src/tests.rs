@@ -204,7 +204,7 @@ fn race_outcomes() {
         ("single fast address", &[ok(10)], Some(3000), Ok(ok(10)), (10, 300), 1),
         ("answer before the delay", &[ok(100), ok(10)], Some(3000), Ok(ok(100)), (100, 390), 1),
         ("slow first, staggered second", &[ok(1000), ok(10)], Some(3000), Ok(ok(10)), (255, 600), 2),
-        ("first to finish wins", &[ok(300), ok(150)], Some(3000), Ok(ok(300)), (295, 540), 2),
+        ("first to finish wins", &[ok(700), ok(600)], Some(3000), Ok(ok(700)), (695, 940), 2),
         ("failure starts the next", &[refused(5), ok(10)], Some(3000), Ok(ok(10)), (15, 300), 2),
         ("older failure starts the next", &[refused(400), hang(), ok(10)], Some(3000), Ok(ok(10)), (405, 640), 3),
         ("two dead, then good", &[hang(), hang(), ok(10)], Some(3000), Ok(ok(10)), (505, 850), 3),
