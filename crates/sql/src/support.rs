@@ -4,8 +4,7 @@
 //! the CI version matrix. Backends read the server version once
 //! per process, parse it into a [`Line`], detect a fork [`Variant`], and
 //! [`classify`] it. Outside [`Tier::Supported`], [`Tier::warning`] gives the
-//! one startup warning. Nothing is refused by tier. [`observe`] keeps the
-//! first classified server of the process, which [`observed`] reads back.
+//! one startup warning. Nothing is refused by tier.
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -249,7 +248,6 @@ pub fn classify(backend: database::Backend, line: Line, variant: Option<Variant>
     Tier::BestEffort { backend, line, reason }
 }
 
-/// The first classified server of the process; unset until a backend checks one.
 static OBSERVED: OnceLock<Observed> = OnceLock::new();
 
 /// A classified server: its line when listed, whatever the tier, and its tier.
@@ -262,7 +260,6 @@ pub struct Observed {
 }
 
 impl Observed {
-    /// Builds the observation for a `backend` server on `line` classified as `tier`.
     fn new(backend: database::Backend, line: Line, tier: &Tier) -> Self {
         Self {
             line: supported(backend).contains(&line).then(|| line.to_string()),

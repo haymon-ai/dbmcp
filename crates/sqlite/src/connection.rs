@@ -205,7 +205,6 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
             if checked.swap(true, Ordering::AcqRel) {
                 return Ok(());
             }
-            // Unparsable: nothing is observed, so `support::observed` stays `None`.
             let Some(line) = Line::parse(&version) else {
                 debug!("could not parse the SQLite version; skipping the version tier check");
                 return Ok(());

@@ -191,9 +191,6 @@ impl MysqlConnection {
 
 /// Warns once per process on a [`BackendMismatch`] or a server outside Supported.
 ///
-/// A classified server is recorded with [`support::observe`]; a mismatch or
-/// an unparsable version records nothing, so [`support::observed`] stays `None`.
-///
 /// Sets `checked` only once every read succeeded, so a failed read or probe
 /// leaves the check to the next connection.
 async fn check_version(
