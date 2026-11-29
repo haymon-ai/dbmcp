@@ -109,7 +109,7 @@ To send the metrics elsewhere, see [Send it to your own collector](#send-it-to-y
 
 <Dbmcp /> exports every `telemetry.interval` seconds (default `3600`; `60` to `86400`) and once at exit.
 
-**Failed exports.** A failed export is retried once, then dropped.
+**Failed exports.** A failed export is retried once, then dropped. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each failed request and how the exit export ended.
 
 **Short runs.** In `otlp` mode, a process that exits within 60 seconds of starting without a tool call sends nothing. `log` mode always prints the exit export.
 

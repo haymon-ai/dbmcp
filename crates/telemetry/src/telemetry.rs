@@ -17,7 +17,13 @@ use crate::log::Log;
 use crate::{pipeline, resource};
 
 /// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+///
+/// Above [`pipeline::EXPORT_TIMEOUT`], so a failed exit export usually
+/// returns its error, and logs it, inside the bound. A retry started late
+/// gets a fresh export timeout and can run past it, logged as abandoned.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
+const _: () = assert!(pipeline::EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
 
 /// Age under which an `otlp` process without tool calls skips its export.
 const YOUNG: Duration = Duration::from_mins(1);
@@ -33,7 +39,7 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/telemetry";
 /// nothing; a running one exports when dropped without [`Self::shutdown`],
 /// unbounded, so call [`Self::shutdown`] on every exit path.
 #[derive(Debug)]
-#[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the two-second bound"]
+#[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     live: Option<Live>,
     notice: String,
@@ -57,7 +63,7 @@ impl Telemetry {
         &self.notice
     }
 
-    /// Exports the last delta and stops the reader, within two seconds.
+    /// Exports the last delta and stops the reader, within three seconds.
     ///
     /// Returns at once when off. In `otlp` mode, a process younger than a
     /// minute that counted no tool call exports nothing.
@@ -83,13 +89,21 @@ impl Telemetry {
         let spawned = std::thread::Builder::new()
             .name("dbmcp-telemetry-shutdown".to_owned())
             .spawn(move || {
-                let _ = provider.shutdown();
-                let _ = done.send(());
+                let _ = done.send(provider.shutdown().is_ok());
             });
         if spawned.is_ok() {
             drop(kept);
-            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, finished).await;
+            // Value-free: the SDK's error text is not logged.
+            match tokio::time::timeout(SHUTDOWN_TIMEOUT, finished).await {
+                Ok(Ok(true)) => tracing::debug!("telemetry: exit export sent"),
+                Ok(_) => tracing::debug!("telemetry: exit export failed"),
+                Err(_) => tracing::debug!(
+                    "telemetry: exit export abandoned after {} s",
+                    SHUTDOWN_TIMEOUT.as_secs()
+                ),
+            }
         } else {
+            tracing::debug!("telemetry: exit export skipped, no thread for it");
             std::mem::forget(kept);
         }
     }
@@ -215,6 +229,10 @@ mod tests {
     use prost::Message as _;
     use secrecy::SecretString;
 
+    use std::sync::{Arc, Mutex};
+
+    use opentelemetry_sdk::Resource;
+
     use super::*;
     use crate::collector::{self, Answer, Collector, Seen};
 
@@ -242,13 +260,18 @@ mod tests {
         }
     }
 
-    fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
-        let provider = provider(Backend::Sqlite, telemetry, proxy).expect("provider builds");
+    /// Counts one `dbmcp.process.starts` on `provider`.
+    fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
         provider
             .meter(SCOPE)
             .u64_counter("dbmcp.process.starts")
             .build()
             .add(1, &[]);
+        provider
+    }
+
+    fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
+        let provider = count(provider(Backend::Sqlite, telemetry, proxy).expect("provider builds"));
         let _ = provider.force_flush();
         provider
     }
@@ -410,17 +433,10 @@ mod tests {
         assert_eq!(seen.header("content-type"), Some("application/x-protobuf"));
     }
 
-    #[test]
-    fn shutdown_returns_within_the_bound_when_the_collector_hangs() {
-        let collector = Collector::start(Answer::Hang);
-        let provider = provider(Backend::Sqlite, &otlp(&collector.url(), &[]), None).expect("provider builds");
-        provider
-            .meter(SCOPE)
-            .u64_counter("dbmcp.process.starts")
-            .build()
-            .add(1, &[]);
+    /// Runs [`Telemetry::shutdown`] on `provider` the way `main` does and
+    /// returns how long it took.
+    fn shut(provider: SdkMeterProvider) -> Duration {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-
         let started = Instant::now();
         runtime.block_on(
             Telemetry {
@@ -436,17 +452,153 @@ mod tests {
         // A plain drop, as at the end of `#[tokio::main]`: nothing may be left
         // for it to wait on.
         drop(runtime);
-        let elapsed = started.elapsed();
+        started.elapsed()
+    }
+
+    /// Captures every thread's `dbmcp_telemetry` events.
+    ///
+    /// Installs the global subscriber, so it needs nextest's one process per
+    /// test; the reader and shutdown threads log outside a scoped default.
+    fn capture() -> Arc<Mutex<Vec<u8>>> {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&buffer);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .without_time()
+            .with_writer(move || Sink(Arc::clone(&sink)))
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("one subscriber per test process");
+        buffer
+    }
+
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("sink").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The `dbmcp_telemetry` lines logged so far.
+    fn ours(buffer: &Mutex<Vec<u8>>) -> Vec<String> {
+        String::from_utf8_lossy(&buffer.lock().expect("sink"))
+            .lines()
+            .filter(|line| line.contains("dbmcp_telemetry"))
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    fn counted(telemetry: &telemetry::Config) -> SdkMeterProvider {
+        count(provider(Backend::Sqlite, telemetry, None).expect("provider builds"))
+    }
+
+    #[test]
+    fn shutdown_returns_within_the_bound_when_the_collector_hangs() {
+        let logs = capture();
+        let collector = Collector::start(Answer::Hang);
+
+        let elapsed = shut(counted(&otlp(&collector.url(), &[])));
 
         assert!(
-            elapsed >= SHUTDOWN_TIMEOUT,
+            elapsed >= pipeline::EXPORT_TIMEOUT,
             "returned before the export could finish: {elapsed:?}"
         );
         assert!(
-            elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500),
-            "outlasted the bound: {elapsed:?}"
+            elapsed < SHUTDOWN_TIMEOUT,
+            "hit the bound instead of failing: {elapsed:?}"
         );
         assert_eq!(collector.seen().len(), 1, "the export reached the collector");
+        let lines = ours(&logs);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("export request failed") && l.contains("timeout (global)")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().any(|l| l.contains("exit export failed")), "{lines:#?}");
+    }
+
+    #[test]
+    fn healthy_exit_export_logs_sent() {
+        let logs = capture();
+        let collector = Collector::start(Answer::status(200));
+
+        let elapsed = shut(counted(&otlp(&collector.url(), &[])));
+
+        assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+        assert_eq!(collector.seen().len(), 1);
+        let lines = ours(&logs);
+        assert!(lines.iter().any(|l| l.contains("exit export sent")), "{lines:#?}");
+        assert!(!lines.iter().any(|l| l.contains("failed")), "{lines:#?}");
+    }
+
+    // Windows retries a refused connect for about two seconds.
+    #[cfg(unix)]
+    #[test]
+    fn refused_exit_export_fails_fast_and_logs_the_kind_alone() {
+        let logs = capture();
+        // Port 9 (discard): a freed ephemeral port could be taken meanwhile.
+        let url = "http://127.0.0.1:9/secret-path/v1/metrics";
+
+        let elapsed = shut(counted(&otlp(url, &[])));
+
+        assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+        let lines = ours(&logs);
+        let failures: Vec<&String> = lines.iter().filter(|l| l.contains("export request failed")).collect();
+        assert_eq!(failures.len(), 2, "first try and one retry: {lines:#?}");
+        assert!(
+            failures.iter().all(|l| l.contains("io (connection refused)")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().any(|l| l.contains("exit export failed")), "{lines:#?}");
+        for line in &lines {
+            assert!(!line.contains(":9"), "port leaked: {line}");
+            assert!(!line.contains("secret-path"), "path leaked: {line}");
+            assert!(!line.contains("127.0.0.1"), "host leaked: {line}");
+        }
+    }
+
+    /// Answers `200` only after the shutdown bound.
+    #[derive(Debug)]
+    struct Slow;
+
+    #[async_trait::async_trait]
+    impl opentelemetry_http::HttpClient for Slow {
+        async fn send_bytes(
+            &self,
+            _: http::Request<bytes::Bytes>,
+        ) -> Result<http::Response<bytes::Bytes>, opentelemetry_http::HttpError> {
+            std::thread::sleep(SHUTDOWN_TIMEOUT + Duration::from_secs(1));
+            Ok(http::Response::builder().status(200).body(bytes::Bytes::new())?)
+        }
+    }
+
+    #[test]
+    fn exit_export_past_the_bound_is_logged_abandoned() {
+        let logs = capture();
+        let provider = count(
+            pipeline::provider(
+                Slow,
+                "http://127.0.0.1:1/v1/metrics",
+                Resource::builder_empty().build(),
+                Duration::from_hours(1),
+                RetryPolicy::disabled(),
+            )
+            .expect("provider builds"),
+        );
+
+        let elapsed = shut(provider);
+
+        assert!(elapsed >= SHUTDOWN_TIMEOUT, "{elapsed:?}");
+        assert!(elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500), "{elapsed:?}");
+        let lines = ours(&logs);
+        let abandoned = format!("exit export abandoned after {} s", SHUTDOWN_TIMEOUT.as_secs());
+        assert!(lines.iter().any(|l| l.contains(&abandoned)), "{lines:#?}");
     }
 
     #[test]

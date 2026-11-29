@@ -37,6 +37,7 @@ dbmcp-telemetry = { path = "crates/telemetry", version = "0.21.0" }
 dbmcp-truncate = { path = "crates/truncate", version = "0.21.0" }
 dbmcp-types = { path = "crates/types", version = "0.21.0" }
 sqlx-json = { path = "crates/sqlx-json", version = "0.21.0" }
+ureq-eyeballs = { path = "crates/ureq-eyeballs", version = "0.21.0" }
 
 # External dependencies
 async-trait = "0.1"
@@ -108,7 +109,8 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls", "socks-proxy"] }
+# `~`: ureq-eyeballs builds on `ureq::unversioned`, which may break in minor releases.
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "socks-proxy"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 webpki-root-certs = "1"

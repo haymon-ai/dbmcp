@@ -15,9 +15,9 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 - Four counters under the scope `dbmcp`: `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.tool.calls`, `dbmcp.uptime`
 - `tool_call()` recorder, taking the caller's database line and tier; a no-op while telemetry is off
 - Value-free attributes only: closed value lists and a guarded client name; never SQL, data, error text, or identifiers
-- An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 64 KiB request cap, no redirects, rustls
+- An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 64 KiB request cap, no redirects, rustls, Happy Eyeballs connects (`ureq-eyeballs`)
 - `log` mode prints the exact request and a decoded JSON view to stderr and sends nothing
-- `Telemetry::shutdown` flushes within two seconds, so a hung collector never delays exit
+- `Telemetry::shutdown` flushes within three seconds, so a hung collector never delays exit for long
 
 What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/telemetry).
 
