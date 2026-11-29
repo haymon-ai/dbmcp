@@ -225,8 +225,8 @@ mod tests {
 
     use super::*;
     use crate::collector::{self, Capture};
-    use crate::pipeline::{self, MAX_REQUEST};
     use crate::resource;
+    use crate::telemetry::{MAX_REQUEST, meter_provider};
 
     const OUTCOMES: [Outcome; 7] = [
         Outcome::Ok,
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn worst_case_export_fits_the_request_cap() {
         let capture = Capture::default();
-        let provider = pipeline::provider(
+        let provider = meter_provider(
             capture.clone(),
             "http://127.0.0.1:9/v1/metrics",
             resource::build(

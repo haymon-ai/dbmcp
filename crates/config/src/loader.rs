@@ -403,11 +403,10 @@ impl Resolver<'_> {
 
     /// Resolves telemetry to its section, or `None` under `mode: off`.
     ///
-    /// The endpoint is `telemetry.endpoint`, else
-    /// [`telemetry::Config::DEFAULT_ENDPOINT`]. The headers, CA, and resource
-    /// attributes apply only to an endpoint the user set, so they never reach
-    /// the default one. Also returns the settings' problems, checked in every
-    /// mode.
+    /// The destination is [`telemetry::Destination::Own`] when the user set
+    /// `telemetry.endpoint`, carrying the headers, CA, and resource
+    /// attributes, else [`telemetry::Destination::Default`] without them.
+    /// Also returns the settings' problems, checked in every mode.
     fn telemetry(&self) -> (Option<telemetry::Config>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
@@ -428,12 +427,14 @@ impl Resolver<'_> {
                 .flatten(),
         );
 
-        let mode = self
+        let sink = match self
             .enumeration(env::TELEMETRY_MODE, choices::TELEMETRY_MODE)
-            .unwrap_or(telemetry::Mode::DEFAULT);
-        if mode == telemetry::Mode::Off {
-            return (None, errors);
-        }
+            .unwrap_or(telemetry::Mode::DEFAULT)
+        {
+            telemetry::Mode::Otlp => telemetry::Sink::Otlp,
+            telemetry::Mode::Log => telemetry::Sink::Log,
+            telemetry::Mode::Off => return (None, errors),
+        };
         let channel = self
             .environment
             .get(env::INSTALL_CHANNEL_VAR)
@@ -447,28 +448,20 @@ impl Resolver<'_> {
         let interval = self
             .int(env::TELEMETRY_INTERVAL)
             .map_or(telemetry::Config::DEFAULT_INTERVAL, Duration::from_secs);
-        let (endpoint, headers, ssl_ca, resource_attributes) = match user_endpoint {
-            Some(endpoint) => (
+        let destination = match user_endpoint {
+            Some(endpoint) => telemetry::Destination::Own {
                 endpoint,
-                headers.into_iter().map(|(name, value)| (name, value.into())).collect(),
-                self.path(env::TELEMETRY_SSL_CA)
+                headers: headers.into_iter().map(|(name, value)| (name, value.into())).collect(),
+                ssl_ca: self
+                    .path(env::TELEMETRY_SSL_CA)
                     .filter(|path| !path.as_os_str().is_empty()),
                 resource_attributes,
-            ),
-            None => (
-                validate::telemetry::metrics_url(telemetry::Config::DEFAULT_ENDPOINT)
-                    .expect("the default endpoint is a valid base URL"),
-                BTreeMap::new(),
-                None,
-                BTreeMap::new(),
-            ),
+            },
+            None => telemetry::Destination::Default,
         };
         let config = telemetry::Config {
-            mode,
-            endpoint,
-            headers,
-            ssl_ca,
-            resource_attributes,
+            sink,
+            destination,
             interval,
             channel,
         };
@@ -664,12 +657,15 @@ mod tests {
                     choice(choices::STRICT_HOST_KEY_CHECKING, &ssh.strict_host_key_checking)
                 }
                 "ssh.keepalive_interval" => ssh.keepalive_interval.as_secs().into(),
-                "telemetry.mode" => choice(choices::TELEMETRY_MODE, &telemetry.mode),
+                "telemetry.mode" => {
+                    let mode = match telemetry.sink {
+                        telemetry::Sink::Otlp => telemetry::Mode::Otlp,
+                        telemetry::Sink::Log => telemetry::Mode::Log,
+                    };
+                    choice(choices::TELEMETRY_MODE, &mode)
+                }
                 "telemetry.endpoint" => {
-                    assert_eq!(
-                        telemetry.endpoint,
-                        format!("{}/v1/metrics", telemetry::Config::DEFAULT_ENDPOINT)
-                    );
+                    assert!(matches!(telemetry.destination, telemetry::Destination::Default));
                     telemetry::Config::DEFAULT_ENDPOINT.into()
                 }
                 "telemetry.interval" => telemetry.interval.as_secs().into(),
@@ -2131,21 +2127,46 @@ mod tests {
     /// The default endpoint's metrics URL.
     const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
 
+    /// Whether `destination` is the maintainers' collector.
+    fn is_default(destination: &telemetry::Destination) -> bool {
+        matches!(destination, telemetry::Destination::Default)
+    }
+
+    /// Whether `destination` is the user's collector without extras.
+    fn is_bare_own(destination: &telemetry::Destination) -> bool {
+        matches!(
+            destination,
+            telemetry::Destination::Own { headers, ssl_ca: None, resource_attributes, .. }
+                if headers.is_empty() && resource_attributes.is_empty()
+        )
+    }
+
     #[test]
     fn telemetry_defaults_to_otlp_to_the_default_endpoint() {
         let config = resolved(&Fixture::new()).expect("on");
-        assert_eq!(config.mode, telemetry::Mode::Otlp);
-        assert_eq!(config.endpoint, DEFAULT_METRICS);
-        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+        assert_eq!(config.sink, telemetry::Sink::Otlp);
+        assert!(is_default(&config.destination));
+        assert_eq!(config.destination.endpoint(), DEFAULT_METRICS);
         assert_eq!(config.interval.as_secs(), 3600);
+    }
+
+    #[test]
+    fn default_metrics_url_is_the_default_endpoint_with_its_path() {
+        assert_eq!(telemetry::Config::DEFAULT_METRICS, DEFAULT_METRICS);
+        assert_eq!(
+            validate::telemetry::metrics_url(telemetry::Config::DEFAULT_ENDPOINT)
+                .ok()
+                .as_deref(),
+            Some(telemetry::Config::DEFAULT_METRICS)
+        );
     }
 
     #[test]
     fn an_endpoint_replaces_the_default() {
         let config = resolved(&Fixture::new().env(ENDPOINT, "https://otel.example:4318")).expect("on");
-        assert_eq!(config.mode, telemetry::Mode::Otlp);
-        assert_eq!(config.endpoint, "https://otel.example:4318/v1/metrics");
-        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+        assert_eq!(config.sink, telemetry::Sink::Otlp);
+        assert!(is_bare_own(&config.destination));
+        assert_eq!(config.destination.endpoint(), "https://otel.example:4318/v1/metrics");
         assert_eq!(config.interval.as_secs(), 3600);
     }
 
@@ -2155,14 +2176,12 @@ mod tests {
         assert!(resolved(&off).is_none());
         let log = resolved(&Fixture::new().env(ENDPOINT, "http://localhost:4318").env(MODE, "log")).expect("on");
         assert_eq!(
-            (log.mode, log.endpoint.as_str()),
-            (telemetry::Mode::Log, "http://localhost:4318/v1/metrics")
+            (log.sink, log.destination.endpoint()),
+            (telemetry::Sink::Log, "http://localhost:4318/v1/metrics")
         );
         let log = resolved(&Fixture::new().env(MODE, "log")).expect("on");
-        assert_eq!(
-            (log.mode, log.endpoint.as_str()),
-            (telemetry::Mode::Log, DEFAULT_METRICS)
-        );
+        assert_eq!(log.sink, telemetry::Sink::Log);
+        assert!(is_default(&log.destination));
     }
 
     #[test]
@@ -2177,7 +2196,7 @@ mod tests {
             ),
         ] {
             let config = resolved(&Fixture::new().env(ENDPOINT, base)).expect("on");
-            assert_eq!(config.endpoint, metrics, "{base}");
+            assert_eq!(config.destination.endpoint(), metrics, "{base}");
         }
     }
 
@@ -2235,16 +2254,15 @@ mod tests {
                 .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
         };
         let default = resolved(&otel(Fixture::new())).expect("OTEL_SDK_DISABLED is not read");
-        assert_eq!(default.endpoint, DEFAULT_METRICS, "OTEL_* never changes the endpoint");
-        assert!(default.headers.is_empty() && default.resource_attributes.is_empty());
+        assert!(is_default(&default.destination), "OTEL_* never changes the endpoint");
         assert_eq!(
             default.interval.as_secs(),
             3600,
             "OTEL_METRIC_EXPORT_INTERVAL is not read"
         );
         let own = resolved(&otel(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
-        assert_eq!(own.endpoint, "http://localhost:4318/v1/metrics");
-        assert!(own.headers.is_empty() && own.resource_attributes.is_empty());
+        assert!(is_bare_own(&own.destination));
+        assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
     }
 
     #[test]
@@ -2257,14 +2275,14 @@ mod tests {
                 .env("GITHUB_ACTIONS", "true")
         };
         assert_eq!(
-            resolved(&markers(Fixture::new())).expect("on").mode,
-            telemetry::Mode::Otlp,
+            resolved(&markers(Fixture::new())).expect("on").sink,
+            telemetry::Sink::Otlp,
             "only telemetry.mode: off turns it off"
         );
         let own = resolved(&markers(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
-        assert_eq!(own.mode, telemetry::Mode::Otlp);
+        assert_eq!(own.sink, telemetry::Sink::Otlp);
         let log = resolved(&markers(Fixture::new().env(MODE, "log"))).expect("on");
-        assert_eq!(log.mode, telemetry::Mode::Log);
+        assert_eq!(log.sink, telemetry::Sink::Log);
     }
 
     #[test]
@@ -2292,13 +2310,17 @@ mod tests {
         assert_eq!(channel(Some("Plugin")), telemetry::Channel::Unknown);
     }
 
-    /// The resolved headers, exposed, and resource attributes.
+    /// The user's collector's headers, exposed, and resource attributes.
+    #[track_caller]
     fn own_maps(fixture: &Fixture) -> (Pairs, Pairs) {
-        let telemetry::Config {
+        let telemetry::Destination::Own {
             headers,
             resource_attributes,
             ..
-        } = resolved(fixture).expect("on");
+        } = resolved(fixture).expect("on").destination
+        else {
+            panic!("the user's collector");
+        };
         (
             headers
                 .iter()
@@ -2330,10 +2352,10 @@ mod tests {
 ",
         );
         let config = resolved(&yaml).expect("on");
-        assert_eq!(
-            config.ssl_ca.as_deref(),
-            Some(yaml.dir.path().join("conf/ca.pem").as_path())
-        );
+        let telemetry::Destination::Own { ssl_ca, .. } = &config.destination else {
+            panic!("the user's collector");
+        };
+        assert_eq!(ssl_ca.as_deref(), Some(yaml.dir.path().join("conf/ca.pem").as_path()));
         assert_eq!(config.interval.as_secs(), 60);
         assert_eq!(
             own_maps(&yaml),
@@ -2402,9 +2424,7 @@ mod tests {
                 "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
                 "deployment.environment.name=acme",
             );
-        let config = resolved(&ignored).expect("on");
-        assert_eq!(config.endpoint, DEFAULT_METRICS);
-        assert!(config.headers.is_empty() && config.ssl_ca.is_none() && config.resource_attributes.is_empty());
+        assert!(is_default(&resolved(&ignored).expect("on").destination));
     }
 
     #[test]

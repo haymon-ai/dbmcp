@@ -1,7 +1,7 @@
 //! The OTLP resource every export carries: what is running, never who.
 
 use dbmcp_types::database::Backend;
-use dbmcp_types::telemetry;
+use dbmcp_types::telemetry::{self, Destination};
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::Resource;
 
@@ -11,7 +11,7 @@ pub(crate) fn build(backend: Backend, telemetry: &telemetry::Config) -> Resource
 
 /// Builds the resource from `Resource::builder_empty()`, never from `OTEL_*`.
 ///
-/// Order: semconv keys, then the user's `resource_attributes`,
+/// Order: semconv keys, then the user's collector's `resource_attributes`,
 /// then `dbmcp.*` keys; a later key replaces an earlier one.
 fn resource(backend: Backend, telemetry: &telemetry::Config, os: &str, arch: &str) -> Resource {
     let mut semconv = vec![
@@ -22,12 +22,17 @@ fn resource(backend: Backend, telemetry: &telemetry::Config, os: &str, arch: &st
     semconv.extend(os_type(os).map(|value| KeyValue::new("os.type", value)));
     semconv.extend(host_arch(arch).map(|value| KeyValue::new("host.arch", value)));
 
+    let own = match &telemetry.destination {
+        Destination::Default => None,
+        Destination::Own {
+            resource_attributes, ..
+        } => Some(resource_attributes),
+    };
     Resource::builder_empty()
         .with_attributes(semconv)
         .with_attributes(
-            telemetry
-                .resource_attributes
-                .iter()
+            own.into_iter()
+                .flatten()
                 .map(|(key, value)| KeyValue::new(key.clone(), value.clone())),
         )
         .with_attribute(KeyValue::new("dbmcp.install.channel", telemetry.channel.as_str()))
@@ -71,20 +76,32 @@ const fn db_system(backend: Backend) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use dbmcp_types::telemetry::Channel;
 
     use super::*;
     use crate::collector;
 
-    fn config(resource_attributes: &[(&str, &str)]) -> telemetry::Config {
+    fn config(destination: Destination) -> telemetry::Config {
         telemetry::Config {
+            destination,
+            channel: Channel::Npm,
+            ..collector::config("https://collector.example/v1/metrics")
+        }
+    }
+
+    /// Settings for the user's collector with `resource_attributes`.
+    fn own(resource_attributes: &[(&str, &str)]) -> telemetry::Config {
+        config(Destination::Own {
+            endpoint: "https://collector.example/v1/metrics".to_owned(),
+            headers: BTreeMap::new(),
+            ssl_ca: None,
             resource_attributes: resource_attributes
                 .iter()
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect(),
-            channel: Channel::Npm,
-            ..collector::config("https://collector.example/v1/metrics")
-        }
+        })
     }
 
     fn pairs(resource: &Resource) -> Vec<(String, String)> {
@@ -104,7 +121,7 @@ mod tests {
 
     #[test]
     fn resource_without_extras_has_exactly_the_published_keys() {
-        let resource = resource(Backend::Postgres, &config(&[]), "linux", "x86_64");
+        let resource = resource(Backend::Postgres, &config(Destination::Default), "linux", "x86_64");
 
         assert_eq!(
             pairs(&resource),
@@ -122,7 +139,7 @@ mod tests {
 
     #[test]
     fn own_resource_adds_the_user_attributes() {
-        let attributes = config(&[("deployment.environment.name", "prod"), ("service.instance.id", "a1")]);
+        let attributes = own(&[("deployment.environment.name", "prod"), ("service.instance.id", "a1")]);
         let resource = resource(Backend::Sqlite, &attributes, "linux", "x86_64");
 
         assert_eq!(resource.len(), 8);
@@ -132,19 +149,14 @@ mod tests {
 
     #[test]
     fn own_resource_attributes_may_override_semconv_keys() {
-        let resource = resource(
-            Backend::Mysql,
-            &config(&[("service.name", "db-proxy")]),
-            "linux",
-            "x86_64",
-        );
+        let resource = resource(Backend::Mysql, &own(&[("service.name", "db-proxy")]), "linux", "x86_64");
 
         assert_eq!(get(&resource, "service.name").as_deref(), Some("db-proxy"));
     }
 
     #[test]
     fn dbmcp_keys_win_over_user_attributes() {
-        let attributes = config(&[("dbmcp.install.channel", "spoofed")]);
+        let attributes = own(&[("dbmcp.install.channel", "spoofed")]);
         let resource = resource(Backend::Mysql, &attributes, "linux", "x86_64");
 
         assert_eq!(get(&resource, "dbmcp.install.channel").as_deref(), Some("npm"));
@@ -193,7 +205,7 @@ mod tests {
 
     #[test]
     fn unmapped_os_and_arch_omit_their_keys() {
-        let resource = resource(Backend::Sqlite, &config(&[]), "haiku", "riscv64");
+        let resource = resource(Backend::Sqlite, &config(Destination::Default), "haiku", "riscv64");
 
         assert_eq!(get(&resource, "os.type"), None);
         assert_eq!(get(&resource, "host.arch"), None);

@@ -10,20 +10,27 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use dbmcp_types::telemetry::{self, Channel, Mode};
+use dbmcp_types::telemetry::{self, Channel, Destination, Sink};
 use http::{Request, Response};
 use opentelemetry_http::{HttpClient, HttpError};
 
-/// `otlp` settings for `endpoint`, without extras.
+/// `otlp` settings for the user's collector at `endpoint`, without extras.
 pub(crate) fn config(endpoint: &str) -> telemetry::Config {
     telemetry::Config {
-        mode: Mode::Otlp,
+        sink: Sink::Otlp,
+        destination: own(endpoint),
+        interval: Duration::from_hours(1),
+        channel: Channel::Direct,
+    }
+}
+
+/// The user's collector at `endpoint`, without extras.
+pub(crate) fn own(endpoint: &str) -> Destination {
+    Destination::Own {
         endpoint: endpoint.to_owned(),
         headers: BTreeMap::new(),
         ssl_ca: None,
         resource_attributes: BTreeMap::new(),
-        interval: Duration::from_hours(1),
-        channel: Channel::Direct,
     }
 }
 
