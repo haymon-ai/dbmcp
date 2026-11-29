@@ -73,12 +73,12 @@ mod tests {
 
     use super::*;
     use crate::collector::Capture;
-    use crate::pipeline;
+    use crate::telemetry::meter_provider;
 
     fn exported_body() -> Vec<u8> {
         let capture = Capture::default();
         let resource = Resource::builder_empty().with_service_name("dbmcp").build();
-        let provider = pipeline::provider(
+        let provider = meter_provider(
             capture.clone(),
             "http://127.0.0.1:9/v1/metrics",
             resource,

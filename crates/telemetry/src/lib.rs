@@ -10,7 +10,6 @@ mod client;
 mod collector;
 mod instruments;
 mod log;
-mod pipeline;
 mod resource;
 mod telemetry;
 
