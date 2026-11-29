@@ -61,7 +61,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use dbmcp_types::{Config, Transport};
+    use dbmcp_types::{Config, Transport, telemetry};
 
     pub(crate) fn db_config(backend: database::Backend) -> database::Config {
         database::Config {
@@ -79,7 +79,7 @@ pub(crate) mod tests {
             http: None,
             privacy: None,
             ssh: None,
-            telemetry: None,
+            telemetry: Err(telemetry::Off::Mode),
         }
     }
 

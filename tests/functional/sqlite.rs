@@ -2256,13 +2256,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("DBMCP_")) {
         command.env_remove(name);
     }
-    // Set again: the loop also removes an inherited `DBMCP_TELEMETRY_MODE`.
-    command
-        .arg("--config-file")
-        .arg(&base)
-        .arg("--config-file")
-        .arg(&local)
-        .env("DBMCP_TELEMETRY_MODE", "off");
+    command.arg("--config-file").arg(&base).arg("--config-file").arg(&local);
     let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
     let client = ().serve(transport).await.expect("mcp handshake");
     let tools = client.list_all_tools().await.expect("tools/list");

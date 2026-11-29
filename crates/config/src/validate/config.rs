@@ -35,7 +35,7 @@ mod tests {
     use crate::validate::database::tests::db_config;
     use crate::validate::http::tests::config_with_host;
     use crate::validate::ssh::tests::ssh_config;
-    use dbmcp_types::{Transport, http, privacy, ssh};
+    use dbmcp_types::{Transport, http, privacy, ssh, telemetry};
 
     fn mysql_config() -> Config {
         Config {
@@ -49,7 +49,7 @@ mod tests {
             http: None,
             privacy: None,
             ssh: None,
-            telemetry: None,
+            telemetry: Err(telemetry::Off::Mode),
         }
     }
 
@@ -178,7 +178,7 @@ mod tests {
                 local_port: None,
             }),
             privacy: None,
-            telemetry: None,
+            telemetry: Err(telemetry::Off::Mode),
         };
         let debug = format!("{config:?}");
         assert!(!debug.contains("hunter2"), "secret leaked: {debug}");

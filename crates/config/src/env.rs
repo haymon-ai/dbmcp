@@ -29,6 +29,9 @@ pub const ENV_FILE_VAR: &str = "DBMCP_ENV_FILE";
 /// Env var naming the install channel; read by the loader, not a setting.
 pub(crate) const INSTALL_CHANNEL_VAR: &str = "DBMCP_INSTALL_CHANNEL";
 
+/// Console Do Not Track opt-out; read by the loader, not a setting.
+pub(crate) const DO_NOT_TRACK_VAR: &str = "DO_NOT_TRACK";
+
 /// Removed `DBMCP_PII_*` env names, each with the setting that replaced it.
 ///
 /// A non-empty one stops startup, naming the replacement's env var.

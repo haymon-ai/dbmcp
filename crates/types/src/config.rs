@@ -29,6 +29,6 @@ pub struct Config {
     /// SSH tunnel settings (`None` = connect to the database directly).
     pub ssh: Option<ssh::Config>,
 
-    /// Telemetry settings (`None` = telemetry resolved off).
-    pub telemetry: Option<telemetry::Config>,
+    /// Telemetry settings, or why telemetry resolved off.
+    pub telemetry: Result<telemetry::Config, telemetry::Off>,
 }
