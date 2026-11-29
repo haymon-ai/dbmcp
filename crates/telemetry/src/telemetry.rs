@@ -122,10 +122,10 @@ impl Telemetry {
 /// Starts telemetry for a `backend` server and counts `dbmcp.process.starts`.
 ///
 /// `server` reports the connected server's line and tier, read on the first
-/// `Ok` tool call. Telemetry is off when `telemetry` is an
-/// [`Off`](telemetry::Off) reason or the client or exporter fails to build;
-/// [`Telemetry::notice`] then names the reason. Never installs a global meter provider; only the first started
-/// pipeline records.
+/// `Ok` tool call. Telemetry is off when `telemetry` is `Err` or the client
+/// or exporter fails to build; [`Telemetry::notice`] then names the reason.
+/// Never installs a global meter provider; only the first started pipeline
+/// records.
 pub fn start(
     telemetry: &Result<telemetry::Config, telemetry::Off>,
     backend: Backend,

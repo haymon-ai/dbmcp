@@ -134,7 +134,7 @@ struct Resolver<'a> {
     settings: &'a Settings,
     /// The home directory, for `~` and the `known_hosts` default.
     home: Option<&'a Path>,
-    /// The process environment, for the install channel.
+    /// The process environment, for the install channel and `DO_NOT_TRACK`.
     environment: &'a HashMap<String, String>,
 }
 
@@ -404,9 +404,10 @@ impl Resolver<'_> {
     /// Resolves telemetry to its section, or why it is off.
     ///
     /// Off under `mode: off`, and under `DO_NOT_TRACK` for `otlp` to the
-    /// default collector. A set `telemetry.endpoint` gives [`telemetry::Destination::Own`] with
-    /// the user's extras, else [`telemetry::Destination::Default`]. Also
-    /// returns the settings' problems, checked in every mode.
+    /// default collector. A set `telemetry.endpoint` gives
+    /// [`telemetry::Destination::Own`] with the user's extras, else
+    /// [`telemetry::Destination::Default`]. Also returns the settings'
+    /// problems, checked in every mode.
     fn telemetry(&self) -> (Result<telemetry::Config, telemetry::Off>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
@@ -427,10 +428,17 @@ impl Resolver<'_> {
                 .flatten(),
         );
 
+        let do_not_track = self.environment.get(env::DO_NOT_TRACK_VAR).is_some_and(|value| {
+            let value = value.trim();
+            value == "1" || value.eq_ignore_ascii_case("true")
+        });
         let sink = match self
             .enumeration(env::TELEMETRY_MODE, choices::TELEMETRY_MODE)
             .unwrap_or(telemetry::Mode::DEFAULT)
         {
+            telemetry::Mode::Otlp if do_not_track && user_endpoint.is_none() => {
+                return (Err(telemetry::Off::DoNotTrack), errors);
+            }
             telemetry::Mode::Otlp => telemetry::Sink::Otlp,
             telemetry::Mode::Log => telemetry::Sink::Log,
             telemetry::Mode::Off => return (Err(telemetry::Off::Mode), errors),
@@ -459,13 +467,6 @@ impl Resolver<'_> {
             },
             None => telemetry::Destination::Default,
         };
-        let do_not_track = self.environment.get(env::DO_NOT_TRACK_VAR).is_some_and(|value| {
-            let value = value.trim();
-            value == "1" || value.eq_ignore_ascii_case("true")
-        });
-        if do_not_track && sink == telemetry::Sink::Otlp && matches!(destination, telemetry::Destination::Default) {
-            return (Err(telemetry::Off::DoNotTrack), errors);
-        }
         let config = telemetry::Config {
             sink,
             destination,
@@ -2131,6 +2132,7 @@ mod tests {
 
     const ENDPOINT: &str = "DBMCP_TELEMETRY_ENDPOINT";
     const MODE: &str = "DBMCP_TELEMETRY_MODE";
+    const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
 
     /// Whether `destination` is the user's collector without extras.
     fn is_bare_own(destination: &telemetry::Destination) -> bool {
@@ -2266,14 +2268,6 @@ mod tests {
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
     }
 
-    const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
-
-    #[test]
-    fn do_not_track_turns_off_the_default_collector() {
-        let off = resolved(&Fixture::new().env(DO_NOT_TRACK, "1")).err();
-        assert_eq!(off, Some(telemetry::Off::DoNotTrack));
-    }
-
     #[test]
     fn do_not_track_overrides_an_explicit_otlp_mode() {
         let off = resolved(&Fixture::new().env(MODE, "otlp").env(DO_NOT_TRACK, "1")).err();
@@ -2342,7 +2336,7 @@ mod tests {
         assert_eq!(
             resolved(&markers(Fixture::new())).expect("on").sink,
             telemetry::Sink::Otlp,
-            "only telemetry.mode: off turns it off"
+            "CI variables do not turn it off"
         );
         let own = resolved(&markers(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
         assert_eq!(own.sink, telemetry::Sink::Otlp);
