@@ -8,7 +8,7 @@
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server};
-use dbmcp_sql::is_connection_error;
+use dbmcp_sql::error_kind;
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_ssh::Tunnel;
 use dbmcp_types::{Config, Transport, database};
@@ -67,7 +67,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
             tunnelled.database.port = local_addr.port();
             let last_error = tunnel.last_error().clone();
             let context = ErrorContext::new(move |error| {
-                is_connection_error(error)
+                (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
                     .then(|| last_error.get())
                     .flatten()
                     .map(|cause| format!("SSH tunnel: {cause}"))
