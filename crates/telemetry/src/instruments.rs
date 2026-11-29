@@ -66,6 +66,21 @@ impl Outcome {
             Self::ToolError => "tool_error",
         })
     }
+
+    /// Returns the outcome whose `error.type` is `kind`, if any.
+    #[must_use]
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        [
+            Self::Refused,
+            Self::DbError,
+            Self::Timeout,
+            Self::Connection,
+            Self::Invalid,
+            Self::ToolError,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.error_type() == Some(kind))
+    }
 }
 
 /// The connected server's line and tier, as `dbmcp.process.ready` reports them.
@@ -87,6 +102,7 @@ pub(crate) struct Instruments {
     calls: Counter<u64>,
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
+    server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     called: AtomicBool,
     clients: Mutex<Vec<String>>,
@@ -94,7 +110,7 @@ pub(crate) struct Instruments {
 
 impl Instruments {
     /// Builds every instrument from `meter`; uptime counts from now.
-    pub(crate) fn new(meter: &Meter) -> Self {
+    pub(crate) fn new(meter: &Meter, server: fn() -> Option<Server<'static>>) -> Self {
         let started = Instant::now();
         Self {
             starts: meter.u64_counter("dbmcp.process.starts").with_unit("{start}").build(),
@@ -105,6 +121,7 @@ impl Instruments {
                 .with_unit("s")
                 .with_callback(move |observer| observer.observe(started.elapsed().as_secs(), &[]))
                 .build(),
+            server,
             readied: AtomicBool::new(false),
             called: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
@@ -116,11 +133,12 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).starts.add(1, &[]);
     }
 
-    fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, server: Option<Server<'_>>) {
+    fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
         let client = self.admit(client_name(client));
         self.called.store(true, Ordering::Relaxed);
         if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
-            let (line, tier) = server.map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
+            let (line, tier) =
+                (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
             self.ready.add(
                 1,
                 &[
@@ -166,11 +184,10 @@ pub(crate) fn tool_called() -> bool {
 ///
 /// `client` is the client's raw name, guarded to a bounded set of labels.
 /// The first `Ok` call of the process also counts `dbmcp.process.ready` with
-/// `server`'s line and tier; `None` reports `other` and `unknown`. A no-op
-/// while telemetry is off.
-pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, server: Option<Server<'_>>) {
+/// the server [`crate::start`] was given. A no-op while telemetry is off.
+pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_call(name, outcome, client, server);
+        instruments.tool_call(name, outcome, client);
     }
 }
 
@@ -233,13 +250,17 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
+            Self::with(|| Some(SUPPORTED))
+        }
+
+        fn with(server: fn() -> Option<Server<'static>>) -> Self {
             let exporter = InMemoryMetricExporterBuilder::new()
                 .with_temporality(Temporality::Delta)
                 .build();
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE));
+            let instruments = Instruments::new(&provider.meter(SCOPE), server);
             Self {
                 exporter,
                 provider,
@@ -296,16 +317,14 @@ mod tests {
             .collect()
     }
 
-    fn supported() -> Server<'static> {
-        Server {
-            line: Some("3.54"),
-            tier: "supported",
-        }
-    }
+    const SUPPORTED: Server<'static> = Server {
+        line: Some("3.54"),
+        tier: "supported",
+    };
 
     #[test]
     fn recording_without_start_is_a_no_op() {
-        tool_call("read".into(), Outcome::Ok, Some("claude-code"), Some(supported()));
+        tool_call("read".into(), Outcome::Ok, Some("claude-code"));
 
         assert!(INSTRUMENTS.get().is_none());
         assert!(!tool_called());
@@ -317,10 +336,10 @@ mod tests {
         harness.instruments.starts.add(1, &[]);
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), Some(supported()));
+            .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
         harness
             .instruments
-            .tool_call("write".into(), Outcome::Refused, Some("claude-code"), Some(supported()));
+            .tool_call("write".into(), Outcome::Refused, Some("claude-code"));
 
         let shape: Vec<_> = harness
             .export()
@@ -375,9 +394,7 @@ mod tests {
             Some("tool_error"),
         ];
         for outcome in OUTCOMES {
-            harness
-                .instruments
-                .tool_call("explain".into(), outcome, Some("cursor"), Some(supported()));
+            harness.instruments.tool_call("explain".into(), outcome, Some("cursor"));
         }
 
         let mut expected: Vec<Point> = errors
@@ -395,12 +412,20 @@ mod tests {
     }
 
     #[test]
+    fn from_kind_reads_each_error_type_back() {
+        for outcome in OUTCOMES {
+            let back = outcome.error_type().and_then(Outcome::from_kind);
+            assert_eq!(back, (outcome != Outcome::Ok).then_some(outcome));
+        }
+        assert_eq!(Outcome::from_kind("spoof"), None);
+    }
+
+    #[test]
     fn ready_fires_once_on_the_first_ok_call_with_line_tier_and_client() {
         let harness = Harness::new();
-        let server = supported();
         harness
             .instruments
-            .tool_call("read".into(), Outcome::DbError, Some("first"), Some(server));
+            .tool_call("read".into(), Outcome::DbError, Some("first"));
         assert!(
             harness.points("dbmcp.process.ready").is_empty(),
             "an error is not ready"
@@ -408,10 +433,10 @@ mod tests {
 
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), Some(server));
+            .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"), Some(server));
+            .tool_call("read".into(), Outcome::Ok, Some("cursor"));
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -426,14 +451,14 @@ mod tests {
         );
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"), Some(server));
+            .tool_call("read".into(), Outcome::Ok, Some("cursor"));
         assert!(harness.points("dbmcp.process.ready").is_empty(), "ready fired again");
     }
 
     #[test]
     fn ready_without_a_server_reports_other_and_unknown() {
-        let harness = Harness::new();
-        harness.instruments.tool_call("objects".into(), Outcome::Ok, None, None);
+        let harness = Harness::with(|| None);
+        harness.instruments.tool_call("objects".into(), Outcome::Ok, None);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -453,9 +478,7 @@ mod tests {
         let harness = Harness::new();
         assert!(!harness.instruments.called());
 
-        harness
-            .instruments
-            .tool_call("read".into(), Outcome::Invalid, None, None);
+        harness.instruments.tool_call("read".into(), Outcome::Invalid, None);
 
         assert!(harness.instruments.called());
     }
@@ -504,11 +527,9 @@ mod tests {
         for name in names.iter().chain(&names) {
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Invalid, Some(name), None);
+                .tool_call("read".into(), Outcome::Invalid, Some(name));
         }
-        harness
-            .instruments
-            .tool_call("read".into(), Outcome::Invalid, Some(""), None);
+        harness.instruments.tool_call("read".into(), Outcome::Invalid, Some(""));
 
         let mut sent: Vec<_> = harness
             .points("dbmcp.tool.calls")
@@ -539,12 +560,13 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(&provider.meter(SCOPE));
+        let instruments = Instruments::new(&provider.meter(SCOPE), || {
+            Some(Server {
+                line: None,
+                tier: "best_effort",
+            })
+        });
         instruments.starts.add(1, &[]);
-        let server = Server {
-            line: None,
-            tier: "best_effort",
-        };
         // Every admitted name at the longest length, then `other` and `unknown`.
         let mut clients: Vec<String> = (0..CLIENT_NAMES_MAX)
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
@@ -553,7 +575,7 @@ mod tests {
         for client in &clients {
             for tool in ["objects", "read", "write", "explain"] {
                 for outcome in OUTCOMES {
-                    instruments.tool_call(tool.into(), outcome, Some(client), Some(server));
+                    instruments.tool_call(tool.into(), outcome, Some(client));
                 }
             }
         }

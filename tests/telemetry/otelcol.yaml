@@ -1,0 +1,20 @@
+# functional_telemetry collector: OTLP/HTTPS in, one JSON line per export to stdout.
+receivers:
+    otlp:
+        protocols:
+            http:
+                endpoint: 0.0.0.0:4318
+                tls:
+                    cert_file: /tls/server.pem
+                    key_file: /tls/server.key
+
+exporters:
+    file:
+        path: /dev/stdout
+        format: json
+
+service:
+    pipelines:
+        metrics:
+            receivers: [otlp]
+            exporters: [file]

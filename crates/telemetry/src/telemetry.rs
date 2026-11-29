@@ -12,7 +12,7 @@ use tracing::level_filters::LevelFilter;
 use ureq::Proxy;
 
 use crate::client::Client;
-use crate::instruments::{self, Instruments, SCOPE};
+use crate::instruments::{self, Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::{pipeline, resource};
 
@@ -97,11 +97,16 @@ impl Telemetry {
 
 /// Starts telemetry for a `backend` server and counts `dbmcp.process.starts`.
 ///
-/// Telemetry is off when `telemetry` is `None` or when the client or
-/// exporter fails to build; [`Telemetry::notice`] then names the reason.
-/// Never installs a global meter provider; only the first started pipeline
-/// records.
-pub fn start(telemetry: Option<&telemetry::Config>, backend: Backend) -> Telemetry {
+/// `server` reports the connected server's line and tier, read on the first
+/// `Ok` tool call. Telemetry is off when `telemetry` is `None` or when the
+/// client or exporter fails to build; [`Telemetry::notice`] then names the
+/// reason. Never installs a global meter provider; only the first started
+/// pipeline records.
+pub fn start(
+    telemetry: Option<&telemetry::Config>,
+    backend: Backend,
+    server: fn() -> Option<Server<'static>>,
+) -> Telemetry {
     let Some(telemetry) = telemetry else {
         return Telemetry {
             live: None,
@@ -110,7 +115,7 @@ pub fn start(telemetry: Option<&telemetry::Config>, backend: Backend) -> Telemet
     };
     match provider(backend, telemetry, Proxy::try_from_env()) {
         Ok(provider) => {
-            Instruments::new(&provider.meter(SCOPE)).install();
+            Instruments::new(&provider.meter(SCOPE), server).install();
             Telemetry {
                 live: Some(Live {
                     provider,
