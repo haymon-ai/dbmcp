@@ -225,6 +225,8 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
 
 /// Warns once per process when the server is outside Supported.
 ///
+/// The server is also recorded with [`support::observe`].
+///
 /// Sets `checked` only once every read succeeded, so a failed read or probe
 /// leaves the check to the next connection.
 async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, backend: database::Backend, rules: bool) {
@@ -252,12 +254,9 @@ async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, back
     if checked.swap(true, Ordering::AcqRel) {
         return;
     }
-    let tier = support::classify(
-        backend,
-        Line::from_version_num(num),
-        variant,
-        version::pre_release(&text),
-    );
+    let line = Line::from_version_num(num);
+    let tier = support::classify(backend, line, variant, version::pre_release(&text));
+    support::observe(backend, line, &tier);
     if let Some(warning) = tier.warning(rules) {
         warn!("{warning}");
     }

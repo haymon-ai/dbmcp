@@ -191,6 +191,9 @@ impl MysqlConnection {
 
 /// Warns once per process on a [`BackendMismatch`] or a server outside Supported.
 ///
+/// A classified server is recorded with [`support::observe`]; a mismatch or
+/// an unparsable version records nothing, so [`support::observed`] stays `None`.
+///
 /// Sets `checked` only once every read succeeded, so a failed read or probe
 /// leaves the check to the next connection.
 async fn check_version(
@@ -227,7 +230,9 @@ async fn check_version(
             },
             None => None,
         };
-        support::classify(backend, line, variant, false).warning(rules)
+        let tier = support::classify(backend, line, variant, false);
+        support::observe(backend, line, &tier);
+        tier.warning(rules)
     } else {
         debug!("could not parse the server version; skipping the version tier check");
         None
