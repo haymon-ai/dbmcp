@@ -20,7 +20,7 @@ pub const CLIENT_HEADERS: [&str; 5] = [
 pub struct Config {
     /// What the pipeline does with each request.
     pub sink: Sink,
-    /// The collector requests are addressed to, with the user's extras.
+    /// The collector requests go to.
     pub destination: Destination,
     /// Export interval.
     pub interval: Duration,

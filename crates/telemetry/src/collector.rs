@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,8 +14,9 @@ use bytes::Bytes;
 use dbmcp_types::telemetry::{self, Channel, Destination, Sink};
 use http::{Request, Response};
 use opentelemetry_http::{HttpClient, HttpError};
+use secrecy::SecretString;
 
-/// `otlp` settings for the user's collector at `endpoint`, without extras.
+/// `otlp` settings for [`own`]`(endpoint)`.
 pub(crate) fn config(endpoint: &str) -> telemetry::Config {
     telemetry::Config {
         sink: Sink::Otlp,
@@ -26,10 +28,18 @@ pub(crate) fn config(endpoint: &str) -> telemetry::Config {
 
 /// The user's collector at `endpoint`, without extras.
 pub(crate) fn own(endpoint: &str) -> Destination {
+    own_with(endpoint, &[], None)
+}
+
+/// The user's collector at `endpoint` with `headers` and `ssl_ca`.
+pub(crate) fn own_with(endpoint: &str, headers: &[(&str, &str)], ssl_ca: Option<PathBuf>) -> Destination {
     Destination::Own {
         endpoint: endpoint.to_owned(),
-        headers: BTreeMap::new(),
-        ssl_ca: None,
+        headers: headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), SecretString::from(*value)))
+            .collect(),
+        ssl_ca,
         resource_attributes: BTreeMap::new(),
     }
 }

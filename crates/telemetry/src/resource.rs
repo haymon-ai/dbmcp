@@ -11,7 +11,7 @@ pub(crate) fn build(backend: Backend, telemetry: &telemetry::Config) -> Resource
 
 /// Builds the resource from `Resource::builder_empty()`, never from `OTEL_*`.
 ///
-/// Order: semconv keys, then the user's collector's `resource_attributes`,
+/// Order: semconv keys, then the user's `resource_attributes`,
 /// then `dbmcp.*` keys; a later key replaces an earlier one.
 fn resource(backend: Backend, telemetry: &telemetry::Config, os: &str, arch: &str) -> Resource {
     let mut semconv = vec![
@@ -22,19 +22,18 @@ fn resource(backend: Backend, telemetry: &telemetry::Config, os: &str, arch: &st
     semconv.extend(os_type(os).map(|value| KeyValue::new("os.type", value)));
     semconv.extend(host_arch(arch).map(|value| KeyValue::new("host.arch", value)));
 
-    let own = match &telemetry.destination {
-        Destination::Default => None,
-        Destination::Own {
-            resource_attributes, ..
-        } => Some(resource_attributes),
-    };
-    Resource::builder_empty()
-        .with_attributes(semconv)
-        .with_attributes(
-            own.into_iter()
-                .flatten()
+    let mut builder = Resource::builder_empty().with_attributes(semconv);
+    if let Destination::Own {
+        resource_attributes, ..
+    } = &telemetry.destination
+    {
+        builder = builder.with_attributes(
+            resource_attributes
+                .iter()
                 .map(|(key, value)| KeyValue::new(key.clone(), value.clone())),
-        )
+        );
+    }
+    builder
         .with_attribute(KeyValue::new("dbmcp.install.channel", telemetry.channel.as_str()))
         .build()
 }

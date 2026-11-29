@@ -403,10 +403,9 @@ impl Resolver<'_> {
 
     /// Resolves telemetry to its section, or `None` under `mode: off`.
     ///
-    /// The destination is [`telemetry::Destination::Own`] when the user set
-    /// `telemetry.endpoint`, carrying the headers, CA, and resource
-    /// attributes, else [`telemetry::Destination::Default`] without them.
-    /// Also returns the settings' problems, checked in every mode.
+    /// A set `telemetry.endpoint` gives [`telemetry::Destination::Own`] with
+    /// the user's extras, else [`telemetry::Destination::Default`]. Also
+    /// returns the settings' problems, checked in every mode.
     fn telemetry(&self) -> (Option<telemetry::Config>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
@@ -2124,13 +2123,6 @@ mod tests {
 
     const ENDPOINT: &str = "DBMCP_TELEMETRY_ENDPOINT";
     const MODE: &str = "DBMCP_TELEMETRY_MODE";
-    /// The default endpoint's metrics URL.
-    const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
-
-    /// Whether `destination` is the maintainers' collector.
-    fn is_default(destination: &telemetry::Destination) -> bool {
-        matches!(destination, telemetry::Destination::Default)
-    }
 
     /// Whether `destination` is the user's collector without extras.
     fn is_bare_own(destination: &telemetry::Destination) -> bool {
@@ -2145,14 +2137,12 @@ mod tests {
     fn telemetry_defaults_to_otlp_to_the_default_endpoint() {
         let config = resolved(&Fixture::new()).expect("on");
         assert_eq!(config.sink, telemetry::Sink::Otlp);
-        assert!(is_default(&config.destination));
-        assert_eq!(config.destination.endpoint(), DEFAULT_METRICS);
+        assert!(matches!(config.destination, telemetry::Destination::Default));
         assert_eq!(config.interval.as_secs(), 3600);
     }
 
     #[test]
     fn default_metrics_url_is_the_default_endpoint_with_its_path() {
-        assert_eq!(telemetry::Config::DEFAULT_METRICS, DEFAULT_METRICS);
         assert_eq!(
             validate::telemetry::metrics_url(telemetry::Config::DEFAULT_ENDPOINT)
                 .ok()
@@ -2181,7 +2171,7 @@ mod tests {
         );
         let log = resolved(&Fixture::new().env(MODE, "log")).expect("on");
         assert_eq!(log.sink, telemetry::Sink::Log);
-        assert!(is_default(&log.destination));
+        assert!(matches!(log.destination, telemetry::Destination::Default));
     }
 
     #[test]
@@ -2254,7 +2244,10 @@ mod tests {
                 .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
         };
         let default = resolved(&otel(Fixture::new())).expect("OTEL_SDK_DISABLED is not read");
-        assert!(is_default(&default.destination), "OTEL_* never changes the endpoint");
+        assert!(
+            matches!(default.destination, telemetry::Destination::Default),
+            "OTEL_* never changes the endpoint"
+        );
         assert_eq!(
             default.interval.as_secs(),
             3600,
@@ -2424,7 +2417,10 @@ mod tests {
                 "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
                 "deployment.environment.name=acme",
             );
-        assert!(is_default(&resolved(&ignored).expect("on").destination));
+        assert!(matches!(
+            resolved(&ignored).expect("on").destination,
+            telemetry::Destination::Default
+        ));
     }
 
     #[test]

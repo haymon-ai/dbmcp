@@ -29,9 +29,9 @@ pub(crate) const MAX_REQUEST: usize = 64 * 1024;
 
 /// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
 ///
-/// Above [`EXPORT_TIMEOUT`], so a failed exit export usually
-/// returns its error, and logs it, inside the bound. A retry started late
-/// gets a fresh export timeout and can run past it, logged as abandoned.
+/// Above [`EXPORT_TIMEOUT`], so a failed exit export usually returns its
+/// error, and logs it, inside the bound. A retry started late gets a fresh
+/// export timeout and can run past it, logged as abandoned.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
@@ -59,7 +59,6 @@ pub struct Telemetry {
 #[derive(Debug)]
 struct Live {
     provider: SdkMeterProvider,
-    /// The young-process skip applies to [`Sink::Otlp`] alone.
     sink: Sink,
     started: Instant,
 }
@@ -187,18 +186,13 @@ fn provider(
                 telemetry.interval,
                 retry,
             ),
-            format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine"),
+            log_notice(),
         ),
         Sink::Otlp => {
             let client = Client::new(&telemetry.destination, proxy).map_err(|error| error.to_string())?;
             (
                 meter_provider(client, endpoint, resource, telemetry.interval, retry),
-                format!(
-                    "telemetry: sending {WHAT} to {} every {}s and at exit; turn off with \
-                     DBMCP_TELEMETRY_MODE=off; details: {DETAILS}",
-                    host(endpoint),
-                    telemetry.interval.as_secs()
-                ),
+                otlp_notice(endpoint, telemetry.interval),
             )
         }
     };
@@ -206,12 +200,25 @@ fn provider(
     Ok((provider, notice))
 }
 
+fn otlp_notice(endpoint: &str, interval: Duration) -> String {
+    format!(
+        "telemetry: sending {WHAT} to {} every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
+         details: {DETAILS}",
+        host(endpoint),
+        interval.as_secs()
+    )
+}
+
+fn log_notice() -> String {
+    format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine")
+}
+
 /// Builds a meter provider exporting through `client` every `interval`.
 ///
-/// Protobuf, delta temporality, one periodic reader. Sets endpoint,
-/// protocol, timeout, and temporality in code, not from `OTEL_*`. The
-/// exporter still merges `OTEL_*` headers into each request, so `client`
-/// must not forward request headers.
+/// Sets endpoint, protocol (protobuf), timeout, and delta temporality in
+/// code, not from `OTEL_*`; one periodic reader. The exporter still merges
+/// `OTEL_*` headers into each request, so `client` must not forward request
+/// headers.
 pub(crate) fn meter_provider<C: HttpClient + 'static>(
     client: C,
     endpoint: &str,
@@ -265,11 +272,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::process::Command;
 
-    use dbmcp_types::telemetry::Destination;
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
     use prost::Message as _;
-    use secrecy::SecretString;
 
     use std::sync::{Arc, Mutex};
 
@@ -292,22 +297,13 @@ mod tests {
 
     fn otlp(url: &str, headers: &[(&str, &str)]) -> telemetry::Config {
         telemetry::Config {
-            destination: Destination::Own {
-                endpoint: url.to_owned(),
-                headers: headers
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), SecretString::from(*value)))
-                    .collect(),
-                ssl_ca: None,
-                resource_attributes: BTreeMap::new(),
-            },
+            destination: collector::own_with(url, headers, None),
             ..collector::config(url)
         }
     }
 
-    /// Builds `telemetry`'s meter provider with no proxy.
-    fn built(telemetry: &telemetry::Config) -> SdkMeterProvider {
-        provider(Backend::Sqlite, telemetry, None).expect("provider builds").0
+    fn built(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
+        provider(Backend::Sqlite, telemetry, proxy).expect("provider builds").0
     }
 
     /// Counts one `dbmcp.process.starts` on `provider`.
@@ -321,7 +317,7 @@ mod tests {
     }
 
     fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
-        let provider = count(provider(Backend::Sqlite, telemetry, proxy).expect("provider builds").0);
+        let provider = count(built(telemetry, proxy));
         let _ = provider.force_flush();
         provider
     }
@@ -455,7 +451,7 @@ mod tests {
     #[test]
     fn body_over_the_cap_is_neither_sent_nor_retried() {
         let collector = Collector::start(Answer::status(200));
-        let provider = built(&otlp(&collector.url(), &[]));
+        let provider = built(&otlp(&collector.url(), &[]), None);
         let counter = provider.meter(SCOPE).u64_counter("dbmcp.tool.calls").build();
         for n in 0..2_000 {
             counter.add(
@@ -511,12 +507,12 @@ mod tests {
     /// test; the reader and shutdown threads log outside a scoped default.
     fn capture() -> Arc<Mutex<Vec<u8>>> {
         let buffer = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&buffer);
+        let writer = Arc::clone(&buffer);
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
             .without_time()
-            .with_writer(move || Buffer(Arc::clone(&sink)))
+            .with_writer(move || Buffer(Arc::clone(&writer)))
             .finish();
         tracing::subscriber::set_global_default(subscriber).expect("one subscriber per test process");
         buffer
@@ -526,7 +522,7 @@ mod tests {
 
     impl std::io::Write for Buffer {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("sink").extend_from_slice(bytes);
+            self.0.lock().expect("buffer").extend_from_slice(bytes);
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -536,7 +532,7 @@ mod tests {
 
     /// The `dbmcp_telemetry` lines logged so far.
     fn ours(buffer: &Mutex<Vec<u8>>) -> Vec<String> {
-        String::from_utf8_lossy(&buffer.lock().expect("sink"))
+        String::from_utf8_lossy(&buffer.lock().expect("buffer"))
             .lines()
             .filter(|line| line.contains("dbmcp_telemetry"))
             .map(ToOwned::to_owned)
@@ -544,7 +540,7 @@ mod tests {
     }
 
     fn counted(telemetry: &telemetry::Config) -> SdkMeterProvider {
-        count(built(telemetry))
+        count(built(telemetry, None))
     }
 
     #[test]
@@ -687,31 +683,19 @@ mod tests {
         assert_eq!(host("http://[::1]:4318/v1/metrics"), "[::1]");
     }
 
-    const OWN: &str = "https://otel.example.com:4318/base/v1/metrics?tenant=a";
-
-    /// The notice of the pipeline built for `sink` and `destination`.
-    ///
-    /// Nothing is recorded, so dropping the provider sends nothing, not
-    /// even to the default collector.
-    fn notice_of(sink: Sink, destination: Destination) -> String {
-        let telemetry = telemetry::Config {
-            sink,
-            destination,
-            interval: Duration::from_secs(90),
-            ..collector::config(OWN)
-        };
-        provider(Backend::Sqlite, &telemetry, None).expect("provider builds").1
-    }
-
     #[test]
     fn notice_names_the_host_alone_the_interval_and_the_off_switch() {
+        let interval = Duration::from_secs(90);
         assert_eq!(
-            notice_of(Sink::Otlp, Destination::Default),
+            otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name, \
              tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai every 90s and at exit; turn \
              off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/telemetry"
         );
-        assert!(notice_of(Sink::Otlp, collector::own(OWN)).contains(" to otel.example.com every 90s "));
+        assert!(
+            otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a", interval)
+                .contains(" to otel.example.com every 90s ")
+        );
     }
 
     #[test]
@@ -719,8 +703,7 @@ mod tests {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
                         line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr instead \
                         of sending; nothing leaves this machine";
-        assert_eq!(notice_of(Sink::Log, Destination::Default), expected);
-        assert_eq!(notice_of(Sink::Log, collector::own(OWN)), expected);
+        assert_eq!(log_notice(), expected);
     }
 
     #[test]
@@ -729,12 +712,7 @@ mod tests {
         std::fs::write(file.path(), "not a certificate").expect("write");
         let endpoint = "https://127.0.0.1:1/v1/metrics";
         let telemetry = telemetry::Config {
-            destination: Destination::Own {
-                endpoint: endpoint.to_owned(),
-                headers: BTreeMap::new(),
-                ssl_ca: Some(file.path().to_owned()),
-                resource_attributes: BTreeMap::new(),
-            },
+            destination: collector::own_with(endpoint, &[], Some(file.path().to_owned())),
             ..collector::config(endpoint)
         };
 

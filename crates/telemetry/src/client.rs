@@ -54,31 +54,28 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    /// The user's collector's CA joins the `WebPKI` roots for an `https`
-    /// endpoint and is ignored for `http`; its header values are marked
-    /// sensitive. The default collector gets the `WebPKI` roots alone and no
-    /// extra header.
+    /// An own collector's CA joins the `WebPKI` roots for `https` (ignored
+    /// for `http`); its header values are marked sensitive. The default
+    /// collector gets neither.
     pub(crate) fn new(destination: &Destination, proxy: Option<Proxy>) -> Result<Self, ClientError> {
-        let (headers, ssl_ca) = match destination {
-            Destination::Default => (None, None),
-            Destination::Own { headers, ssl_ca, .. } => (Some(headers), ssl_ca.as_deref()),
-        };
         let uri: Uri = destination.endpoint().parse().map_err(|_| ClientError::Uri)?;
-        let roots = match ssl_ca {
-            Some(path) if uri.scheme_str() == Some("https") => {
+        let roots = match destination {
+            Destination::Own { ssl_ca: Some(path), .. } if uri.scheme_str() == Some("https") => {
                 roots_with(&std::fs::read(path).map_err(ClientError::CaRead)?)?
             }
             _ => RootCerts::WebPki,
         };
         let mut map = HeaderMap::new();
-        for (name, value) in headers.into_iter().flatten() {
-            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| ClientError::Header)?;
-            if CLIENT_HEADERS.contains(&name.as_str()) || TRANSPORT_HEADERS.contains(&name.as_str()) {
-                continue;
+        if let Destination::Own { headers, .. } = destination {
+            for (name, value) in headers {
+                let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| ClientError::Header)?;
+                if CLIENT_HEADERS.contains(&name.as_str()) || TRANSPORT_HEADERS.contains(&name.as_str()) {
+                    continue;
+                }
+                let mut value = HeaderValue::from_str(value.expose_secret()).map_err(|_| ClientError::Header)?;
+                value.set_sensitive(true);
+                map.append(name, value);
             }
-            let mut value = HeaderValue::from_str(value.expose_secret()).map_err(|_| ClientError::Header)?;
-            value.set_sensitive(true);
-            map.append(name, value);
         }
         Ok(Self {
             agent: agent(roots, proxy),
@@ -176,26 +173,10 @@ fn roots_with(pem: &[u8]) -> Result<RootCerts, ClientError> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use secrecy::SecretString;
-
     use super::*;
-    use crate::collector::{Answer, Collector};
-
-    /// The user's collector at `endpoint` with `headers` and `ssl_ca`.
-    fn destination(endpoint: &str, headers: &[(&str, &str)], ssl_ca: Option<PathBuf>) -> Destination {
-        Destination::Own {
-            endpoint: endpoint.to_owned(),
-            headers: headers
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), SecretString::from(*value)))
-                .collect(),
-            ssl_ca,
-            resource_attributes: BTreeMap::new(),
-        }
-    }
+    use crate::collector::{Answer, Collector, own_with};
 
     fn request(body: Vec<u8>) -> Request<Bytes> {
         Request::post("http://exporter.invalid/v1/metrics")
@@ -205,7 +186,7 @@ mod tests {
     }
 
     fn own(collector: &Collector, headers: &[(&str, &str)]) -> Client {
-        Client::new(&destination(&collector.url(), headers, None), None).expect("client builds")
+        Client::new(&own_with(&collector.url(), headers, None), None).expect("client builds")
     }
 
     #[tokio::test]
@@ -322,7 +303,7 @@ mod tests {
         std::fs::write(file.path(), "not a certificate").expect("write");
 
         let result = Client::new(
-            &destination("https://127.0.0.1:1/v1/metrics", &[], Some(file.path().to_owned())),
+            &own_with("https://127.0.0.1:1/v1/metrics", &[], Some(file.path().to_owned())),
             None,
         );
 
@@ -333,7 +314,7 @@ mod tests {
     fn ssl_ca_is_ignored_for_an_http_endpoint() {
         let missing = PathBuf::from("/nonexistent/ca.pem");
 
-        let result = Client::new(&destination("http://127.0.0.1:1/v1/metrics", &[], Some(missing)), None);
+        let result = Client::new(&own_with("http://127.0.0.1:1/v1/metrics", &[], Some(missing)), None);
 
         assert!(result.is_ok());
     }
