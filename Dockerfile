@@ -29,4 +29,6 @@ LABEL org.opencontainers.image.title="dbmcp" \
 
 COPY --from=build /out/${TARGETARCH}/dbmcp /dbmcp
 
+ENV DBMCP_INSTALL_CHANNEL=docker
+
 ENTRYPOINT ["/dbmcp"]

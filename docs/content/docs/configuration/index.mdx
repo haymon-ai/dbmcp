@@ -61,6 +61,12 @@ The `master` URL tracks the latest schema; replace `master` with a release tag s
 | [`ssh.strict_host_key_checking`](/features/ssh-tunnel) | `DBMCP_SSH_STRICT_HOST_KEY_CHECKING` | `yes` |
 | [`ssh.keepalive_interval`](/features/ssh-tunnel) | `DBMCP_SSH_KEEPALIVE_INTERVAL` | `30` |
 | [`ssh.local_port`](/features/ssh-tunnel) | `DBMCP_SSH_LOCAL_PORT` | ephemeral |
+| [`telemetry.mode`](/telemetry#turn-it-off) | `DBMCP_TELEMETRY_MODE` | `otlp` |
+| [`telemetry.endpoint`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_ENDPOINT` | `https://telemetry.haymon.ai` |
+| [`telemetry.headers`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_HEADERS` | — |
+| [`telemetry.ssl_ca`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_SSL_CA` | — |
+| [`telemetry.interval`](/telemetry#when) | `DBMCP_TELEMETRY_INTERVAL` | `3600` |
+| [`telemetry.resource_attributes`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | — |
 
 For where these values come from and which source wins, see [Precedence](/configuration/precedence).
 
@@ -76,6 +82,7 @@ The **Type** column in the settings tables determines how a value is written:
 | boolean | `true`/`false`, `1`/`0`, `t`/`f`, `TRUE`/`FALSE`, `True`/`False` | `true` / `false` (or a quoted string from the env set) |
 | enum | One of the listed values, lowercase kebab-case, case-sensitive | Same |
 | list | Comma-separated; items are trimmed, empty items are rejected | YAML sequence (`[a, b]` or one `- item` per line), or a comma-separated string as in the env var; replaces the default wholesale |
+| map | Comma-separated `key=value` pairs; keys and values are trimmed and percent-decoded, empty items are rejected | Mapping of strings, or a comma-separated string as in the env var; replaces lower sources wholesale |
 | path | Process env: relative paths resolve against the working directory. Env file: against the env file's directory; leading `~` expands | Relative paths resolve against the YAML file's directory; leading `~` expands |
 
 `yes`/`no`/`on`/`off` are **not** booleans and are rejected. A default of `—` or *unset* means the setting is absent until you set it.

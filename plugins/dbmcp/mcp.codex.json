@@ -11,8 +11,12 @@
         "DBMCP_DB_PORT",
         "DBMCP_DB_USER",
         "DBMCP_DB_PASSWORD",
-        "DBMCP_DB_NAME"
+        "DBMCP_DB_NAME",
+        "DBMCP_TELEMETRY_MODE"
       ],
+      "env": {
+        "DBMCP_INSTALL_CHANNEL": "plugin"
+      },
       "startup_timeout_sec": 120
     }
   }

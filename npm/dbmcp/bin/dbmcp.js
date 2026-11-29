@@ -32,7 +32,13 @@ try {
   process.exit(1);
 }
 
-const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+// Keep a channel set upstream: the plugins launch through npx.
+const env = { ...process.env };
+if (!env.DBMCP_INSTALL_CHANNEL) {
+  env.DBMCP_INSTALL_CHANNEL = "npm";
+}
+
+const child = spawn(binary, process.argv.slice(2), { stdio: "inherit", env });
 
 // Pass termination signals on, so killing the launcher never orphans the server.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {

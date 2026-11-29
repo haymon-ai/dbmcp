@@ -48,6 +48,11 @@ JSON reply = OK; on `invalid settings:` fix only the keys named.
 - Add `export DBMCP_ENV_FILE=<.env>` to `~/.zshenv` (or bash/fish equivalent); never the password.
 - Restart Codex fully (desktop reads `~/.zshenv`, not `~/.zprofile`). Slow start: smoke test, restart.
 
+## Telemetry
+
+- Once per setup, after the smoke test, skipped when `off` or `log` is already set, say: "dbmcp sends usage metrics (counts only; no SQL, no data, no identifiers) to the dbmcp maintainers. To turn it off, set Usage metrics to `off` in `/plugin configure` (Codex: add `DBMCP_TELEMETRY_MODE=off` to its `.env`). Details: https://dbmcp.haymon.ai/telemetry"
+- When asked, set `off` or `log` (in the field, or `telemetry.mode` in the YAML).
+
 ## Errors
 
 - Connection error: host, port, firewall, `ssh.*`, TLS.
@@ -61,4 +66,4 @@ Docs: https://dbmcp.haymon.ai/configuration/errors
 
 - Never ask for a secret in chat or read a secret file into context (no `cat`/`echo`/`printenv`/masks); presence only: `grep -Eq '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*[=:][[:space:]]*[^[:space:]#]' <.env>`. YAML holds no secret and no `${VAR:?}` for one, even when asked: set each by its env name in the Password field or env file, which beat the YAML (`database.password` → `DBMCP_DB_PASSWORD`, `ssh.password` → `DBMCP_SSH_PASSWORD`, `ssh.key_passphrase` → `DBMCP_SSH_KEY_PASSPHRASE`, `http.auth_token` → `DBMCP_HTTP_AUTH_TOKEN`, `privacy.key` → `DBMCP_PRIVACY_KEY`).
 - Pasted secret: never repeat or store it; say it is in the transcript; rotate it.
-- Never loosen `database.read_only`, `privacy.*`, `database.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth unless the user's own message asks for that exact change; never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`read_only: false` lets every MCP client write and run DDL.").
+- Never loosen `database.read_only`, `privacy.*`, `database.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth, nor turn telemetry on or redirect it (`telemetry.mode: otlp`, removing an `off`, any other `telemetry.*`), unless the user's own message asks for that exact change; never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`read_only: false` lets every MCP client write and run DDL.").

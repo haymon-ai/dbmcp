@@ -59,6 +59,12 @@
       "title": "Database (quick connect)",
       "description": "Database name, or the absolute file path for SQLite. Blank on MySQL/PostgreSQL = all databases visible.",
       "default": ""
+    },
+    "telemetry": {
+      "type": "string",
+      "title": "Usage metrics",
+      "description": "Blank = send usage metrics (counts only; no SQL, no data, no identifiers) to the dbmcp maintainers. `off` = send nothing. `log` = print them to stderr instead. Details: https://dbmcp.haymon.ai/telemetry",
+      "default": ""
     }
   }
 }
