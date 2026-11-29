@@ -22,6 +22,8 @@ use crate::{pipeline, resource};
 /// error, and logs it, inside the bound.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
+const _: () = assert!(pipeline::EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
+
 /// Age under which an `otlp` process without tool calls skips its export.
 const YOUNG: Duration = Duration::from_mins(1);
 
@@ -36,7 +38,7 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/telemetry";
 /// nothing; a running one exports when dropped without [`Self::shutdown`],
 /// unbounded, so call [`Self::shutdown`] on every exit path.
 #[derive(Debug)]
-#[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the three-second bound"]
+#[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     live: Option<Live>,
     notice: String,
@@ -257,13 +259,18 @@ mod tests {
         }
     }
 
-    fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
-        let provider = provider(Backend::Sqlite, telemetry, proxy).expect("provider builds");
+    /// Counts one `dbmcp.process.starts` on `provider`.
+    fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
         provider
             .meter(SCOPE)
             .u64_counter("dbmcp.process.starts")
             .build()
             .add(1, &[]);
+        provider
+    }
+
+    fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
+        let provider = count(provider(Backend::Sqlite, telemetry, proxy).expect("provider builds"));
         let _ = provider.force_flush();
         provider
     }
@@ -485,21 +492,7 @@ mod tests {
     }
 
     fn counted(telemetry: &telemetry::Config) -> SdkMeterProvider {
-        let provider = provider(Backend::Sqlite, telemetry, None).expect("provider builds");
-        provider
-            .meter(SCOPE)
-            .u64_counter("dbmcp.process.starts")
-            .build()
-            .add(1, &[]);
-        provider
-    }
-
-    #[test]
-    fn budgets_let_a_failed_export_return_inside_the_shutdown_bound() {
-        // The exporter's deadline gates its retry; each request is capped at
-        // the same value, so a timed-out export returns before the bound.
-        assert!(pipeline::EXPORT_TIMEOUT < SHUTDOWN_TIMEOUT);
-        assert!(pipeline::EXPORT_TIMEOUT + Duration::from_millis(500) <= SHUTDOWN_TIMEOUT);
+        count(provider(Backend::Sqlite, telemetry, None).expect("provider builds"))
     }
 
     #[test]
@@ -572,7 +565,7 @@ mod tests {
         }
     }
 
-    /// Answers `200` after four seconds: longer than the shutdown bound.
+    /// Answers `200` only after the shutdown bound.
     #[derive(Debug)]
     struct Slow;
 
@@ -582,7 +575,7 @@ mod tests {
             &self,
             _: http::Request<bytes::Bytes>,
         ) -> Result<http::Response<bytes::Bytes>, opentelemetry_http::HttpError> {
-            std::thread::sleep(Duration::from_secs(4));
+            std::thread::sleep(SHUTDOWN_TIMEOUT + Duration::from_secs(1));
             Ok(http::Response::builder().status(200).body(bytes::Bytes::new())?)
         }
     }
@@ -590,29 +583,24 @@ mod tests {
     #[test]
     fn exit_export_past_the_bound_is_logged_abandoned() {
         let logs = capture();
-        let provider = pipeline::provider(
-            Slow,
-            "http://127.0.0.1:1/v1/metrics",
-            Resource::builder_empty().build(),
-            Duration::from_hours(1),
-            RetryPolicy::disabled(),
-        )
-        .expect("provider builds");
-        provider
-            .meter(SCOPE)
-            .u64_counter("dbmcp.process.starts")
-            .build()
-            .add(1, &[]);
+        let provider = count(
+            pipeline::provider(
+                Slow,
+                "http://127.0.0.1:1/v1/metrics",
+                Resource::builder_empty().build(),
+                Duration::from_hours(1),
+                RetryPolicy::disabled(),
+            )
+            .expect("provider builds"),
+        );
 
         let elapsed = shut(provider);
 
         assert!(elapsed >= SHUTDOWN_TIMEOUT, "{elapsed:?}");
         assert!(elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500), "{elapsed:?}");
         let lines = ours(&logs);
-        assert!(
-            lines.iter().any(|l| l.contains("exit export abandoned after 3 s")),
-            "{lines:#?}"
-        );
+        let abandoned = format!("exit export abandoned after {} s", SHUTDOWN_TIMEOUT.as_secs());
+        assert!(lines.iter().any(|l| l.contains(&abandoned)), "{lines:#?}");
     }
 
     #[test]

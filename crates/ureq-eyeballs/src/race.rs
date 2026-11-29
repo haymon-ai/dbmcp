@@ -31,69 +31,65 @@ pub(crate) fn interleave(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
 
 /// Runs `connect` per address on its own thread; the first success wins.
 ///
-/// Attempts start `delay` apart, or at once when a running one fails.
-/// Losers finish on their own and are dropped: their send hits a closed
-/// channel. Every attempt gets the time left until `deadline`.
+/// Attempts start [`ATTEMPT_DELAY`] apart, or at once when a running one
+/// fails. Losers finish on their own and are dropped: their send hits a
+/// closed channel. Every attempt gets the time left until `deadline`.
 ///
 /// # Errors
 ///
 /// `TimedOut` once `deadline` passes, the last attempt's error when every
 /// attempt failed, `InvalidInput` for no addresses, or the error of a
 /// thread that failed to spawn.
-pub(crate) fn race<T, F>(addrs: &[SocketAddr], deadline: Option<Instant>, delay: Duration, connect: F) -> io::Result<T>
+pub(crate) fn race<T, F>(addrs: &[SocketAddr], deadline: Option<Instant>, connect: F) -> io::Result<T>
 where
     T: Send + 'static,
     F: Fn(SocketAddr, Option<Duration>) -> io::Result<T> + Copy + Send + 'static,
 {
-    let left = || deadline.map(|end| end.saturating_duration_since(Instant::now()));
     let (tx, rx) = mpsc::channel::<io::Result<T>>();
+    let mut queue = addrs.iter().copied();
     let mut pending = 0_usize;
     let mut last: Option<io::Error> = None;
+    let mut next_start = Instant::now();
 
-    for &addr in addrs {
-        let budget = left();
-        if budget == Some(Duration::ZERO) {
-            break;
+    loop {
+        let now = Instant::now();
+        if deadline.is_some_and(|end| now >= end) {
+            return Err(io::ErrorKind::TimedOut.into());
         }
-        let sender = tx.clone();
-        std::thread::Builder::new()
-            .name("ureq-eyeballs".to_owned())
-            .spawn(move || {
-                let _ = sender.send(connect(addr, budget));
-            })?;
-        pending += 1;
-
-        // Wait out the delay, never past the deadline.
-        let wait = budget.map_or(delay, |budget| budget.min(delay));
-        match rx.recv_timeout(wait) {
-            Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(error)) => {
-                pending -= 1;
-                last = Some(error);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => unreachable!("the race holds a sender"),
+        if now >= next_start
+            && let Some(addr) = queue.next()
+        {
+            let budget = deadline.map(|end| end.saturating_duration_since(now));
+            let sender = tx.clone();
+            std::thread::Builder::new()
+                .name("ureq-eyeballs".to_owned())
+                .spawn(move || {
+                    let _ = sender.send(connect(addr, budget));
+                })?;
+            pending += 1;
+            next_start = now + ATTEMPT_DELAY;
+            continue;
         }
-    }
-    drop(tx);
-
-    while pending > 0 {
-        let outcome = match left() {
-            Some(left) => rx
-                .recv_timeout(left)
-                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?,
-            None => rx.recv().map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?,
+        let more = queue.len() > 0;
+        if pending == 0 && !more {
+            return Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to connect to")));
+        }
+        let wake = [more.then_some(next_start), deadline].into_iter().flatten().min();
+        let outcome = match wake {
+            Some(wake) => match rx.recv_timeout(wake.saturating_duration_since(now)) {
+                Ok(outcome) => outcome,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => unreachable!("the race holds a sender"),
+            },
+            None => rx.recv().expect("the race holds a sender"),
         };
         match outcome {
             Ok(stream) => return Ok(stream),
             Err(error) => {
                 pending -= 1;
                 last = Some(error);
+                next_start = Instant::now();
             }
         }
     }
-    if left() == Some(Duration::ZERO) {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
-    Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to connect to")))
 }

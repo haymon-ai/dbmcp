@@ -13,8 +13,8 @@ Happy Eyeballs for [`ureq`](https://crates.io/crates/ureq). One connector step t
 - RFC 8305 ordering — address families alternate, first family leads
 - Staggered, parallel attempts — the next address starts 250 ms after the last, or at once when one fails; the first socket to connect wins
 - Bounded — every attempt gets only the time left in the request's connect timeout
-- Keeps ureq's own SOCKS, CONNECT proxy, and TLS steps; pooling and `Agent::shutdown` keep working
-- Sync, threads only — no async runtime, no macros
+- Works with ureq's own SOCKS, CONNECT proxy, and TLS steps, pooling, and `Agent::shutdown`
+- Sync, threads only; no async runtime
 
 ```rust
 use ureq::unversioned::resolver::DefaultResolver;

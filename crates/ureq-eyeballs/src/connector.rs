@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ureq::unversioned::transport::{ConnectionDetails, Connector, Either, LazyBuffers, ShutdownHandle, Transport};
 
-use crate::race::{ATTEMPT_DELAY, interleave, race};
+use crate::race::{interleave, race};
 use crate::transport::TcpTransport;
 
 /// TCP step for a ureq connector chain; replaces ureq's `TcpConnector`.
@@ -29,7 +29,7 @@ impl<In: Transport> Connector<In> for Eyeballs {
             return Err(ureq::Error::Timeout(details.timeout.reason));
         }
         let deadline = details.timeout.not_zero().map(|after| Instant::now() + *after);
-        let stream = race(&interleave(&details.addrs), deadline, ATTEMPT_DELAY, connect_tcp).map_err(|error| {
+        let stream = race(&interleave(&details.addrs), deadline, connect_tcp).map_err(|error| {
             if error.kind() == io::ErrorKind::TimedOut {
                 ureq::Error::Timeout(details.timeout.reason)
             } else {
