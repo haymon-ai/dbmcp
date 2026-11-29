@@ -14,6 +14,9 @@ use opentelemetry_http::{HttpClient, HttpError};
 use secrecy::{ExposeSecret as _, SecretString};
 use ureq::Proxy;
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{ConnectProxyConnector, Connector as _, RustlsConnector, SocksConnector};
+use ureq_eyeballs::Eyeballs;
 
 use crate::pipeline::EXPORT_TIMEOUT;
 
@@ -102,7 +105,9 @@ impl HttpClient for Client {
         for (name, value) in &self.headers {
             rebuilt.headers_mut().append(name.clone(), value.clone());
         }
-        let mut response = self.agent.run(rebuilt)?;
+        let mut response = self.agent.run(rebuilt).inspect_err(|error| {
+            tracing::debug!(error = failure(error), "telemetry: export request failed");
+        })?;
         let mut read = Vec::new();
         // The status decides the outcome: an error here would read as a
         // network failure, which the exporter retries even after a `2xx` or
@@ -121,14 +126,35 @@ impl HttpClient for Client {
 }
 
 fn agent(roots: RootCerts, proxy: Option<Proxy>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(EXPORT_TIMEOUT))
         .max_redirects(0)
         .http_status_as_error(false)
         .proxy(proxy)
         .tls_config(TlsConfig::builder().root_certs(roots).build())
-        .build()
-        .into()
+        .build();
+    // ureq's default chain for our features, with Happy Eyeballs as its TCP
+    // step; `WarnOnMissingTlsProvider` is left out, rustls is always built in.
+    let connector =
+        ().chain(SocksConnector::default())
+            .chain(ConnectProxyConnector::default())
+            .chain(Eyeballs)
+            .chain(RustlsConnector::default());
+    ureq::Agent::with_parts(config, connector, DefaultResolver::default())
+}
+
+/// A value-free label for a failed request: never the error's own text,
+/// which may carry the URI (`BadUri`) or a certificate name (`Rustls`).
+fn failure(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::Timeout(timeout) => format!("timeout ({timeout})"),
+        ureq::Error::Io(io) => format!("io ({})", io.kind()),
+        ureq::Error::HostNotFound => "host not found".to_owned(),
+        ureq::Error::ConnectionFailed => "connection failed".to_owned(),
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::TlsRequired => "tls".to_owned(),
+        ureq::Error::Protocol(_) => "protocol".to_owned(),
+        _ => "other".to_owned(),
+    }
 }
 
 /// The `WebPKI` roots plus every certificate in the PEM text `pem`.

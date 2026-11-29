@@ -1259,7 +1259,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "ureq",
+ "ureq-eyeballs",
  "webpki-root-certs",
 ]
 
@@ -4757,6 +4759,14 @@ dependencies = [
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
+]
+
+[[package]]
+name = "ureq-eyeballs"
+version = "0.21.0"
+dependencies = [
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

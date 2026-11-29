@@ -8,7 +8,10 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
 
 /// Exporter timeout; a hung export blocks every later one on the reader thread.
-pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_secs(3);
+///
+/// Below the shutdown bound. It is both ureq's per-request limit and the
+/// exporter's retry deadline, so the one retry starts only inside it.
+pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
 
 /// Largest request body; the exporter drops a larger one unsent and unretried.
 pub(crate) const MAX_REQUEST: usize = 64 * 1024;

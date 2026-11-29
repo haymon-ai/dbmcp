@@ -298,6 +298,7 @@ This is a Cargo workspace with the following crates:
 | `dbmcp-sql-lineage` | `crates/sql-lineage/` | Column-level SQL lineage extraction |
 | `dbmcp-ssh` | `crates/ssh/` | SSH tunnel for database connections |
 | `sqlx-json` | `crates/sqlx-json/` | Type-safe row-to-JSON conversion for sqlx (`RowExt` trait) |
+| `ureq-eyeballs` | `crates/ureq-eyeballs/` | Happy Eyeballs (RFC 8305) TCP connector for ureq (`Eyeballs`) |
 
 ## Development 🧰
 

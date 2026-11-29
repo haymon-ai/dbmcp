@@ -65,7 +65,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
-            // A dropped provider would export without the 2 s bound.
+            // A dropped provider would export without the 3 s bound.
             telemetry.shutdown().await;
             return Err(error);
         }
