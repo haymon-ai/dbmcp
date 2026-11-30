@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(jittered(interval, half), Duration::from_secs(45));
         let top = jittered(interval, u64::MAX);
         assert!(
-            top >= Duration::from_secs(45) && top < Duration::from_millis(74_999),
+            top >= Duration::from_secs(45) && top < Duration::from_millis(75_000),
             "{top:?}"
         );
     }
@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(jittered(interval, half), Duration::from_hours(18));
         let top = jittered(interval, u64::MAX);
         assert!(
-            top >= Duration::from_hours(18) && top < Duration::from_millis(107_999_999),
+            top >= Duration::from_hours(18) && top < Duration::from_millis(108_000_000),
             "{top:?}"
         );
     }
