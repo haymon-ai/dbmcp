@@ -18,11 +18,13 @@
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
 //!
-//! Every routed call is counted by `dbmcp-telemetry`; an error's value-free
-//! `kind` marker classifies it but never reaches the client.
+//! Every routed call is counted and timed by `dbmcp-telemetry`, from route
+//! entry to its final result; an error's value-free `kind` marker classifies
+//! it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
@@ -215,16 +217,11 @@ type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorDa
 
 /// Parses `arguments` and runs tool `T`.
 ///
-/// A rejection is counted, then returned as rmcp's parameter error, which
+/// A rejection is counted and timed, then returned as rmcp's parameter error, which
 /// rmcp reports to the client as an `isError` result.
 fn invoke<H: ToolHandler, T: AsyncTool<H>>(handler: &H, arguments: JsonObject, part: CallPart) -> ToolFuture<'_> {
-    match parse_json_object(arguments) {
-        Ok(params) => run::<H, T>(handler, params, part),
-        Err(error) => {
-            dbmcp_telemetry::tool_call(T::name(), outcome(&error), part.client.as_deref(), part.protocol);
-            Box::pin(async move { Err(error) })
-        }
-    }
+    let started = Instant::now();
+    run::<H, T>(handler, parse_json_object(arguments), part, started)
 }
 
 /// Runs tool `T` with the call's `arguments`, minus a sent `database`.
@@ -239,20 +236,37 @@ fn invoke_pinned<H: ToolHandler, T: AsyncTool<H>>(
 
 /// Runs argument-less tool `T` with its default parameter value.
 fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: CallPart) -> ToolFuture<'_> {
-    run::<H, T>(handler, T::Parameter::default(), part)
+    let started = Instant::now();
+    run::<H, T>(handler, Ok(T::Parameter::default()), part, started)
 }
 
-/// Runs tool `T`, counts the call, and marks its result's text content untrusted.
+/// Runs tool `T`, marks its result untrusted, and records the call.
 ///
-/// A tool error becomes an `isError` result carrying only the message; only
-/// a failure to serialize the output is a protocol error.
-fn run<H: ToolHandler, T: AsyncTool<H>>(handler: &H, params: T::Parameter, part: CallPart) -> ToolFuture<'_> {
+/// The call is timed from `started`; a rejected `params` is returned as is. A tool error becomes an `isError`
+/// result carrying only the message; only a failure to serialize the output is
+/// a protocol error.
+fn run<H: ToolHandler, T: AsyncTool<H>>(
+    handler: &H,
+    params: Result<T::Parameter, ErrorData>,
+    part: CallPart,
+    started: Instant,
+) -> ToolFuture<'_> {
     Box::pin(async move {
-        let (outcome, result) = call::<H, T>(handler, params, part.context.as_ref()).await;
-        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref(), part.protocol);
-        let mut result = result?;
-        mark_untrusted(&mut result);
-        Ok(result)
+        let (outcome, mut result) = match params {
+            Ok(params) => call::<H, T>(handler, params, part.context.as_ref()).await,
+            Err(error) => (outcome(&error), Err(error)),
+        };
+        if let Ok(result) = &mut result {
+            mark_untrusted(result);
+        }
+        dbmcp_telemetry::tool_call(
+            T::name(),
+            outcome,
+            part.client.as_deref(),
+            part.protocol,
+            started.elapsed(),
+        );
+        result
     })
 }
 
