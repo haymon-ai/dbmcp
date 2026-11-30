@@ -44,7 +44,7 @@ impl PostgresHandler {
         if analyze {
             let _ = validate_read(&query, Dialect::Postgres)?;
         } else {
-            validate_single_statement(&query, &sqlparser::dialect::PostgreSqlDialect {})?;
+            validate_single_statement(&query, Dialect::Postgres)?;
         }
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;

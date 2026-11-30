@@ -10,14 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use dbmcp_sql::Connection;
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::{self, Line};
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
 use futures_util::TryStreamExt as _;
 use serde_json::Value;
 use sqlparser::ast::Statement;
-use sqlparser::dialect::SQLiteDialect;
 use sqlparser::parser::Parser;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePool, SqliteQueryResult};
 use sqlx::{Executor as _, SqlStr};
@@ -100,7 +99,7 @@ impl Connection for SqliteConnection {
     /// `SQLite` keeps both per connection, so other statements still report
     /// earlier values. Unparsable SQL reports `0`.
     fn counts(sql: &str, results: &[SqliteQueryResult]) -> (u64, Option<u64>) {
-        let statements = Parser::parse_sql(&SQLiteDialect {}, sql).unwrap_or_default();
+        let statements = Parser::parse_sql(Dialect::Sqlite.parser(), sql).unwrap_or_default();
         let mut rows_affected = 0;
         let mut last_insert_id = None;
         for (statement, result) in statements.iter().zip(results) {

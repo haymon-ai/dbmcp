@@ -5,11 +5,11 @@ use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::{Window, fit};
 use rmcp::model::ErrorData;
 use sqlparser::ast::{ObjectType, Statement};
-use sqlparser::dialect::MySqlDialect;
 use sqlparser::parser::Parser;
 
 use crate::MysqlHandler;
@@ -36,7 +36,7 @@ impl MysqlHandler {
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ErrorData> {
-        validate_write(&query, &MySqlDialect {})?;
+        validate_write(&query, self.dialect())?;
 
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
@@ -80,7 +80,7 @@ impl MysqlHandler {
 /// database, and a recreated database of that name would fail with
 /// "No database selected".
 fn dropped_database(sql: &str) -> Option<String> {
-    let statements = Parser::parse_sql(&MySqlDialect {}, sql).ok()?;
+    let statements = Parser::parse_sql(Dialect::Mysql.parser(), sql).ok()?;
     let [
         Statement::Drop {
             object_type: ObjectType::Database | ObjectType::Schema,

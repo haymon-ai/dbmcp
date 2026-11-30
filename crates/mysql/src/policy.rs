@@ -39,12 +39,12 @@ use dbmcp_policy::{
     settle,
 };
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
-use sqlparser::dialect::MySqlDialect;
 use sqlparser::tokenizer::{Token, Tokenizer};
 use sqlx::mysql::{MySqlColumn, MySqlDatabaseError, MySqlRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
@@ -164,7 +164,8 @@ impl Probe {
             return Some(format!("client charset {}", self.charset));
         }
         // A tokenizer error fails `analyze` too, which parses with the same dialect.
-        let tokens = Tokenizer::new(&MySqlDialect {}, sql).tokenize().ok()?;
+        let dialect = if self.mariadb { Dialect::Mariadb } else { Dialect::Mysql };
+        let tokens = Tokenizer::new(dialect.parser(), sql).tokenize().ok()?;
         tokens
             .iter()
             .any(|token| match token {
@@ -298,7 +299,7 @@ impl MysqlHandler {
     ) -> Result<Enforced, ErrorData> {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
-        validate_single_statement(sql, &MySqlDialect {})?;
+        validate_single_statement(sql, self.dialect())?;
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let backend = self.config.backend;
         let ran = self

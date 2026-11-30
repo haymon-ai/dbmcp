@@ -5,7 +5,6 @@ use std::ops::ControlFlow;
 
 use dbmcp_sql_lineage::{Dialect, Show};
 use sqlparser::ast::{Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
-use sqlparser::dialect::{self, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError, Whitespace};
 
@@ -55,12 +54,7 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
     }
 
     // Must be exactly one statement
-    let stmt = match dialect {
-        Dialect::Postgres => parse_single(trimmed, &PostgreSqlDialect {}),
-        Dialect::Mysql | Dialect::Mariadb => parse_single(trimmed, &MySqlDialect {}),
-        Dialect::Sqlite => parse_single(trimmed, &SQLiteDialect {}),
-    }?
-    .ok_or(SqlError::ReadOnlyViolation)?;
+    let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadOnlyViolation)?;
 
     classify(&stmt, trimmed, dialect)
 }
@@ -132,11 +126,11 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
 ///
 /// Returns [`SqlError::UnreadableCharacter`] for SQL the server reads
 /// otherwise, or [`SqlError::UseBlocked`] if any parsed statement is `USE`.
-pub fn validate_write(sql: &str, dialect: &impl dialect::Dialect) -> Result<(), SqlError> {
-    if dialect.supports_multiline_comment_hints() && unreadable(sql, dialect).unwrap_or(false) {
+pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
+    if has_hints(dialect) && unreadable(sql, dialect).unwrap_or(false) {
         return Err(SqlError::UnreadableCharacter);
     }
-    let Ok(statements) = Parser::parse_sql(dialect, sql) else {
+    let Ok(statements) = Parser::parse_sql(dialect.parser(), sql) else {
         return Ok(());
     };
     if statements.iter().any(|stmt| matches!(stmt, Statement::Use(_))) {
@@ -155,19 +149,19 @@ pub fn validate_write(sql: &str, dialect: &impl dialect::Dialect) -> Result<(), 
 ///
 /// Returns [`SqlError::MultiStatement`] if the input holds more than one
 /// statement, or [`SqlError::Parse`] if it is empty or fails to parse.
-pub fn validate_single_statement(sql: &str, dialect: &impl dialect::Dialect) -> Result<(), SqlError> {
+pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))?;
     Ok(())
 }
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
 ///
-/// On `MySQL`/`MariaDB` (dialects with `/*!` hints), first rejects SQL the
+/// On `MySQL`/`MariaDB`, first rejects SQL the
 /// server may read differently: executable comments (matched on raw text,
 /// string literals included) and tokens the server reads otherwise (see
 /// [`is_unreadable`]).
-fn parse_single(sql: &str, dialect: &impl dialect::Dialect) -> Result<Option<Statement>, SqlError> {
-    if dialect.supports_multiline_comment_hints() {
+fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlError> {
+    if has_hints(dialect) {
         if ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
             return Err(SqlError::ExecutableCommentBlocked);
         }
@@ -177,7 +171,7 @@ fn parse_single(sql: &str, dialect: &impl dialect::Dialect) -> Result<Option<Sta
     }
 
     let mut statements =
-        Parser::parse_sql(dialect, sql).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?;
+        Parser::parse_sql(dialect.parser(), sql).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?;
 
     if statements.len() > 1 {
         return Err(SqlError::MultiStatement);
@@ -185,9 +179,17 @@ fn parse_single(sql: &str, dialect: &impl dialect::Dialect) -> Result<Option<Sta
     Ok(statements.pop())
 }
 
+/// Reports whether `dialect`'s server runs executable comments (`/*! … */`).
+fn has_hints(dialect: Dialect) -> bool {
+    matches!(dialect, Dialect::Mysql | Dialect::Mariadb)
+}
+
 /// Reports whether any token of `sql` is one the `MySQL` server reads otherwise.
-fn unreadable(sql: &str, dialect: &impl dialect::Dialect) -> Result<bool, TokenizerError> {
-    Ok(Tokenizer::new(dialect, sql).tokenize()?.iter().any(is_unreadable))
+fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
+    Ok(Tokenizer::new(dialect.parser(), sql)
+        .tokenize()?
+        .iter()
+        .any(is_unreadable))
 }
 
 /// Reports whether `token` holds text the `MySQL` server reads otherwise.
@@ -364,12 +366,6 @@ impl Visitor for DangerousFunctionChecker {
 mod tests {
     use super::*;
 
-    const MYSQL: MySqlDialect = MySqlDialect {};
-    const POSTGRES: PostgreSqlDialect = PostgreSqlDialect {};
-    const SQLITE: SQLiteDialect = SQLiteDialect {};
-
-    const DIALECT: MySqlDialect = MySqlDialect {};
-
     // === Statement classification ===
 
     #[test]
@@ -502,7 +498,7 @@ mod tests {
         }
         assert!(
             matches!(
-                validate_single_statement(sql, &MYSQL),
+                validate_single_statement(sql, Dialect::Mysql),
                 Err(SqlError::UnreadableCharacter)
             ),
             "{sql:?}"
@@ -570,12 +566,41 @@ mod tests {
             "INSERT INTO t VALUES (1) --\x01; USE mydb",
         ] {
             assert!(
-                matches!(validate_write(sql, &DIALECT), Err(SqlError::UnreadableCharacter)),
+                matches!(validate_write(sql, Dialect::Mysql), Err(SqlError::UnreadableCharacter)),
                 "{sql:?}"
             );
         }
-        assert!(validate_write("INSERT INTO t VALUES (1) -- \u{a0}x", &DIALECT).is_ok());
-        assert!(validate_write("INSERT INTO t VALUES (1) --\u{a0}x", &SQLiteDialect {}).is_ok());
+        assert!(validate_write("INSERT INTO t VALUES (1) -- \u{a0}x", Dialect::Mysql).is_ok());
+        assert!(validate_write("INSERT INTO t VALUES (1) --\u{a0}x", Dialect::Sqlite).is_ok());
+    }
+
+    #[test]
+    fn hint_guards_key_on_the_mysql_family() {
+        let comment = "SELECT 1 /*!99999 , 2 */";
+        let unreadable = "INSERT INTO t VALUES (1) --\u{a0}x";
+        for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+            assert!(
+                matches!(
+                    validate_single_statement(comment, dialect),
+                    Err(SqlError::ExecutableCommentBlocked)
+                ),
+                "{dialect:?}"
+            );
+            assert!(
+                matches!(validate_write(unreadable, dialect), Err(SqlError::UnreadableCharacter)),
+                "{dialect:?}"
+            );
+        }
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            assert!(
+                !matches!(
+                    validate_single_statement(comment, dialect),
+                    Err(SqlError::ExecutableCommentBlocked)
+                ),
+                "{dialect:?}"
+            );
+            assert!(validate_write(unreadable, dialect).is_ok(), "{dialect:?}");
+        }
     }
 
     #[test]
@@ -595,7 +620,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            validate_single_statement("SELECT 1 /*M!100000 ; DELETE FROM users */", &MYSQL),
+            validate_single_statement("SELECT 1 /*M!100000 ; DELETE FROM users */", Dialect::Mysql),
             Err(SqlError::ExecutableCommentBlocked)
         ));
         assert!(validate_read("SELECT 1 /* plain */", Dialect::Mysql).is_ok());
@@ -611,17 +636,17 @@ mod tests {
             Err(SqlError::UseBlocked)
         ));
         assert!(matches!(
-            validate_write("USE mydb", &DIALECT),
+            validate_write("USE mydb", Dialect::Mysql),
             Err(SqlError::UseBlocked)
         ));
         assert!(matches!(
-            validate_write("INSERT INTO t VALUES (1); USE mydb", &DIALECT),
+            validate_write("INSERT INTO t VALUES (1); USE mydb", Dialect::Mysql),
             Err(SqlError::UseBlocked)
         ));
-        assert!(validate_write("INSERT INTO t VALUES (1)", &DIALECT).is_ok());
-        assert!(validate_write("SET @x = 1", &DIALECT).is_ok());
+        assert!(validate_write("INSERT INTO t VALUES (1)", Dialect::Mysql).is_ok());
+        assert!(validate_write("SET @x = 1", Dialect::Mysql).is_ok());
         assert!(
-            validate_write("DO 1", &DIALECT).is_ok(),
+            validate_write("DO 1", Dialect::Mysql).is_ok(),
             "unparseable SQL passes through"
         );
     }
@@ -867,7 +892,7 @@ mod tests {
 
     // === Single-statement guard (explain) ===
 
-    fn assert_single_statement_rules(dialect: &impl dialect::Dialect) {
+    fn assert_single_statement_rules(dialect: Dialect) {
         for sql in [
             "SELECT 1",
             "SELECT 1;",
@@ -893,16 +918,19 @@ mod tests {
 
     #[test]
     fn single_statement_rules_all_dialects() {
-        assert_single_statement_rules(&MYSQL);
-        assert_single_statement_rules(&POSTGRES);
-        assert_single_statement_rules(&SQLITE);
+        assert_single_statement_rules(Dialect::Mysql);
+        assert_single_statement_rules(Dialect::Postgres);
+        assert_single_statement_rules(Dialect::Sqlite);
     }
 
     #[test]
     fn single_statement_rejects_empty_input() {
         for sql in ["", "   ", ";"] {
             assert!(
-                matches!(validate_single_statement(sql, &POSTGRES), Err(SqlError::Parse(_))),
+                matches!(
+                    validate_single_statement(sql, Dialect::Postgres),
+                    Err(SqlError::Parse(_))
+                ),
                 "expected error for {sql:?}"
             );
         }

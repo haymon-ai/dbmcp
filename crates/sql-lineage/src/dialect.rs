@@ -21,19 +21,21 @@ pub enum Dialect {
 
 impl Dialect {
     pub(crate) fn parse(self, sql: &str) -> Result<Vec<Statement>, ParserError> {
-        match self {
-            Self::Postgres => Parser::parse_sql(&PostgreSqlDialect {}, sql),
-            Self::Mysql | Self::Mariadb => Parser::parse_sql(&MySqlDialect {}, sql),
-            Self::Sqlite => Parser::parse_sql(&SQLiteDialect {}, sql),
-        }
+        Parser::parse_sql(self.parser(), sql)
     }
 
     /// Tokenizes `sql` as [`Dialect::parse`] reads it.
     pub(crate) fn tokenize(self, sql: &str) -> Result<Vec<Token>, TokenizerError> {
+        Tokenizer::new(self.parser(), sql).tokenize()
+    }
+
+    /// Returns the sqlparser dialect that reads this dialect.
+    #[must_use]
+    pub fn parser(self) -> &'static dyn sqlparser::dialect::Dialect {
         match self {
-            Self::Postgres => Tokenizer::new(&PostgreSqlDialect {}, sql).tokenize(),
-            Self::Mysql | Self::Mariadb => Tokenizer::new(&MySqlDialect {}, sql).tokenize(),
-            Self::Sqlite => Tokenizer::new(&SQLiteDialect {}, sql).tokenize(),
+            Self::Postgres => &PostgreSqlDialect {},
+            Self::Mysql | Self::Mariadb => &MySqlDialect {},
+            Self::Sqlite => &SQLiteDialect {},
         }
     }
 

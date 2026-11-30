@@ -5,6 +5,7 @@ use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::ExplainResponse;
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_truncate::{Window, fit};
 use rmcp::model::ErrorData;
@@ -29,7 +30,7 @@ impl SqliteHandler {
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     pub async fn explain(&self, ExplainRequest { query }: ExplainRequest) -> Result<ExplainResponse, ErrorData> {
-        validate_single_statement(&query, &sqlparser::dialect::SQLiteDialect {})?;
+        validate_single_statement(&query, Dialect::Sqlite)?;
 
         let explain_sql = queries::explain::statement(&query);
 

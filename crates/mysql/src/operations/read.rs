@@ -8,12 +8,10 @@ use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
 use dbmcp_sql::Connection as _;
-use dbmcp_sql::Dialect;
 use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::{Window, fit};
-use dbmcp_types::database;
 use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
@@ -54,13 +52,7 @@ impl MysqlHandler {
         cursor: Option<Cursor>,
         timeout: Option<u64>,
     ) -> Result<ReadResponse, ErrorData> {
-        let kind = validate_read(
-            &query,
-            match self.config.backend {
-                database::Backend::Mariadb => Dialect::Mariadb,
-                _ => Dialect::Mysql,
-            },
-        )?;
+        let kind = validate_read(&query, self.dialect())?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -70,7 +62,7 @@ impl MysqlHandler {
         let (sql, offset, size) = match kind {
             StatementKind::Select => {
                 let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, &sqlparser::dialect::MySqlDialect {}, limit, start) {
+                match plan(&query, self.dialect(), limit, start) {
                     Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
                     Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
                 }

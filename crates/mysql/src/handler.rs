@@ -5,7 +5,7 @@
 
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
-use dbmcp_sql::Connection;
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::ServerConfig;
@@ -89,6 +89,14 @@ impl MysqlHandler {
             policy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         })
+    }
+
+    /// Returns the dialect user SQL is validated under; always `MySQL`-family.
+    pub(crate) fn dialect(&self) -> Dialect {
+        match self.config.backend {
+            database::Backend::Mariadb => Dialect::Mariadb,
+            _ => Dialect::Mysql,
+        }
     }
 }
 
@@ -244,6 +252,44 @@ mod tests {
             let instructions = instructions.expect("instructions present");
             assert!(instructions.contains("`objects`"));
             assert_eq!(instructions.contains("`write`"), !read_only);
+        }
+    }
+
+    #[tokio::test]
+    async fn hint_guards_run_whatever_the_backend() {
+        use dbmcp_sql::SqlError;
+        use rmcp::model::ErrorData;
+
+        let message = |error: SqlError| ErrorData::from(error).message;
+        for backend in [
+            database::Backend::Mysql,
+            database::Backend::Mariadb,
+            database::Backend::Postgres,
+            database::Backend::Sqlite,
+        ] {
+            let handler = MysqlHandler::new(
+                &database::Config {
+                    backend,
+                    read_only: false,
+                    ..base_config()
+                },
+                None,
+            )
+            .expect("handler builds in test");
+            let write = handler
+                .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
+                .await
+                .expect_err("unreadable character rejected");
+            assert_eq!(write.message, message(SqlError::UnreadableCharacter), "{backend:?}");
+            let explain = handler
+                .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
+                .await
+                .expect_err("executable comment rejected");
+            assert_eq!(
+                explain.message,
+                message(SqlError::ExecutableCommentBlocked),
+                "{backend:?}"
+            );
         }
     }
 }

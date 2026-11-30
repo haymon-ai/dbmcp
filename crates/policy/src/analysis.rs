@@ -66,15 +66,9 @@ impl<'a> Analysis<'a> {
     /// Starts analyzing `sql` as `backend` parses it.
     #[must_use]
     pub fn new(sql: &'a str, backend: database::Backend) -> Self {
-        let dialect = match backend {
-            database::Backend::Mysql => Dialect::Mysql,
-            database::Backend::Mariadb => Dialect::Mariadb,
-            database::Backend::Postgres => Dialect::Postgres,
-            database::Backend::Sqlite => Dialect::Sqlite,
-        };
         Self {
             sql,
-            dialect,
+            dialect: dbmcp_sql::dialect(backend),
             catalog: Catalog::new(),
             rounds: 0,
             database: None,
@@ -690,13 +684,5 @@ mod tests {
             })
         );
         assert_eq!(plan("UPDATE t SET a = 1"), Ok(()));
-    }
-
-    #[test]
-    fn backends_map_to_their_dialects() {
-        let mut analysis = Analysis::new("SELECT 1", database::Backend::Mariadb);
-        assert_eq!(analysis.dialect, Dialect::Mariadb);
-        analysis = Analysis::new("SELECT 1", database::Backend::Mysql);
-        assert_eq!(analysis.dialect, Dialect::Mysql);
     }
 }
