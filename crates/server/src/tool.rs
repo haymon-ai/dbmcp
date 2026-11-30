@@ -242,10 +242,7 @@ fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: Cal
 
 /// Runs tool `T`, marks its result untrusted, and records the call.
 ///
-/// `params` is the parsed input; the text content of the result is marked
-/// untrusted, and the call is recorded with its time since `started`.
-///
-/// A rejected `params` is returned as is. A tool error becomes an `isError`
+/// The call is timed from `started`; a rejected `params` is returned as is. A tool error becomes an `isError`
 /// result carrying only the message; only a failure to serialize the output is
 /// a protocol error.
 fn run<H: ToolHandler, T: AsyncTool<H>>(

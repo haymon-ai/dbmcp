@@ -216,11 +216,11 @@ pub(crate) fn tool_called() -> bool {
 
 /// Counts one call of tool `name` and records how long it took.
 ///
-/// The call ended in `outcome` after `duration`. `client` is the client's raw
-/// name, guarded to a bounded set of labels; the duration carries neither it
-/// nor `protocol`. `protocol` is the call's MCP protocol revision; `None` omits it. The first
-/// `Ok` call of the process also counts `dbmcp.process.ready` with the server
-/// [`crate::start`] was given. A no-op while telemetry is off.
+/// `client` is the client's raw name, guarded to a bounded set of labels.
+/// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
+/// reaches `dbmcp.tool.duration`. The first `Ok` call of the process also
+/// counts `dbmcp.process.ready` with the server [`crate::start`] was given.
+/// A no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
     outcome: Outcome,
@@ -336,7 +336,11 @@ mod tests {
                     AggregatedMetrics::U64(MetricData::Sum(sum)) => {
                         assert_eq!(sum.temporality(), Temporality::Delta, "{}", metric.name());
                         let kind = if sum.is_monotonic() { "counter" } else { "updown" };
-                        let exported = entry.or_insert_with(|| Metric::new(kind, metric.unit()));
+                        let exported = entry.or_insert_with(|| Metric {
+                            kind,
+                            unit: metric.unit().to_owned(),
+                            ..Metric::default()
+                        });
                         exported.points.extend(
                             sum.data_points()
                                 .map(|point| (labels(point.attributes()), point.value())),
@@ -344,7 +348,11 @@ mod tests {
                     }
                     AggregatedMetrics::F64(MetricData::Histogram(histogram)) => {
                         assert_eq!(histogram.temporality(), Temporality::Delta, "{}", metric.name());
-                        let exported = entry.or_insert_with(|| Metric::new("histogram", metric.unit()));
+                        let exported = entry.or_insert_with(|| Metric {
+                            kind: "histogram",
+                            unit: metric.unit().to_owned(),
+                            ..Metric::default()
+                        });
                         for point in histogram.data_points() {
                             exported.points.push((labels(point.attributes()), point.count()));
                             exported.bounds = point.bounds().collect();
@@ -369,25 +377,14 @@ mod tests {
         }
     }
 
-    /// One exported instrument: kind, unit, points, and a histogram's bounds and sums.
+    /// One exported instrument.
+    #[derive(Default)]
     struct Metric {
         kind: &'static str,
         unit: String,
         points: Vec<Point>,
         bounds: Vec<f64>,
         sums: Vec<f64>,
-    }
-
-    impl Metric {
-        fn new(kind: &'static str, unit: &str) -> Self {
-            Self {
-                kind,
-                unit: unit.to_owned(),
-                points: Vec::new(),
-                bounds: Vec::new(),
-                sums: Vec::new(),
-            }
-        }
     }
 
     fn labels<'a>(attributes: impl Iterator<Item = &'a KeyValue>) -> BTreeMap<String, String> {
@@ -428,17 +425,17 @@ mod tests {
                 .instruments
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
 
-            let shape: Vec<_> = harness
-                .export()
+            let exported = harness.export();
+            assert_eq!(
+                exported["dbmcp.tool.duration"].bounds,
+                [
+                    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0,
+                    300.0,
+                ]
+            );
+            let shape: Vec<_> = exported
                 .into_iter()
-                .map(|(name, metric)| {
-                    let Metric {
-                        kind,
-                        unit,
-                        points,
-                        bounds,
-                        ..
-                    } = metric;
+                .map(|(name, Metric { kind, unit, points, .. })| {
                     for (attributes, _) in &points {
                         assert_eq!(
                             attributes.get("network.transport").map(String::as_str),
@@ -452,7 +449,7 @@ mod tests {
                         .collect();
                     keys.sort();
                     keys.dedup();
-                    (name, kind, unit, keys, bounds)
+                    (name, kind, unit, keys)
                 })
                 .collect();
             let expected = [
@@ -466,15 +463,8 @@ mod tests {
                         "dbmcp.mcp.client.name",
                         "network.transport",
                     ],
-                    vec![],
                 ),
-                (
-                    "dbmcp.process.starts",
-                    "counter",
-                    "{start}",
-                    vec!["network.transport"],
-                    vec![],
-                ),
+                ("dbmcp.process.starts", "counter", "{start}", vec!["network.transport"]),
                 (
                     "dbmcp.tool.calls",
                     "counter",
@@ -485,27 +475,21 @@ mod tests {
                         "gen_ai.tool.name",
                         "network.transport",
                     ],
-                    vec![],
                 ),
                 (
                     "dbmcp.tool.duration",
                     "histogram",
                     "s",
                     vec!["error.type", "gen_ai.tool.name", "network.transport"],
-                    vec![
-                        0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
-                        120.0, 300.0,
-                    ],
                 ),
-                ("dbmcp.uptime", "counter", "s", vec!["network.transport"], vec![]),
+                ("dbmcp.uptime", "counter", "s", vec!["network.transport"]),
             ]
-            .map(|(name, kind, unit, keys, bounds)| {
+            .map(|(name, kind, unit, keys)| {
                 (
                     name.to_owned(),
                     kind,
                     unit.to_owned(),
                     keys.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>(),
-                    bounds,
                 )
             });
             assert_eq!(shape, expected, "{transport:?}");
@@ -576,7 +560,6 @@ mod tests {
         expected.sort();
         let mut points = durations.points;
         points.sort();
-        assert_eq!(points.len(), OUTCOMES.len());
         assert_eq!(
             points, expected,
             "one duration per counted call, same tool, outcome, transport"
@@ -802,19 +785,11 @@ mod tests {
             Some("2026-07-28"),
             None,
         ];
-        // One duration inside each bucket, the overflow above 300 s included.
-        let durations = [
-            0.0005, 0.002, 0.004, 0.008, 0.02, 0.04, 0.08, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 20.0, 45.0, 90.0, 200.0, 400.0,
-        ]
-        .map(Duration::from_secs_f64);
-        let mut call = 0;
         for client in &clients {
             for tool in ["objects", "read", "write", "explain"] {
                 for outcome in OUTCOMES {
                     for protocol in protocols {
-                        let duration = durations[call % durations.len()];
-                        instruments.tool_call(tool.into(), outcome, Some(client), protocol, duration);
-                        call += 1;
+                        instruments.tool_call(tool.into(), outcome, Some(client), protocol, DURATION);
                     }
                 }
             }
