@@ -104,7 +104,7 @@ pub(crate) struct Instruments {
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
-    transport: &'static str,
+    network: KeyValue,
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     called: AtomicBool,
@@ -115,7 +115,8 @@ impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
     pub(crate) fn new(meter: &Meter, transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
         let started = Instant::now();
-        let transport = network_transport(transport);
+        let network = KeyValue::new("network.transport", network_transport(transport));
+        let observed = network.clone();
         Self {
             starts: meter.u64_counter("dbmcp.process.starts").with_unit("{start}").build(),
             ready: meter.u64_counter("dbmcp.process.ready").with_unit("{start}").build(),
@@ -124,13 +125,10 @@ impl Instruments {
                 .u64_observable_counter("dbmcp.uptime")
                 .with_unit("s")
                 .with_callback(move |observer| {
-                    observer.observe(
-                        started.elapsed().as_secs(),
-                        &[KeyValue::new("network.transport", transport)],
-                    );
+                    observer.observe(started.elapsed().as_secs(), std::slice::from_ref(&observed));
                 })
                 .build(),
-            transport,
+            network,
             server,
             readied: AtomicBool::new(false),
             called: AtomicBool::new(false),
@@ -143,14 +141,19 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).count_start();
     }
 
-    /// Counts one `dbmcp.process.starts`.
     fn count_start(&self) {
-        self.starts.add(1, &[self.network()]);
+        self.starts.add(1, std::slice::from_ref(&self.network));
     }
 
-    fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, protocol: Option<&str>) {
+    fn tool_call(
+        &self,
+        name: Cow<'static, str>,
+        outcome: Outcome,
+        client: Option<&str>,
+        protocol: Option<&'static str>,
+    ) {
         let client = self.admit(client_name(client));
-        let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version.to_owned()));
+        let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version));
         self.called.store(true, Ordering::Relaxed);
         if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
             let (line, tier) =
@@ -159,7 +162,7 @@ impl Instruments {
                 KeyValue::new("dbmcp.db.line", line.to_owned()),
                 KeyValue::new("dbmcp.db.tier", tier),
                 KeyValue::new("dbmcp.mcp.client.name", client.clone()),
-                self.network(),
+                self.network.clone(),
             ];
             attributes.extend(protocol.clone());
             self.ready.add(1, &attributes);
@@ -167,15 +170,11 @@ impl Instruments {
         let mut attributes = vec![
             KeyValue::new("gen_ai.tool.name", name),
             KeyValue::new("dbmcp.mcp.client.name", client),
-            self.network(),
+            self.network.clone(),
         ];
         attributes.extend(outcome.error_type().map(|error| KeyValue::new("error.type", error)));
         attributes.extend(protocol);
         self.calls.add(1, &attributes);
-    }
-
-    fn network(&self) -> KeyValue {
-        KeyValue::new("network.transport", self.transport)
     }
 
     /// Returns `label`, or `other` once [`CLIENT_NAMES_MAX`] other names were sent.
@@ -205,11 +204,10 @@ pub(crate) fn tool_called() -> bool {
 /// Counts one call of tool `name` that ended in `outcome`, from `client`.
 ///
 /// `client` is the client's raw name, guarded to a bounded set of labels.
-/// `protocol` is the call's MCP protocol revision, already checked by the
-/// caller; `None` omits `mcp.protocol.version`. The first `Ok` call of the
-/// process also counts `dbmcp.process.ready` with the server [`crate::start`]
-/// was given and this call's `protocol`. A no-op while telemetry is off.
-pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, protocol: Option<&str>) {
+/// `protocol` is the call's MCP protocol revision; `None` omits it. The first
+/// `Ok` call of the process also counts `dbmcp.process.ready` with the server
+/// [`crate::start`] was given. A no-op while telemetry is off.
+pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, protocol: Option<&'static str>) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_call(name, outcome, client, protocol);
     }
@@ -671,9 +669,7 @@ mod tests {
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
             .collect();
         clients.extend(["past the cap".to_owned(), String::new()]);
-        // rmcp's `ProtocolVersion::KNOWN_VERSIONS`, then absent. `dbmcp-server`'s
-        // `known_protocol_versions_are_the_telemetry_worst_case` fails when rmcp
-        // changes them: recheck this cap and the SDK's 2,000-series limit then.
+        // rmcp's `ProtocolVersion::KNOWN_VERSIONS` (guarded in `dbmcp-server`), then absent.
         let protocols = [
             Some("2024-11-05"),
             Some("2025-03-26"),

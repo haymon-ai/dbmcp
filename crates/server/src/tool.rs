@@ -79,27 +79,29 @@ struct CallPart {
     /// stateless HTTP reports rmcp's own name, counted as unknown.
     client: Option<String>,
     /// The call's protocol revision, when real and in rmcp's known versions.
-    protocol: Option<String>,
+    protocol: Option<&'static str>,
 }
 
 impl<C: AsRequestContext> FromContextPart<C> for CallPart {
     fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
         let context = context.as_request_context();
+        let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
-            None => context.peer.peer_info().map(|info| info.client_info.name.clone()),
+            None => peer.as_ref().map(|info| info.client_info.name.clone()),
         };
-        // A stateless HTTP request without the header gets a version rmcp
-        // made up, unless its `_meta` names one.
-        let synthesized = context.meta.protocol_version().is_none()
+        let meta = context.meta.protocol_version();
+        // rmcp makes up a version for a stateless HTTP request without the header.
+        let synthesized = meta.is_none()
             && context
                 .extensions
                 .get::<http::request::Parts>()
                 .is_some_and(|parts| !parts.headers.contains_key(HEADER_MCP_PROTOCOL_VERSION));
-        let protocol = context
-            .protocol_version()
-            .filter(|version| !synthesized && ProtocolVersion::KNOWN_VERSIONS.contains(version))
-            .map(|version| version.as_str().to_owned());
+        let protocol = meta
+            .or_else(|| peer.map(|info| info.protocol_version.clone()))
+            .filter(|_| !synthesized)
+            .and_then(|version| ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| **known == version))
+            .map(ProtocolVersion::as_str);
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
             client,
@@ -219,12 +221,7 @@ fn invoke<H: ToolHandler, T: AsyncTool<H>>(handler: &H, arguments: JsonObject, p
     match parse_json_object(arguments) {
         Ok(params) => run::<H, T>(handler, params, part),
         Err(error) => {
-            dbmcp_telemetry::tool_call(
-                T::name(),
-                outcome(&error),
-                part.client.as_deref(),
-                part.protocol.as_deref(),
-            );
+            dbmcp_telemetry::tool_call(T::name(), outcome(&error), part.client.as_deref(), part.protocol);
             Box::pin(async move { Err(error) })
         }
     }
@@ -252,7 +249,7 @@ fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: Cal
 fn run<H: ToolHandler, T: AsyncTool<H>>(handler: &H, params: T::Parameter, part: CallPart) -> ToolFuture<'_> {
     Box::pin(async move {
         let (outcome, result) = call::<H, T>(handler, params, part.context.as_ref()).await;
-        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref(), part.protocol.as_deref());
+        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref(), part.protocol);
         let mut result = result?;
         mark_untrusted(&mut result);
         Ok(result)
@@ -523,8 +520,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(context),
-                client: None,
-                protocol: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -543,8 +539,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(ErrorContext::new(|_| None)),
-                client: None,
-                protocol: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -561,8 +556,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(context),
-                client: None,
-                protocol: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -578,8 +572,7 @@ mod tests {
             &handler,
             CallPart {
                 context: Some(context),
-                client: None,
-                protocol: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -781,7 +774,7 @@ mod tests {
     fn parts(header: Option<&str>) -> http::request::Parts {
         let mut request = http::Request::builder();
         if let Some(version) = header {
-            request = request.header("MCP-Protocol-Version", version);
+            request = request.header(HEADER_MCP_PROTOCOL_VERSION, version);
         }
         request.body(()).expect("request builds").into_parts().0
     }
@@ -847,12 +840,11 @@ mod tests {
 
             let part = CallPart::from_context_part(&mut call).expect("extracts");
 
-            assert_eq!(part.protocol.as_deref(), expected, "{row}");
+            assert_eq!(part.protocol, expected, "{row}");
         }
     }
 
-    /// `dbmcp-telemetry`'s `worst_case_export_fits_the_request_cap` lists these
-    /// by hand; each revision adds `dbmcp.tool.calls` series and export bytes.
+    /// `dbmcp-telemetry`'s `worst_case_export_fits_the_request_cap` lists these by hand.
     #[test]
     fn known_protocol_versions_are_the_telemetry_worst_case() {
         let known: Vec<&str> = ProtocolVersion::KNOWN_VERSIONS
