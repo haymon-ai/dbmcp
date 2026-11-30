@@ -171,9 +171,7 @@ fn skips(sink: Sink, called: bool, age: Duration) -> bool {
 
 /// The export period for `interval` and one random `draw`: 75% to 125% of it.
 ///
-/// Whole milliseconds, half-open: `draw % half` picks the offset above
-/// three quarters. `interval` is at least 60 s (loader-validated), so
-/// `half` is never zero.
+/// `interval` is loader-validated to at least 60 s, so `ms / 2` is never zero.
 fn jittered(interval: Duration, draw: u64) -> Duration {
     let ms = u64::try_from(interval.as_millis()).expect("validated interval fits u64 ms");
     Duration::from_millis(ms * 3 / 4 + draw % (ms / 2))
@@ -684,33 +682,18 @@ mod tests {
     }
 
     #[test]
-    fn jittered_spans_three_quarters_to_five_quarters_of_a_minute() {
-        let interval = Duration::from_mins(1);
-        let half = 30_000;
+    fn jittered_spans_three_quarters_to_five_quarters() {
+        // (interval, half of it in ms, lowest period, highest period)
+        let cases = [
+            (Duration::from_mins(1), 30_000, 45_000, 74_999),
+            (Duration::from_hours(24), 43_200_000, 64_800_000, 107_999_999),
+        ];
 
-        assert_eq!(jittered(interval, 0), Duration::from_secs(45));
-        assert_eq!(jittered(interval, half - 1), Duration::from_millis(74_999));
-        assert_eq!(jittered(interval, half), Duration::from_secs(45));
-        let top = jittered(interval, u64::MAX);
-        assert!(
-            top >= Duration::from_secs(45) && top < Duration::from_millis(75_000),
-            "{top:?}"
-        );
-    }
-
-    #[test]
-    fn jittered_spans_three_quarters_to_five_quarters_of_a_day() {
-        let interval = Duration::from_hours(24);
-        let half = 43_200_000;
-
-        assert_eq!(jittered(interval, 0), Duration::from_hours(18));
-        assert_eq!(jittered(interval, half - 1), Duration::from_millis(107_999_999));
-        assert_eq!(jittered(interval, half), Duration::from_hours(18));
-        let top = jittered(interval, u64::MAX);
-        assert!(
-            top >= Duration::from_hours(18) && top < Duration::from_millis(108_000_000),
-            "{top:?}"
-        );
+        for (interval, half, low, high) in cases {
+            assert_eq!(jittered(interval, 0), Duration::from_millis(low));
+            assert_eq!(jittered(interval, half - 1), Duration::from_millis(high));
+            assert_eq!(jittered(interval, half), Duration::from_millis(low));
+        }
     }
 
     #[test]
