@@ -6,14 +6,14 @@
     "kubernetes",
     "installation/from-source",
     "supported-versions",
+    "---Configuration---",
+    "...configuration",
     "---Data Privacy---",
     "...privacy",
     "---Templates---",
     "...templates",
     "---Clients---",
     "...clients",
-    "---Configuration---",
-    "...configuration",
     "---Features---",
     "...features",
     "---Tools---",
@@ -21,7 +21,6 @@
     "---Security---",
     "...security",
     "---About---",
-    "license",
-    "telemetry"
+    "license"
   ]
 }

@@ -5,6 +5,7 @@
     "config-files",
     "yaml-format",
     "env-files",
+    "telemetry",
     "interpolation",
     "errors"
   ]

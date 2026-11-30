@@ -61,12 +61,12 @@ The `master` URL tracks the latest schema; replace `master` with a release tag s
 | [`ssh.strict_host_key_checking`](/features/ssh-tunnel) | `DBMCP_SSH_STRICT_HOST_KEY_CHECKING` | `yes` |
 | [`ssh.keepalive_interval`](/features/ssh-tunnel) | `DBMCP_SSH_KEEPALIVE_INTERVAL` | `30` |
 | [`ssh.local_port`](/features/ssh-tunnel) | `DBMCP_SSH_LOCAL_PORT` | ephemeral |
-| [`telemetry.mode`](/telemetry#turn-it-off) | `DBMCP_TELEMETRY_MODE` | `otlp` |
-| [`telemetry.endpoint`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_ENDPOINT` | `https://telemetry.haymon.ai` |
-| [`telemetry.headers`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_HEADERS` | — |
-| [`telemetry.ssl_ca`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_SSL_CA` | — |
-| [`telemetry.interval`](/telemetry#when) | `DBMCP_TELEMETRY_INTERVAL` | `3600` |
-| [`telemetry.resource_attributes`](/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | — |
+| [`telemetry.mode`](/configuration/telemetry#turn-it-off) | `DBMCP_TELEMETRY_MODE` | `otlp` |
+| [`telemetry.endpoint`](/configuration/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_ENDPOINT` | — (the default collector) |
+| [`telemetry.headers`](/configuration/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_HEADERS` | — |
+| [`telemetry.ssl_ca`](/configuration/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_SSL_CA` | — |
+| [`telemetry.interval`](/configuration/telemetry#when) | `DBMCP_TELEMETRY_INTERVAL` | `3600` |
+| [`telemetry.resource_attributes`](/configuration/telemetry#send-it-to-your-own-collector) | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | — |
 
 For where these values come from and which source wins, see [Precedence](/configuration/precedence).
 
