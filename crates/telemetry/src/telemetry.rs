@@ -66,8 +66,9 @@ struct Live {
 impl Telemetry {
     /// Returns the startup line every start prints, whatever the state.
     ///
-    /// It names what is sent and the endpoint's host alone, or says that
-    /// nothing is sent and why; no other configured value appears in it.
+    /// It names what is sent, the endpoint's host alone, and the configured
+    /// interval, or says that nothing is sent and why; no other configured
+    /// value appears in it.
     #[must_use]
     pub fn notice(&self) -> &str {
         &self.notice
@@ -194,7 +195,7 @@ fn provider(
     let (built, notice) = match telemetry.sink {
         Sink::Log => (
             meter_provider(Log::new(origin(endpoint), debug()), endpoint, resource, interval, retry),
-            log_notice(),
+            log_notice(telemetry.interval),
         ),
         Sink::Otlp => {
             let client = Client::new(&telemetry.destination, proxy).map_err(|error| error.to_string())?;
@@ -215,15 +216,19 @@ fn provider(
 
 fn otlp_notice(endpoint: &str, interval: Duration) -> String {
     format!(
-        "telemetry: sending {WHAT} to {} every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
+        "telemetry: sending {WHAT} to {} about every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
          details: {DETAILS}",
         host(endpoint),
         interval.as_secs()
     )
 }
 
-fn log_notice() -> String {
-    format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine")
+fn log_notice(interval: Duration) -> String {
+    format!(
+        "telemetry: log mode, printing {WHAT} to stderr about every {}s and at exit instead of sending; nothing \
+         leaves this machine",
+        interval.as_secs()
+    )
 }
 
 /// Builds a meter provider exporting through `client` every `interval`.
@@ -757,21 +762,21 @@ mod tests {
         assert_eq!(
             otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name, \
-             tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai every 90s and at exit; turn \
+             tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at exit; turn \
              off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/telemetry"
         );
         assert!(
             otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a", interval)
-                .contains(" to otel.example.com every 90s ")
+                .contains(" to otel.example.com about every 90s ")
         );
     }
 
     #[test]
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
-                        line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr instead \
-                        of sending; nothing leaves this machine";
-        assert_eq!(log_notice(), expected);
+                        line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr about \
+                        every 90s and at exit instead of sending; nothing leaves this machine";
+        assert_eq!(log_notice(Duration::from_secs(90)), expected);
     }
 
     #[test]
