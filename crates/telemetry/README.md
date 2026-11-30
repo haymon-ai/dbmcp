@@ -12,13 +12,13 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 ## What you get
 
 - `start()` builds an OTLP/HTTP (protobuf, delta temporality) meter provider from the resolved telemetry settings; no global provider is installed
-- Four counters and one histogram under the scope `dbmcp`: `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.tool.calls`, `dbmcp.tool.duration`, `dbmcp.uptime`
+- Four counters and one histogram under the scope `dbmcp`: the counters `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.tool.calls`, `dbmcp.uptime`, and the histogram `dbmcp.tool.duration`
 - `tool_call()` recorder, taking the tool name, outcome, client name, protocol version, and duration; a no-op while telemetry is off
 - Value-free attributes only: closed value lists and a guarded client name; never SQL, data, error text, or identifiers
-- An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 64 KiB request cap, no redirects, rustls, Happy Eyeballs connects (`ureq-eyeballs`)
-- `log` mode prints the exact request and a decoded JSON view to stderr and sends nothing
+- An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 512 KiB request cap, no redirects, rustls, Happy Eyeballs connects (`ureq-eyeballs`)
+- `log` mode prints each request's length and SHA-256 and a decoded JSON view to stderr (a hex dump of the body at `debug`) and sends nothing
 - `Telemetry::shutdown` flushes within three seconds, so a hung collector never delays exit for long
 
-What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/telemetry).
+What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry).
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

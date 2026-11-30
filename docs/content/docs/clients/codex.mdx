@@ -14,7 +14,7 @@ codex plugin add dbmcp@haymon-ai
 
 Requires Codex 0.122.0 or later; the post-install **Set up** button needs 0.156.0. The plugin runs `npx -y @haymon-ai/dbmcp` at the plugin's own version, which needs [Node.js](https://nodejs.org/) 18 or later.
 
-After install, pick **Set up**: the `setup` skill walks you through the connection. You can also do it by hand. `config.toml` cannot set environment variables for a plugin's server, so the plugin forwards these names from the environment Codex starts in: `DBMCP_CONFIG_FILE`, `DBMCP_ENV_FILE`, `DBMCP_DB_BACKEND`, `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, `DBMCP_DB_USER`, `DBMCP_DB_PASSWORD`, and `DBMCP_DB_NAME`.
+After install, pick **Set up**: the `setup` skill walks you through the connection. You can also do it by hand. `config.toml` cannot set environment variables for a plugin's server, so the plugin forwards these names from the environment Codex starts in: `DBMCP_CONFIG_FILE`, `DBMCP_ENV_FILE`, `DBMCP_DB_BACKEND`, `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, `DBMCP_DB_USER`, `DBMCP_DB_PASSWORD`, `DBMCP_DB_NAME`, and `DBMCP_TELEMETRY_MODE`.
 
 1. Write the connection settings to an [env file](/configuration/env-files) in the plugin's data folder, `~/.codex/plugins/data/dbmcp-haymon-ai/.env` (create the folder first; it sits under `$CODEX_HOME` if you set that). For more settings, write a [`dbmcp.yaml`](/configuration/config-files) and name it in the env file with `DBMCP_CONFIG_FILE`; keep the password in the env file. The `setup` skill writes both files there.
 
