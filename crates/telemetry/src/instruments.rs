@@ -102,7 +102,7 @@ pub struct Server<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Instruments {
-    /// `dbmcp.process.starts`: +1 when telemetry starts.
+    /// `dbmcp.process.starts`: +1 when telemetry starts, with one sampled setting.
     starts: Counter<u64>,
     /// `dbmcp.process.ready`: +1 on the first `Ok` tool call.
     ready: Counter<u64>,
@@ -151,12 +151,17 @@ impl Instruments {
     }
 
     /// Installs `self` process-wide and counts one start; a second call keeps the first.
-    pub(crate) fn install(self) {
-        INSTRUMENTS.get_or_init(|| self).count_start();
+    ///
+    /// `sample` is the start's `dbmcp.config.key` and `dbmcp.config.state`;
+    /// `None` sends neither.
+    pub(crate) fn install(self, sample: Option<[KeyValue; 2]>) {
+        INSTRUMENTS.get_or_init(|| self).count_start(sample);
     }
 
-    fn count_start(&self) {
-        self.starts.add(1, std::slice::from_ref(&self.network));
+    fn count_start(&self, sample: Option<[KeyValue; 2]>) {
+        let mut attributes = vec![self.network.clone()];
+        attributes.extend(sample.into_iter().flatten());
+        self.starts.add(1, &attributes);
     }
 
     fn tool_call(
@@ -417,7 +422,10 @@ mod tests {
     fn instruments_have_the_published_names_kinds_units_and_attributes() {
         for (transport, spelled) in [(Transport::Stdio, "pipe"), (Transport::Http, "tcp")] {
             let harness = Harness::with(transport, || Some(SUPPORTED));
-            harness.instruments.count_start();
+            harness.instruments.count_start(Some([
+                KeyValue::new("dbmcp.config.key", "privacy.mode"),
+                KeyValue::new("dbmcp.config.state", "full"),
+            ]));
             harness
                 .instruments
                 .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
@@ -464,7 +472,12 @@ mod tests {
                         "network.transport",
                     ],
                 ),
-                ("dbmcp.process.starts", "counter", "{start}", vec!["network.transport"]),
+                (
+                    "dbmcp.process.starts",
+                    "counter",
+                    "{start}",
+                    vec!["dbmcp.config.key", "dbmcp.config.state", "network.transport"],
+                ),
                 (
                     "dbmcp.tool.calls",
                     "counter",
@@ -494,6 +507,38 @@ mod tests {
             });
             assert_eq!(shape, expected, "{transport:?}");
         }
+    }
+
+    #[test]
+    fn start_without_a_sample_carries_the_transport_alone() {
+        let harness = Harness::new();
+        harness.instruments.count_start(None);
+
+        assert_eq!(
+            harness.points("dbmcp.process.starts"),
+            [(attributes(&[("network.transport", "pipe")]), 1)]
+        );
+    }
+
+    #[test]
+    fn start_carries_its_sampled_key_and_state() {
+        let harness = Harness::new();
+        harness.instruments.count_start(Some([
+            KeyValue::new("dbmcp.config.key", "ssh"),
+            KeyValue::new("dbmcp.config.state", "on"),
+        ]));
+
+        assert_eq!(
+            harness.points("dbmcp.process.starts"),
+            [(
+                attributes(&[
+                    ("dbmcp.config.key", "ssh"),
+                    ("dbmcp.config.state", "on"),
+                    ("network.transport", "pipe"),
+                ]),
+                1
+            )]
+        );
     }
 
     #[test]
@@ -770,7 +815,11 @@ mod tests {
                 tier: "best_effort",
             })
         });
-        instruments.count_start();
+        // The longest key and state.
+        instruments.count_start(Some([
+            KeyValue::new("dbmcp.config.key", "database.read_only"),
+            KeyValue::new("dbmcp.config.state", "rules"),
+        ]));
         // Every admitted name at the longest length, then `other` and `unknown`.
         let mut clients: Vec<String> = (0..CLIENT_NAMES_MAX)
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))

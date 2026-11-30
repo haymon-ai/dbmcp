@@ -53,7 +53,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
 
-    let telemetry = dbmcp_telemetry::start(&config.telemetry, config.database.backend, config.transport, || {
+    let telemetry = dbmcp_telemetry::start(config, || {
         support::observed().map(|observed| dbmcp_telemetry::Server {
             line: observed.line.as_deref(),
             tier: observed.tier,
