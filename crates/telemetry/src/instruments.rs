@@ -148,31 +148,30 @@ impl Instruments {
         self.starts.add(1, &[self.network()]);
     }
 
-    fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
+    fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, protocol: Option<&str>) {
         let client = self.admit(client_name(client));
+        let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version.to_owned()));
         self.called.store(true, Ordering::Relaxed);
         if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
             let (line, tier) =
                 (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
-            self.ready.add(
-                1,
-                &[
-                    KeyValue::new("dbmcp.db.line", line.to_owned()),
-                    KeyValue::new("dbmcp.db.tier", tier),
-                    KeyValue::new("dbmcp.mcp.client.name", client.clone()),
-                    self.network(),
-                ],
-            );
+            let mut attributes = vec![
+                KeyValue::new("dbmcp.db.line", line.to_owned()),
+                KeyValue::new("dbmcp.db.tier", tier),
+                KeyValue::new("dbmcp.mcp.client.name", client.clone()),
+                self.network(),
+            ];
+            attributes.extend(protocol.clone());
+            self.ready.add(1, &attributes);
         }
-        let tool = KeyValue::new("gen_ai.tool.name", name);
-        let client = KeyValue::new("dbmcp.mcp.client.name", client);
-        let network = self.network();
-        match outcome.error_type() {
-            Some(error) => self
-                .calls
-                .add(1, &[tool, client, network, KeyValue::new("error.type", error)]),
-            None => self.calls.add(1, &[tool, client, network]),
-        }
+        let mut attributes = vec![
+            KeyValue::new("gen_ai.tool.name", name),
+            KeyValue::new("dbmcp.mcp.client.name", client),
+            self.network(),
+        ];
+        attributes.extend(outcome.error_type().map(|error| KeyValue::new("error.type", error)));
+        attributes.extend(protocol);
+        self.calls.add(1, &attributes);
     }
 
     fn network(&self) -> KeyValue {
@@ -206,11 +205,13 @@ pub(crate) fn tool_called() -> bool {
 /// Counts one call of tool `name` that ended in `outcome`, from `client`.
 ///
 /// `client` is the client's raw name, guarded to a bounded set of labels.
-/// The first `Ok` call of the process also counts `dbmcp.process.ready` with
-/// the server [`crate::start`] was given. A no-op while telemetry is off.
-pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
+/// `protocol` is the call's MCP protocol revision, already checked by the
+/// caller; `None` omits `mcp.protocol.version`. The first `Ok` call of the
+/// process also counts `dbmcp.process.ready` with the server [`crate::start`]
+/// was given and this call's `protocol`. A no-op while telemetry is off.
+pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>, protocol: Option<&str>) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_call(name, outcome, client);
+        instruments.tool_call(name, outcome, client, protocol);
     }
 }
 
@@ -355,7 +356,7 @@ mod tests {
 
     #[test]
     fn recording_without_start_is_a_no_op() {
-        tool_call("read".into(), Outcome::Ok, Some("claude-code"));
+        tool_call("read".into(), Outcome::Ok, Some("claude-code"), None);
 
         assert!(INSTRUMENTS.get().is_none());
         assert!(!tool_called());
@@ -368,10 +369,10 @@ mod tests {
             harness.instruments.count_start();
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
+                .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None);
             harness
                 .instruments
-                .tool_call("write".into(), Outcome::Refused, Some("claude-code"));
+                .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None);
 
             let shape: Vec<_> = harness
                 .export()
@@ -444,7 +445,9 @@ mod tests {
             Some("tool_error"),
         ];
         for outcome in OUTCOMES {
-            harness.instruments.tool_call("explain".into(), outcome, Some("cursor"));
+            harness
+                .instruments
+                .tool_call("explain".into(), outcome, Some("cursor"), None);
         }
 
         let mut expected: Vec<Point> = errors
@@ -479,7 +482,7 @@ mod tests {
         let harness = Harness::new();
         harness
             .instruments
-            .tool_call("read".into(), Outcome::DbError, Some("first"));
+            .tool_call("read".into(), Outcome::DbError, Some("first"), None);
         assert!(
             harness.points("dbmcp.process.ready").is_empty(),
             "an error is not ready"
@@ -487,10 +490,10 @@ mod tests {
 
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
+            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None);
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"));
+            .tool_call("read".into(), Outcome::Ok, Some("cursor"), None);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -506,14 +509,50 @@ mod tests {
         );
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"));
+            .tool_call("read".into(), Outcome::Ok, Some("cursor"), None);
         assert!(harness.points("dbmcp.process.ready").is_empty(), "ready fired again");
+    }
+
+    #[test]
+    fn protocol_version_is_sent_when_given_and_absent_otherwise() {
+        for (protocol, expected) in [(Some("2025-11-25"), Some("2025-11-25")), (None, None)] {
+            let harness = Harness::new();
+            harness
+                .instruments
+                .tool_call("read".into(), Outcome::Ok, Some("cursor"), protocol);
+
+            let mut exported = harness.export();
+            for name in ["dbmcp.process.ready", "dbmcp.tool.calls"] {
+                let (_, _, points) = exported.remove(name).expect("instrument exported");
+                assert_eq!(points.len(), 1, "{name}: {points:?}");
+                assert_eq!(
+                    points[0].0.get("mcp.protocol.version").map(String::as_str),
+                    expected,
+                    "{name} given {protocol:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ready_takes_the_protocol_version_of_the_first_ok_call() {
+        let harness = Harness::new();
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::DbError, Some("cursor"), Some("2026-07-28"));
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::Ok, Some("cursor"), Some("2025-06-18"));
+
+        let ready = harness.points("dbmcp.process.ready");
+        assert_eq!(ready.len(), 1, "{ready:?}");
+        assert_eq!(ready[0].0["mcp.protocol.version"], "2025-06-18");
     }
 
     #[test]
     fn ready_without_a_server_reports_other_and_unknown() {
         let harness = Harness::with(Transport::Stdio, || None);
-        harness.instruments.tool_call("objects".into(), Outcome::Ok, None);
+        harness.instruments.tool_call("objects".into(), Outcome::Ok, None, None);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -534,7 +573,9 @@ mod tests {
         let harness = Harness::new();
         assert!(!harness.instruments.called());
 
-        harness.instruments.tool_call("read".into(), Outcome::Invalid, None);
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::Invalid, None, None);
 
         assert!(harness.instruments.called());
     }
@@ -583,9 +624,11 @@ mod tests {
         for name in names.iter().chain(&names) {
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Invalid, Some(name));
+                .tool_call("read".into(), Outcome::Invalid, Some(name), None);
         }
-        harness.instruments.tool_call("read".into(), Outcome::Invalid, Some(""));
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::Invalid, Some(""), None);
 
         let mut sent: Vec<_> = harness
             .points("dbmcp.tool.calls")
@@ -628,10 +671,21 @@ mod tests {
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
             .collect();
         clients.extend(["past the cap".to_owned(), String::new()]);
+        // rmcp's `ProtocolVersion::KNOWN_VERSIONS`, then absent.
+        let protocols = [
+            Some("2024-11-05"),
+            Some("2025-03-26"),
+            Some("2025-06-18"),
+            Some("2025-11-25"),
+            Some("2026-07-28"),
+            None,
+        ];
         for client in &clients {
             for tool in ["objects", "read", "write", "explain"] {
                 for outcome in OUTCOMES {
-                    instruments.tool_call(tool.into(), outcome, Some(client));
+                    for protocol in protocols {
+                        instruments.tool_call(tool.into(), outcome, Some(client), protocol);
+                    }
                 }
             }
         }
