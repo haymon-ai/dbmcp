@@ -5,7 +5,7 @@ description: What dbmcp sends, where it goes, and how to turn it off
 
 ## Summary
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
+<Dbmcp /> sends usage metrics to a collector, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 To stop it, see [Turn it off](#turn-it-off); to see the exact request instead, use [`log` mode](#see-it-yourself).
 
@@ -24,13 +24,13 @@ When telemetry cannot start, it is off and the startup line names the cause, for
 
 ### `DO_NOT_TRACK`
 
-<Dbmcp /> honours the [Console Do Not Track](https://web.archive.org/web/2022/https://consoledonottrack.com/) convention. When the process env sets `DO_NOT_TRACK` to `1` or `true` (any case, surrounding whitespace ignored), nothing is sent to the dbmcp maintainers, whatever `telemetry.mode` says, and the startup line reads `telemetry: off (DO_NOT_TRACK)`. Any other value, including `0`, `false`, or empty, is ignored.
+<Dbmcp /> honours the [Console Do Not Track](https://web.archive.org/web/2022/https://consoledonottrack.com/) convention. When the process env sets `DO_NOT_TRACK` to `1` or `true` (any case, surrounding whitespace ignored), nothing is sent to the default collector, whatever `telemetry.mode` says, and the startup line reads `telemetry: off (DO_NOT_TRACK)`. Any other value, including `0`, `false`, or empty, is ignored.
 
-`DO_NOT_TRACK` only stops telemetry to the maintainers: [your own collector](#send-it-to-your-own-collector) and [`log` mode](#see-it-yourself) keep working. It is read from the process env only, not from env files. When `telemetry.mode` is also `off`, the startup line names `telemetry.mode`.
+`DO_NOT_TRACK` only stops telemetry to the default collector: [your own collector](#send-it-to-your-own-collector) and [`log` mode](#see-it-yourself) keep working. It is read from the process env only, not from env files. When `telemetry.mode` is also `off`, the startup line names `telemetry.mode`.
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, four instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one of those listed here. The schema is the same for the dbmcp maintainers and [your own collector](#send-it-to-your-own-collector).
+<Dbmcp /> sends OTLP metrics only: one resource, four instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one of those listed here. The schema is the same for every collector.
 
 ### Resource
 
@@ -81,7 +81,7 @@ A schema change (an added, removed, or renamed instrument, attribute key, or val
 
 Not a schema change: a Supported line added or dropped (it changes which `dbmcp.db.line` values appear, by the rule above), and a new client name passing the guard.
 
-The maintainers' collector stores only the keys and values listed here and drops the rest, including new ones until its list is updated.
+The default collector stores only the keys and values listed here and drops the rest, including new ones until its list is updated.
 
 ## What is never sent
 
@@ -93,12 +93,12 @@ The maintainers' collector stores only the keys and values listed here and drops
 
 The same holds for your own collector, except for what you add yourself through `telemetry.resource_attributes`.
 
-Because no process identifier is sent, many processes report identical series. The maintainers' collector therefore adds up the delta points it receives as they arrive; it never deduplicates them or converts them to cumulative series.
+Because no process identifier is sent, many processes report identical series. The default collector therefore adds up the delta points it receives as they arrive; it never deduplicates them or converts them to cumulative series.
 
 ## Where it goes
 
 <Callout title="Not yet final">
-The maintainers' collector at `telemetry.haymon.ai` is not running yet, and no released build sends to it. This section is completed before the first release that does.
+The default collector at `telemetry.haymon.ai` is not running yet, and no released build sends to it. This section is completed before the first release that does.
 </Callout>
 
 | | |
@@ -121,7 +121,7 @@ To send the metrics elsewhere, see [Send it to your own collector](#send-it-to-y
 
 ## See it yourself
 
-Set `telemetry.mode: log` (or `DBMCP_TELEMETRY_MODE=log`) and <Dbmcp /> builds the same request it would send, prints it to stderr, and sends nothing. It previews your own collector when `telemetry.endpoint` is set, else the maintainers. The `POST` line shows only scheme, host, and port, never a path or query string.
+Set `telemetry.mode: log` (or `DBMCP_TELEMETRY_MODE=log`) and <Dbmcp /> builds the same request it would send, prints it to stderr, and sends nothing. It previews your own collector when `telemetry.endpoint` is set, else the default collector. The `POST` line shows only scheme, host, and port, never a path or query string.
 
 Each export prints the protobuf request (length, SHA-256), then a decoded JSON view for reading, not the wire format. With `DBMCP_LOG_LEVEL=debug`, a hex dump of the body follows, so you can check the hash.
 
@@ -165,7 +165,7 @@ The example is shortened: the real output also lists `dbmcp.uptime` and every em
 
 ## Send it to your own collector
 
-Set `telemetry.endpoint` to send to your OpenTelemetry collector over OTLP/HTTP (protobuf) **instead** of the maintainers'. The endpoint alone is enough, because `telemetry.mode` defaults to `otlp`.
+Set `telemetry.endpoint` to send to your OpenTelemetry collector over OTLP/HTTP (protobuf) **instead** of the default collector. The endpoint alone is enough, because `telemetry.mode` defaults to `otlp`.
 
 ```yaml
 telemetry:
@@ -198,7 +198,7 @@ telemetry:
 
 **CA certificate.** `telemetry.ssl_ca` adds a PEM certificate to the built-in WebPKI roots for an `https` endpoint. With an `http` endpoint it is ignored.
 
-**Proxy.** Requests honour `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` (either case). The first one set, in that order, applies to every request, so `HTTP_PROXY` alone also proxies `https`, including the maintainers'.
+**Proxy.** Requests honour `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` (either case). The first one set, in that order, applies to every request, so `HTTP_PROXY` alone also proxies `https`, including the default collector.
 
 **No implicit `OTEL_*`.** <Dbmcp /> ignores every `OTEL_*` variable, `OTEL_SDK_DISABLED` and `OTEL_EXPORTER_OTLP_ENDPOINT` included. To reuse one, interpolate it, for example `endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT}`.
 

@@ -527,7 +527,7 @@
       }
     },
     "telemetry": {
-      "description": "Usage metrics over OTLP/HTTP: to the dbmcp maintainers, to your own collector, printed to stderr, or off.",
+      "description": "Usage metrics over OTLP/HTTP: to a collector, printed to stderr, or off.",
       "type": [
         "object",
         "null"
@@ -549,7 +549,7 @@
           "default": "otlp"
         },
         "endpoint": {
-          "description": "Base http or https URL of the OTLP collector; /v1/metrics is appended. Defaults to the dbmcp maintainers' collector; set it to send to your own instead.",
+          "description": "Base http or https URL of the OTLP collector; /v1/metrics is appended. Unset sends to https://telemetry.haymon.ai; set it to send to your own collector instead.",
           "type": [
             "string",
             "null"
@@ -575,7 +575,7 @@
           ]
         },
         "interval": {
-          "description": "Average export interval in seconds, to the dbmcp maintainers or your own collector.",
+          "description": "Average export interval in seconds.",
           "type": [
             "integer",
             "string",

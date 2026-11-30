@@ -5,7 +5,7 @@
 pub enum Off {
     /// `telemetry.mode` is `off`.
     Mode,
-    /// `DO_NOT_TRACK` opted out of the maintainers' collector.
+    /// `DO_NOT_TRACK` opted out of the default collector.
     DoNotTrack,
 }
 

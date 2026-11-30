@@ -29,13 +29,13 @@ pub struct Config {
 }
 
 impl Config {
-    /// Base URL of the dbmcp maintainers' collector, used when `telemetry.endpoint` is unset.
+    /// Base URL of the default collector, used when `telemetry.endpoint` is unset.
     pub const DEFAULT_ENDPOINT: &str = "https://telemetry.haymon.ai";
 
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
     pub const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
 
-    /// Default average export interval.
+    /// Default export interval.
     pub const DEFAULT_INTERVAL: Duration = Duration::from_hours(1);
 }
 
@@ -44,7 +44,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_endpoint_is_the_maintainers_collector() {
+    fn default_endpoint_is_telemetry_haymon_ai() {
         assert_eq!(Config::DEFAULT_ENDPOINT, "https://telemetry.haymon.ai");
     }
 
