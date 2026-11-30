@@ -297,6 +297,8 @@ mod tests {
 
     use std::sync::{Arc, Mutex};
 
+    use dbmcp_types::{Transport, database};
+
     use super::*;
     use crate::collector::{self, Answer, Collector, Seen};
 
@@ -776,8 +778,8 @@ mod tests {
             (telemetry::Off::DoNotTrack, "telemetry: off (DO_NOT_TRACK)"),
         ] {
             let config = Config {
-                transport: dbmcp_types::Transport::Stdio,
-                database: dbmcp_types::database::Config::default(),
+                transport: Transport::Stdio,
+                database: database::Config::default(),
                 http: None,
                 privacy: None,
                 ssh: None,

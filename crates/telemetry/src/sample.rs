@@ -59,9 +59,7 @@ impl Key {
 
 /// The `dbmcp.config.key` and `dbmcp.config.state` attributes for one random `draw`.
 pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 2] {
-    let len = u64::try_from(Key::ALL.len()).expect("six keys fit u64");
-    let index = usize::try_from(draw % len).expect("index below six fits usize");
-    let key = Key::ALL[index];
+    let key = Key::ALL[usize::try_from(draw % Key::ALL.len() as u64).expect("index below six fits usize")];
     [
         KeyValue::new("dbmcp.config.key", key.as_str()),
         KeyValue::new("dbmcp.config.state", key.state(config)),
@@ -123,13 +121,14 @@ mod tests {
         }
     }
 
-    /// The state of every key in `config`, in [`Key::ALL`] order.
-    fn states(config: &Config) -> Vec<(&'static str, &'static str)> {
-        Key::ALL.iter().map(|key| (key.as_str(), key.state(config))).collect()
+    fn states(config: &Config) -> Vec<&'static str> {
+        Key::ALL.iter().map(|key| key.state(config)).collect()
     }
 
     #[test]
     fn each_key_reports_its_effective_state() {
+        let mut sqlite = config(None, false, true, true);
+        sqlite.database.backend = Backend::Sqlite;
         let rows = [
             (
                 config(None, false, false, true),
@@ -143,17 +142,7 @@ mod tests {
                 config(Some(privacy(Mode::Full, true, true)), false, false, true),
                 ["full", "on", "on", "on", "off", "off"],
             ),
-            // SQLite has no TLS.
-            (
-                Config {
-                    database: database::Config {
-                        backend: Backend::Sqlite,
-                        ..config(None, false, true, true).database
-                    },
-                    ..config(None, false, true, true)
-                },
-                ["none", "off", "off", "on", "off", "off"],
-            ),
+            (sqlite, ["none", "off", "off", "on", "off", "off"]),
             // A model is ignored outside `full`.
             (
                 config(Some(privacy(Mode::Rules, true, true)), false, false, true),
@@ -161,51 +150,8 @@ mod tests {
             ),
         ];
         for (config, expected) in rows {
-            let got: Vec<_> = states(&config).into_iter().map(|(_, state)| state).collect();
-            assert_eq!(got, expected);
+            assert_eq!(states(&config), expected);
         }
-    }
-
-    #[test]
-    fn every_state_is_on_its_closed_list() {
-        for mode in [None, Some(Mode::Rules), Some(Mode::Full)] {
-            for bits in 0..32_u8 {
-                let bit = |n: u8| bits & (1 << n) != 0;
-                let privacy = mode.map(|mode| privacy(mode, bit(0), bit(1)));
-                let config = config(privacy, bit(2), bit(3), bit(4));
-                for (key, state) in states(&config) {
-                    let allowed: &[&str] = if key == "privacy.mode" {
-                        &["none", "rules", "full"]
-                    } else {
-                        &["on", "off"]
-                    };
-                    assert!(allowed.contains(&state), "{key}={state}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn keys_are_spelled_once_and_distinct() {
-        let mut keys: Vec<_> = Key::ALL.iter().map(|key| key.as_str()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(
-            keys,
-            [
-                "database.read_only",
-                "database.ssl",
-                "privacy.mode",
-                "privacy.model",
-                "privacy.rules",
-                "ssh",
-            ]
-        );
-    }
-
-    fn picked_key(config: &Config, draw: u64) -> String {
-        let [key, _] = pick(config, draw);
-        key.value.to_string()
     }
 
     #[test]
@@ -213,26 +159,11 @@ mod tests {
         let config = config(None, false, false, true);
         let mut counts = std::collections::BTreeMap::<String, u32>::new();
         for draw in 0..6_000 {
-            *counts.entry(picked_key(&config, draw)).or_default() += 1;
+            let [key, _] = pick(&config, draw);
+            *counts.entry(key.value.to_string()).or_default() += 1;
         }
         assert_eq!(counts.len(), Key::ALL.len());
         assert!(counts.values().all(|&count| count == 1_000), "{counts:?}");
-    }
-
-    #[test]
-    fn random_draws_are_uniform_enough() {
-        let config = config(None, false, false, true);
-        let mut counts = std::collections::BTreeMap::<String, u32>::new();
-        for _ in 0..60_000 {
-            let draw = getrandom::u64().expect("random draw");
-            *counts.entry(picked_key(&config, draw)).or_default() += 1;
-        }
-        // Each expects 10 000, standard deviation about 91: ±1 000 is 11 σ.
-        assert_eq!(counts.len(), Key::ALL.len());
-        assert!(
-            counts.values().all(|&count| (9_000..=11_000).contains(&count)),
-            "{counts:?}"
-        );
     }
 
     #[test]

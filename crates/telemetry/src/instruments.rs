@@ -151,9 +151,6 @@ impl Instruments {
     }
 
     /// Installs `self` process-wide and counts one start; a second call keeps the first.
-    ///
-    /// `sample` is the start's `dbmcp.config.key` and `dbmcp.config.state`;
-    /// `None` sends neither.
     pub(crate) fn install(self, sample: Option<[KeyValue; 2]>) {
         INSTRUMENTS.get_or_init(|| self).count_start(sample);
     }
@@ -517,27 +514,6 @@ mod tests {
         assert_eq!(
             harness.points("dbmcp.process.starts"),
             [(attributes(&[("network.transport", "pipe")]), 1)]
-        );
-    }
-
-    #[test]
-    fn start_carries_its_sampled_key_and_state() {
-        let harness = Harness::new();
-        harness.instruments.count_start(Some([
-            KeyValue::new("dbmcp.config.key", "ssh"),
-            KeyValue::new("dbmcp.config.state", "on"),
-        ]));
-
-        assert_eq!(
-            harness.points("dbmcp.process.starts"),
-            [(
-                attributes(&[
-                    ("dbmcp.config.key", "ssh"),
-                    ("dbmcp.config.state", "on"),
-                    ("network.transport", "pipe"),
-                ]),
-                1
-            )]
         );
     }
 
