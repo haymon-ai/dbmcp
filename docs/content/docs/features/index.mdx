@@ -11,10 +11,12 @@ description: Database support, transports, timeouts, pagination, and SSH tunnel
 
 | Backend | Versions | Notes |
 |---------|----------|-------|
-| MySQL | 8.0+ | Full support including character set configuration |
-| MariaDB | 10.5+ | Its own backend value (`mariadb`), with the same defaults as MySQL |
-| PostgreSQL | 12+ | Pure-Rust driver, no libpq needed |
-| SQLite | 3.x | File-based — requires only a path, no server needed |
+| MySQL | 8.4, 9.7, 26.10 | Full support including character set configuration |
+| MariaDB | 10.11, 11.4, 11.8, 12.3, 13.0 | Its own backend value (`mariadb`), with the same defaults as MySQL |
+| PostgreSQL | 15, 16, 17, 18, 19 | Pure-Rust driver, no libpq needed |
+| SQLite | 3.54 (bundled) | File-based — requires only a path, no server needed |
+
+These are the Supported versions, tested in CI. Other versions still run, with a startup warning; see [Supported versions](/supported-versions) for the tiers.
 
 Each backend has sensible defaults for host, port, and user. See [Backend defaults](/features/database#backend-defaults) for the full default table.
 
