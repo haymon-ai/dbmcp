@@ -5,10 +5,10 @@ use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_truncate::{Window, fit};
 use rmcp::model::ErrorData;
 use sqlparser::ast::{ObjectType, Statement};
-use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
 
 use crate::PostgresHandler;
@@ -65,7 +65,7 @@ impl PostgresHandler {
 /// Its cached pool must go, so a recreated database of that name gets
 /// fresh connections.
 fn dropped_database(sql: &str) -> Option<String> {
-    let statements = Parser::parse_sql(&PostgreSqlDialect {}, sql).ok()?;
+    let statements = Parser::parse_sql(Dialect::Postgres.parser(), sql).ok()?;
     let [
         Statement::Drop {
             object_type: ObjectType::Database,

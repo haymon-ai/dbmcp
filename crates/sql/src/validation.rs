@@ -156,7 +156,7 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
 ///
-/// On `MySQL`/`MariaDB` (see [`has_hints`]), first rejects SQL the
+/// On `MySQL`/`MariaDB`, first rejects SQL the
 /// server may read differently: executable comments (matched on raw text,
 /// string literals included) and tokens the server reads otherwise (see
 /// [`is_unreadable`]).
@@ -180,9 +180,6 @@ fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlErr
 }
 
 /// Reports whether `dialect`'s server runs executable comments (`/*! … */`).
-///
-/// Only `MySQL` and `MariaDB` do, and sqlparser expands them regardless of
-/// version, so their guards key on the dialect, not on sqlparser's flags.
 fn has_hints(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::Mysql | Dialect::Mariadb)
 }

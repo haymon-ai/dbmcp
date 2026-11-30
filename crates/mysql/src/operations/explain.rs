@@ -51,9 +51,9 @@ impl MysqlHandler {
         timeout: Option<u64>,
     ) -> Result<ExplainResponse, ErrorData> {
         if analyze {
-            let _ = validate_read(&query, self.dialect)?;
+            let _ = validate_read(&query, self.dialect())?;
         } else {
-            validate_single_statement(&query, self.dialect)?;
+            validate_single_statement(&query, self.dialect())?;
         }
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.

@@ -30,9 +30,6 @@ impl Dialect {
     }
 
     /// Returns the sqlparser dialect that reads this dialect.
-    ///
-    /// The one mapping every parse uses, so the read-only validator and the
-    /// column-rules planner always read a statement the same way.
     #[must_use]
     pub fn parser(self) -> &'static dyn sqlparser::dialect::Dialect {
         match self {

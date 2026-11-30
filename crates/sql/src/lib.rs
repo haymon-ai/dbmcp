@@ -4,9 +4,9 @@
 //! [`validation`] for read-only query enforcement, [`pagination`]
 //! for rewriting `SELECT` statements with a server-controlled
 //! `LIMIT` / `OFFSET`, the [`connection`] trait shared by every
-//! backend, whose query methods run under a query timeout,
-//! [`support`] for the support tier of a server version, and
-//! [`dialect()`] for the SQL dialect of a configured backend.
+//! backend, whose query methods run under a query timeout, and
+//! [`support`] for the support tier of a server version.
+//! [`dialect()`] maps a backend to its dialect.
 
 pub mod connection;
 mod dialect;

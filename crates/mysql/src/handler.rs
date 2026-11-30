@@ -50,12 +50,6 @@ const TOOLS: &[ToolSpec<MysqlHandler>] = &[
 #[derive(Clone)]
 pub struct MysqlHandler {
     pub(crate) config: database::Config,
-    /// The dialect every user statement is validated and planned under.
-    ///
-    /// This handler only ever talks to a `MySQL`-family server, so any
-    /// backend but `MariaDB` reads as `MySQL`: the executable-comment and
-    /// unreadable-character guards then run whatever the config says.
-    pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) redactor: Option<Redactor>,
     /// PII settings with column rules; `None` without rules.
@@ -90,15 +84,19 @@ impl MysqlHandler {
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
             config: database.clone(),
-            dialect: match database.backend {
-                database::Backend::Mariadb => Dialect::Mariadb,
-                _ => Dialect::Mysql,
-            },
             connection: MysqlConnection::new(database, policy.is_some()),
             redactor: Redactor::from_config(privacy)?,
             policy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         })
+    }
+
+    /// Returns the dialect user SQL is validated under; always `MySQL`-family.
+    pub(crate) fn dialect(&self) -> Dialect {
+        match self.config.backend {
+            database::Backend::Mariadb => Dialect::Mariadb,
+            _ => Dialect::Mysql,
+        }
     }
 }
 

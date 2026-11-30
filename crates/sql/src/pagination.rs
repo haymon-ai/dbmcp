@@ -215,16 +215,12 @@ mod tests {
 
     use super::{Page, plan};
 
-    const MYSQL: Dialect = Dialect::Mysql;
-    const POSTGRES: Dialect = Dialect::Postgres;
-    const SQLITE: Dialect = Dialect::Sqlite;
-
-    const ALL: &[Dialect] = &[MYSQL, POSTGRES, SQLITE];
-    const COMMA: &[Dialect] = &[MYSQL, SQLITE];
-    const PG: &[Dialect] = &[POSTGRES];
-    const MY: &[Dialect] = &[MYSQL];
-    const MY_PG: &[Dialect] = &[MYSQL, POSTGRES];
-    const PG_LITE: &[Dialect] = &[POSTGRES, SQLITE];
+    const ALL: &[Dialect] = &[Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite];
+    const COMMA: &[Dialect] = &[Dialect::Mysql, Dialect::Sqlite];
+    const PG: &[Dialect] = &[Dialect::Postgres];
+    const MY: &[Dialect] = &[Dialect::Mysql];
+    const MY_PG: &[Dialect] = &[Dialect::Mysql, Dialect::Postgres];
+    const PG_LITE: &[Dialect] = &[Dialect::Postgres, Dialect::Sqlite];
 
     /// `(dialects, sql, limit, offset, expected)`.
     type Merge = (&'static [Dialect], &'static str, u64, u64, &'static str);

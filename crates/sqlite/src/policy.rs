@@ -27,12 +27,12 @@ use dbmcp_policy::{
     Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, Step, WrittenName, admit, settle,
 };
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use sqlparser::ast::Statement;
-use sqlparser::dialect::SQLiteDialect;
 use sqlparser::parser::Parser;
 use sqlx::sqlite::{SqliteColumn, SqliteRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
@@ -354,7 +354,7 @@ async fn view_body(conn: &mut sqlx::SqliteConnection, view: &Listed) -> Result<O
 }
 
 fn view_query(create: &str) -> Option<String> {
-    match Parser::parse_sql(&SQLiteDialect {}, create).ok()?.as_slice() {
+    match Parser::parse_sql(Dialect::Sqlite.parser(), create).ok()?.as_slice() {
         [Statement::CreateView(view)] => Some(view.query.to_string()),
         _ => None,
     }
