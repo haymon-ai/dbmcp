@@ -22,14 +22,14 @@ pub struct Config {
     pub sink: Sink,
     /// The collector requests go to.
     pub destination: Destination,
-    /// Export interval.
+    /// Average export interval; each process jitters it 75% to 125%.
     pub interval: Duration,
     /// How this binary was installed.
     pub channel: Channel,
 }
 
 impl Config {
-    /// Base URL of the dbmcp maintainers' collector, used when `telemetry.endpoint` is unset.
+    /// Base URL of the default collector, used when `telemetry.endpoint` is unset.
     pub const DEFAULT_ENDPOINT: &str = "https://telemetry.haymon.ai";
 
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
@@ -44,7 +44,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_endpoint_is_the_maintainers_collector() {
+    fn default_endpoint_is_telemetry_haymon_ai() {
         assert_eq!(Config::DEFAULT_ENDPOINT, "https://telemetry.haymon.ai");
     }
 

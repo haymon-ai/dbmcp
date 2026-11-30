@@ -11,6 +11,7 @@ repository.workspace = true
 async-trait = { workspace = true }
 bytes = { workspace = true }
 dbmcp-types = { workspace = true }
+getrandom = { workspace = true }
 http = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-http = { workspace = true }

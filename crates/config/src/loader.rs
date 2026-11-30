@@ -2507,10 +2507,13 @@ mod tests {
                 .interval
                 .as_secs()
         };
-        let maintainers = || Fixture::new().env(MODE, "log");
+        let default_collector = || Fixture::new().env(MODE, "log");
         let own = || Fixture::new().env(ENDPOINT, "http://localhost:4318");
         assert_eq!(
-            (interval(maintainers(), "60"), interval(maintainers(), "86400")),
+            (
+                interval(default_collector(), "60"),
+                interval(default_collector(), "86400")
+            ),
             (60, 86400)
         );
         assert_eq!((interval(own(), "60"), interval(own(), "86400")), (60, 86400));

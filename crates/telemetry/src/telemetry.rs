@@ -66,8 +66,9 @@ struct Live {
 impl Telemetry {
     /// Returns the startup line every start prints, whatever the state.
     ///
-    /// It names what is sent and the endpoint's host alone, or says that
-    /// nothing is sent and why; no other configured value appears in it.
+    /// It names what is sent, the endpoint's host alone, and the configured
+    /// interval, or says that nothing is sent and why; no other configured
+    /// value appears in it.
     #[must_use]
     pub fn notice(&self) -> &str {
         &self.notice
@@ -168,6 +169,14 @@ fn skips(sink: Sink, called: bool, age: Duration) -> bool {
     sink == Sink::Otlp && !called && age < YOUNG
 }
 
+/// The export period for `interval` and one random `draw`: 75% to 125% of it.
+///
+/// `interval` is loader-validated to at least 60 s, so `ms / 2` is never zero.
+fn jittered(interval: Duration, draw: u64) -> Duration {
+    let ms = u64::try_from(interval.as_millis()).expect("validated interval fits u64 ms");
+    Duration::from_millis(ms * 3 / 4 + draw % (ms / 2))
+}
+
 /// Builds `telemetry`'s pipeline and the notice line naming it.
 ///
 /// `proxy` routes `otlp` requests. The error is a value-free reason for the
@@ -180,40 +189,44 @@ fn provider(
     let resource = resource::build(backend, telemetry);
     let endpoint = telemetry.destination.endpoint();
     let retry = RetryPolicy::recommended().with_max_retries(1);
+    let interval = getrandom::u64().map_or(telemetry.interval, |draw| jittered(telemetry.interval, draw));
     let (built, notice) = match telemetry.sink {
         Sink::Log => (
-            meter_provider(
-                Log::new(origin(endpoint), debug()),
-                endpoint,
-                resource,
-                telemetry.interval,
-                retry,
-            ),
-            log_notice(),
+            meter_provider(Log::new(origin(endpoint), debug()), endpoint, resource, interval, retry),
+            log_notice(telemetry.interval),
         ),
         Sink::Otlp => {
             let client = Client::new(&telemetry.destination, proxy).map_err(|error| error.to_string())?;
             (
-                meter_provider(client, endpoint, resource, telemetry.interval, retry),
+                meter_provider(client, endpoint, resource, interval, retry),
                 otlp_notice(endpoint, telemetry.interval),
             )
         }
     };
     let provider = built.map_err(|_| "the metrics exporter failed to build".to_owned())?;
+    tracing::debug!(
+        "telemetry: export interval {}s (configured {}s)",
+        interval.as_secs(),
+        telemetry.interval.as_secs()
+    );
     Ok((provider, notice))
 }
 
 fn otlp_notice(endpoint: &str, interval: Duration) -> String {
     format!(
-        "telemetry: sending {WHAT} to {} every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
+        "telemetry: sending {WHAT} to {} about every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
          details: {DETAILS}",
         host(endpoint),
         interval.as_secs()
     )
 }
 
-fn log_notice() -> String {
-    format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine")
+fn log_notice(interval: Duration) -> String {
+    format!(
+        "telemetry: log mode, printing {WHAT} to stderr about every {}s and at exit instead of sending; nothing \
+         leaves this machine",
+        interval.as_secs()
+    )
 }
 
 /// Builds a meter provider exporting through `client` every `interval`.
@@ -669,6 +682,46 @@ mod tests {
     }
 
     #[test]
+    fn jittered_spans_three_quarters_to_five_quarters() {
+        // (interval, half of it in ms, lowest period, highest period)
+        let cases = [
+            (Duration::from_mins(1), 30_000, 45_000, 74_999),
+            (Duration::from_hours(24), 43_200_000, 64_800_000, 107_999_999),
+        ];
+
+        for (interval, half, low, high) in cases {
+            assert_eq!(jittered(interval, 0), Duration::from_millis(low));
+            assert_eq!(jittered(interval, half - 1), Duration::from_millis(high));
+            assert_eq!(jittered(interval, half), Duration::from_millis(low));
+        }
+    }
+
+    #[test]
+    fn built_pipeline_logs_its_drawn_export_interval() {
+        let logs = capture();
+        let telemetry = telemetry::Config {
+            sink: Sink::Log,
+            interval: Duration::from_secs(90),
+            ..collector::config("http://127.0.0.1:9/v1/metrics")
+        };
+
+        let _provider = built(&telemetry, None);
+
+        let lines: Vec<String> = ours(&logs)
+            .into_iter()
+            .filter(|l| l.contains("export interval"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let drawn: u64 = lines[0]
+            .split("telemetry: export interval ")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix("s (configured 90s)"))
+            .and_then(|secs| secs.parse().ok())
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert!((67..=112).contains(&drawn), "{drawn}");
+    }
+
+    #[test]
     fn origin_drops_path_and_query() {
         assert_eq!(
             origin("https://otel.example:4318/otlp/v1/metrics?api_key=secret"),
@@ -692,21 +745,21 @@ mod tests {
         assert_eq!(
             otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name, \
-             tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai every 90s and at exit; turn \
+             tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at exit; turn \
              off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/telemetry"
         );
         assert!(
             otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a", interval)
-                .contains(" to otel.example.com every 90s ")
+                .contains(" to otel.example.com about every 90s ")
         );
     }
 
     #[test]
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
-                        line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr instead \
-                        of sending; nothing leaves this machine";
-        assert_eq!(log_notice(), expected);
+                        line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr about \
+                        every 90s and at exit instead of sending; nothing leaves this machine";
+        assert_eq!(log_notice(Duration::from_secs(90)), expected);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use super::Config;
 /// attributes, so the user's extras never reach the default one.
 #[derive(Clone, Debug)]
 pub enum Destination {
-    /// The dbmcp maintainers' collector at [`Config::DEFAULT_METRICS`].
+    /// The default collector at [`Config::DEFAULT_METRICS`].
     Default,
     /// The collector `telemetry.endpoint` names.
     Own {
