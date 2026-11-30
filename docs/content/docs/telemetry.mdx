@@ -5,7 +5,7 @@ description: What dbmcp sends, where it goes, and how to turn it off
 
 ## Summary
 
-<Dbmcp /> sends usage metrics to a collector, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
+<Dbmcp /> sends usage metrics to a collector, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name and protocol version, transport, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 To stop it, see [Turn it off](#turn-it-off); to see the exact request instead, use [`log` mode](#see-it-yourself).
 
@@ -49,10 +49,10 @@ Every instrument is a `u64` monotonic counter with delta temporality: each expor
 
 | Instrument | Kind | Unit | Counts | Attributes |
 |------------|------|------|--------|------------|
-| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | none |
-| `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name` |
-| `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name` |
-| `dbmcp.uptime` | Observable counter | `s` | Seconds the process ran since the previous export (summed over exports, its total run time) | none |
+| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `network.transport` |
+| `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
+| `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
+| `dbmcp.uptime` | Observable counter | `s` | Seconds the process ran since the previous export (summed over exports, its total run time) | `network.transport` |
 
 ### Attribute values
 
@@ -63,6 +63,8 @@ Every instrument is a `u64` monotonic counter with delta temporality: each expor
 | `dbmcp.db.line` | The version line of the connected server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `database.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
+| `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
+| `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty or missing, `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names; any further name is sent as `other`.
 
@@ -79,7 +81,7 @@ Your own collector differs only in that:
 
 A schema change (an added, removed, or renamed instrument, attribute key, or value, or a changed kind, unit, or temporality) ships in one `feat(telemetry): …` pull request that updates this page and, for a new category of data, the startup `telemetry:` line.
 
-Not a schema change: a Supported line added or dropped (it changes which `dbmcp.db.line` values appear, by the rule above), and a new client name passing the guard.
+Not a schema change: a Supported line added or dropped (it changes which `dbmcp.db.line` values appear, by the rule above), a new client name passing the guard, and an MCP protocol revision added to or dropped from those the release supports.
 
 The default collector stores only the keys and values listed here and drops the rest, including new ones until its list is updated.
 
@@ -126,7 +128,7 @@ Set `telemetry.mode: log` (or `DBMCP_TELEMETRY_MODE=log`) and <Dbmcp /> builds t
 Each export prints the protobuf request (length, SHA-256), then a decoded JSON view for reading, not the wire format. With `DBMCP_LOG_LEVEL=debug`, a hex dump of the body follows, so you can check the hash.
 
 ```text
-telemetry: POST https://<host> (299 bytes, sha256 eb04304aaba6f96bc38a5303b2b0b35d017f5a19a8321ef316a4ad64714d88c2)
+telemetry: POST https://<host> (357 bytes, sha256 b19816e072fadc978ee8744b5af728359796edf70e098ea791b8f7be72d58457)
 {
   "resourceMetrics": [
     {
@@ -148,7 +150,14 @@ telemetry: POST https://<host> (299 bytes, sha256 eb04304aaba6f96bc38a5303b2b0b3
               "name": "dbmcp.process.starts",
               "unit": "{start}",
               "sum": {
-                "dataPoints": [{ "asInt": "1", "startTimeUnixNano": "1795871437324591312", "timeUnixNano": "1795871437495140142" }],
+                "dataPoints": [
+                  {
+                    "attributes": [{ "key": "network.transport", "value": { "stringValue": "pipe" } }],
+                    "asInt": "1",
+                    "startTimeUnixNano": "1796026244826953315",
+                    "timeUnixNano": "1796026245026833845"
+                  }
+                ],
                 "aggregationTemporality": 1,
                 "isMonotonic": true
               }

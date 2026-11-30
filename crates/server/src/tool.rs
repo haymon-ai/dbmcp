@@ -29,7 +29,8 @@ use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart, schema_for_empty_input};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
-use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool};
+use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use uuid::Uuid;
 
 /// Backend handler hooks the tool registry calls at tool-call time.
@@ -68,7 +69,7 @@ impl ErrorContext {
     }
 }
 
-/// Extractor for the request's [`ErrorContext`] and the client's raw name.
+/// Extractor for the request's [`ErrorContext`], client name, and protocol version.
 ///
 /// Unlike rmcp's `Extensions` extractor, it does not clone the whole map.
 #[derive(Default)]
@@ -77,18 +78,34 @@ struct CallPart {
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name, counted as unknown.
     client: Option<String>,
+    /// The call's protocol revision, when real and in rmcp's known versions.
+    protocol: Option<&'static str>,
 }
 
 impl<C: AsRequestContext> FromContextPart<C> for CallPart {
     fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
         let context = context.as_request_context();
+        let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
-            None => context.peer.peer_info().map(|info| info.client_info.name.clone()),
+            None => peer.as_ref().map(|info| info.client_info.name.clone()),
         };
+        let meta = context.meta.protocol_version();
+        // rmcp makes up a version for a stateless HTTP request without the header.
+        let synthesized = meta.is_none()
+            && context
+                .extensions
+                .get::<http::request::Parts>()
+                .is_some_and(|parts| !parts.headers.contains_key(HEADER_MCP_PROTOCOL_VERSION));
+        let protocol = meta
+            .or_else(|| peer.map(|info| info.protocol_version.clone()))
+            .filter(|_| !synthesized)
+            .and_then(|version| ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| **known == version))
+            .map(ProtocolVersion::as_str);
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
             client,
+            protocol,
         })
     }
 }
@@ -204,7 +221,7 @@ fn invoke<H: ToolHandler, T: AsyncTool<H>>(handler: &H, arguments: JsonObject, p
     match parse_json_object(arguments) {
         Ok(params) => run::<H, T>(handler, params, part),
         Err(error) => {
-            dbmcp_telemetry::tool_call(T::name(), outcome(&error), part.client.as_deref());
+            dbmcp_telemetry::tool_call(T::name(), outcome(&error), part.client.as_deref(), part.protocol);
             Box::pin(async move { Err(error) })
         }
     }
@@ -232,7 +249,7 @@ fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: Cal
 fn run<H: ToolHandler, T: AsyncTool<H>>(handler: &H, params: T::Parameter, part: CallPart) -> ToolFuture<'_> {
     Box::pin(async move {
         let (outcome, result) = call::<H, T>(handler, params, part.context.as_ref()).await;
-        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref());
+        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref(), part.protocol);
         let mut result = result?;
         mark_untrusted(&mut result);
         Ok(result)
@@ -503,7 +520,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(context),
-                client: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -522,7 +539,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(ErrorContext::new(|_| None)),
-                client: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -539,7 +556,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(context),
-                client: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -555,7 +572,7 @@ mod tests {
             &handler,
             CallPart {
                 context: Some(context),
-                client: None,
+                ..CallPart::default()
             },
         )
         .await;
@@ -746,6 +763,100 @@ mod tests {
         for (error, expected) in rows {
             assert_eq!(outcome(&error), expected, "{}", error.message);
         }
+    }
+
+    /// Server with rmcp's default handlers, to own a test peer.
+    struct Bare;
+
+    impl rmcp::ServerHandler for Bare {}
+
+    /// What a stateless HTTP request carries: its `Parts`, with the header or not.
+    fn parts(header: Option<&str>) -> http::request::Parts {
+        let mut request = http::Request::builder();
+        if let Some(version) = header {
+            request = request.header(HEADER_MCP_PROTOCOL_VERSION, version);
+        }
+        request.body(()).expect("request builds").into_parts().0
+    }
+
+    #[tokio::test]
+    async fn protocol_version_is_kept_only_when_real_and_known() {
+        use rmcp::handler::server::tool::ToolCallContext;
+        use rmcp::model::{
+            CallToolRequestParams, ClientCapabilities, Implementation, InitializeRequestParams, NumberOrString,
+        };
+        use rmcp::service::{RequestContext, RoleServer, serve_directly};
+
+        let unlisted: ProtocolVersion = serde_json::from_value(serde_json::json!("2099-01-01")).expect("parses");
+        // (row, peer's version, `_meta` version, HTTP parts, expected)
+        let rows = [
+            (
+                "negotiated",
+                Some(ProtocolVersion::V_2025_11_25),
+                None,
+                None,
+                Some("2025-11-25"),
+            ),
+            ("no version", None, None, None, None),
+            (
+                "synthesized for a header-less HTTP request",
+                Some(ProtocolVersion::V_2025_03_26),
+                None,
+                Some(parts(None)),
+                None,
+            ),
+            (
+                "sent in the HTTP header",
+                Some(ProtocolVersion::V_2025_03_26),
+                None,
+                Some(parts(Some("2025-03-26"))),
+                Some("2025-03-26"),
+            ),
+            (
+                "in `_meta` with the matching header",
+                Some(ProtocolVersion::V_2026_07_28),
+                Some(ProtocolVersion::V_2026_07_28),
+                Some(parts(Some("2026-07-28"))),
+                Some("2026-07-28"),
+            ),
+            ("unlisted", Some(unlisted.clone()), None, None, None),
+            ("unlisted in `_meta`", None, Some(unlisted), None, None),
+        ];
+        for (row, peer, meta, http, expected) in rows {
+            let (io, _other) = tokio::io::duplex(64);
+            let info = peer.map(|version| {
+                InitializeRequestParams::new(ClientCapabilities::default(), Implementation::new("c", "1"))
+                    .with_protocol_version(version)
+            });
+            let running = serve_directly::<RoleServer, _, _, _, _>(Bare, io, info);
+            let mut context = RequestContext::new(NumberOrString::Number(1), running.peer().clone());
+            if let Some(version) = meta {
+                context.meta.set_protocol_version(version);
+            }
+            if let Some(parts) = http {
+                context.extensions.insert(parts);
+            }
+            let mut call = ToolCallContext::new(&Bare, CallToolRequestParams::new("t"), context);
+
+            let part = CallPart::from_context_part(&mut call).expect("extracts");
+
+            assert_eq!(part.protocol, expected, "{row}");
+        }
+    }
+
+    /// `dbmcp-telemetry`'s `worst_case_export_fits_the_request_cap` lists these by hand.
+    #[test]
+    fn known_protocol_versions_are_the_telemetry_worst_case() {
+        let known: Vec<&str> = ProtocolVersion::KNOWN_VERSIONS
+            .iter()
+            .map(ProtocolVersion::as_str)
+            .collect();
+
+        assert_eq!(
+            known,
+            ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"],
+            "update the telemetry worst-case test, then this list"
+        );
     }
 
     #[tokio::test]
