@@ -50,7 +50,7 @@ JSON reply = OK; on `invalid settings:` fix only the keys named.
 
 ## Telemetry
 
-- Once per setup, after the smoke test, skipped when `off` or `log` is already set, say: "dbmcp sends usage metrics (counts only; no SQL, no data, no identifiers) to a collector. To turn it off, set Usage metrics to `off` in `/plugin configure` (Codex: add `DBMCP_TELEMETRY_MODE=off` to its `.env`). Details: https://dbmcp.haymon.ai/telemetry"
+- Once per setup, after the smoke test, skipped when `off` or `log` is already set, say: "dbmcp sends usage metrics (counts and durations only; no SQL, no data, no identifiers) to a collector. To turn it off, set Usage metrics to `off` in `/plugin configure` (Codex: add `DBMCP_TELEMETRY_MODE=off` to its `.env`). Details: https://dbmcp.haymon.ai/telemetry"
 - When asked, set `off` or `log` (in the field, or `telemetry.mode` in the YAML).
 
 ## Errors

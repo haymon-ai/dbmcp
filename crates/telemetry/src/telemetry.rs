@@ -41,7 +41,7 @@ const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_mi
 const YOUNG: Duration = Duration::from_mins(1);
 
 const WHAT: &str = "usage metrics (dbmcp version, OS, database type and version line, MCP client name and \
-                    protocol version, transport, tool-call counts; no SQL, no data, no identifiers)";
+                    protocol version, transport, tool-call counts and durations; no SQL, no data, no identifiers)";
 
 const DETAILS: &str = "https://dbmcp.haymon.ai/telemetry";
 
@@ -749,7 +749,8 @@ mod tests {
         assert_eq!(
             otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name and \
-             protocol version, transport, tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai \
+             protocol version, transport, tool-call counts and durations; no SQL, no data, no identifiers) to \
+             telemetry.haymon.ai \
              about every 90s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; details: \
              https://dbmcp.haymon.ai/telemetry"
         );
@@ -762,8 +763,8 @@ mod tests {
     #[test]
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
-                        line, MCP client name and protocol version, transport, tool-call counts; no SQL, no data, no \
-                        identifiers) to stderr about every 90s and at exit instead of sending; nothing leaves this \
+                        line, MCP client name and protocol version, transport, tool-call counts and durations; no \
+                        SQL, no data, no identifiers) to stderr about every 90s and at exit instead of sending; nothing leaves this \
                         machine";
         assert_eq!(log_notice(Duration::from_secs(90)), expected);
     }
