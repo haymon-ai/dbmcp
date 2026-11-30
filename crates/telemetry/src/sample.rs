@@ -4,6 +4,7 @@
 //! user typed; across many processes the shares estimate every setting's.
 
 use dbmcp_types::Config;
+use dbmcp_types::database::Backend;
 use dbmcp_types::privacy::Mode;
 use opentelemetry::KeyValue;
 
@@ -49,7 +50,8 @@ impl Key {
             Self::PrivacyModel => privacy.is_some_and(|privacy| privacy.mode == Mode::Full && privacy.model.is_some()),
             Self::ReadOnly => config.database.read_only,
             Self::Ssh => config.ssh.is_some(),
-            Self::Ssl => config.database.ssl,
+            // SQLite has no TLS; the flag is ignored there.
+            Self::Ssl => config.database.ssl && config.database.backend != Backend::Sqlite,
         };
         if on { "on" } else { "off" }
     }
@@ -140,6 +142,17 @@ mod tests {
             (
                 config(Some(privacy(Mode::Full, true, true)), false, false, true),
                 ["full", "on", "on", "on", "off", "off"],
+            ),
+            // SQLite has no TLS.
+            (
+                Config {
+                    database: database::Config {
+                        backend: Backend::Sqlite,
+                        ..config(None, false, true, true).database
+                    },
+                    ..config(None, false, true, true)
+                },
+                ["none", "off", "off", "on", "off", "off"],
             ),
             // A model is ignored outside `full`.
             (

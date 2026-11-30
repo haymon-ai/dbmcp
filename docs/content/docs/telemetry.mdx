@@ -71,7 +71,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty or missing, `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names; any further name is sent as `other`.
 
-**Config sample.** Each start picks one key from the `dbmcp.config.key` list at random, each with equal chance, and sends it with its state. The state is what the process runs with, never a value you typed: `privacy.rules` is `on` when column rules apply (not under `privacy.mode: none`), `privacy.model` is `on` when the NER model runs (set, under `privacy.mode: full`), `ssh` is `on` when the SSH tunnel is configured, and `database.read_only` and `database.ssl` are the settings themselves. No path, host, rule, or other value is sent. Across many starts, the share of each state estimates how common that setting is: the `dbmcp.process.starts` sum for a key and state, divided by the sum for that key. A start sends neither key when the system offers no random number.
+**Config sample.** Each start picks one key from the `dbmcp.config.key` list at random, each with equal chance, and sends it with its state. The state is what the process runs with, never a value you typed: `privacy.rules` is `on` when column rules apply (not under `privacy.mode: none`), `privacy.model` is `on` when the NER model runs (set, under `privacy.mode: full`), `ssh` is `on` when the SSH tunnel is configured, `database.ssl` is `on` when `database.ssl` is set on MySQL, MariaDB, or PostgreSQL (never on SQLite, which has no TLS), and `database.read_only` is the setting itself. No path, host, rule, or other value is sent. Across many starts, the share of each state estimates how common that setting is: the `dbmcp.process.starts` sum for a key and state, divided by the sum for that key. A start sends neither key when the system offers no random number.
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 
@@ -135,7 +135,7 @@ Set `telemetry.mode: log` (or `DBMCP_TELEMETRY_MODE=log`) and <Dbmcp /> builds t
 Each export prints the protobuf request (length, SHA-256), then a decoded JSON view for reading, not the wire format. With `DBMCP_LOG_LEVEL=debug`, a hex dump of the body follows, so you can check the hash.
 
 ```text
-telemetry: POST https://<host> (357 bytes, sha256 b19816e072fadc978ee8744b5af728359796edf70e098ea791b8f7be72d58457)
+telemetry: POST https://<host> (425 bytes, sha256 c20f8bf567859ec700d2d4f358fdb53bb3d8e28510b590328fc2ce326c49c5c3)
 {
   "resourceMetrics": [
     {
@@ -161,12 +161,12 @@ telemetry: POST https://<host> (357 bytes, sha256 b19816e072fadc978ee8744b5af728
                   {
                     "attributes": [
                       { "key": "network.transport", "value": { "stringValue": "pipe" } },
-                      { "key": "dbmcp.config.key", "value": { "stringValue": "privacy.mode" } },
-                      { "key": "dbmcp.config.state", "value": { "stringValue": "full" } }
+                      { "key": "dbmcp.config.key", "value": { "stringValue": "privacy.model" } },
+                      { "key": "dbmcp.config.state", "value": { "stringValue": "off" } }
                     ],
                     "asInt": "1",
-                    "startTimeUnixNano": "1796026244826953315",
-                    "timeUnixNano": "1796026245026833845"
+                    "startTimeUnixNano": "1796038707949570724",
+                    "timeUnixNano": "1796038708160036918"
                   }
                 ],
                 "aggregationTemporality": 1,

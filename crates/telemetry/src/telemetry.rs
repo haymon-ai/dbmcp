@@ -751,8 +751,8 @@ mod tests {
             otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name and \
              protocol version, transport, the state of one randomly picked feature setting, tool-call counts and \
-             durations; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; details: \
-             https://dbmcp.haymon.ai/telemetry"
+             durations; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at exit; turn \
+             off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/telemetry"
         );
         assert!(
             otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a", interval)
@@ -764,8 +764,8 @@ mod tests {
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
                         line, MCP client name and protocol version, transport, the state of one randomly picked \
-                        feature setting, tool-call counts and durations; no SQL, no data, no identifiers) to stderr about every 90s and at exit instead of sending; \
-                        nothing leaves this machine";
+                        feature setting, tool-call counts and durations; no SQL, no data, no identifiers) to stderr \
+                        about every 90s and at exit instead of sending; nothing leaves this machine";
         assert_eq!(log_notice(Duration::from_secs(90)), expected);
     }
 
