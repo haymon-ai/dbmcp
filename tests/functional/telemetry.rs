@@ -7,7 +7,6 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dbmcp_config::LoadOptions;
-use dbmcp_types::Transport;
 use serde_json::Value;
 
 fn env(name: &str) -> String {
@@ -77,12 +76,7 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
     })
     .expect("config loads");
 
-    let telemetry = dbmcp_telemetry::start(
-        &loaded.config.telemetry,
-        loaded.config.database.backend,
-        Transport::Stdio,
-        || None,
-    );
+    let telemetry = dbmcp_telemetry::start(&loaded.config, || None);
     assert!(
         telemetry.notice().starts_with("telemetry: sending "),
         "telemetry did not start: {}",

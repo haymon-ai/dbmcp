@@ -63,7 +63,7 @@
     "telemetry": {
       "type": "string",
       "title": "Usage metrics",
-      "description": "Blank = send usage metrics (counts and durations only; no SQL, no data, no identifiers) to a collector. `off` = send nothing. `log` = print them to stderr instead. Details: https://dbmcp.haymon.ai/telemetry",
+      "description": "Blank = send usage metrics (counts, durations, and one feature setting's state only; no SQL, no data, no identifiers) to a collector. `off` = send nothing. `log` = print them to stderr instead. Details: https://dbmcp.haymon.ai/telemetry",
       "default": ""
     }
   }

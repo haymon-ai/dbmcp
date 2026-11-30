@@ -11,6 +11,7 @@ mod collector;
 mod instruments;
 mod log;
 mod resource;
+mod sample;
 mod telemetry;
 
 pub use instruments::{Outcome, Server, tool_call};
