@@ -2351,6 +2351,100 @@ async fn log_mode_prints_the_decoded_preview_at_exit_within_two_seconds() {
     assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
 }
 
+/// Each `dbmcp.tool.duration` point in a `log` preview: its `error.type` and count.
+fn durations(stderr: &str) -> Vec<(Option<String>, u64)> {
+    let mut points = Vec::new();
+    for (start, _) in stderr.match_indices("telemetry: POST ") {
+        let json = &stderr[start..];
+        let json = &json[json.find('\n').expect("preview body") + 1..];
+        let export: Value = serde_json::Deserializer::from_str(json)
+            .into_iter()
+            .next()
+            .expect("one JSON view")
+            .expect("view parses");
+        let metrics = export["resourceMetrics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|resource| resource["scopeMetrics"].as_array().into_iter().flatten())
+            .flat_map(|scope| scope["metrics"].as_array().into_iter().flatten())
+            .filter(|metric| metric["name"] == "dbmcp.tool.duration");
+        for metric in metrics {
+            for point in metric["histogram"]["dataPoints"].as_array().into_iter().flatten() {
+                let error = point["attributes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find_map(|attribute| {
+                        (attribute["key"] == "error.type")
+                            .then(|| attribute["value"]["stringValue"].as_str().map(ToOwned::to_owned))
+                            .flatten()
+                    });
+                let count = point["count"]
+                    .as_u64()
+                    .or_else(|| point["count"].as_str().and_then(|count| count.parse().ok()))
+                    .expect("count");
+                points.push((error, count));
+            }
+        }
+    }
+    points.sort();
+    points
+}
+
+#[tokio::test]
+async fn log_mode_records_one_duration_per_tool_call_rejections_included() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let mut stderr = stderr.expect("stderr piped");
+    let collected = tokio::spawn(async move {
+        let mut text = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut text)
+            .await
+            .expect("stderr reads");
+        text
+    });
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    let rejected = client
+        .call_tool(
+            CallToolRequestParams::new("read")
+                .with_arguments(serde_json::json!({"query": 5}).as_object().cloned().expect("object")),
+        )
+        .await;
+    let completed = client
+        .call_tool(
+            CallToolRequestParams::new("read").with_arguments(
+                serde_json::json!({"query": "SELECT 1"})
+                    .as_object()
+                    .cloned()
+                    .expect("object"),
+            ),
+        )
+        .await
+        .expect("read answers");
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), collected)
+        .await
+        .expect("dbmcp exits once stdin closes")
+        .expect("stderr task");
+
+    assert!(
+        rejected.is_err() || rejected.as_ref().is_ok_and(|result| result.is_error == Some(true)),
+        "{rejected:?}"
+    );
+    assert_eq!(completed.is_error, Some(false));
+    assert_eq!(
+        durations(&stderr),
+        [(None, 1), (Some("invalid".to_owned()), 1)],
+        "durations missing from the preview:\n{stderr}"
+    );
+}
+
 #[tokio::test]
 async fn telemetry_that_fails_to_start_says_why_at_every_log_level() {
     let dir = tempfile::tempdir().expect("tempdir");

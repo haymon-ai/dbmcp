@@ -18,11 +18,13 @@
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
 //!
-//! Every routed call is counted by `dbmcp-telemetry`; an error's value-free
-//! `kind` marker classifies it but never reaches the client.
+//! Every routed call is counted and timed by `dbmcp-telemetry`, from route
+//! entry to its final result; an error's value-free `kind` marker classifies
+//! it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
@@ -215,10 +217,11 @@ type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorDa
 
 /// Parses `arguments` and runs tool `T`.
 ///
-/// A rejection is counted, then returned as rmcp's parameter error, which
+/// A rejection is counted and timed, then returned as rmcp's parameter error, which
 /// rmcp reports to the client as an `isError` result.
 fn invoke<H: ToolHandler, T: AsyncTool<H>>(handler: &H, arguments: JsonObject, part: CallPart) -> ToolFuture<'_> {
-    run::<H, T>(handler, parse_json_object(arguments), part)
+    let started = Instant::now();
+    run::<H, T>(handler, parse_json_object(arguments), part, started)
 }
 
 /// Runs tool `T` with the call's `arguments`, minus a sent `database`.
@@ -233,11 +236,12 @@ fn invoke_pinned<H: ToolHandler, T: AsyncTool<H>>(
 
 /// Runs argument-less tool `T` with its default parameter value.
 fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: CallPart) -> ToolFuture<'_> {
-    run::<H, T>(handler, Ok(T::Parameter::default()), part)
+    let started = Instant::now();
+    run::<H, T>(handler, Ok(T::Parameter::default()), part, started)
 }
 
 /// Runs tool `T` on parsed `params`, marks its result's text content untrusted,
-/// and counts the call.
+/// and records the call with its time since `started`.
 ///
 /// A rejected `params` is returned as is. A tool error becomes an `isError`
 /// result carrying only the message; only a failure to serialize the output is
@@ -246,6 +250,7 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
     handler: &H,
     params: Result<T::Parameter, ErrorData>,
     part: CallPart,
+    started: Instant,
 ) -> ToolFuture<'_> {
     Box::pin(async move {
         let (outcome, mut result) = match params {
@@ -255,7 +260,13 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
         if let Ok(result) = &mut result {
             mark_untrusted(result);
         }
-        dbmcp_telemetry::tool_call(T::name(), outcome, part.client.as_deref(), part.protocol);
+        dbmcp_telemetry::tool_call(
+            T::name(),
+            outcome,
+            part.client.as_deref(),
+            part.protocol,
+            started.elapsed(),
+        );
         result
     })
 }
