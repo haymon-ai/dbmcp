@@ -820,10 +820,10 @@ mod tests {
                 Some("2025-03-26"),
             ),
             (
-                "in `_meta` without a header",
-                Some(ProtocolVersion::V_2025_03_26),
+                "in `_meta` with the matching header",
                 Some(ProtocolVersion::V_2026_07_28),
-                Some(parts(None)),
+                Some(ProtocolVersion::V_2026_07_28),
+                Some(parts(Some("2026-07-28"))),
                 Some("2026-07-28"),
             ),
             ("unlisted", Some(unlisted.clone()), None, None, None),
@@ -849,6 +849,22 @@ mod tests {
 
             assert_eq!(part.protocol.as_deref(), expected, "{row}");
         }
+    }
+
+    /// `dbmcp-telemetry`'s `worst_case_export_fits_the_request_cap` lists these
+    /// by hand; each revision adds `dbmcp.tool.calls` series and export bytes.
+    #[test]
+    fn known_protocol_versions_are_the_telemetry_worst_case() {
+        let known: Vec<&str> = ProtocolVersion::KNOWN_VERSIONS
+            .iter()
+            .map(ProtocolVersion::as_str)
+            .collect();
+
+        assert_eq!(
+            known,
+            ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"],
+            "update the telemetry worst-case test, then this list"
+        );
     }
 
     #[tokio::test]

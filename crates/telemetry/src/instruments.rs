@@ -671,7 +671,9 @@ mod tests {
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
             .collect();
         clients.extend(["past the cap".to_owned(), String::new()]);
-        // rmcp's `ProtocolVersion::KNOWN_VERSIONS`, then absent.
+        // rmcp's `ProtocolVersion::KNOWN_VERSIONS`, then absent. `dbmcp-server`'s
+        // `known_protocol_versions_are_the_telemetry_worst_case` fails when rmcp
+        // changes them: recheck this cap and the SDK's 2,000-series limit then.
         let protocols = [
             Some("2024-11-05"),
             Some("2025-03-26"),
