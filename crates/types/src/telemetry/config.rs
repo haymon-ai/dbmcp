@@ -22,7 +22,7 @@ pub struct Config {
     pub sink: Sink,
     /// The collector requests go to.
     pub destination: Destination,
-    /// Export interval.
+    /// Average export interval; each process jitters it 75% to 125%.
     pub interval: Duration,
     /// How this binary was installed.
     pub channel: Channel,
@@ -35,7 +35,7 @@ impl Config {
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
     pub const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
 
-    /// Default export interval.
+    /// Default average export interval.
     pub const DEFAULT_INTERVAL: Duration = Duration::from_hours(1);
 }
 

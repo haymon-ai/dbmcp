@@ -575,7 +575,7 @@
           ]
         },
         "interval": {
-          "description": "Export interval in seconds, to the dbmcp maintainers or your own collector.",
+          "description": "Average export interval in seconds, to the dbmcp maintainers or your own collector.",
           "type": [
             "integer",
             "string",
