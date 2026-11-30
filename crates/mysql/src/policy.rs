@@ -39,6 +39,7 @@ use dbmcp_policy::{
     settle,
 };
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
@@ -298,9 +299,9 @@ impl MysqlHandler {
     ) -> Result<Enforced, ErrorData> {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
-        validate_single_statement(sql, &MySqlDialect {})?;
-        let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let backend = self.config.backend;
+        validate_single_statement(sql, dialect(backend))?;
+        let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, async |conn| {

@@ -10,11 +10,13 @@
 //! byte before the limit keyword is the caller's own, so column names,
 //! literals, comments, and hints stay exact.
 
+use dbmcp_sql_lineage::Dialect;
 use sqlparser::ast::{Expr, LimitClause, Offset, OffsetRows, SetExpr, Spanned, Statement, Value, ValueWithSpan};
-use sqlparser::dialect::Dialect;
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
+
+use crate::dialect::parser;
 
 /// How to run one page of a caller-owned statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +43,8 @@ pub enum Page {
 /// top-level `VALUES`, and a spliced text that does not re-parse to the
 /// original statement with only its limit replaced.
 #[must_use]
-pub fn plan(sql: &str, dialect: &dyn Dialect, limit: u64, offset: u64) -> Page {
+pub fn plan(sql: &str, dialect: Dialect, limit: u64, offset: u64) -> Page {
+    let dialect = parser(dialect);
     let Ok(statements) = Parser::parse_sql(dialect, sql) else {
         return Page::Skip;
     };
@@ -209,27 +212,28 @@ fn byte_offset(sql: &str, location: Location) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+    use dbmcp_sql_lineage::Dialect;
     use sqlparser::parser::Parser;
 
     use super::{Page, plan};
+    use crate::dialect::parser;
 
-    const MYSQL: &dyn Dialect = &MySqlDialect {};
-    const POSTGRES: &dyn Dialect = &PostgreSqlDialect {};
-    const SQLITE: &dyn Dialect = &SQLiteDialect {};
+    const MYSQL: Dialect = Dialect::Mysql;
+    const POSTGRES: Dialect = Dialect::Postgres;
+    const SQLITE: Dialect = Dialect::Sqlite;
 
-    const ALL: &[&dyn Dialect] = &[MYSQL, POSTGRES, SQLITE];
-    const COMMA: &[&dyn Dialect] = &[MYSQL, SQLITE];
-    const PG: &[&dyn Dialect] = &[POSTGRES];
-    const MY: &[&dyn Dialect] = &[MYSQL];
-    const MY_PG: &[&dyn Dialect] = &[MYSQL, POSTGRES];
-    const PG_LITE: &[&dyn Dialect] = &[POSTGRES, SQLITE];
+    const ALL: &[Dialect] = &[MYSQL, POSTGRES, SQLITE];
+    const COMMA: &[Dialect] = &[MYSQL, SQLITE];
+    const PG: &[Dialect] = &[POSTGRES];
+    const MY: &[Dialect] = &[MYSQL];
+    const MY_PG: &[Dialect] = &[MYSQL, POSTGRES];
+    const PG_LITE: &[Dialect] = &[POSTGRES, SQLITE];
 
     /// `(dialects, sql, limit, offset, expected)`.
-    type Merge = (&'static [&'static dyn Dialect], &'static str, u64, u64, &'static str);
+    type Merge = (&'static [Dialect], &'static str, u64, u64, &'static str);
 
     /// `(dialects, sql, limit, offset)`.
-    type Skip = (&'static [&'static dyn Dialect], &'static str, u64, u64);
+    type Skip = (&'static [Dialect], &'static str, u64, u64);
 
     const MERGES: &[Merge] = &[
         // No top-level limit: append on a new line.
@@ -409,7 +413,7 @@ mod tests {
                     Page::Merged(expected.to_owned()),
                     "input = {sql:?}, dialect = {dialect:?}",
                 );
-                let statements = Parser::parse_sql(dialect, expected)
+                let statements = Parser::parse_sql(parser(dialect), expected)
                     .unwrap_or_else(|e| panic!("input = {sql:?}, dialect = {dialect:?}: {e}"));
                 assert_eq!(statements.len(), 1, "input = {sql:?}, dialect = {dialect:?}");
             }

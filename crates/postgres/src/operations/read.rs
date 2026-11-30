@@ -58,7 +58,7 @@ impl PostgresHandler {
         let (sql, offset, size) = match kind {
             StatementKind::Select => {
                 let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, &sqlparser::dialect::PostgreSqlDialect {}, limit, start) {
+                match plan(&query, Dialect::Postgres, limit, start) {
                     Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
                     Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
                 }

@@ -52,7 +52,7 @@ impl SqliteHandler {
         let (sql, offset, size) = match kind {
             StatementKind::Select => {
                 let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, &sqlparser::dialect::SQLiteDialect {}, limit, start) {
+                match plan(&query, Dialect::Sqlite, limit, start) {
                     Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
                     Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
                 }

@@ -5,7 +5,7 @@ use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::{ExplainResponse, resolve_timeout};
 use dbmcp_sql::Connection as _;
-use dbmcp_sql::Dialect;
+use dbmcp_sql::dialect;
 use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::{Window, fit};
 use dbmcp_types::database;
@@ -51,16 +51,11 @@ impl MysqlHandler {
         analyze: bool,
         timeout: Option<u64>,
     ) -> Result<ExplainResponse, ErrorData> {
+        let dialect = dialect(self.config.backend);
         if analyze {
-            let _ = validate_read(
-                &query,
-                match self.config.backend {
-                    database::Backend::Mariadb => Dialect::Mariadb,
-                    _ => Dialect::Mysql,
-                },
-            )?;
+            let _ = validate_read(&query, dialect)?;
         } else {
-            validate_single_statement(&query, &sqlparser::dialect::MySqlDialect {})?;
+            validate_single_statement(&query, dialect)?;
         }
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.
