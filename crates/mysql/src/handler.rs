@@ -5,7 +5,7 @@
 
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
-use dbmcp_sql::Connection;
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::ServerConfig;
@@ -50,6 +50,12 @@ const TOOLS: &[ToolSpec<MysqlHandler>] = &[
 #[derive(Clone)]
 pub struct MysqlHandler {
     pub(crate) config: database::Config,
+    /// The dialect every user statement is validated and planned under.
+    ///
+    /// This handler only ever talks to a `MySQL`-family server, so any
+    /// backend but `MariaDB` reads as `MySQL`: the executable-comment and
+    /// unreadable-character guards then run whatever the config says.
+    pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) redactor: Option<Redactor>,
     /// PII settings with column rules; `None` without rules.
@@ -84,6 +90,10 @@ impl MysqlHandler {
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
             config: database.clone(),
+            dialect: match database.backend {
+                database::Backend::Mariadb => Dialect::Mariadb,
+                _ => Dialect::Mysql,
+            },
             connection: MysqlConnection::new(database, policy.is_some()),
             redactor: Redactor::from_config(privacy)?,
             policy,
@@ -244,6 +254,44 @@ mod tests {
             let instructions = instructions.expect("instructions present");
             assert!(instructions.contains("`objects`"));
             assert_eq!(instructions.contains("`write`"), !read_only);
+        }
+    }
+
+    #[tokio::test]
+    async fn hint_guards_run_whatever_the_backend() {
+        use dbmcp_sql::SqlError;
+        use rmcp::model::ErrorData;
+
+        let message = |error: SqlError| ErrorData::from(error).message;
+        for backend in [
+            database::Backend::Mysql,
+            database::Backend::Mariadb,
+            database::Backend::Postgres,
+            database::Backend::Sqlite,
+        ] {
+            let handler = MysqlHandler::new(
+                &database::Config {
+                    backend,
+                    read_only: false,
+                    ..base_config()
+                },
+                None,
+            )
+            .expect("handler builds in test");
+            let write = handler
+                .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
+                .await
+                .expect_err("unreadable character rejected");
+            assert_eq!(write.message, message(SqlError::UnreadableCharacter), "{backend:?}");
+            let explain = handler
+                .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
+                .await
+                .expect_err("executable comment rejected");
+            assert_eq!(
+                explain.message,
+                message(SqlError::ExecutableCommentBlocked),
+                "{backend:?}"
+            );
         }
     }
 }

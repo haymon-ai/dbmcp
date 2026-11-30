@@ -16,8 +16,6 @@ use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
-use crate::dialect::parser;
-
 /// How to run one page of a caller-owned statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -44,7 +42,7 @@ pub enum Page {
 /// original statement with only its limit replaced.
 #[must_use]
 pub fn plan(sql: &str, dialect: Dialect, limit: u64, offset: u64) -> Page {
-    let dialect = parser(dialect);
+    let dialect = dialect.parser();
     let Ok(statements) = Parser::parse_sql(dialect, sql) else {
         return Page::Skip;
     };
@@ -216,7 +214,6 @@ mod tests {
     use sqlparser::parser::Parser;
 
     use super::{Page, plan};
-    use crate::dialect::parser;
 
     const MYSQL: Dialect = Dialect::Mysql;
     const POSTGRES: Dialect = Dialect::Postgres;
@@ -413,7 +410,7 @@ mod tests {
                     Page::Merged(expected.to_owned()),
                     "input = {sql:?}, dialect = {dialect:?}",
                 );
-                let statements = Parser::parse_sql(parser(dialect), expected)
+                let statements = Parser::parse_sql(dialect.parser(), expected)
                     .unwrap_or_else(|e| panic!("input = {sql:?}, dialect = {dialect:?}: {e}"));
                 assert_eq!(statements.len(), 1, "input = {sql:?}, dialect = {dialect:?}");
             }

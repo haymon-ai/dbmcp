@@ -1,7 +1,6 @@
 //! AST-based SQL validation for the read and write query tools.
 
 use crate::SqlError;
-use crate::dialect::parser;
 use std::ops::ControlFlow;
 
 use dbmcp_sql_lineage::{Dialect, Show};
@@ -131,7 +130,7 @@ pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     if has_hints(dialect) && unreadable(sql, dialect).unwrap_or(false) {
         return Err(SqlError::UnreadableCharacter);
     }
-    let Ok(statements) = Parser::parse_sql(parser(dialect), sql) else {
+    let Ok(statements) = Parser::parse_sql(dialect.parser(), sql) else {
         return Ok(());
     };
     if statements.iter().any(|stmt| matches!(stmt, Statement::Use(_))) {
@@ -172,7 +171,7 @@ fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlErr
     }
 
     let mut statements =
-        Parser::parse_sql(parser(dialect), sql).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?;
+        Parser::parse_sql(dialect.parser(), sql).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?;
 
     if statements.len() > 1 {
         return Err(SqlError::MultiStatement);
@@ -190,7 +189,7 @@ fn has_hints(dialect: Dialect) -> bool {
 
 /// Reports whether any token of `sql` is one the `MySQL` server reads otherwise.
 fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
-    Ok(Tokenizer::new(parser(dialect), sql)
+    Ok(Tokenizer::new(dialect.parser(), sql)
         .tokenize()?
         .iter()
         .any(is_unreadable))

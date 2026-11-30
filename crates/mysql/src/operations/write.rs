@@ -5,7 +5,6 @@ use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Connection as _;
-use dbmcp_sql::dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::{Window, fit};
 use rmcp::model::ErrorData;
@@ -37,7 +36,7 @@ impl MysqlHandler {
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ErrorData> {
-        validate_write(&query, dialect(self.config.backend))?;
+        validate_write(&query, self.dialect)?;
 
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
