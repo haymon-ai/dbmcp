@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use dbmcp_types::Transport;
 use dbmcp_types::database::Backend;
 use dbmcp_types::telemetry::{self, Sink};
 use http::Uri;
@@ -40,7 +41,7 @@ const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_mi
 const YOUNG: Duration = Duration::from_mins(1);
 
 const WHAT: &str = "usage metrics (dbmcp version, OS, database type and version line, MCP client name, \
-                    tool-call counts; no SQL, no data, no identifiers)";
+                    transport, tool-call counts; no SQL, no data, no identifiers)";
 
 const DETAILS: &str = "https://dbmcp.haymon.ai/telemetry";
 
@@ -122,7 +123,7 @@ impl Telemetry {
 
 /// Starts telemetry for a `backend` server and counts `dbmcp.process.starts`.
 ///
-/// `server` reports the connected server's line and tier, read on the first
+/// Every point carries `transport` as `network.transport`. `server` reports the connected server's line and tier, read on the first
 /// `Ok` tool call. Telemetry is off when `telemetry` is `Err` or the client
 /// or exporter fails to build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
@@ -130,6 +131,7 @@ impl Telemetry {
 pub fn start(
     telemetry: &Result<telemetry::Config, telemetry::Off>,
     backend: Backend,
+    transport: Transport,
     server: fn() -> Option<Server<'static>>,
 ) -> Telemetry {
     let telemetry = match telemetry {
@@ -143,7 +145,7 @@ pub fn start(
     };
     match provider(backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice)) => {
-            Instruments::new(&provider.meter(SCOPE), server).install();
+            Instruments::new(&provider.meter(SCOPE), transport, server).install();
             Telemetry {
                 live: Some(Live {
                     provider,
@@ -745,7 +747,8 @@ mod tests {
         assert_eq!(
             otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
             "telemetry: sending usage metrics (dbmcp version, OS, database type and version line, MCP client name, \
-             tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at exit; turn \
+             transport, tool-call counts; no SQL, no data, no identifiers) to telemetry.haymon.ai about every 90s and at \
+             exit; turn \
              off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/telemetry"
         );
         assert!(
@@ -757,8 +760,8 @@ mod tests {
     #[test]
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS, database type and version \
-                        line, MCP client name, tool-call counts; no SQL, no data, no identifiers) to stderr about \
-                        every 90s and at exit instead of sending; nothing leaves this machine";
+                        line, MCP client name, transport, tool-call counts; no SQL, no data, no identifiers) to \
+                        stderr about every 90s and at exit instead of sending; nothing leaves this machine";
         assert_eq!(log_notice(Duration::from_secs(90)), expected);
     }
 
@@ -768,7 +771,10 @@ mod tests {
             (telemetry::Off::Mode, "telemetry: off (telemetry.mode)"),
             (telemetry::Off::DoNotTrack, "telemetry: off (DO_NOT_TRACK)"),
         ] {
-            assert_eq!(start(&Err(off), Backend::Sqlite, || None).notice(), expected);
+            assert_eq!(
+                start(&Err(off), Backend::Sqlite, Transport::Stdio, || None).notice(),
+                expected
+            );
         }
     }
 

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use dbmcp_types::Transport;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Meter, ObservableCounter};
 
@@ -102,6 +103,8 @@ pub(crate) struct Instruments {
     calls: Counter<u64>,
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
+    /// `network.transport`, on every point.
+    transport: &'static str,
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     called: AtomicBool,
@@ -109,9 +112,10 @@ pub(crate) struct Instruments {
 }
 
 impl Instruments {
-    /// Builds every instrument from `meter`; uptime counts from now.
-    pub(crate) fn new(meter: &Meter, server: fn() -> Option<Server<'static>>) -> Self {
+    /// Builds every instrument from `meter` for `transport`; uptime counts from now.
+    pub(crate) fn new(meter: &Meter, transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
         let started = Instant::now();
+        let transport = network_transport(transport);
         Self {
             starts: meter.u64_counter("dbmcp.process.starts").with_unit("{start}").build(),
             ready: meter.u64_counter("dbmcp.process.ready").with_unit("{start}").build(),
@@ -119,8 +123,14 @@ impl Instruments {
             _uptime: meter
                 .u64_observable_counter("dbmcp.uptime")
                 .with_unit("s")
-                .with_callback(move |observer| observer.observe(started.elapsed().as_secs(), &[]))
+                .with_callback(move |observer| {
+                    observer.observe(
+                        started.elapsed().as_secs(),
+                        &[KeyValue::new("network.transport", transport)],
+                    );
+                })
                 .build(),
+            transport,
             server,
             readied: AtomicBool::new(false),
             called: AtomicBool::new(false),
@@ -130,7 +140,12 @@ impl Instruments {
 
     /// Installs `self` process-wide and counts one start; a second call keeps the first.
     pub(crate) fn install(self) {
-        INSTRUMENTS.get_or_init(|| self).starts.add(1, &[]);
+        INSTRUMENTS.get_or_init(|| self).count_start();
+    }
+
+    /// Counts one `dbmcp.process.starts`.
+    fn count_start(&self) {
+        self.starts.add(1, &[self.network()]);
     }
 
     fn tool_call(&self, name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
@@ -145,15 +160,23 @@ impl Instruments {
                     KeyValue::new("dbmcp.db.line", line.to_owned()),
                     KeyValue::new("dbmcp.db.tier", tier),
                     KeyValue::new("dbmcp.mcp.client.name", client.clone()),
+                    self.network(),
                 ],
             );
         }
         let tool = KeyValue::new("gen_ai.tool.name", name);
         let client = KeyValue::new("dbmcp.mcp.client.name", client);
+        let network = self.network();
         match outcome.error_type() {
-            Some(error) => self.calls.add(1, &[tool, client, KeyValue::new("error.type", error)]),
-            None => self.calls.add(1, &[tool, client]),
+            Some(error) => self
+                .calls
+                .add(1, &[tool, client, network, KeyValue::new("error.type", error)]),
+            None => self.calls.add(1, &[tool, client, network]),
         }
+    }
+
+    fn network(&self) -> KeyValue {
+        KeyValue::new("network.transport", self.transport)
     }
 
     /// Returns `label`, or `other` once [`CLIENT_NAMES_MAX`] other names were sent.
@@ -188,6 +211,14 @@ pub(crate) fn tool_called() -> bool {
 pub fn tool_call(name: Cow<'static, str>, outcome: Outcome, client: Option<&str>) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_call(name, outcome, client);
+    }
+}
+
+/// Spells `transport` as its semconv `network.transport` value.
+const fn network_transport(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Stdio => "pipe",
+        Transport::Http => "tcp",
     }
 }
 
@@ -250,17 +281,17 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
-            Self::with(|| Some(SUPPORTED))
+            Self::with(Transport::Stdio, || Some(SUPPORTED))
         }
 
-        fn with(server: fn() -> Option<Server<'static>>) -> Self {
+        fn with(transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
             let exporter = InMemoryMetricExporterBuilder::new()
                 .with_temporality(Temporality::Delta)
                 .build();
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE), server);
+            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server);
             Self {
                 exporter,
                 provider,
@@ -331,54 +362,73 @@ mod tests {
     }
 
     #[test]
-    fn instruments_have_the_published_names_kinds_units_and_attribute_keys() {
-        let harness = Harness::new();
-        harness.instruments.starts.add(1, &[]);
-        harness
-            .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
-        harness
-            .instruments
-            .tool_call("write".into(), Outcome::Refused, Some("claude-code"));
+    fn instruments_have_the_published_names_kinds_units_and_attributes() {
+        for (transport, spelled) in [(Transport::Stdio, "pipe"), (Transport::Http, "tcp")] {
+            let harness = Harness::with(transport, || Some(SUPPORTED));
+            harness.instruments.count_start();
+            harness
+                .instruments
+                .tool_call("read".into(), Outcome::Ok, Some("claude-code"));
+            harness
+                .instruments
+                .tool_call("write".into(), Outcome::Refused, Some("claude-code"));
 
-        let shape: Vec<_> = harness
-            .export()
-            .into_iter()
-            .map(|(name, (kind, unit, points))| {
-                let mut keys: Vec<_> = points
-                    .iter()
-                    .flat_map(|(attributes, _)| attributes.keys().cloned())
-                    .collect();
-                keys.sort();
-                keys.dedup();
-                (name, kind, unit, keys)
-            })
-            .collect();
-        let expected = [
-            (
-                "dbmcp.process.ready",
-                "counter",
-                "{start}",
-                vec!["dbmcp.db.line", "dbmcp.db.tier", "dbmcp.mcp.client.name"],
-            ),
-            ("dbmcp.process.starts", "counter", "{start}", vec![]),
-            (
-                "dbmcp.tool.calls",
-                "counter",
-                "{call}",
-                vec!["dbmcp.mcp.client.name", "error.type", "gen_ai.tool.name"],
-            ),
-            ("dbmcp.uptime", "counter", "s", vec![]),
-        ]
-        .map(|(name, kind, unit, keys)| {
-            (
-                name.to_owned(),
-                kind,
-                unit.to_owned(),
-                keys.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>(),
-            )
-        });
-        assert_eq!(shape, expected);
+            let shape: Vec<_> = harness
+                .export()
+                .into_iter()
+                .map(|(name, (kind, unit, points))| {
+                    for (attributes, _) in &points {
+                        assert_eq!(
+                            attributes.get("network.transport").map(String::as_str),
+                            Some(spelled),
+                            "{name} under {transport:?}"
+                        );
+                    }
+                    let mut keys: Vec<_> = points
+                        .iter()
+                        .flat_map(|(attributes, _)| attributes.keys().cloned())
+                        .collect();
+                    keys.sort();
+                    keys.dedup();
+                    (name, kind, unit, keys)
+                })
+                .collect();
+            let expected = [
+                (
+                    "dbmcp.process.ready",
+                    "counter",
+                    "{start}",
+                    vec![
+                        "dbmcp.db.line",
+                        "dbmcp.db.tier",
+                        "dbmcp.mcp.client.name",
+                        "network.transport",
+                    ],
+                ),
+                ("dbmcp.process.starts", "counter", "{start}", vec!["network.transport"]),
+                (
+                    "dbmcp.tool.calls",
+                    "counter",
+                    "{call}",
+                    vec![
+                        "dbmcp.mcp.client.name",
+                        "error.type",
+                        "gen_ai.tool.name",
+                        "network.transport",
+                    ],
+                ),
+                ("dbmcp.uptime", "counter", "s", vec!["network.transport"]),
+            ]
+            .map(|(name, kind, unit, keys)| {
+                (
+                    name.to_owned(),
+                    kind,
+                    unit.to_owned(),
+                    keys.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>(),
+                )
+            });
+            assert_eq!(shape, expected, "{transport:?}");
+        }
     }
 
     #[test]
@@ -400,7 +450,11 @@ mod tests {
         let mut expected: Vec<Point> = errors
             .iter()
             .map(|error| {
-                let mut set = attributes(&[("gen_ai.tool.name", "explain"), ("dbmcp.mcp.client.name", "cursor")]);
+                let mut set = attributes(&[
+                    ("gen_ai.tool.name", "explain"),
+                    ("dbmcp.mcp.client.name", "cursor"),
+                    ("network.transport", "pipe"),
+                ]);
                 if let Some(error) = error {
                     set.insert("error.type".to_owned(), (*error).to_owned());
                 }
@@ -445,6 +499,7 @@ mod tests {
                     ("dbmcp.db.line", "3.54"),
                     ("dbmcp.db.tier", "supported"),
                     ("dbmcp.mcp.client.name", "claude-code"),
+                    ("network.transport", "pipe"),
                 ]),
                 1
             )]
@@ -457,7 +512,7 @@ mod tests {
 
     #[test]
     fn ready_without_a_server_reports_other_and_unknown() {
-        let harness = Harness::with(|| None);
+        let harness = Harness::with(Transport::Stdio, || None);
         harness.instruments.tool_call("objects".into(), Outcome::Ok, None);
 
         assert_eq!(
@@ -467,6 +522,7 @@ mod tests {
                     ("dbmcp.db.line", "other"),
                     ("dbmcp.db.tier", "unknown"),
                     ("dbmcp.mcp.client.name", "unknown"),
+                    ("network.transport", "pipe"),
                 ]),
                 1
             )]
@@ -560,13 +616,13 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(&provider.meter(SCOPE), || {
+        let instruments = Instruments::new(&provider.meter(SCOPE), Transport::Stdio, || {
             Some(Server {
                 line: None,
                 tier: "best_effort",
             })
         });
-        instruments.starts.add(1, &[]);
+        instruments.count_start();
         // Every admitted name at the longest length, then `other` and `unknown`.
         let mut clients: Vec<String> = (0..CLIENT_NAMES_MAX)
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
