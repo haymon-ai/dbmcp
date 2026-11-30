@@ -41,7 +41,7 @@ const OTHER: &str = "other";
 /// The instruments of the running pipeline; unset while telemetry is off.
 static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
 
-/// How a tool call ended; the `error.type` of `dbmcp.tool.calls`.
+/// How a tool call ended; the `error.type` of `dbmcp.tool.calls` and `dbmcp.tool.duration`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// The tool returned its result.

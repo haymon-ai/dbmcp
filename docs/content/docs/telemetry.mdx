@@ -52,7 +52,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `network.transport` |
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
-| `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call, from receiving the call to returning its result | `gen_ai.tool.name`, `error.type`, `network.transport` |
+| `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call, from dbmcp starting the tool to its result being ready | `gen_ai.tool.name`, `error.type`, `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Seconds the process ran since the previous export (summed over exports, its total run time) | `network.transport` |
 
 ### Attribute values
