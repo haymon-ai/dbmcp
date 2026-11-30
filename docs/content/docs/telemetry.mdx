@@ -5,7 +5,7 @@ description: What dbmcp sends, where it goes, and how to turn it off
 
 ## Summary
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers, hourly and at exit: dbmcp version, OS, database type and version line, MCP client name, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name, and tool-call counts. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 To stop it, see [Turn it off](#turn-it-off); to see the exact request instead, use [`log` mode](#see-it-yourself).
 
@@ -113,11 +113,11 @@ To send the metrics elsewhere, see [Send it to your own collector](#send-it-to-y
 
 ## When
 
-<Dbmcp /> exports every `telemetry.interval` seconds (default `3600`; `60` to `86400`) and once at exit.
+<Dbmcp /> exports about every `telemetry.interval` seconds (default `3600`; `60` to `86400`) and once at exit. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together. `DBMCP_LOG_LEVEL=debug` logs the period picked.
 
 **Failed exports.** A failed export is retried once, then dropped. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each failed request and how the exit export ended.
 
-**Short runs.** In `otlp` mode, a process that exits within 60 seconds of starting without a tool call sends nothing. `log` mode always prints the exit export.
+**Short runs.** In `otlp` mode, a process that exits within 60 seconds of starting without a tool call sends nothing (unless `telemetry.interval` is below `80`). `log` mode always prints the exit export.
 
 ## See it yourself
 
@@ -183,7 +183,7 @@ telemetry:
 | `telemetry.endpoint` | `DBMCP_TELEMETRY_ENDPOINT` | string | `https://telemetry.haymon.ai` | Base URL of the collector, without `/v1/metrics` |
 | `telemetry.headers` | `DBMCP_TELEMETRY_HEADERS` | map | — | Request headers, e.g. an `authorization` token |
 | `telemetry.ssl_ca` | `DBMCP_TELEMETRY_SSL_CA` | path | — | Extra CA certificate for an `https` endpoint |
-| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Export interval, `60` to `86400` |
+| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Average export interval, `60` to `86400` |
 | `telemetry.resource_attributes` | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | map | — | Extra resource attributes |
 
 `telemetry.headers`, `telemetry.ssl_ca`, and `telemetry.resource_attributes` apply only to your own collector: without `telemetry.endpoint` they are ignored. Their values are still checked at startup in every mode, so a bad value fails startup even with `telemetry.mode: off`.
