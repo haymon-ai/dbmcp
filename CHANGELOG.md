@@ -2,6 +2,49 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.22.0](https://github.com/haymon-ai/dbmcp/compare/58bb20ab1d7fd8945b51c4bfe1448d57df44d75c..v0.22.0) - 2026-11-30
+
+#### 💥 Breaking Changes
+- (**privacy**) hash tokens and mask lengths of ruled JSON stored as text change once. - ([a7a2400](https://github.com/haymon-ai/dbmcp/commit/a7a24008ad50c4f09407d257dfd3d79c9981451c))
+- (**privacy**) PII-shaped keys inside JSON values, which came back raw, now come back redacted under `privacy.mode: full`. - ([4fb7a8e](https://github.com/haymon-ai/dbmcp/commit/4fb7a8e3928b1f8429a957536a5cdce337482880))
+- the listTables, listViews, listMaterializedViews, listTriggers, listFunctions, listProcedures, listDatabases, createDatabase, dropDatabase, and dropTable tools are removed; readQuery, writeQuery, and explainQuery are renamed to read, write, and explain; the list tools' `detailed` flag becomes `detail`. - ([f10925a](https://github.com/haymon-ai/dbmcp/commit/f10925abf5af7c285e8c2edfeee4674bfc1c6c23))
+- the `objects` tool returns its page under `objects` instead of `entries`. - ([f10925a](https://github.com/haymon-ai/dbmcp/commit/f10925abf5af7c285e8c2edfeee4674bfc1c6c23))
+#### 🚀 Features
+- (**config**) load and resolve telemetry settings (#454) - ([9ba9314](https://github.com/haymon-ai/dbmcp/commit/9ba9314a178e4d264621f63e6998d2b40fc307ce)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**privacy**) canonicalize ruled JSON stored as text before rewriting (#455) - ([a7a2400](https://github.com/haymon-ai/dbmcp/commit/a7a24008ad50c4f09407d257dfd3d79c9981451c)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**privacy**) redact PII in JSON object keys under full mode (#450) - ([4fb7a8e](https://github.com/haymon-ai/dbmcp/commit/4fb7a8e3928b1f8429a957536a5cdce337482880)) - [@athopen](https://github.com/athopen)
+- (**privacy**) add rule-only entities for privacy.rules (#443) - ([5cd4727](https://github.com/haymon-ai/dbmcp/commit/5cd4727baaf77d19b26dbb0ea665a85b67bed00f)) - [@athopen](https://github.com/athopen)
+- (**privacy**) detect BIC/SWIFT codes (#442) - ([b318ff7](https://github.com/haymon-ai/dbmcp/commit/b318ff7759ac3735f9781302507cfd93c08fb992)) - [@athopen](https://github.com/athopen)
+- (**sql**) record the first classified server line and tier (#452) - ([e851187](https://github.com/haymon-ai/dbmcp/commit/e85118782d13e39e881208e82f8f0c22157de483)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) sample one config setting per start (#475) - ([6409874](https://github.com/haymon-ai/dbmcp/commit/6409874577a7f0060b649c68d5347d7706cda148)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) add tool-call duration histogram (#474) - ([6650e4f](https://github.com/haymon-ai/dbmcp/commit/6650e4f13947f4dc7c674c79a8da17672a274b47)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) add MCP protocol version and transport (#472) - ([616031c](https://github.com/haymon-ai/dbmcp/commit/616031c95bca9bacf9c6a35eb7a3371ed4968a5c)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) jitter the export interval per process (#471) - ([5a7f08d](https://github.com/haymon-ai/dbmcp/commit/5a7f08d9cde34185a3a92e1052c22ebea8dc4c44)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) honour DO_NOT_TRACK (#470) - ([f770ad3](https://github.com/haymon-ai/dbmcp/commit/f770ad3d54572397c7984184908a870e74d2a54c)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) count tool calls and export from startup (#457) - ([5b9a1e6](https://github.com/haymon-ai/dbmcp/commit/5b9a1e6150187a0899892d89fcc2616ae49efe7c)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) add the dbmcp-telemetry crate (#456) - ([ba24cf5](https://github.com/haymon-ai/dbmcp/commit/ba24cf588db3d076179ec9a996314383f5e1ee44)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) reduce the tool surface to objects, read, write, and explain (#439) - ([f10925a](https://github.com/haymon-ai/dbmcp/commit/f10925abf5af7c285e8c2edfeee4674bfc1c6c23)) - [@athopen](https://github.com/athopen)
+#### 🐛 Bug Fixes
+- (**deps**) bump curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620 (#461) - ([d7d04cb](https://github.com/haymon-ai/dbmcp/commit/d7d04cba46242ee80f23e30890a0041d1989ebe6)) - [@athopen](https://github.com/athopen)
+- (**docs**) keep query and hash on /docs/* redirects (#447) - ([1c6468c](https://github.com/haymon-ai/dbmcp/commit/1c6468ce0d0d3a4e5bbb3bd1b7a5e133ad13ebb6)) - [@athopen](https://github.com/athopen)
+- (**docs**) collapse leading double slashes before hydration (#446) - ([8cc3f0b](https://github.com/haymon-ai/dbmcp/commit/8cc3f0b130c380e9e92ce79a36c946912d440ace)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) export over IPv4 when IPv6 is broken (#460) - ([6df86a7](https://github.com/haymon-ai/dbmcp/commit/6df86a7689edcce81fc17ba02133395dd499a096)) - [@athopen](https://github.com/athopen)
+- correct private vulnerability reporting link (#435) - ([e1de86e](https://github.com/haymon-ai/dbmcp/commit/e1de86e532a90a0c3edf610583eeb56e2f7f000d)) - [@athopen](https://github.com/athopen)
+#### 📚 Documentation
+- (**telemetry**) move the telemetry page under configuration and fix claims (#476) - ([140e411](https://github.com/haymon-ai/dbmcp/commit/140e411ffff17acab868545989087cd061b8c740)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) document telemetry and tag each install channel (#458) - ([2a3a14f](https://github.com/haymon-ai/dbmcp/commit/2a3a14f9912e88781e53ef06e9ca3bdca2cd675c)) - [@athopen](https://github.com/athopen)
+- (**templates**) replace stand-in entities with rule-only entities (#444) - ([f601ecb](https://github.com/haymon-ai/dbmcp/commit/f601ecb38382f8057932cff0a4a0b58b5b4d455f)) - [@athopen](https://github.com/athopen)
+- add privacy rules for popular applications (#438) - ([93a8fe5](https://github.com/haymon-ai/dbmcp/commit/93a8fe56769965567b10ffb86059297e870a8027)) - [@athopen](https://github.com/athopen)
+#### 🚜 Refactoring
+- (**sql**) classify every SqlError by a value-free kind (#451) - ([d15bd61](https://github.com/haymon-ai/dbmcp/commit/d15bd61b7152d5414f8f2e5f9400c6ddfc8e01cf)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) resolve telemetry to a sink and a destination (#469) - ([337ac2b](https://github.com/haymon-ai/dbmcp/commit/337ac2b0ff9489f6e6c7bb3394c1001f78bd4d12)) - [@athopen](https://github.com/athopen)
+- pass backend handlers only the config sections they use (#453) - ([061ebea](https://github.com/haymon-ai/dbmcp/commit/061ebea7ee7f4cbf79f1266293962968a9b555b8)) - [@athopen](https://github.com/athopen)
+- colocate server-authored SQL in queries/ (#437) - ([3e04cc6](https://github.com/haymon-ai/dbmcp/commit/3e04cc63dea38b5431ab81064e13b0a1362f96bd)) - [@athopen](https://github.com/athopen)
+- one tool type per tool, generic over pinning (#436) - ([b1fa779](https://github.com/haymon-ai/dbmcp/commit/b1fa779ffe6302b230a837f444ca6005d9ac036e)) - [@athopen](https://github.com/athopen)
+- move shared config types into dbmcp-types (#434) - ([58bb20a](https://github.com/haymon-ai/dbmcp/commit/58bb20ab1d7fd8945b51c4bfe1448d57df44d75c)) - [@athopen](https://github.com/athopen)
+
+- - -
+
 ## [v0.21.0](https://github.com/haymon-ai/dbmcp/compare/2a8aa1f92f4de2a0ec45aba1012891ee7b4f5936..v0.21.0) - 2026-11-24
 #### 🚀 Features
 - (**plugin**) ship Claude Code and Codex plugins (#433) - ([1e2f31c](https://github.com/haymon-ai/dbmcp/commit/1e2f31c96268d61452715cdd50aa2888cbf36a10)) - [@athopen](https://github.com/athopen)
