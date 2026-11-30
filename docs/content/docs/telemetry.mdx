@@ -5,7 +5,7 @@ description: What dbmcp sends, where it goes, and how to turn it off
 
 ## Summary
 
-<Dbmcp /> sends usage metrics to a collector, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name and protocol version, transport, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
+<Dbmcp /> sends usage metrics to a collector, about hourly and at exit: dbmcp version, OS, database type and version line, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 To stop it, see [Turn it off](#turn-it-off); to see the exact request instead, use [`log` mode](#see-it-yourself).
 
@@ -49,7 +49,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
-| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `network.transport` |
+| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `dbmcp.config.key`, `dbmcp.config.state`, `network.transport` |
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
@@ -65,9 +65,13 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `database.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
+| `dbmcp.config.key` | `privacy.mode`, `privacy.rules`, `privacy.model`, `database.read_only`, `ssh`, or `database.ssl`: the setting this start samples, as below |
+| `dbmcp.config.state` | `none`, `rules`, or `full` for `privacy.mode`; `on` or `off` for every other key |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty or missing, `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names; any further name is sent as `other`.
+
+**Config sample.** Each start picks one key from the `dbmcp.config.key` list at random, each with equal chance, and sends it with its state. The state is what the process runs with, never a value you typed: `privacy.rules` is `on` when column rules apply (not under `privacy.mode: none`), `privacy.model` is `on` when the NER model runs (set, under `privacy.mode: full`), `ssh` is `on` when the SSH tunnel is configured, and `database.read_only` and `database.ssl` are the settings themselves. No path, host, rule, or other value is sent. Across many starts, the share of each state estimates how common that setting is: the `dbmcp.process.starts` sum for a key and state, divided by the sum for that key. A start sends neither key when the system offers no random number.
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 
@@ -155,7 +159,11 @@ telemetry: POST https://<host> (357 bytes, sha256 b19816e072fadc978ee8744b5af728
               "sum": {
                 "dataPoints": [
                   {
-                    "attributes": [{ "key": "network.transport", "value": { "stringValue": "pipe" } }],
+                    "attributes": [
+                      { "key": "network.transport", "value": { "stringValue": "pipe" } },
+                      { "key": "dbmcp.config.key", "value": { "stringValue": "privacy.mode" } },
+                      { "key": "dbmcp.config.state", "value": { "stringValue": "full" } }
+                    ],
                     "asInt": "1",
                     "startTimeUnixNano": "1796026244826953315",
                     "timeUnixNano": "1796026245026833845"
