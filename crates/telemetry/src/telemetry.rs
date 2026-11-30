@@ -168,6 +168,16 @@ fn skips(sink: Sink, called: bool, age: Duration) -> bool {
     sink == Sink::Otlp && !called && age < YOUNG
 }
 
+/// The export period for `interval` and one random `draw`: 75% to 125% of it.
+///
+/// Whole milliseconds, half-open: `draw % half` picks the offset above
+/// three quarters. `interval` is at least 60 s (loader-validated), so
+/// `half` is never zero.
+fn jittered(interval: Duration, draw: u64) -> Duration {
+    let ms = u64::try_from(interval.as_millis()).expect("validated interval fits u64 ms");
+    Duration::from_millis(ms * 3 / 4 + draw % (ms / 2))
+}
+
 /// Builds `telemetry`'s pipeline and the notice line naming it.
 ///
 /// `proxy` routes `otlp` requests. The error is a value-free reason for the
@@ -180,26 +190,26 @@ fn provider(
     let resource = resource::build(backend, telemetry);
     let endpoint = telemetry.destination.endpoint();
     let retry = RetryPolicy::recommended().with_max_retries(1);
+    let interval = getrandom::u64().map_or(telemetry.interval, |draw| jittered(telemetry.interval, draw));
     let (built, notice) = match telemetry.sink {
         Sink::Log => (
-            meter_provider(
-                Log::new(origin(endpoint), debug()),
-                endpoint,
-                resource,
-                telemetry.interval,
-                retry,
-            ),
+            meter_provider(Log::new(origin(endpoint), debug()), endpoint, resource, interval, retry),
             log_notice(),
         ),
         Sink::Otlp => {
             let client = Client::new(&telemetry.destination, proxy).map_err(|error| error.to_string())?;
             (
-                meter_provider(client, endpoint, resource, telemetry.interval, retry),
+                meter_provider(client, endpoint, resource, interval, retry),
                 otlp_notice(endpoint, telemetry.interval),
             )
         }
     };
     let provider = built.map_err(|_| "the metrics exporter failed to build".to_owned())?;
+    tracing::debug!(
+        "telemetry: export interval {}s (configured {}s)",
+        interval.as_secs(),
+        telemetry.interval.as_secs()
+    );
     Ok((provider, notice))
 }
 
@@ -666,6 +676,61 @@ mod tests {
     #[test]
     fn log_always_flushes() {
         assert!(!skips(Sink::Log, false, Duration::ZERO));
+    }
+
+    #[test]
+    fn jittered_spans_three_quarters_to_five_quarters_of_a_minute() {
+        let interval = Duration::from_mins(1);
+        let half = 30_000;
+
+        assert_eq!(jittered(interval, 0), Duration::from_secs(45));
+        assert_eq!(jittered(interval, half - 1), Duration::from_millis(74_999));
+        assert_eq!(jittered(interval, half), Duration::from_secs(45));
+        let top = jittered(interval, u64::MAX);
+        assert!(
+            top >= Duration::from_secs(45) && top < Duration::from_millis(74_999),
+            "{top:?}"
+        );
+    }
+
+    #[test]
+    fn jittered_spans_three_quarters_to_five_quarters_of_a_day() {
+        let interval = Duration::from_hours(24);
+        let half = 43_200_000;
+
+        assert_eq!(jittered(interval, 0), Duration::from_hours(18));
+        assert_eq!(jittered(interval, half - 1), Duration::from_millis(107_999_999));
+        assert_eq!(jittered(interval, half), Duration::from_hours(18));
+        let top = jittered(interval, u64::MAX);
+        assert!(
+            top >= Duration::from_hours(18) && top < Duration::from_millis(107_999_999),
+            "{top:?}"
+        );
+    }
+
+    #[test]
+    fn built_pipeline_logs_its_drawn_export_interval() {
+        let logs = capture();
+        let telemetry = telemetry::Config {
+            sink: Sink::Log,
+            interval: Duration::from_secs(90),
+            ..collector::config("http://127.0.0.1:9/v1/metrics")
+        };
+
+        let _provider = built(&telemetry, None);
+
+        let lines: Vec<String> = ours(&logs)
+            .into_iter()
+            .filter(|l| l.contains("export interval"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let drawn: u64 = lines[0]
+            .split("telemetry: export interval ")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix("s (configured 90s)"))
+            .and_then(|secs| secs.parse().ok())
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert!((67..=112).contains(&drawn), "{drawn}");
     }
 
     #[test]

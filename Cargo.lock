@@ -1245,6 +1245,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "dbmcp-types",
+ "getrandom 0.4.3",
  "http",
  "opentelemetry",
  "opentelemetry-http",
