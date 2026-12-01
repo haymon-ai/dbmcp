@@ -2,9 +2,8 @@
 //!
 //! [`serve`] maps the configured [`database::Backend`] onto the matching
 //! concrete adapter, tunnelling through SSH when configured, and runs it
-//! over the selected transport until shutdown, within the shutdown
-//! budget below. [`shutdown_signal`] resolves on the first shutdown signal;
-//! a second exits at once.
+//! over the selected transport until shutdown. [`shutdown_signal`] resolves
+//! on the first shutdown signal; a second exits at once.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -31,22 +30,19 @@ pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 /// How long closing the connection pools may take at shutdown.
 ///
 /// A connection still running a statement is waited for; cancelled tool
-/// calls usually release theirs first. Runs beside telemetry's shutdown.
+/// calls usually release theirs first.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// The longer of the two shutdown steps that run side by side.
-const CLOSING: Duration = if Telemetry::SHUTDOWN_BOUND.as_millis() > CLOSE_TIMEOUT.as_millis() {
-    Telemetry::SHUTDOWN_BOUND
-} else {
-    CLOSE_TIMEOUT
-};
 
 /// Unbudgeted teardown after the last step: drops, runtime shutdown, exit.
 const HEADROOM: Duration = Duration::from_millis(500);
 
 // Drain, then pools beside telemetry, then teardown, all inside the stop timeout.
+const _: () = assert!(
+    DRAIN_TIMEOUT.as_millis() + Telemetry::SHUTDOWN_BOUND.as_millis() + HEADROOM.as_millis()
+        <= STOP_TIMEOUT.as_millis()
+);
 const _: () =
-    assert!(DRAIN_TIMEOUT.as_millis() + CLOSING.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
+    assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
 /// Builds the [`Server`] for `config`, serves its transport, then closes the pools.
 ///
@@ -60,12 +56,8 @@ const _: () =
 /// adapter at its loopback address. While the tunnel reports a failure,
 /// tool errors caused by an unreachable database gain a
 /// `(SSH tunnel: <cause>)` suffix before PII redaction; other errors are
-/// left alone. The pools are shut down on every exit path once the
-/// transport stops, including when it fails, waiting at most
-/// [`CLOSE_TIMEOUT`].
-///
-/// Telemetry's [`notice`](dbmcp_telemetry::Telemetry::notice) goes to stderr
-/// at every log level; telemetry shuts down on every exit path.
+/// left alone. The pools and telemetry shut down on every exit path once
+/// the transport stops, including when it fails.
 ///
 /// # Errors
 ///
@@ -95,7 +87,6 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
-            // A dropped provider would export without the shutdown bound.
             telemetry.shutdown().await;
             return Err(error);
         }
@@ -178,11 +169,10 @@ where
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
 ///
-/// [`serve`] calls it before the transport starts. On Unix it listens for
-/// `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless ignored at startup
-/// (e.g. under `nohup`). Once the
-/// first signal arrives, a second one exits the process at once with
-/// `128 + signal`, skipping the rest of the shutdown.
+/// On Unix it listens for `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless
+/// ignored at startup (e.g. under `nohup`). Once the first signal arrives,
+/// a second one exits the process at once with `128 + signal`, skipping
+/// the rest of the shutdown.
 ///
 /// # Panics
 ///
@@ -262,7 +252,7 @@ fn ignored(signal: libc::c_int) -> bool {
 
 /// Installs the console event handlers and returns a future resolving on the first.
 ///
-/// [`serve`] calls it before the transport starts. It listens for Ctrl-C, Ctrl-Break,
+/// It listens for Ctrl-C, Ctrl-Break,
 /// a closing console window, logoff, and system shutdown; Windows ends the
 /// process about 5 seconds after a close, logoff, or shutdown event. Once
 /// the first event arrives, a second one exits the process at once with

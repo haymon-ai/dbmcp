@@ -16,8 +16,15 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use dbmcp_types::telemetry::{self, Channel, Destination, Sink};
 use http::{Request, Response};
+use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_http::{HttpClient, HttpError};
+use opentelemetry_otlp::RetryPolicy;
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::metrics::SdkMeterProvider;
 use secrecy::SecretString;
+
+use crate::instruments::SCOPE;
+use crate::telemetry::meter_provider;
 
 /// `otlp` settings for [`own`]`(endpoint)`.
 pub(crate) fn config(endpoint: &str) -> telemetry::Config {
@@ -88,6 +95,35 @@ impl HttpClient for Gate {
         let _ = self.release.lock().expect("release lock").recv();
         Ok(Response::builder().status(200).body(Bytes::new())?)
     }
+}
+
+/// Waits up to 10 s for the next body `entered` receives from a [`Gate`].
+pub(crate) fn next(entered: &Receiver<Vec<u8>>) -> Vec<u8> {
+    entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("an export within 10s")
+}
+
+/// A provider exporting through `client` hourly, without retries.
+pub(crate) fn provider<C: HttpClient + 'static>(client: C) -> SdkMeterProvider {
+    meter_provider(
+        client,
+        "http://127.0.0.1:1/v1/metrics",
+        Resource::builder_empty().build(),
+        Duration::from_hours(1),
+        RetryPolicy::disabled(),
+    )
+    .expect("provider builds")
+}
+
+/// Counts one `dbmcp.process.starts` on `provider`.
+pub(crate) fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
+    provider
+        .meter(SCOPE)
+        .u64_counter("dbmcp.process.starts")
+        .build()
+        .add(1, &[]);
+    provider
 }
 
 #[derive(Debug, Clone)]

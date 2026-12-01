@@ -4,29 +4,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opentelemetry_sdk::metrics::SdkMeterProvider;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Mutex, oneshot};
 
 use crate::telemetry::EXPORT_TIMEOUT;
 
 /// Upper bound on the exit export; the SDK's own wait ignores timeouts.
-///
-/// Counted after any running early export ends (at most [`EXPORT_TIMEOUT`]).
-/// Above [`EXPORT_TIMEOUT`], so a failed exit export usually logs its error
-/// inside the bound.
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
+// Room for a failed exit export to log its error inside the bound.
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
 
-/// Owns the meter provider and runs its early flushes and exit export.
-///
-/// The SDK's reader thread already runs exports one at a time; the lane
-/// keeps the blocking calls on detached threads and starts the exit
-/// export's bound only once a running early flush ends.
-#[derive(Debug)]
+/// Owns the meter provider; runs early flushes and the exit export off Tokio's pools.
+#[derive(Debug, Clone)]
 pub(crate) struct Lane {
     provider: SdkMeterProvider,
-    /// `true` while an early flush runs.
-    busy: Arc<watch::Sender<bool>>,
+    /// Held by the thread of a running early flush.
+    flushing: Arc<Mutex<()>>,
 }
 
 impl Lane {
@@ -34,43 +27,33 @@ impl Lane {
     pub(crate) fn new(provider: SdkMeterProvider) -> Self {
         Self {
             provider,
-            busy: Arc::new(watch::channel(false).0),
+            flushing: Arc::default(),
         }
     }
 
     /// Runs one early flush on a detached thread and waits for it.
     ///
-    /// Skipped without a thread. The thread clears the busy mark, so a
-    /// dropped wait leaves the flush to finish and [`Self::close`] right.
+    /// The thread holds the flush lock, so a dropped wait leaves it to finish.
     pub(crate) async fn flush(&self) {
+        let held = Arc::clone(&self.flushing).lock_owned().await;
         let provider = self.provider.clone();
-        let busy = Arc::clone(&self.busy);
-        self.busy.send_replace(true);
         let flushed = detached("dbmcp-telemetry-flush", move || {
             // A failed flush is lost: its delta is already reset.
             let _ = provider.force_flush();
-            busy.send_replace(false);
+            drop(held);
         });
         if let Some(flushed) = flushed {
             let _ = flushed.await;
-        } else {
-            self.busy.send_replace(false);
         }
     }
 
-    /// Exports the last delta and stops the reader, within [`EXPORT_TIMEOUT`] + [`SHUTDOWN_TIMEOUT`].
-    ///
-    /// Waits up to [`EXPORT_TIMEOUT`] for a running early flush, then
-    /// bounds the exit export to [`SHUTDOWN_TIMEOUT`] and logs its outcome.
+    /// Waits up to [`EXPORT_TIMEOUT`] for a running flush, then runs the exit export within [`SHUTDOWN_TIMEOUT`].
     pub(crate) async fn close(&self) {
-        // An error means the flush thread is gone, so nothing runs.
-        let mut busy = self.busy.subscribe();
-        let _ = tokio::time::timeout(EXPORT_TIMEOUT, busy.wait_for(|busy| !*busy)).await;
+        let _ = tokio::time::timeout(EXPORT_TIMEOUT, self.flushing.lock()).await;
         let provider = self.provider.clone();
         let Some(finished) = detached("dbmcp-telemetry-shutdown", move || provider.shutdown().is_ok()) else {
             tracing::debug!("telemetry: exit export skipped, no thread for it");
-            // The last provider drop exports on its thread without the bound,
-            // so that drop must never come.
+            // The last provider drop would export without the bound.
             std::mem::forget(self.provider.clone());
             return;
         };
@@ -88,8 +71,7 @@ impl Lane {
 
 /// Runs `job` on a detached thread named `name`; `None` without a thread.
 ///
-/// Not Tokio's blocking pool: a runtime drop waits for its tasks without
-/// limit. Process exit ends the thread.
+/// Not Tokio's blocking pool: a runtime drop waits for its tasks without limit.
 fn detached<T, F>(name: &str, job: F) -> Option<oneshot::Receiver<T>>
 where
     T: Send + 'static,
@@ -107,54 +89,20 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::Receiver;
     use std::time::Instant;
 
+    use dbmcp_types::database::Backend;
     use opentelemetry::metrics::MeterProvider as _;
-    use opentelemetry_otlp::RetryPolicy;
-    use opentelemetry_sdk::Resource;
 
     use super::*;
-    use crate::collector::{self, Answer, Collector, Gate, capture, ours};
-    use crate::telemetry::meter_provider;
+    use crate::collector::{self, Answer, Collector, Gate, capture, count, next, ours, provider};
+    use crate::instruments::SCOPE;
 
-    /// A provider exporting through `client` hourly, without retries.
-    fn provider<C: opentelemetry_http::HttpClient + 'static>(client: C) -> SdkMeterProvider {
-        meter_provider(
-            client,
-            "http://127.0.0.1:1/v1/metrics",
-            Resource::builder_empty().build(),
-            Duration::from_hours(1),
-            RetryPolicy::disabled(),
-        )
-        .expect("provider builds")
-    }
-
-    /// A provider sending to `url` as `start` builds it: one retry.
+    /// A provider sending to `url` as `start` builds it.
     fn otlp(url: &str) -> SdkMeterProvider {
-        let telemetry = dbmcp_types::telemetry::Config {
-            destination: collector::own_with(url, &[], None),
-            ..collector::config(url)
-        };
-        let client = crate::client::Client::new(&telemetry.destination, None).expect("client builds");
-        meter_provider(
-            client,
-            telemetry.destination.endpoint(),
-            Resource::builder_empty().build(),
-            Duration::from_hours(1),
-            RetryPolicy::recommended().with_max_retries(1),
-        )
-        .expect("provider builds")
-    }
-
-    /// Counts one `dbmcp.process.starts` on `provider`.
-    fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
-        provider
-            .meter("dbmcp")
-            .u64_counter("dbmcp.process.starts")
-            .build()
-            .add(1, &[]);
-        provider
+        crate::telemetry::provider(Backend::Sqlite, &collector::config(url), None)
+            .expect("provider builds")
+            .0
     }
 
     /// Closes a lane over `provider` the way `main` does and returns how long it took.
@@ -165,13 +113,6 @@ mod tests {
         // A plain drop, as at the end of `main`: nothing may be left for it to wait on.
         drop(runtime);
         started.elapsed()
-    }
-
-    /// Waits up to 10 s for the next body the gate lets in.
-    fn next(entered: &Receiver<Vec<u8>>) -> Vec<u8> {
-        entered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("an export within 10s")
     }
 
     #[test]
@@ -276,20 +217,17 @@ mod tests {
 
         let elapsed = runtime.block_on(async {
             let provider = count(provider(gate));
-            let calls = provider.meter("dbmcp").u64_counter("dbmcp.tool.calls").build();
-            let lane = Arc::new(Lane::new(provider));
+            let calls = provider.meter(SCOPE).u64_counter("dbmcp.tool.calls").build();
+            let lane = Lane::new(provider);
             let flushing = tokio::spawn({
-                let lane = Arc::clone(&lane);
+                let lane = lane.clone();
                 async move { lane.flush().await }
             });
             next(&entered);
             // Data the flush missed, so the exit export has something to send.
             calls.add(1, &[]);
             let started = Instant::now();
-            let closing = tokio::spawn({
-                let lane = Arc::clone(&lane);
-                async move { lane.close().await }
-            });
+            let closing = tokio::spawn(async move { lane.close().await });
             // The flush ends just inside the export timeout; the exit export
             // then takes longer than the bound has left from the start.
             tokio::time::sleep(EXPORT_TIMEOUT.saturating_sub(Duration::from_millis(200))).await;
@@ -314,9 +252,9 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         let started = runtime.block_on(async {
-            let lane = Arc::new(Lane::new(count(otlp(&collector.url()))));
+            let lane = Lane::new(count(otlp(&collector.url())));
             tokio::spawn({
-                let lane = Arc::clone(&lane);
+                let lane = lane.clone();
                 async move { lane.flush().await }
             });
             let waited = Instant::now();

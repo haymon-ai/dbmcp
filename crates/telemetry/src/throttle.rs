@@ -33,7 +33,7 @@ impl Wake {
 ///
 /// Windows grow up to `longest`. An aborted driver leaves a running flush
 /// to finish on its own.
-pub(crate) async fn drive(wake: Arc<Wake>, lane: Arc<Lane>, longest: Duration) {
+pub(crate) async fn drive(wake: Arc<Wake>, lane: Lane, longest: Duration) {
     let mut throttle = Throttle::new(longest);
     loop {
         wake.notify.notified().await;
@@ -121,36 +121,25 @@ impl Throttle {
 #[cfg(test)]
 mod tests {
     use opentelemetry::metrics::MeterProvider as _;
-    use opentelemetry_otlp::RetryPolicy;
-    use opentelemetry_sdk::Resource;
 
     use super::*;
-    use crate::collector::Gate;
-    use crate::telemetry::meter_provider;
+    use crate::collector::{Gate, next, provider};
+    use crate::instruments::SCOPE;
 
     const LONGEST: Duration = Duration::from_mins(5);
 
     #[test]
     fn trigger_during_a_flush_starts_no_second_one() {
         let (gate, entered, release) = Gate::new();
-        let provider = meter_provider(
-            gate,
-            "http://127.0.0.1:1/v1/metrics",
-            Resource::builder_empty().build(),
-            Duration::from_hours(1),
-            RetryPolicy::disabled(),
-        )
-        .expect("provider builds");
-        let calls = provider.meter("dbmcp").u64_counter("dbmcp.tool.calls").build();
+        let provider = provider(gate);
+        let calls = provider.meter(SCOPE).u64_counter("dbmcp.tool.calls").build();
         let wake = Arc::new(Wake::default());
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.spawn(drive(Arc::clone(&wake), Arc::new(Lane::new(provider)), LONGEST));
+        runtime.spawn(drive(Arc::clone(&wake), Lane::new(provider), LONGEST));
 
         calls.add(1, &[]);
         wake.trigger();
-        entered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("a flush within 10s");
+        next(&entered);
         calls.add(1, &[]);
         wake.trigger();
         wake.trigger();

@@ -18,7 +18,7 @@ use ureq::Proxy;
 
 use crate::client::Client;
 use crate::export::{Lane, SHUTDOWN_TIMEOUT};
-use crate::instruments::{Instruments, Recorder, SCOPE, Server};
+use crate::instruments::{Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -54,13 +54,11 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 
 /// Telemetry for this process: a running pipeline, or off with the reason.
 ///
-/// [`start`] always returns one. Off holds no pipeline, so dropping it sends
-/// nothing; a running one exports when dropped without [`Self::shutdown`],
-/// unbounded, so call [`Self::shutdown`] on every exit path.
+/// [`start`] always returns one; off holds no pipeline.
 #[derive(Debug)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
-    lane: Option<Arc<Lane>>,
+    lane: Option<Lane>,
     /// The early-export driver; only inside a Tokio runtime.
     driver: Option<JoinHandle<()>>,
     notice: String,
@@ -79,11 +77,9 @@ impl Telemetry {
         &self.notice
     }
 
-    /// Exports the last delta and stops the reader, within [`Self::SHUTDOWN_BOUND`].
+    /// Stops early exports, then exports the last delta within [`Self::SHUTDOWN_BOUND`].
     ///
-    /// Early exports stop first; the exit export queues behind one already
-    /// running, and the whole wait stays within the bound. Returns at once
-    /// when off.
+    /// Returns at once when off.
     pub async fn shutdown(self) {
         if let Some(driver) = self.driver {
             driver.abort();
@@ -113,17 +109,17 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         Ok((provider, notice, interval)) => {
             // No random number: the start goes without a sample rather than a biased one.
             let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
-            let (telemetry, recorder) = running(provider, notice, interval, config.transport, server);
-            recorder.install(sample);
+            let (telemetry, instruments) = running(provider, notice, interval, config.transport, server);
+            instruments.install(sample);
             telemetry
         }
         Err(reason) => off(&reason),
     }
 }
 
-/// Builds `provider`'s recorder and spawns its early-export driver, if in a runtime.
+/// Builds `provider`'s instruments and spawns its early-export driver, if in a runtime.
 ///
-/// Early-export windows grow up to `interval`. The recorder is not yet
+/// Early-export windows grow up to `interval`. The instruments are not yet
 /// installed process-wide.
 fn running(
     provider: SdkMeterProvider,
@@ -131,20 +127,19 @@ fn running(
     interval: Duration,
     transport: Transport,
     server: fn() -> Option<Server<'static>>,
-) -> (Telemetry, Recorder) {
+) -> (Telemetry, Instruments) {
     let wake = Arc::new(Wake::default());
-    let instruments = Instruments::new(&provider.meter(SCOPE), transport, server);
-    let recorder = Recorder::new(instruments, Arc::clone(&wake));
-    let lane = Arc::new(Lane::new(provider));
+    let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake));
+    let lane = Lane::new(provider);
     let driver = tokio::runtime::Handle::try_current()
         .ok()
-        .map(|runtime| runtime.spawn(throttle::drive(wake, Arc::clone(&lane), interval)));
+        .map(|runtime| runtime.spawn(throttle::drive(wake, lane.clone(), interval)));
     let telemetry = Telemetry {
         lane: Some(lane),
         driver,
         notice,
     };
-    (telemetry, recorder)
+    (telemetry, instruments)
 }
 
 fn off(reason: &str) -> Telemetry {
@@ -167,7 +162,7 @@ fn jittered(interval: Duration, draw: u64) -> Duration {
 ///
 /// `proxy` routes `otlp` requests. The error is a value-free reason for the
 /// notice line.
-fn provider(
+pub(crate) fn provider(
     backend: Backend,
     telemetry: &telemetry::Config,
     proxy: Option<Proxy>,
@@ -277,7 +272,7 @@ mod tests {
     use dbmcp_types::database;
 
     use super::*;
-    use crate::collector::{self, Answer, Collector, Gate, Seen, capture, ours};
+    use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
 
     /// Set in a child process to the collector URL it exports to.
     const CHILD_URL: &str = "DBMCP_TELEMETRY_TEST_URL";
@@ -302,16 +297,6 @@ mod tests {
 
     fn built(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
         provider(Backend::Sqlite, telemetry, proxy).expect("provider builds").0
-    }
-
-    /// Counts one `dbmcp.process.starts` on `provider`.
-    fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
-        provider
-            .meter(SCOPE)
-            .u64_counter("dbmcp.process.starts")
-            .build()
-            .add(1, &[]);
-        provider
     }
 
     fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
@@ -492,7 +477,7 @@ mod tests {
     }
 
     /// `provider` running over stdio with an hourly interval and no server.
-    fn hourly(provider: SdkMeterProvider) -> (Telemetry, Recorder) {
+    fn hourly(provider: SdkMeterProvider) -> (Telemetry, Instruments) {
         running(
             provider,
             String::new(),
@@ -502,35 +487,23 @@ mod tests {
         )
     }
 
-    /// A running pipeline exporting through `gate` only, with its own recorder.
+    /// A running pipeline exporting through `gate` only, with its own instruments.
     ///
-    /// The recorder stays out of the process-wide slot, so tests sharing a
+    /// The instruments stay out of the process-wide slot, so tests sharing a
     /// process do not wake each other's pipelines.
-    fn gated(gate: Gate) -> (Telemetry, Recorder) {
-        let provider = meter_provider(
-            gate,
-            "http://127.0.0.1:1/v1/metrics",
-            Resource::builder_empty().build(),
-            Duration::from_hours(1),
-            RetryPolicy::disabled(),
-        )
-        .expect("provider builds");
-        let (telemetry, recorder) = hourly(provider);
-        recorder.count_start(None);
-        (telemetry, recorder)
+    fn gated(gate: Gate) -> (Telemetry, Instruments) {
+        let (telemetry, instruments) = hourly(collector::provider(gate));
+        instruments.count_start(None);
+        (telemetry, instruments)
     }
 
-    /// Waits up to 10 s for the next body the gate lets in.
+    /// The metric names of the next body the gate lets in.
     fn next(entered: &Receiver<Vec<u8>>) -> Vec<String> {
-        metric_names(
-            &entered
-                .recv_timeout(Duration::from_secs(10))
-                .expect("an export within 10s"),
-        )
+        metric_names(&collector::next(entered))
     }
 
-    fn call(recorder: &Recorder) {
-        recorder.tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
+    fn call(instruments: &Instruments) {
+        instruments.tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
     }
 
     #[test]
@@ -540,8 +513,8 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         runtime.block_on(async {
-            let (telemetry, recorder) = gated(gate);
-            call(&recorder);
+            let (telemetry, instruments) = gated(gate);
+            call(&instruments);
             let names = next(&entered);
             telemetry.shutdown().await;
             assert!(names.iter().any(|name| name == "dbmcp.tool.calls"), "{names:?}");
@@ -554,11 +527,11 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         runtime.block_on(async {
-            let (telemetry, recorder) = gated(gate);
-            recorder.connected();
+            let (telemetry, instruments) = gated(gate);
+            instruments.connected();
             let first = next(&entered);
             // Inside the connect export's window: only the exit export carries it.
-            call(&recorder);
+            call(&instruments);
             let shutdown = tokio::spawn(telemetry.shutdown());
             release.send(()).expect("gate open");
             let second = next(&entered);
@@ -577,9 +550,9 @@ mod tests {
         let collector = Collector::start(Answer::status(200));
         let provider = built(&otlp(&collector.url(), &[]), None);
 
-        let (telemetry, recorder) = hourly(provider);
-        recorder.count_start(None);
-        recorder.connected();
+        let (telemetry, instruments) = hourly(provider);
+        instruments.count_start(None);
+        instruments.connected();
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         runtime.block_on(telemetry.shutdown());
