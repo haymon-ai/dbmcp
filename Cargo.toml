@@ -55,6 +55,7 @@ getrandom = "0.4"
 hmac = "0.13"
 http = "1"
 indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
 mimalloc = "0.1"
 moka = { version = "0.12", features = ["future"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"] }
@@ -163,6 +164,9 @@ rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }
 
 [[test]]
 name = "functional_mysql"

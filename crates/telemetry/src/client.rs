@@ -16,7 +16,7 @@ use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{ConnectProxyConnector, Connector as _, RustlsConnector, SocksConnector};
 use ureq_eyeballs::Eyeballs;
 
-use crate::telemetry::EXPORT_TIMEOUT;
+use crate::telemetry::{EXPORT_TIMEOUT, IDLE_AGE};
 
 pub(crate) const MAX_RESPONSE: u64 = 16 * 1024;
 
@@ -78,7 +78,7 @@ impl Client {
             }
         }
         Ok(Self {
-            agent: agent(roots, proxy),
+            agent: agent(roots, proxy, matches!(destination, Destination::Default)),
             uri,
             headers: map,
         })
@@ -121,8 +121,13 @@ impl HttpClient for Client {
     }
 }
 
-fn agent(roots: RootCerts, proxy: Option<Proxy>) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
+/// Builds the agent; `default` keeps idle connections [`IDLE_AGE`], else ureq's default.
+fn agent(roots: RootCerts, proxy: Option<Proxy>, default: bool) -> ureq::Agent {
+    let mut config = ureq::Agent::config_builder();
+    if default {
+        config = config.max_idle_age(IDLE_AGE);
+    }
+    let config = config
         .timeout_global(Some(EXPORT_TIMEOUT))
         .max_redirects(0)
         .http_status_as_error(false)
@@ -278,6 +283,18 @@ mod tests {
             Some(format!("127.0.0.1:{}", collector.port()).as_str())
         );
         assert_eq!(seen.header("transfer-encoding"), None);
+    }
+
+    #[tokio::test]
+    async fn back_to_back_exports_share_one_connection() {
+        let collector = Collector::start(Answer::KeepAlive);
+        let client = own(&collector, &[]);
+
+        client.send_bytes(request(vec![1])).await.expect("first sent");
+        client.send_bytes(request(vec![2])).await.expect("second sent");
+
+        assert_eq!(collector.seen().len(), 2);
+        assert_eq!(collector.accepted(), 1);
     }
 
     #[tokio::test]

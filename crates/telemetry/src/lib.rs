@@ -3,16 +3,19 @@
 //! [`start`] builds a meter provider from the resolved telemetry settings and
 //! keeps its instruments process-wide; no global meter provider is installed,
 //! so no other crate can add data to the stream. Recording ([`tool_call`])
-//! is a no-op until [`start`] succeeds.
+//! and [`connected`] are no-ops until [`start`] succeeds; both ask for a
+//! throttled early export.
 
 mod client;
 #[cfg(test)]
 mod collector;
+mod export;
 mod instruments;
 mod log;
 mod resource;
 mod sample;
 mod telemetry;
+mod throttle;
 
-pub use instruments::{Outcome, Server, tool_call};
+pub use instruments::{Outcome, Server, connected, tool_call};
 pub use telemetry::{Telemetry, start};

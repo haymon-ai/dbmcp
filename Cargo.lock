@@ -1015,6 +1015,7 @@ dependencies = [
  "dbmcp-types",
  "indexmap",
  "insta",
+ "libc",
  "mimalloc",
  "rmcp",
  "serde_json",
@@ -1037,6 +1038,7 @@ dependencies = [
  "dbmcp-ssh",
  "dbmcp-telemetry",
  "dbmcp-types",
+ "libc",
  "rmcp",
  "secrecy",
  "sha2 0.11.1",
@@ -1171,6 +1173,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
+ "tracing",
  "uuid",
 ]
 

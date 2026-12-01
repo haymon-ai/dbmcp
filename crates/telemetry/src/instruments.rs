@@ -2,12 +2,14 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, ObservableCounter};
+
+use crate::throttle::Wake;
 
 /// Instrumentation scope name; no scope version or attributes.
 pub(crate) const SCOPE: &str = "dbmcp";
@@ -56,6 +58,8 @@ pub enum Outcome {
     Connection,
     /// The call's parameters were rejected.
     Invalid,
+    /// The call was cancelled before it finished.
+    Cancelled,
     /// Any other tool failure.
     ToolError,
 }
@@ -71,6 +75,7 @@ impl Outcome {
             Self::Timeout => "timeout",
             Self::Connection => "connection",
             Self::Invalid => "invalid",
+            Self::Cancelled => "cancelled",
             Self::ToolError => "tool_error",
         })
     }
@@ -84,6 +89,7 @@ impl Outcome {
             Self::Timeout,
             Self::Connection,
             Self::Invalid,
+            Self::Cancelled,
             Self::ToolError,
         ]
         .into_iter()
@@ -116,13 +122,18 @@ pub(crate) struct Instruments {
     network: KeyValue,
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
-    called: AtomicBool,
     clients: Mutex<Vec<String>>,
+    wake: Arc<Wake>,
 }
 
 impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
-    pub(crate) fn new(meter: &Meter, transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
+    pub(crate) fn new(
+        meter: &Meter,
+        transport: Transport,
+        server: fn() -> Option<Server<'static>>,
+        wake: Arc<Wake>,
+    ) -> Self {
         let started = Instant::now();
         let network = KeyValue::new("network.transport", network_transport(transport));
         let observed = network.clone();
@@ -145,8 +156,8 @@ impl Instruments {
             network,
             server,
             readied: AtomicBool::new(false),
-            called: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
+            wake,
         }
     }
 
@@ -155,13 +166,15 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).count_start(sample);
     }
 
-    fn count_start(&self, sample: Option<[KeyValue; 2]>) {
+    /// Counts one `dbmcp.process.starts` with `sample`.
+    pub(crate) fn count_start(&self, sample: Option<[KeyValue; 2]>) {
         let mut attributes = vec![self.network.clone()];
         attributes.extend(sample.into_iter().flatten());
         self.starts.add(1, &attributes);
     }
 
-    fn tool_call(
+    /// Counts and times one tool call, then asks for an early export.
+    pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
         outcome: Outcome,
@@ -171,7 +184,6 @@ impl Instruments {
     ) {
         let client = self.admit(client_name(client));
         let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version));
-        self.called.store(true, Ordering::Relaxed);
         if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
             let (line, tier) =
                 (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
@@ -190,6 +202,12 @@ impl Instruments {
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
         attributes.extend(protocol);
         self.calls.add(1, &attributes);
+        self.wake.trigger();
+    }
+
+    /// Asks for an early export.
+    pub(crate) fn connected(&self) {
+        self.wake.trigger();
     }
 
     /// Returns `label`, or `other` once [`CLIENT_NAMES_MAX`] other names were sent.
@@ -205,15 +223,6 @@ impl Instruments {
         }
         label.to_owned()
     }
-
-    fn called(&self) -> bool {
-        self.called.load(Ordering::Relaxed)
-    }
-}
-
-/// Whether the running pipeline counted any tool call; `false` while off.
-pub(crate) fn tool_called() -> bool {
-    INSTRUMENTS.get().is_some_and(Instruments::called)
 }
 
 /// Counts one call of tool `name` and records how long it took.
@@ -222,7 +231,7 @@ pub(crate) fn tool_called() -> bool {
 /// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
 /// reaches `dbmcp.tool.duration`. The first `Ok` call of the process also
 /// counts `dbmcp.process.ready` with the server [`crate::start`] was given.
-/// A no-op while telemetry is off.
+/// Asks for an early export; a no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
     outcome: Outcome,
@@ -232,6 +241,16 @@ pub fn tool_call(
 ) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_call(name, outcome, client, protocol, duration);
+    }
+}
+
+/// Asks for an early export when a client finishes connecting.
+///
+/// Call it on the MCP `initialized` notification. A no-op while telemetry
+/// is off.
+pub fn connected() {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.connected();
     }
 }
 
@@ -279,13 +298,14 @@ mod tests {
     use crate::resource;
     use crate::telemetry::{MAX_REQUEST, meter_provider};
 
-    const OUTCOMES: [Outcome; 7] = [
+    const OUTCOMES: [Outcome; 8] = [
         Outcome::Ok,
         Outcome::Refused,
         Outcome::DbError,
         Outcome::Timeout,
         Outcome::Connection,
         Outcome::Invalid,
+        Outcome::Cancelled,
         Outcome::ToolError,
     ];
 
@@ -313,7 +333,7 @@ mod tests {
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server);
+            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::default());
             Self {
                 exporter,
                 provider,
@@ -412,7 +432,6 @@ mod tests {
         tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
 
         assert!(INSTRUMENTS.get().is_none());
-        assert!(!tool_called());
     }
 
     #[test]
@@ -527,6 +546,7 @@ mod tests {
             Some("timeout"),
             Some("connection"),
             Some("invalid"),
+            Some("cancelled"),
             Some("tool_error"),
         ];
         for outcome in OUTCOMES {
@@ -695,18 +715,6 @@ mod tests {
     }
 
     #[test]
-    fn any_counted_call_marks_the_process_called() {
-        let harness = Harness::new();
-        assert!(!harness.instruments.called());
-
-        harness
-            .instruments
-            .tool_call("read".into(), Outcome::Invalid, None, None, DURATION);
-
-        assert!(harness.instruments.called());
-    }
-
-    #[test]
     fn uptime_counts_seconds_since_start() {
         let harness = Harness::new();
 
@@ -785,12 +793,17 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(&provider.meter(SCOPE), Transport::Stdio, || {
-            Some(Server {
-                line: None,
-                tier: "best_effort",
-            })
-        });
+        let instruments = Instruments::new(
+            &provider.meter(SCOPE),
+            Transport::Stdio,
+            || {
+                Some(Server {
+                    line: None,
+                    tier: "best_effort",
+                })
+            },
+            Arc::default(),
+        );
         // The longest key and state.
         instruments.count_start(Some([
             KeyValue::new("dbmcp.config.key", "database.read_only"),

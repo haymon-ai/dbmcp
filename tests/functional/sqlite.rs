@@ -2462,6 +2462,316 @@ async fn http_readyz_fails_when_database_missing() {
     probe::assert_unready(command).await;
 }
 
+/// Sends `signal` to `child`.
+#[cfg(unix)]
+fn send_signal(child: &tokio::process::Child, signal: libc::c_int) {
+    let pid = libc::pid_t::try_from(child.id().expect("child still running")).expect("pid fits pid_t");
+    // SAFETY: `kill` takes plain integers and only signals the child this test owns.
+    let sent = unsafe { libc::kill(pid, signal) };
+    assert_eq!(sent, 0, "kill({pid}, {signal}) failed");
+}
+
+/// Waits up to 10 s for `child` to exit and returns its exit status.
+#[cfg(unix)]
+async fn exits(child: &mut tokio::process::Child) -> std::process::ExitStatus {
+    tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+        .await
+        .expect("dbmcp exits within 10s")
+        .expect("wait for dbmcp")
+}
+
+/// A `dbmcp` stdio session in `log` mode, driven by raw JSON-RPC lines.
+#[cfg(unix)]
+struct StdioSession {
+    child: tokio::process::Child,
+    // Held open so the server never sees stdin close.
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    stderr: tokio::task::JoinHandle<String>,
+    stderr_lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+}
+
+#[cfg(unix)]
+impl StdioSession {
+    /// Spawns `command` and returns once the initialize response is on stdout.
+    async fn start(mut command: tokio::process::Command) -> Self {
+        use tokio::io::AsyncBufReadExt as _;
+
+        let mut child = command
+            .env("DBMCP_TELEMETRY_MODE", "log")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn dbmcp");
+        let stdin = child.stdin.take().expect("stdin piped");
+        let stdout = tokio::io::BufReader::new(child.stdout.take().expect("stdout piped")).lines();
+        let mut lines = tokio::io::BufReader::new(child.stderr.take().expect("stderr piped")).lines();
+        let (sender, stderr_lines) = tokio::sync::mpsc::unbounded_channel();
+        let stderr = tokio::spawn(async move {
+            let mut text = String::new();
+            while let Some(line) = lines.next_line().await.expect("stderr reads") {
+                text.push_str(&line);
+                text.push('\n');
+                let _ = sender.send(line);
+            }
+            text
+        });
+        let mut session = Self {
+            child,
+            stdin,
+            stdout,
+            stderr,
+            stderr_lines,
+        };
+        session
+            .request(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "functional", "version": "0"}
+                }
+            }))
+            .await;
+        session
+            .send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        session
+    }
+
+    /// Writes one JSON-RPC message line.
+    async fn send(&mut self, message: &Value) {
+        use tokio::io::AsyncWriteExt as _;
+
+        let mut line = serde_json::to_vec(message).expect("message serializes");
+        line.push(b'\n');
+        self.stdin.write_all(&line).await.expect("write stdin");
+    }
+
+    /// Sends `message` and waits up to 10 s for the response with its id.
+    async fn request(&mut self, message: Value) -> Value {
+        self.send(&message).await;
+        loop {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(10), self.stdout.next_line())
+                .await
+                .expect("a response within 10s")
+                .expect("read stdout")
+                .expect("stdout open");
+            let response: Value = serde_json::from_str(&line).expect("stdout line is JSON");
+            if response["id"] == message["id"] {
+                assert!(response.get("result").is_some(), "request failed: {response}");
+                return response;
+            }
+        }
+    }
+
+    /// Calls `read` with `SELECT 1`.
+    async fn call(&mut self) {
+        self.request(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "read", "arguments": {"query": "SELECT 1"}}
+        }))
+        .await;
+    }
+
+    /// Waits up to 10 s for a stderr line containing `needle`.
+    async fn wait_stderr(&mut self, needle: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(line) = self.stderr_lines.recv().await {
+                if line.contains(needle) {
+                    return;
+                }
+            }
+            panic!("stderr closed before {needle}");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {needle} on stderr within 10s"));
+    }
+
+    /// Asserts the process is still running.
+    fn assert_running(&mut self) {
+        assert!(self.child.try_wait().expect("poll dbmcp").is_none(), "dbmcp exited");
+    }
+
+    /// Waits for exit, asserts exit code 0, and returns stderr.
+    async fn exit(mut self) -> String {
+        let status = exits(&mut self.child).await;
+        let stderr = self.stderr.await.expect("stderr task");
+        assert_eq!(status.code(), Some(0), "dbmcp exit status {status}:\n{stderr}");
+        stderr
+    }
+}
+
+/// Asserts the last `log` preview in `stderr` carries `dbmcp.tool.calls`.
+#[cfg(unix)]
+fn assert_exit_preview_with_tool_calls(stderr: &str) {
+    let (_, last) = stderr
+        .rsplit_once("telemetry: POST ")
+        .unwrap_or_else(|| panic!("no exit preview:\n{stderr}"));
+    assert!(
+        last.contains("\"dbmcp.tool.calls\""),
+        "the exit preview lacks dbmcp.tool.calls:\n{stderr}"
+    );
+}
+
+/// Makes the child start with `signal` at `disposition`, whatever the runner's is.
+#[cfg(unix)]
+fn signal_starts_as(command: &mut tokio::process::Command, signal: libc::c_int, disposition: libc::sighandler_t) {
+    // SAFETY: the hook only calls `signal`, which is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            libc::signal(signal, disposition);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn killed_session_already_printed_its_start_at_connect() {
+    let mut session = StdioSession::start(sqlite_command()).await;
+
+    session.wait_stderr("\"dbmcp.process.starts\"").await;
+    send_signal(&session.child, libc::SIGKILL);
+
+    let status = exits(&mut session.child).await;
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(libc::SIGKILL),
+        "dbmcp exit status {status}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigint_shuts_down_with_the_exit_preview() {
+    let elapsed = shuts_down_with_the_exit_preview(libc::SIGINT).await;
+
+    assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inherited_ignored_sigint_keeps_running_until_sigterm() {
+    ignored_signal_keeps_running_until_sigterm(libc::SIGINT).await;
+}
+
+/// Sends `signal` after one tool call and returns how long the exit took.
+#[cfg(unix)]
+async fn shuts_down_with_the_exit_preview(signal: libc::c_int) -> std::time::Duration {
+    let mut command = sqlite_command();
+    signal_starts_as(&mut command, signal, libc::SIG_DFL);
+    let mut session = StdioSession::start(command).await;
+    session.call().await;
+
+    let started = std::time::Instant::now();
+    send_signal(&session.child, signal);
+    let stderr = session.exit().await;
+    let elapsed = started.elapsed();
+
+    assert_exit_preview_with_tool_calls(&stderr);
+    elapsed
+}
+
+/// Starts dbmcp with `signal` ignored and checks only `SIGTERM` stops it.
+#[cfg(unix)]
+async fn ignored_signal_keeps_running_until_sigterm(signal: libc::c_int) {
+    let mut command = sqlite_command();
+    signal_starts_as(&mut command, signal, libc::SIG_IGN);
+    let mut session = StdioSession::start(command).await;
+    session.call().await;
+
+    send_signal(&session.child, signal);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    session.assert_running();
+    send_signal(&session.child, libc::SIGTERM);
+    let stderr = session.exit().await;
+
+    assert_exit_preview_with_tool_calls(&stderr);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn signal_during_an_endless_query_still_shuts_down_in_time() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_DB_QUERY_TIMEOUT", "0");
+    let mut session = StdioSession::start(command).await;
+    session
+        .send(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "read",
+                "arguments": {
+                    "query": "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"
+                }
+            }
+        }))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let started = std::time::Instant::now();
+    send_signal(&session.child, libc::SIGTERM);
+    session.exit().await;
+    let elapsed = started.elapsed();
+
+    // The pools get at most 3 s, beside the exit export.
+    assert!(elapsed < std::time::Duration::from_secs(5), "exit took {elapsed:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn second_signal_during_shutdown_exits_at_once() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "off");
+    let mut server = probe::HttpServer::spawn(command).await;
+    let _stalled = server.stall().await;
+
+    send_signal(server.child(), libc::SIGTERM);
+    // Inside the drain, which the stalled client holds open.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    send_signal(server.child(), libc::SIGINT);
+    let status = exits(server.child()).await;
+    let elapsed = started.elapsed();
+
+    assert_eq!(status.code(), Some(128 + libc::SIGINT), "dbmcp exit status {status}");
+    assert!(elapsed < std::time::Duration::from_secs(1), "exit took {elapsed:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sighup_shuts_down_with_the_exit_preview() {
+    shuts_down_with_the_exit_preview(libc::SIGHUP).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inherited_ignored_sighup_keeps_running_until_sigterm() {
+    ignored_signal_keeps_running_until_sigterm(libc::SIGHUP).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stalled_http_client_does_not_hold_shutdown() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "off");
+    let mut server = probe::HttpServer::spawn(command).await;
+    let _stalled = server.stall().await;
+
+    send_signal(server.child(), libc::SIGTERM);
+    let status = exits(server.child()).await;
+
+    assert_eq!(status.code(), Some(0), "dbmcp exit status {status}");
+}
+
 #[tokio::test]
 async fn test_write_query_reports_rows_affected_and_insert_id() {
     let handler = handler(false);

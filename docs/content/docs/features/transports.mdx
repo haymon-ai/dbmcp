@@ -52,3 +52,9 @@ The `http` transport serves the database to any caller that can reach the port, 
 The `Origin` and `Host` allowlists remain enforced alongside the token. They stop browser-driven DNS-rebinding attacks, but a direct HTTP client can send any header value, so they are **not** authentication.
 
 The [health probes](/features/health-probes) `/healthz` and `/readyz` answer without a token and ignore the allowlists. They reveal only whether the server and its database are up.
+
+## Shutdown
+
+<Dbmcp /> shuts down when stdin closes (`stdio` only) or on `SIGINT`, `SIGTERM`, or `SIGHUP`. A signal ignored when <Dbmcp /> started (e.g. under `nohup`) stays ignored. On Windows it shuts down on Ctrl-C, Ctrl-Break, closing the console window, logoff, or system shutdown. A second signal during shutdown exits at once, skipping the rest.
+
+Running tool calls are cancelled, and the client gets a `tool call cancelled` error if it is still connected. Over HTTP, open connections get at most 4 seconds to close. <Dbmcp /> then sends its exit [telemetry export](/configuration/telemetry#when), waiting at most 5.5 seconds, while it closes its database connections, waiting at most 3 seconds for a statement the database is still running. The whole shutdown fits within Docker's 10-second stop timeout.

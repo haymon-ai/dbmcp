@@ -2,7 +2,7 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai`, every `telemetry.interval` (about hourly by default) and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
@@ -31,14 +31,14 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
-| `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a skipped or abandoned exit export) | `network.transport` |
+| `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
 ### Attribute values
 
 | Attribute | Values |
 |-----------|--------|
 | `gen_ai.tool.name` | `objects`, `read`, `write`, or `explain` |
-| `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), or `tool_error` (any other failure) |
+| `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure) |
 | `dbmcp.db.line` | The version line of the connected server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `database.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
@@ -105,11 +105,16 @@ Because no process identifier is sent, many processes report identical series. T
 
 ## When
 
-<Dbmcp /> exports about every `telemetry.interval` seconds (default `3600`; `60` to `86400`) and once at exit. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together (the exact interval when the system offers no random number). `DBMCP_LOG_LEVEL=debug` logs the period picked.
+<Dbmcp /> exports:
 
-**Failed exports.** An export that fails with a network error or HTTP `429`, `502`, `503`, or `504` is retried once, then dropped; any other HTTP error is dropped at once. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each request that fails at the network level and how the exit export ended; HTTP error responses are not logged.
+- **Connect**: when a client finishes connecting (the MCP `initialized` notification).
+- **Tool calls**: after tool calls, at most once per window. The first call after a quiet spell exports at once and opens a window; calls inside it export together when it ends. The first window lasts 30 seconds, and each export doubles the next one, up to the export period below, so a busy server settles at about one extra export per period. The connect export opens the first window.
+- **Interval**: about every `telemetry.interval` seconds (default `3600`; `60` to `86400`), with or without calls. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together (the exact interval when the system offers no random number). `DBMCP_LOG_LEVEL=debug` logs the period picked.
+- **Exit**: when <Dbmcp /> [shuts down](/features/transports#shutdown) (stdin closes, `SIGINT`, `SIGTERM`, or `SIGHUP`; a console event on Windows), after any export already running. This one is best effort.
 
-**Short runs.** In `otlp` mode, a process that exits within 60 seconds of starting without a tool call skips its exit export. With `telemetry.interval` below `80`, a periodic export may already have gone out by then. `log` mode always prints the exit export.
+**Killed sessions.** A killed process loses only the calls since its last export and at most one interval of `dbmcp.uptime`.
+
+**Failed exports.** An export that fails with a network error or HTTP `429`, `502`, `503`, or `504` is retried once, then dropped; any other HTTP error is dropped at once. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits up to 2.5 seconds for an export already running, then at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each request that fails at the network level and how the exit export ended; HTTP error responses are not logged.
 
 ## Send it to your own collector
 
@@ -133,7 +138,7 @@ For debugging, lower `interval` to `60` as above, and reset it for production us
 | `telemetry.endpoint` | `DBMCP_TELEMETRY_ENDPOINT` | string | — (the default collector) | Base URL of your own collector, without `/v1/metrics` |
 | `telemetry.headers` | `DBMCP_TELEMETRY_HEADERS` | map | — | Request headers, e.g. an `authorization` token |
 | `telemetry.ssl_ca` | `DBMCP_TELEMETRY_SSL_CA` | path | — | Extra CA certificate for an `https` endpoint |
-| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Average export interval, `60` to `86400` |
+| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Average period of the interval export, `60` to `86400` |
 | `telemetry.resource_attributes` | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | map | — | Extra resource attributes |
 
 `telemetry.headers`, `telemetry.ssl_ca`, and `telemetry.resource_attributes` apply only to your own collector: without `telemetry.endpoint` they are ignored. Any set `telemetry.endpoint` counts as your own collector, even `https://telemetry.haymon.ai`: then these settings reach the default collector and `DO_NOT_TRACK` no longer applies, so leave it unset to use the default collector.

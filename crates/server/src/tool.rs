@@ -33,6 +33,7 @@ use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRo
 use rmcp::handler::server::tool::parse_json_object;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Backend handler hooks the tool registry calls at tool-call time.
@@ -82,6 +83,8 @@ struct CallPart {
     client: Option<String>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     protocol: Option<&'static str>,
+    /// Cancelled when the client cancels the call or the session ends.
+    cancel: CancellationToken,
 }
 
 impl<C: AsRequestContext> FromContextPart<C> for CallPart {
@@ -108,6 +111,7 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             context: context.extensions.get::<ErrorContext>().cloned(),
             client,
             protocol,
+            cancel: context.ct.clone(),
         })
     }
 }
@@ -212,6 +216,9 @@ fn attribute<T: ToolBase>() -> Tool {
     tool
 }
 
+/// Message of a call cancelled before it finished.
+const CANCELLED: &str = "tool call cancelled";
+
 /// Boxed future returned by the tool invoke wrappers.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
@@ -244,7 +251,9 @@ fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: Cal
 ///
 /// The call is timed from `started`; a rejected `params` is returned as is. A tool error becomes an `isError`
 /// result carrying only the message; only a failure to serialize the output is
-/// a protocol error.
+/// a protocol error. A cancelled call (client cancellation or the session
+/// ending, as at shutdown) drops the tool's future at once, releasing its
+/// connection, and becomes an `isError` result too.
 fn run<H: ToolHandler, T: AsyncTool<H>>(
     handler: &H,
     params: Result<T::Parameter, ErrorData>,
@@ -253,7 +262,13 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
 ) -> ToolFuture<'_> {
     Box::pin(async move {
         let (outcome, mut result) = match params {
-            Ok(params) => call::<H, T>(handler, params, part.context.as_ref()).await,
+            Ok(params) => tokio::select! {
+                called = call::<H, T>(handler, params, part.context.as_ref()) => called,
+                () = part.cancel.cancelled() => (
+                    Outcome::Cancelled,
+                    Ok(CallToolResult::error(vec![ContentBlock::text(CANCELLED)])),
+                ),
+            },
             Err(error) => (outcome(&error), Err(error)),
         };
         if let Ok(result) = &mut result {
