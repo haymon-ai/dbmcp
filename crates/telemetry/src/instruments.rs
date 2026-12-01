@@ -123,14 +123,11 @@ pub(crate) struct Instruments {
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     clients: Mutex<Vec<String>>,
-    /// Asks for an early export.
     wake: Arc<Wake>,
 }
 
 impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
-    ///
-    /// Each tool call triggers `wake`.
     pub(crate) fn new(
         meter: &Meter,
         transport: Transport,

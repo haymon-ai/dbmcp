@@ -2488,7 +2488,6 @@ struct StdioSession {
     stdin: tokio::process::ChildStdin,
     stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
     stderr: tokio::task::JoinHandle<String>,
-    // Each stderr line as it arrives.
     stderr_lines: tokio::sync::mpsc::UnboundedReceiver<String>,
 }
 
@@ -2652,29 +2651,43 @@ async fn killed_session_already_printed_its_start_at_connect() {
 #[cfg(unix)]
 #[tokio::test]
 async fn sigint_shuts_down_with_the_exit_preview() {
-    let mut command = sqlite_command();
-    signal_starts_as(&mut command, libc::SIGINT, libc::SIG_DFL);
-    let mut session = StdioSession::start(command).await;
-    session.call().await;
+    let elapsed = shuts_down_with_the_exit_preview(libc::SIGINT).await;
 
-    let started = std::time::Instant::now();
-    send_signal(&session.child, libc::SIGINT);
-    let stderr = session.exit().await;
-    let elapsed = started.elapsed();
-
-    assert_exit_preview_with_tool_calls(&stderr);
     assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn inherited_ignored_sigint_keeps_running_until_sigterm() {
+    ignored_signal_keeps_running_until_sigterm(libc::SIGINT).await;
+}
+
+/// Sends `signal` after one tool call and returns how long the exit took.
+#[cfg(unix)]
+async fn shuts_down_with_the_exit_preview(signal: libc::c_int) -> std::time::Duration {
     let mut command = sqlite_command();
-    signal_starts_as(&mut command, libc::SIGINT, libc::SIG_IGN);
+    signal_starts_as(&mut command, signal, libc::SIG_DFL);
     let mut session = StdioSession::start(command).await;
     session.call().await;
 
-    send_signal(&session.child, libc::SIGINT);
+    let started = std::time::Instant::now();
+    send_signal(&session.child, signal);
+    let stderr = session.exit().await;
+    let elapsed = started.elapsed();
+
+    assert_exit_preview_with_tool_calls(&stderr);
+    elapsed
+}
+
+/// Starts dbmcp with `signal` ignored and checks only `SIGTERM` stops it.
+#[cfg(unix)]
+async fn ignored_signal_keeps_running_until_sigterm(signal: libc::c_int) {
+    let mut command = sqlite_command();
+    signal_starts_as(&mut command, signal, libc::SIG_IGN);
+    let mut session = StdioSession::start(command).await;
+    session.call().await;
+
+    send_signal(&session.child, signal);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     session.assert_running();
     send_signal(&session.child, libc::SIGTERM);
@@ -2736,32 +2749,13 @@ async fn second_signal_during_shutdown_exits_at_once() {
 #[cfg(unix)]
 #[tokio::test]
 async fn sighup_shuts_down_with_the_exit_preview() {
-    let mut command = sqlite_command();
-    signal_starts_as(&mut command, libc::SIGHUP, libc::SIG_DFL);
-    let mut session = StdioSession::start(command).await;
-    session.call().await;
-
-    send_signal(&session.child, libc::SIGHUP);
-    let stderr = session.exit().await;
-
-    assert_exit_preview_with_tool_calls(&stderr);
+    shuts_down_with_the_exit_preview(libc::SIGHUP).await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn inherited_ignored_sighup_keeps_running_until_sigterm() {
-    let mut command = sqlite_command();
-    signal_starts_as(&mut command, libc::SIGHUP, libc::SIG_IGN);
-    let mut session = StdioSession::start(command).await;
-    session.call().await;
-
-    send_signal(&session.child, libc::SIGHUP);
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    session.assert_running();
-    send_signal(&session.child, libc::SIGTERM);
-    let stderr = session.exit().await;
-
-    assert_exit_preview_with_tool_calls(&stderr);
+    ignored_signal_keeps_running_until_sigterm(libc::SIGHUP).await;
 }
 
 #[cfg(unix)]

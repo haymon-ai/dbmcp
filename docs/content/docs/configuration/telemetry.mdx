@@ -110,9 +110,9 @@ Because no process identifier is sent, many processes report identical series. T
 - **Connect**: when a client finishes connecting (the MCP `initialized` notification).
 - **Tool calls**: after tool calls, at most once per window. The first call after a quiet spell exports at once and opens a window; calls inside it export together when it ends. The first window lasts 30 seconds, and each export doubles the next one, up to the export period below, so a busy server settles at about one extra export per period. The connect export opens the first window.
 - **Interval**: about every `telemetry.interval` seconds (default `3600`; `60` to `86400`), with or without calls. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together (the exact interval when the system offers no random number). `DBMCP_LOG_LEVEL=debug` logs the period picked.
-- **Exit**: when <Dbmcp /> [shuts down](/features/transports#shutdown) (stdin closes, `SIGINT`, `SIGTERM`, or `SIGHUP`; a console event on Windows), after any export already running. This one is best effort: Claude Code, for example, kills its servers about half a second after asking them to stop.
+- **Exit**: when <Dbmcp /> [shuts down](/features/transports#shutdown) (stdin closes, `SIGINT`, `SIGTERM`, or `SIGHUP`; a console event on Windows), after any export already running. This one is best effort.
 
-**Killed sessions.** The connect export carries the start, and tool calls reach the collector by the end of their window: 30 seconds at first, growing with each export. A killed process loses only the calls since its last export and at most one interval of `dbmcp.uptime`.
+**Killed sessions.** A killed process loses only the calls since its last export and at most one interval of `dbmcp.uptime`.
 
 **Failed exports.** An export that fails with a network error or HTTP `429`, `502`, `503`, or `504` is retried once, then dropped; any other HTTP error is dropped at once. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits up to 2.5 seconds for an export already running, then at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each request that fails at the network level and how the exit export ended; HTTP error responses are not logged.
 

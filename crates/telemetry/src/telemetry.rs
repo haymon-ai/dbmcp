@@ -32,11 +32,9 @@ pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
 
 /// How long an idle connection to the default collector stays open for reuse.
 ///
-/// Above [`FLUSH_WINDOW`], so the first trailing flush finds the leading
-/// one's connection warm; below 60 s, the idle timeout of common load
-/// balancers such as AWS ALB, so the client closes first. Many servers close
-/// idle connections far sooner (Node.js and Apache after 5 s), so
-/// connections to an own collector keep ureq's default.
+/// Above [`FLUSH_WINDOW`], so a trailing flush reuses the leading one's
+/// connection; below the 60 s idle timeout of common load balancers. Own
+/// collectors keep ureq's default.
 pub(crate) const IDLE_AGE: Duration = Duration::from_secs(45);
 
 /// Largest request body; the exporter drops a larger one unsent and unretried.
@@ -49,11 +47,9 @@ const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as
 
 /// Upper bound on the exit export; the SDK's own wait ignores timeouts.
 ///
-/// Counted once an early export already running ends, or [`EXPORT_TIMEOUT`]
-/// after shutdown starts, whichever is first: the exit export queues behind
-/// it. Above [`EXPORT_TIMEOUT`], so a failed exit export usually returns its
-/// error, and logs it, inside the bound. A retry started late gets a fresh
-/// export timeout and can run past it, logged as abandoned.
+/// Counted after any running early export ends (at most [`EXPORT_TIMEOUT`]).
+/// Above [`EXPORT_TIMEOUT`], so a failed exit export usually logs its error
+/// inside the bound.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
@@ -74,7 +70,7 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     provider: Option<SdkMeterProvider>,
-    /// The early-export driver; set only with `provider`, inside a Tokio runtime.
+    /// The early-export driver; only inside a Tokio runtime.
     driver: Option<Driver>,
     notice: String,
 }
@@ -153,13 +149,7 @@ impl Telemetry {
 pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
-        Err(reason) => {
-            return Telemetry {
-                provider: None,
-                driver: None,
-                notice: off(reason.as_str()),
-            };
-        }
+        Err(reason) => return off(reason.as_str()),
     };
     match provider(config.database.backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {
@@ -169,11 +159,7 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
             instruments.install(sample);
             telemetry
         }
-        Err(reason) => Telemetry {
-            provider: None,
-            driver: None,
-            notice: off(&reason),
-        },
+        Err(reason) => off(&reason),
     }
 }
 
@@ -210,8 +196,12 @@ fn running(
     (telemetry, instruments)
 }
 
-fn off(reason: &str) -> String {
-    format!("telemetry: off ({reason})")
+fn off(reason: &str) -> Telemetry {
+    Telemetry {
+        provider: None,
+        driver: None,
+        notice: format!("telemetry: off ({reason})"),
+    }
 }
 
 /// The export period for `interval` and one random `draw`: 75% to 125% of it.
@@ -717,6 +707,17 @@ mod tests {
             .collect()
     }
 
+    /// `provider` running over stdio with an hourly interval and no server.
+    fn hourly(provider: SdkMeterProvider) -> (Telemetry, Instruments) {
+        running(
+            provider,
+            String::new(),
+            Duration::from_hours(1),
+            Transport::Stdio,
+            || None,
+        )
+    }
+
     /// A running pipeline exporting through `gate` only, with its own instruments.
     ///
     /// The instruments stay out of the process-wide slot, so tests sharing a
@@ -730,13 +731,7 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let (telemetry, instruments) = running(
-            provider,
-            String::new(),
-            Duration::from_hours(1),
-            Transport::Stdio,
-            || None,
-        );
+        let (telemetry, instruments) = hourly(provider);
         instruments.count_start(None);
         (telemetry, instruments)
     }
@@ -831,13 +826,7 @@ mod tests {
 
         let started = runtime.block_on(async {
             let provider = built(&otlp(&collector.url(), &[]), None);
-            let (telemetry, instruments) = running(
-                provider,
-                String::new(),
-                Duration::from_hours(1),
-                Transport::Stdio,
-                || None,
-            );
+            let (telemetry, instruments) = hourly(provider);
             instruments.connected();
             let waited = Instant::now();
             while collector.seen().is_empty() {
@@ -862,13 +851,7 @@ mod tests {
         let collector = Collector::start(Answer::status(200));
         let provider = built(&otlp(&collector.url(), &[]), None);
 
-        let (telemetry, _instruments) = running(
-            provider,
-            String::new(),
-            Duration::from_hours(1),
-            Transport::Stdio,
-            || None,
-        );
+        let (telemetry, _instruments) = hourly(provider);
 
         assert!(telemetry.driver.is_none());
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
@@ -893,15 +876,8 @@ mod tests {
 
         let seen = collector.seen();
         assert_eq!(seen.len(), 1, "one exit export");
-        let request = ExportMetricsServiceRequest::decode(seen[0].body.as_slice()).expect("body decodes");
-        let names: Vec<&str> = request
-            .resource_metrics
-            .iter()
-            .flat_map(|resource| &resource.scope_metrics)
-            .flat_map(|scope| &scope.metrics)
-            .map(|metric| metric.name.as_str())
-            .collect();
-        assert!(names.contains(&"dbmcp.process.starts"), "{names:?}");
+        let names = metric_names(&seen[0].body);
+        assert!(names.iter().any(|name| name == "dbmcp.process.starts"), "{names:?}");
     }
 
     #[test]
@@ -1018,7 +994,7 @@ mod tests {
         let reason = provider(Backend::Sqlite, &telemetry, None).expect_err("client fails");
 
         assert_eq!(
-            off(&reason),
+            off(&reason).notice(),
             "telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)"
         );
     }

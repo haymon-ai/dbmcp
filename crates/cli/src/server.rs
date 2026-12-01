@@ -3,9 +3,7 @@
 //! [`serve`] maps the configured [`database::Backend`] onto the matching
 //! concrete adapter, tunnelling through SSH when configured, and runs it
 //! over the selected transport until shutdown.
-//! [`shutdown_signal`] installs the signal handlers and resolves on
-//! `SIGINT`, `SIGTERM`, or `SIGHUP` (each unless inherited ignored, as
-//! under `nohup`) on Unix, any console event on Windows; a second signal
+//! [`shutdown_signal`] resolves on the first shutdown signal; a second
 //! exits at once.
 
 use std::io::Write as _;
@@ -158,10 +156,8 @@ where
 ///
 /// Call it before the transport starts, so a signal never takes the OS
 /// default once a client can talk to the server. On Unix it listens for
-/// `SIGINT`, `SIGTERM` (sent by `docker stop`, `systemctl stop`, and
-/// Kubernetes), and `SIGHUP` (sent when the terminal or host closes),
-/// each unless it was ignored at startup, as `nohup` leaves `SIGHUP` and a
-/// non-interactive shell leaves `SIGINT` for a background job. Once the
+/// `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless ignored at startup
+/// (e.g. under `nohup`). Once the
 /// first signal arrives, a second one exits the process at once with
 /// `128 + signal`, skipping the rest of the shutdown. Shared by both
 /// transports.
@@ -228,7 +224,7 @@ async fn next_signal(listeners: &mut [Listener]) -> &Listener {
     &listeners[index]
 }
 
-/// Returns whether `signal` is ignored, as `nohup` leaves `SIGHUP` for its child.
+/// Returns whether `signal`'s inherited disposition is `SIG_IGN`.
 #[cfg(unix)]
 fn ignored(signal: libc::c_int) -> bool {
     let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();

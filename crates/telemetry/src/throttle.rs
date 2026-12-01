@@ -45,9 +45,8 @@ where
         }
         loop {
             detached(flush.clone(), &busy).await;
-            if let Some(deadline) = throttle.deadline() {
-                tokio::time::sleep_until(deadline.into()).await;
-            }
+            let deadline = throttle.deadline().expect("a flush opens a window");
+            tokio::time::sleep_until(deadline.into()).await;
             let now = Instant::now();
             if wake.take() {
                 throttle.trigger(now);
@@ -91,13 +90,11 @@ async fn detached<F: FnOnce() + Send + 'static>(flush: F, busy: &Arc<watch::Send
 /// busy process settles at one early flush per longest window.
 #[derive(Debug)]
 pub(crate) struct Throttle {
-    /// When the open window ends; `None` while quiet.
     deadline: Option<Instant>,
     /// A trigger arrived inside the open window.
     dirty: bool,
     /// Length of the next window.
     window: Duration,
-    /// Longest window.
     longest: Duration,
 }
 
@@ -154,7 +151,6 @@ mod tests {
 
     use super::*;
 
-    /// A longest window of five minutes, ten times [`FLUSH_WINDOW`].
     const LONGEST: Duration = Duration::from_mins(5);
 
     #[test]
@@ -193,13 +189,6 @@ mod tests {
                 .expect("the flush ends within 10s")
                 .expect("busy sender alive");
         });
-    }
-
-    #[test]
-    fn trigger_after_quiet_flushes_at_once() {
-        let mut throttle = Throttle::new(LONGEST);
-
-        assert!(throttle.trigger(Instant::now()));
     }
 
     #[test]

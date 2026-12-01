@@ -3,9 +3,8 @@
 //! [`start`] builds a meter provider from the resolved telemetry settings and
 //! keeps its instruments process-wide; no global meter provider is installed,
 //! so no other crate can add data to the stream. Recording ([`tool_call`])
-//! and [`connected`] are no-ops until [`start`] succeeds; both ask for an
-//! early export, at most one per window: 30 seconds after the first,
-//! doubling with each export up to the export interval.
+//! and [`connected`] are no-ops until [`start`] succeeds; both ask for a
+//! throttled early export.
 
 mod client;
 #[cfg(test)]

@@ -37,8 +37,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
 /// Each session clones `server`, sharing the underlying database
-/// connection pools. The signal handlers are installed before serving
-/// starts. On a shutdown signal it stops accepting, cancels running
+/// connection pools. On a shutdown signal it stops accepting, cancels running
 /// tool calls, and returns once open connections close or
 /// [`DRAIN_TIMEOUT`] after the signal; connections still open then die
 /// with the runtime.
