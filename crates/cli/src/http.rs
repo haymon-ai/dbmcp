@@ -16,7 +16,9 @@ use rmcp::transport::streamable_http_server::{
 };
 use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
+use std::future::IntoFuture as _;
 use std::sync::Arc;
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -26,12 +28,19 @@ use crate::error::ErrorKind;
 use crate::probe;
 use crate::server::shutdown_signal;
 
+/// How long open connections may drain after a shutdown signal.
+///
+/// Leaves room for the exit export within Docker's 10 s stop timeout.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
 /// Each session clones `server`, sharing the underlying database
 /// connection pools. The signal handlers are installed before serving
 /// starts. On a shutdown signal it stops accepting, cancels running
-/// tool calls, and returns once open connections close.
+/// tool calls, and returns once open connections close or
+/// [`DRAIN_TIMEOUT`] after the signal; connections still open then die
+/// with the runtime.
 ///
 /// # Errors
 ///
@@ -59,12 +68,20 @@ pub(crate) async fn serve(server: Server, config: &http::Config) -> Result<(), E
         );
     }
 
-    axum::serve(listener, router)
+    let cancelled = cancel_token.clone();
+    let serving = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             signal.await;
             cancel_token.cancel();
         })
-        .await?;
+        .into_future();
+    tokio::select! {
+        result = serving => result?,
+        () = async {
+            cancelled.cancelled().await;
+            tokio::time::sleep(DRAIN_TIMEOUT).await;
+        } => warn!("connections still open {DRAIN_TIMEOUT:?} after the shutdown signal; closing them"),
+    }
     Ok(())
 }
 
