@@ -5,9 +5,9 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStderr, Command};
 
 /// Bearer token every spawned server requires on `/mcp`.
 const AUTH_TOKEN: &str = "probe-test-token";
@@ -69,28 +69,79 @@ pub async fn assert_unready(command: Command) {
     assert_eq!(server.get("/readyz").await, 503);
 }
 
+/// A child's stderr, read line by line in the background.
+pub struct Stderr {
+    lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+    text: tokio::task::JoinHandle<String>,
+}
+
+impl Stderr {
+    /// Starts reading `stderr`, echoing each line to the test's stderr.
+    pub fn capture(stderr: ChildStderr) -> Self {
+        let mut reader = BufReader::new(stderr).lines();
+        let (sender, lines) = tokio::sync::mpsc::unbounded_channel();
+        // Always drained, so a full pipe never blocks the child.
+        let text = tokio::spawn(async move {
+            let mut text = String::new();
+            while let Some(line) = reader.next_line().await.expect("stderr reads") {
+                eprintln!("{line}");
+                text.push_str(&line);
+                text.push('\n');
+                let _ = sender.send(line);
+            }
+            text
+        });
+        Self { lines, text }
+    }
+
+    /// Waits up to 10 s for a line containing `needle`.
+    #[allow(dead_code, reason = "used by the SQLite suite only")]
+    pub async fn wait(&mut self, needle: &str) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(line) = self.lines.recv().await {
+                if line.contains(needle) {
+                    return;
+                }
+            }
+            panic!("stderr closed before {needle}");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {needle} on stderr within 10s"));
+    }
+
+    /// Waits for stderr to close and returns all of it.
+    #[allow(dead_code, reason = "used by the SQLite suite only")]
+    pub async fn text(self) -> String {
+        self.text.await.expect("stderr task")
+    }
+}
+
 /// A running `dbmcp` HTTP server, killed on drop.
 pub struct HttpServer {
     child: Child,
     port: u16,
+    #[allow(dead_code, reason = "used by the SQLite suite only")]
+    pub stderr: Stderr,
 }
 
 impl HttpServer {
     /// Starts `command` on a free loopback port and waits until it listens.
     pub async fn spawn(mut command: Command) -> Self {
         let port = free_port();
-        let child = command
+        let mut child = command
             .env("DBMCP_TRANSPORT", "http")
             .env("DBMCP_HTTP_PORT", port.to_string())
             .env("DBMCP_HTTP_AUTH_TOKEN", AUTH_TOKEN)
             .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .expect("spawn dbmcp");
+        let stderr = Stderr::capture(child.stderr.take().expect("stderr piped"));
 
         for _ in 0..100 {
             if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-                return Self { child, port };
+                return Self { child, port, stderr };
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

@@ -2487,8 +2487,7 @@ struct StdioSession {
     // Held open so the server never sees stdin close.
     stdin: tokio::process::ChildStdin,
     stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
-    stderr: tokio::task::JoinHandle<String>,
-    stderr_lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+    stderr: probe::Stderr,
 }
 
 #[cfg(unix)]
@@ -2507,23 +2506,12 @@ impl StdioSession {
             .expect("spawn dbmcp");
         let stdin = child.stdin.take().expect("stdin piped");
         let stdout = tokio::io::BufReader::new(child.stdout.take().expect("stdout piped")).lines();
-        let mut lines = tokio::io::BufReader::new(child.stderr.take().expect("stderr piped")).lines();
-        let (sender, stderr_lines) = tokio::sync::mpsc::unbounded_channel();
-        let stderr = tokio::spawn(async move {
-            let mut text = String::new();
-            while let Some(line) = lines.next_line().await.expect("stderr reads") {
-                text.push_str(&line);
-                text.push('\n');
-                let _ = sender.send(line);
-            }
-            text
-        });
+        let stderr = probe::Stderr::capture(child.stderr.take().expect("stderr piped"));
         let mut session = Self {
             child,
             stdin,
             stdout,
             stderr,
-            stderr_lines,
         };
         session
             .request(serde_json::json!({
@@ -2580,20 +2568,6 @@ impl StdioSession {
         .await;
     }
 
-    /// Waits up to 10 s for a stderr line containing `needle`.
-    async fn wait_stderr(&mut self, needle: &str) {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while let Some(line) = self.stderr_lines.recv().await {
-                if line.contains(needle) {
-                    return;
-                }
-            }
-            panic!("stderr closed before {needle}");
-        })
-        .await
-        .unwrap_or_else(|_| panic!("no {needle} on stderr within 10s"));
-    }
-
     /// Asserts the process is still running.
     fn assert_running(&mut self) {
         assert!(self.child.try_wait().expect("poll dbmcp").is_none(), "dbmcp exited");
@@ -2602,7 +2576,7 @@ impl StdioSession {
     /// Waits for exit, asserts exit code 0, and returns stderr.
     async fn exit(mut self) -> String {
         let status = exits(&mut self.child).await;
-        let stderr = self.stderr.await.expect("stderr task");
+        let stderr = self.stderr.text().await;
         assert_eq!(status.code(), Some(0), "dbmcp exit status {status}:\n{stderr}");
         stderr
     }
@@ -2637,7 +2611,7 @@ fn signal_starts_as(command: &mut tokio::process::Command, signal: libc::c_int, 
 async fn killed_session_already_printed_its_start_at_connect() {
     let mut session = StdioSession::start(sqlite_command()).await;
 
-    session.wait_stderr("\"dbmcp.process.starts\"").await;
+    session.stderr.wait("\"dbmcp.process.starts\"").await;
     send_signal(&session.child, libc::SIGKILL);
 
     let status = exits(&mut session.child).await;
@@ -2654,6 +2628,26 @@ async fn sigint_shuts_down_with_the_exit_preview() {
     let elapsed = shuts_down_with_the_exit_preview(libc::SIGINT).await;
 
     assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn host_sigterm_after_sigint_lets_shutdown_finish() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "off");
+    signal_starts_as(&mut command, libc::SIGINT, libc::SIG_DFL);
+    let mut server = probe::HttpServer::spawn(command).await;
+    let stalled = server.stall().await;
+
+    // Claude Code's stop sequence, inside the stalled drain.
+    send_signal(server.child(), libc::SIGINT);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    send_signal(server.child(), libc::SIGTERM);
+    server.stderr.wait("SIGTERM received during shutdown, ignored").await;
+    drop(stalled);
+    let status = exits(server.child()).await;
+
+    assert_eq!(status.code(), Some(0), "dbmcp exit status {status}");
 }
 
 #[cfg(unix)]
@@ -2728,21 +2722,34 @@ async fn signal_during_an_endless_query_still_shuts_down_in_time() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn second_signal_during_shutdown_exits_at_once() {
+async fn repeated_sigint_during_shutdown_exits_at_once() {
+    repeated_signal_exits_at_once(libc::SIGINT).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn repeated_sigterm_during_shutdown_exits_at_once() {
+    repeated_signal_exits_at_once(libc::SIGTERM).await;
+}
+
+/// Sends `signal` twice during the HTTP drain and checks the second exits at once.
+#[cfg(unix)]
+async fn repeated_signal_exits_at_once(signal: libc::c_int) {
     let mut command = sqlite_command();
     command.env("DBMCP_TELEMETRY_MODE", "off");
+    signal_starts_as(&mut command, signal, libc::SIG_DFL);
     let mut server = probe::HttpServer::spawn(command).await;
     let _stalled = server.stall().await;
 
-    send_signal(server.child(), libc::SIGTERM);
-    // Inside the drain, which the stalled client holds open.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    send_signal(server.child(), signal);
+    // Two copies of one signal merge unless the first was already taken.
+    server.stderr.wait("received, shutting down").await;
     let started = std::time::Instant::now();
-    send_signal(server.child(), libc::SIGINT);
+    send_signal(server.child(), signal);
     let status = exits(server.child()).await;
     let elapsed = started.elapsed();
 
-    assert_eq!(status.code(), Some(128 + libc::SIGINT), "dbmcp exit status {status}");
+    assert_eq!(status.code(), Some(128 + signal), "dbmcp exit status {status}");
     assert!(elapsed < std::time::Duration::from_secs(1), "exit took {elapsed:?}");
 }
 
