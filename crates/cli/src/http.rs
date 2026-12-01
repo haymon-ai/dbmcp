@@ -242,7 +242,7 @@ mod tests {
         let router = router_with_origins(http::Config::default_allowed_origins());
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "https://evil.example")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         let (status, body) = send(router, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
@@ -258,7 +258,7 @@ mod tests {
             .header(header::HOST, "evil.example")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         let (status, body) = send(router, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
@@ -268,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_origin_non_utf8_returns_403() {
         let router = router_with_origins(http::Config::default_allowed_origins());
-        let mut request = mcp_post("/mcp/").body(Body::from("{}")).expect("build request");
+        let mut request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         request.headers_mut().insert(
             header::ORIGIN,
             HeaderValue::from_bytes(&[0xFF, 0xFE]).expect("non-utf8 header value"),
@@ -283,7 +283,7 @@ mod tests {
         let router = router_with_origins(http::Config::default_allowed_origins());
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "not a url")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         let (status, body) = send(router, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
@@ -381,10 +381,9 @@ mod tests {
     #[tokio::test]
     async fn missing_origin_passes_validator() {
         let router = router_with_origins(http::Config::default_allowed_origins());
-        let request = mcp_post("/mcp/").body(Body::from("{}")).expect("build request");
-        let (status, _body) = send(router, request).await;
-        assert_ne!(status, StatusCode::FORBIDDEN);
-        assert_ne!(status, StatusCode::BAD_REQUEST);
+        let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
+        let (status, body) = send(router, request).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
     }
 
     #[tokio::test]
@@ -392,10 +391,14 @@ mod tests {
         let router = router_with_origins(vec![]);
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "https://evil.example")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
-        let (status, _body) = send(router, request).await;
-        assert_ne!(status, StatusCode::FORBIDDEN, "empty allowlist must not reject Origin");
+        let (status, body) = send(router, request).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "empty allowlist must not reject Origin: body={body}"
+        );
     }
 
     async fn assert_unauthorized(request: Request<Body>) {
@@ -409,14 +412,14 @@ mod tests {
 
     #[tokio::test]
     async fn token_missing_header_returns_401() {
-        assert_unauthorized(mcp_post("/mcp/").body(Body::from("{}")).expect("build request")).await;
+        assert_unauthorized(mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request")).await;
     }
 
     #[tokio::test]
     async fn token_wrong_value_returns_401() {
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, "Bearer garbage")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         assert_unauthorized(request).await;
     }
@@ -425,7 +428,7 @@ mod tests {
     async fn token_wrong_scheme_returns_401() {
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, format!("Basic {TEST_TOKEN}"))
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         assert_unauthorized(request).await;
     }
@@ -434,7 +437,7 @@ mod tests {
     async fn token_prefix_of_expected_returns_401() {
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, "Bearer test-token")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         assert_unauthorized(request).await;
     }
@@ -444,11 +447,10 @@ mod tests {
         for scheme in ["Bearer", "bearer"] {
             let request = mcp_post("/mcp/")
                 .header(header::AUTHORIZATION, format!("{scheme} {TEST_TOKEN}"))
-                .body(Body::from("{}"))
+                .body(Body::from(INITIALIZE))
                 .expect("build request");
             let (status, body) = send(router_with_token(), request).await;
-            assert_ne!(status, StatusCode::UNAUTHORIZED, "scheme={scheme} body={body}");
-            assert_ne!(status, StatusCode::FORBIDDEN, "scheme={scheme} body={body}");
+            assert_eq!(status, StatusCode::OK, "scheme={scheme} body={body}");
         }
     }
 
@@ -461,7 +463,7 @@ mod tests {
             .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
-            .body(Body::from("{}"))
+            .body(Body::from(INITIALIZE))
             .expect("build request");
         let (status, body) = send(router_with_token(), request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
