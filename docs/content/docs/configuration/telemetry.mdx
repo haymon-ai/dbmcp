@@ -57,7 +57,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `privacy.rules` | `on` when column rules apply, else `off` |
 | `privacy.model` | `on` when the NER model runs (`privacy.mode: full`), else `off` |
 | `privacy.operator` | `hash`, `mask`, `redact`, or `replace`; `none` under `privacy.mode: none` |
-| `privacy.key` | `set`, or `random` (a random key per process), while a `hash` operator runs; else `none` |
+| `privacy.key` | `set`, or `random` (a random key per process), under `privacy.operator: hash`; else `none` |
 | `privacy.categories` | `all`, or `subset` when the listed categories leave any out; `none` outside `privacy.mode: full` |
 | `database.read_only` | `on` or `off` |
 | `database.name` | `pinned` when set, else `unpinned` |

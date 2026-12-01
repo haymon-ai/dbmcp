@@ -5,7 +5,7 @@
 
 use dbmcp_types::Config;
 use dbmcp_types::database::Backend;
-use dbmcp_types::privacy::{Category, Mode};
+use dbmcp_types::privacy::{Category, Mode, Operator};
 use opentelemetry::KeyValue;
 
 /// A sampled setting; its spelling is the `dbmcp.config.key` value.
@@ -71,7 +71,7 @@ impl Key {
             // SQLite has no TLS; the flag is ignored there.
             Self::Ssl => on(config.database.ssl && config.database.backend != Backend::Sqlite),
             Self::PrivacyOperator => privacy.map_or("none", |privacy| privacy.operator.as_str()),
-            Self::PrivacyKeySource => match privacy.filter(|privacy| privacy.hashes()) {
+            Self::PrivacyKeySource => match privacy.filter(|privacy| privacy.operator == Operator::Hash) {
                 None => "none",
                 Some(privacy) if privacy.key.is_some() => "set",
                 Some(_) => "random",
@@ -118,7 +118,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use dbmcp_types::privacy::{self, ColumnRule, Entity, Operator};
+    use dbmcp_types::privacy::{self, ColumnRule, Entity};
     use dbmcp_types::{Transport, database, http, ssh, telemetry};
     use secrecy::SecretString;
 
@@ -234,14 +234,13 @@ mod tests {
                     "none", "off", "off", "on", "off", "off", "none", "none", "none", "pinned", "off",
                 ],
             ),
-            // A model and categories are ignored outside `full`; a hashing rule still wants a key.
+            // A model and categories are ignored outside `full`.
             (
                 config(Some(masked), false, false, true),
                 [
-                    "rules", "on", "off", "on", "off", "off", "mask", "random", "none", "unpinned", "off",
+                    "rules", "on", "off", "on", "off", "off", "mask", "none", "none", "unpinned", "off",
                 ],
             ),
-            // No hash operator runs, so no key is kept.
             (
                 config(Some(redacted), false, false, true),
                 [

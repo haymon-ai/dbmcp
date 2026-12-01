@@ -145,12 +145,6 @@ impl Config {
     pub const DEFAULT_NER_THRESHOLD: f32 = 0.5;
     /// Minimum `privacy.key` length, in bytes.
     pub const MIN_KEY_BYTES: usize = 32;
-
-    /// Returns `true` when a `hash` operator runs, globally or in a rule.
-    #[must_use]
-    pub fn hashes(&self) -> bool {
-        self.operator == Operator::Hash || self.rules.iter().any(|rule| rule.operator == Operator::Hash)
-    }
 }
 
 #[cfg(test)]
