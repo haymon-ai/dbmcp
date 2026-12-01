@@ -55,6 +55,6 @@ The [health probes](/features/health-probes) `/healthz` and `/readyz` answer wit
 
 ## Shutdown
 
-<Dbmcp /> shuts down when stdin closes (`stdio` only) or on `SIGINT`, `SIGTERM`, or `SIGHUP`; on Windows, on Ctrl-C. `SIGHUP` is ignored when <Dbmcp /> starts with it ignored, as under `nohup`. A second signal during shutdown is ignored.
+<Dbmcp /> shuts down when stdin closes (`stdio` only) or on `SIGINT`, `SIGTERM`, or `SIGHUP`. A signal that was ignored when <Dbmcp /> started stays ignored, as `nohup` leaves `SIGHUP` and a non-interactive shell leaves `SIGINT` for a background job. On Windows it shuts down on Ctrl-C, Ctrl-Break, closing the console window, logoff, or system shutdown. A second signal during shutdown exits at once, skipping the rest.
 
-Running tool calls are cancelled; an HTTP client waiting on one gets an error. Over HTTP, open connections get at most 5 seconds to close. <Dbmcp /> then sends its exit [telemetry export](/configuration/telemetry#when), waiting at most 3 seconds, while it closes its database connections. The whole shutdown fits within Docker's 10-second stop timeout.
+Running tool calls are cancelled, and the client gets a `tool call cancelled` error if it is still connected. Over HTTP, open connections get at most 4 seconds to close. <Dbmcp /> then sends its exit [telemetry export](/configuration/telemetry#when), waiting at most 5.5 seconds, while it closes its database connections, waiting at most 3 seconds for a statement the database is still running. The whole shutdown fits within Docker's 10-second stop timeout.

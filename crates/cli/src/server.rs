@@ -4,10 +4,12 @@
 //! concrete adapter, tunnelling through SSH when configured, and runs it
 //! over the selected transport until shutdown.
 //! [`shutdown_signal`] installs the signal handlers and resolves on
-//! `SIGINT`, `SIGTERM`, or `SIGHUP` (unless inherited ignored, as under
-//! `nohup`) on Unix, Ctrl-C on Windows; a second signal is ignored.
+//! `SIGINT`, `SIGTERM`, or `SIGHUP` (each unless inherited ignored, as
+//! under `nohup`) on Unix, any console event on Windows; a second signal
+//! exits at once.
 
 use std::io::Write as _;
+use std::time::Duration;
 
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
@@ -16,10 +18,16 @@ use dbmcp_sql::{error_kind, support};
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Config, Transport, database, privacy};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::error::ErrorKind;
 use crate::{http, stdio};
+
+/// How long closing the connection pools may take at shutdown.
+///
+/// A connection still running a statement is waited for; cancelled tool
+/// calls usually release theirs first. Runs beside telemetry's exit export.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Builds the [`Server`] for `config`, serves its transport, then closes the pools.
 ///
@@ -34,7 +42,8 @@ use crate::{http, stdio};
 /// tool errors caused by an unreachable database gain a
 /// `(SSH tunnel: <cause>)` suffix before PII redaction; other errors are
 /// left alone. The pools are shut down on every exit path once the
-/// transport stops, including when it fails.
+/// transport stops, including when it fails, waiting at most
+/// [`CLOSE_TIMEOUT`].
 ///
 /// Telemetry's [`notice`](dbmcp_telemetry::Telemetry::notice) goes to stderr
 /// at every log level; telemetry shuts down on every exit path.
@@ -84,8 +93,14 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         }
     };
 
-    tokio::join!(telemetry.shutdown(), server.shutdown());
-    info!("All connection pools closed.");
+    let close = async {
+        if tokio::time::timeout(CLOSE_TIMEOUT, server.shutdown()).await.is_ok() {
+            info!("All connection pools closed.");
+        } else {
+            warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
+        }
+    };
+    tokio::join!(telemetry.shutdown(), close);
     // Pools close through the tunnel, so the server goes first.
     drop(server);
     drop(tunnel);
@@ -144,69 +159,154 @@ where
 /// Call it before the transport starts, so a signal never takes the OS
 /// default once a client can talk to the server. On Unix it listens for
 /// `SIGINT`, `SIGTERM` (sent by `docker stop`, `systemctl stop`, and
-/// Kubernetes), and `SIGHUP` (sent when the terminal or host closes)
-/// unless `SIGHUP` was ignored at startup, as `nohup` leaves it; on
-/// Windows for Ctrl-C. The handlers stay installed after the first
-/// signal, so a second one is ignored. Shared by both transports.
+/// Kubernetes), and `SIGHUP` (sent when the terminal or host closes),
+/// each unless it was ignored at startup, as `nohup` leaves `SIGHUP` and a
+/// non-interactive shell leaves `SIGINT` for a background job. Once the
+/// first signal arrives, a second one exits the process at once with
+/// `128 + signal`, skipping the rest of the shutdown. Shared by both
+/// transports.
 ///
 /// # Panics
 ///
 /// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
 #[cfg(unix)]
 pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
-    use tokio::signal::unix::{SignalKind, signal};
+    use tokio::signal::unix::SignalKind;
 
-    // Read before installing any handler, which would replace it.
-    let hangup_ignored = hangup_ignored();
-    let mut interrupt = signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
-    let mut terminate = signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
-    let mut hangup = (!hangup_ignored).then(|| signal(SignalKind::hangup()).expect("failed to install SIGHUP handler"));
+    let mut listeners: Vec<Listener> = [
+        (SignalKind::interrupt(), "SIGINT"),
+        (SignalKind::terminate(), "SIGTERM"),
+        (SignalKind::hangup(), "SIGHUP"),
+    ]
+    .into_iter()
+    .filter_map(|(kind, name)| Listener::install(kind, name))
+    .collect();
     async move {
-        let hangup = async {
-            match &mut hangup {
-                Some(hangup) => {
-                    hangup.recv().await;
-                }
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            _ = interrupt.recv() => info!("SIGINT received, shutting down..."),
-            _ = terminate.recv() => info!("SIGTERM received, shutting down..."),
-            () = hangup => info!("SIGHUP received, shutting down..."),
-        }
+        let first = next_signal(&mut listeners).await;
+        info!("{} received, shutting down...", first.name);
+        tokio::spawn(async move {
+            let second = next_signal(&mut listeners).await;
+            warn!("{} received during shutdown, exiting at once", second.name);
+            std::process::exit(128 + second.number);
+        });
     }
 }
 
-/// Installs the Ctrl-C handler and returns a future resolving on Ctrl-C.
-///
-/// Call it before the transport starts. The handler stays installed
-/// after the first Ctrl-C, so a second one is ignored.
-///
-/// # Panics
-///
-/// Panics if the handler cannot be installed, e.g. outside a Tokio runtime.
-#[cfg(not(unix))]
-pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
-    let mut ctrl_c = tokio::signal::windows::ctrl_c().expect("failed to install Ctrl-C handler");
-    async move {
-        ctrl_c.recv().await;
-        info!("Ctrl-C received, shutting down...");
-    }
-}
-
-/// Returns whether `SIGHUP` is ignored, as `nohup` leaves it for its child.
+/// One installed Unix signal handler.
 #[cfg(unix)]
-fn hangup_ignored() -> bool {
+struct Listener {
+    signal: tokio::signal::unix::Signal,
+    name: &'static str,
+    number: i32,
+}
+
+#[cfg(unix)]
+impl Listener {
+    /// Installs a handler for `kind`, unless `kind` was ignored at startup.
+    fn install(kind: tokio::signal::unix::SignalKind, name: &'static str) -> Option<Self> {
+        let number = kind.as_raw_value();
+        // Read before installing the handler, which would replace it.
+        if ignored(number) {
+            return None;
+        }
+        let signal = tokio::signal::unix::signal(kind)
+            .unwrap_or_else(|error| panic!("failed to install {name} handler: {error}"));
+        Some(Self { signal, name, number })
+    }
+}
+
+/// Resolves on the next signal any of `listeners` receives; never without one.
+#[cfg(unix)]
+async fn next_signal(listeners: &mut [Listener]) -> &Listener {
+    let index = std::future::poll_fn(|cx| {
+        listeners
+            .iter_mut()
+            .position(|listener| listener.signal.poll_recv(cx).is_ready())
+            .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
+    })
+    .await;
+    &listeners[index]
+}
+
+/// Returns whether `signal` is ignored, as `nohup` leaves `SIGHUP` for its child.
+#[cfg(unix)]
+fn ignored(signal: libc::c_int) -> bool {
     let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
     // SAFETY: with a null new action, `sigaction` only writes the current
     // disposition into `old`, which is valid for writes. Should the call
     // fail, `old` stays all zeroes, a valid `sigaction` reading `SIG_DFL`.
     let old = unsafe {
-        libc::sigaction(libc::SIGHUP, std::ptr::null(), old.as_mut_ptr());
+        libc::sigaction(signal, std::ptr::null(), old.as_mut_ptr());
         old.assume_init()
     };
     old.sa_sigaction == libc::SIG_IGN
+}
+
+/// Installs the console event handlers and returns a future resolving on the first.
+///
+/// Call it before the transport starts. It listens for Ctrl-C, Ctrl-Break,
+/// a closing console window, logoff, and system shutdown; Windows ends the
+/// process about 5 seconds after a close, logoff, or shutdown event. Once
+/// the first event arrives, a second one exits the process at once with
+/// code 1, skipping the rest of the shutdown.
+///
+/// # Panics
+///
+/// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
+#[cfg(not(unix))]
+pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
+    use tokio::signal::windows;
+
+    let mut events = ConsoleEvents {
+        ctrl_c: windows::ctrl_c().expect("failed to install Ctrl-C handler"),
+        ctrl_break: windows::ctrl_break().expect("failed to install Ctrl-Break handler"),
+        close: windows::ctrl_close().expect("failed to install console close handler"),
+        logoff: windows::ctrl_logoff().expect("failed to install logoff handler"),
+        shutdown: windows::ctrl_shutdown().expect("failed to install system shutdown handler"),
+    };
+    async move {
+        info!("{} received, shutting down...", events.next().await);
+        tokio::spawn(async move {
+            let second = events.next().await;
+            warn!("{second} received during shutdown, exiting at once");
+            std::process::exit(1);
+        });
+    }
+}
+
+/// The installed Windows console event handlers.
+#[cfg(not(unix))]
+struct ConsoleEvents {
+    ctrl_c: tokio::signal::windows::CtrlC,
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    close: tokio::signal::windows::CtrlClose,
+    logoff: tokio::signal::windows::CtrlLogoff,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+}
+
+#[cfg(not(unix))]
+impl ConsoleEvents {
+    /// Resolves on the next console event, naming it.
+    async fn next(&mut self) -> &'static str {
+        std::future::poll_fn(|cx| {
+            use std::task::Poll;
+
+            if self.ctrl_c.poll_recv(cx).is_ready() {
+                Poll::Ready("Ctrl-C")
+            } else if self.ctrl_break.poll_recv(cx).is_ready() {
+                Poll::Ready("Ctrl-Break")
+            } else if self.close.poll_recv(cx).is_ready() {
+                Poll::Ready("console close")
+            } else if self.logoff.poll_recv(cx).is_ready() {
+                Poll::Ready("logoff")
+            } else if self.shutdown.poll_recv(cx).is_ready() {
+                Poll::Ready("system shutdown")
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    }
 }
 
 #[cfg(test)]

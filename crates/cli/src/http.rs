@@ -30,8 +30,9 @@ use crate::server::shutdown_signal;
 
 /// How long open connections may drain after a shutdown signal.
 ///
-/// Leaves room for the exit export within Docker's 10 s stop timeout.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Leaves room for telemetry's exit export, at most 5.5 s, within Docker's
+/// 10 s stop timeout.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
