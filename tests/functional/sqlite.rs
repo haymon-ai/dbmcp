@@ -2488,13 +2488,15 @@ struct StdioSession {
     stdin: tokio::process::ChildStdin,
     stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
     stderr: tokio::task::JoinHandle<String>,
+    // Each stderr line as it arrives.
+    stderr_lines: tokio::sync::mpsc::UnboundedReceiver<String>,
 }
 
 #[cfg(unix)]
 impl StdioSession {
     /// Spawns `command` and returns once the initialize response is on stdout.
     async fn start(mut command: tokio::process::Command) -> Self {
-        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+        use tokio::io::AsyncBufReadExt as _;
 
         let mut child = command
             .env("DBMCP_TELEMETRY_MODE", "log")
@@ -2506,10 +2508,15 @@ impl StdioSession {
             .expect("spawn dbmcp");
         let stdin = child.stdin.take().expect("stdin piped");
         let stdout = tokio::io::BufReader::new(child.stdout.take().expect("stdout piped")).lines();
-        let mut stderr = child.stderr.take().expect("stderr piped");
+        let mut lines = tokio::io::BufReader::new(child.stderr.take().expect("stderr piped")).lines();
+        let (sender, stderr_lines) = tokio::sync::mpsc::unbounded_channel();
         let stderr = tokio::spawn(async move {
             let mut text = String::new();
-            stderr.read_to_string(&mut text).await.expect("stderr reads");
+            while let Some(line) = lines.next_line().await.expect("stderr reads") {
+                text.push_str(&line);
+                text.push('\n');
+                let _ = sender.send(line);
+            }
             text
         });
         let mut session = Self {
@@ -2517,6 +2524,7 @@ impl StdioSession {
             stdin,
             stdout,
             stderr,
+            stderr_lines,
         };
         session
             .request(serde_json::json!({
@@ -2573,6 +2581,20 @@ impl StdioSession {
         .await;
     }
 
+    /// Waits up to 10 s for a stderr line containing `needle`.
+    async fn wait_stderr(&mut self, needle: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(line) = self.stderr_lines.recv().await {
+                if line.contains(needle) {
+                    return;
+                }
+            }
+            panic!("stderr closed before {needle}");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {needle} on stderr within 10s"));
+    }
+
     /// Asserts the process is still running.
     fn assert_running(&mut self) {
         assert!(self.child.try_wait().expect("poll dbmcp").is_none(), "dbmcp exited");
@@ -2609,6 +2631,22 @@ fn sighup_starts_as(command: &mut tokio::process::Command, disposition: libc::si
             Ok(())
         });
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn killed_session_already_printed_its_start_at_connect() {
+    let mut session = StdioSession::start(sqlite_command()).await;
+
+    session.wait_stderr("\"dbmcp.process.starts\"").await;
+    send_signal(&session.child, libc::SIGKILL);
+
+    let status = exits(&mut session.child).await;
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(libc::SIGKILL),
+        "dbmcp exit status {status}"
+    );
 }
 
 #[cfg(unix)]
