@@ -657,8 +657,7 @@ fn free_key(taken: &mut HashSet<String>, next: &mut HashMap<String, usize>, key:
 fn random_key(cfg: &privacy::Config) -> Result<[u8; privacy::Config::MIN_KEY_BYTES], RedactorInitError> {
     let mut key = [0u8; privacy::Config::MIN_KEY_BYTES];
     getrandom::fill(&mut key).map_err(RedactorInitError::Rng)?;
-    if cfg.operator == privacy::Operator::Hash || cfg.rules.iter().any(|rule| rule.operator == privacy::Operator::Hash)
-    {
+    if cfg.hashes() {
         tracing::warn!(
             "privacy.key is not set; PII placeholders use a random per-process key and change on restart and across replicas"
         );
