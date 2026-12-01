@@ -43,13 +43,27 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `database.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
-| `dbmcp.config.key` | `privacy.mode`, `privacy.rules`, `privacy.model`, `database.read_only`, `ssh`, or `database.ssl`: the setting this start samples |
-| `dbmcp.config.state` | `none`, `rules`, or `full` for `privacy.mode`; `on` or `off` for every other key |
+| `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
+| `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty, missing, or `rmcp` (the placeholder the MCP SDK fills in when a client sends none), `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names besides `unknown` and `other` (`local-agent-mode` counts as one); any further name is sent as `other`.
 
-**Config sample.** Each start picks one `dbmcp.config.key` at random, each equally likely, and sends its effective state, never a configured value: `privacy.rules` is `on` when column rules apply, `privacy.model` when the NER model runs (`privacy.mode: full`), `ssh` when the SSH tunnel is configured, and `database.ssl` when set on a backend other than SQLite. Across many starts, each state's share estimates how common the setting is. A start sends neither key when the system offers no random number.
+**Config sample.** Each start picks one `dbmcp.config.key` at random, each equally likely, and sends its effective state, never a configured value. Across many starts, each state's share estimates how common the setting is. A start sends neither key when the system offers no random number.
+
+| Key | States |
+|-----|--------|
+| `privacy.mode` | `none`, `rules`, or `full` |
+| `privacy.rules` | `on` when column rules apply, else `off` |
+| `privacy.model` | `on` when the NER model runs (`privacy.mode: full`), else `off` |
+| `privacy.operator` | `hash`, `mask`, `redact`, or `replace`; `none` under `privacy.mode: none` |
+| `privacy.key` | `set`, or `random` (a random key per process), under `privacy.operator: hash`; else `none` |
+| `privacy.categories` | `all`, or `subset` when the listed categories leave any out; `none` outside `privacy.mode: full` |
+| `database.read_only` | `on` or `off` |
+| `database.name` | `pinned` when set, else `unpinned` |
+| `database.ssl` | `on` when set on a backend other than SQLite, else `off` |
+| `ssh` | `on` when the SSH tunnel is configured, else `off` |
+| `http.auth` | `token` when `http.auth_token` is set, else `loopback` on a loopback bind, else `off`; HTTP transport only |
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 

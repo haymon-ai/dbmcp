@@ -189,7 +189,7 @@ impl Redactor {
         let key = if let Some(key) = &cfg.key {
             key.expose_secret().as_bytes()
         } else {
-            random = random_key(cfg)?;
+            random = random_key()?;
             &random[..]
         };
         let analyzer = match cfg.mode {
@@ -654,15 +654,9 @@ fn free_key(taken: &mut HashSet<String>, next: &mut HashMap<String, usize>, key:
 }
 
 /// Draws the random per-process `hash` key used when `privacy.key` is unset.
-fn random_key(cfg: &privacy::Config) -> Result<[u8; privacy::Config::MIN_KEY_BYTES], RedactorInitError> {
+fn random_key() -> Result<[u8; privacy::Config::MIN_KEY_BYTES], RedactorInitError> {
     let mut key = [0u8; privacy::Config::MIN_KEY_BYTES];
     getrandom::fill(&mut key).map_err(RedactorInitError::Rng)?;
-    if cfg.operator == privacy::Operator::Hash || cfg.rules.iter().any(|rule| rule.operator == privacy::Operator::Hash)
-    {
-        tracing::warn!(
-            "privacy.key is not set; PII placeholders use a random per-process key and change on restart and across replicas"
-        );
-    }
     Ok(key)
 }
 
