@@ -30,11 +30,20 @@ use crate::throttle::{self, Wake};
 /// one retry starts only inside it.
 pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
 
+/// How long an idle export connection stays open for reuse.
+///
+/// Above [`FLUSH_WINDOW`], so a trailing flush finds the leading one's
+/// connection warm; below 60 s, the shortest server idle timeout seen
+/// (AWS ALB), so the client closes first.
+pub(crate) const IDLE_AGE: Duration = Duration::from_secs(45);
+
 /// Largest request body; the exporter drops a larger one unsent and unretried.
 pub(crate) const MAX_REQUEST: usize = 512 * 1024;
 
 /// Shortest gap between the starts of two early flushes.
 pub(crate) const FLUSH_WINDOW: Duration = Duration::from_secs(30);
+
+const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as_secs() < 60);
 
 /// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
 ///

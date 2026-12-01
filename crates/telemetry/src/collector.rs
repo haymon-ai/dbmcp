@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -96,6 +97,8 @@ pub(crate) enum Answer {
         body: usize,
         headers: Vec<(&'static str, String)>,
     },
+    /// `200` keeping the connection open for the next request.
+    KeepAlive,
     /// Reads the request and never answers.
     Hang,
     /// `status` announcing a longer body than it sends, then closes.
@@ -134,6 +137,7 @@ impl Seen {
 pub(crate) struct Collector {
     port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
+    accepted: Arc<AtomicUsize>,
 }
 
 impl Collector {
@@ -142,14 +146,17 @@ impl Collector {
         let port = listener.local_addr().expect("local addr").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&seen);
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
                 let kept = Arc::clone(&kept);
                 let answer = answer.clone();
                 std::thread::spawn(move || serve(stream, &answer, &kept));
             }
         });
-        Self { port, seen }
+        Self { port, seen, accepted }
     }
 
     pub(crate) const fn port(&self) -> u16 {
@@ -163,13 +170,28 @@ impl Collector {
     pub(crate) fn seen(&self) -> Vec<Seen> {
         self.seen.lock().expect("seen lock").clone()
     }
+
+    /// Connections accepted so far.
+    pub(crate) fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::SeqCst)
+    }
 }
 
-fn serve(stream: TcpStream, answer: &Answer, seen: &Mutex<Vec<Seen>>) {
+fn serve(mut stream: TcpStream, answer: &Answer, seen: &Mutex<Vec<Seen>>) {
     let mut reader = BufReader::new(stream.try_clone().expect("stream clone"));
+    while answer_one(&mut reader, &mut stream, answer, seen) {}
+}
+
+/// Reads and answers one request; `true` when the connection stays open.
+fn answer_one(
+    reader: &mut BufReader<TcpStream>,
+    stream: &mut TcpStream,
+    answer: &Answer,
+    seen: &Mutex<Vec<Seen>>,
+) -> bool {
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() || line.is_empty() {
-        return;
+        return false;
     }
     let mut headers = Vec::new();
     loop {
@@ -194,8 +216,10 @@ fn serve(stream: TcpStream, answer: &Answer, seen: &Mutex<Vec<Seen>>) {
         body,
     });
 
-    let mut stream = stream;
     match answer {
+        Answer::KeepAlive => {
+            return stream.write_all(b"HTTP/1.1 200 X\r\ncontent-length: 0\r\n\r\n").is_ok();
+        }
         Answer::Hang => std::thread::sleep(Duration::from_mins(1)),
         Answer::Truncated { status } => {
             let head = format!("HTTP/1.1 {status} X\r\ncontent-length: 100\r\nconnection: close\r\n\r\nshort");
@@ -211,4 +235,5 @@ fn serve(stream: TcpStream, answer: &Answer, seen: &Mutex<Vec<Seen>>) {
             let _ = stream.write_all(&vec![b'x'; *body]);
         }
     }
+    false
 }
