@@ -106,7 +106,8 @@ pub(crate) fn resolve(
         for (item, key) in rule.columns.iter().enumerate() {
             let full = match key {
                 Key::Full(key) => {
-                    if catalog.as_ref().is_some_and(|catalog| *catalog != key[0]) {
+                    // A `*` catalog rules every database of the backend.
+                    if key[0] != "*" && catalog.as_ref().is_some_and(|catalog| *catalog != key[0]) {
                         foreign.push(item);
                     }
                     Some(key.clone())
@@ -275,8 +276,23 @@ fn key(node: &Node) -> Result<Key, String> {
         if segment.is_empty() {
             return Err("empty segment".into());
         }
+        // A segment is exact, `*` (any), or `*suffix` (ends-with).
         if segment.contains('*') {
-            return Err("* is not supported".into());
+            let tail = segment
+                .strip_prefix('*')
+                .ok_or("only a leading * is supported (any, or ends-with)")?;
+            if tail.contains('*') {
+                return Err("only a leading * is supported (any, or ends-with)".into());
+            }
+            if !tail.is_empty() {
+                if tail.chars().any(char::is_whitespace) {
+                    return Err("whitespace in a segment".into());
+                }
+                if tail.contains(['"', '`']) {
+                    return Err("quotes are not supported; write the name as the catalog stores it".into());
+                }
+            }
+            continue;
         }
         if segment.chars().any(char::is_whitespace) {
             return Err("whitespace in a segment".into());
@@ -429,6 +445,36 @@ mod tests {
             ])
         );
         assert!(emails(Postgres, None, &["anything.public.t.c"]).is_ok());
+    }
+
+    #[test]
+    fn wildcard_segments_expand_and_match_any_segment() {
+        // `*` fills like a name: short keys expand, `*` catalog passes the check.
+        assert_eq!(
+            emails(
+                database::Backend::Postgres,
+                Some("shop"),
+                &["*.users.email", "*.*.users.email"]
+            ),
+            Ok(vec!["shop.*.users.email".to_owned(), "*.*.users.email".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_star_only_in_a_leading_position_is_valid() {
+        let node = |text: &str| Node::Str(text.to_owned());
+        assert!(key(&node("*.users.email")).is_ok());
+        assert!(key(&node("public.*.ssn")).is_ok());
+        assert!(key(&node("shop.public.users.*_user_id")).is_ok());
+        assert_eq!(
+            key(&node("a*b.users.email")).unwrap_err(),
+            "only a leading * is supported (any, or ends-with)"
+        );
+        assert_eq!(
+            key(&node("**.users.email")).unwrap_err(),
+            "only a leading * is supported (any, or ends-with)"
+        );
+        assert_eq!(key(&node("* .users.email")).unwrap_err(), "whitespace in a segment");
     }
 
     #[test]

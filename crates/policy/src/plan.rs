@@ -151,10 +151,28 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     if *statement != StatementKind::CreateView
         && let Some(target) = &lineage.target
     {
+        wildcard_write(target, config)?;
         writes(lineage, effects, target, config, names)?;
     }
     row_movement(lineage, effects, config, names)?;
     Ok(Plan { columns })
+}
+
+/// Refuses a write while any wildcard rule exists .
+///
+/// A wildcard rule cannot name the columns a write may fill, so the write
+/// gates cannot verify where ruled values land.
+fn wildcard_write(target: &RelationId, config: &privacy::Config) -> Result<(), Rejection> {
+    if config
+        .rules
+        .iter()
+        .any(|rule| rule.key.iter().any(|segment| segment.starts_with('*')))
+    {
+        return Err(Rejection::WildcardWrite {
+            relation: relation_name(target),
+        });
+    }
+    Ok(())
 }
 
 /// Gates written columns, server-filled `hash` columns, then cascades and triggers.
@@ -548,7 +566,29 @@ fn known_name(column: &OutputColumn) -> Option<String> {
     (ColumnRule::fold(&column.name) == folded).then_some(folded)
 }
 
-/// Returns the rule whose key is the folded `catalog.schema.table.column`.
+/// Matches one folded rule segment against a folded name.
+///
+/// A segment is exact, `*` (any name), or `*suffix` (ends-with).
+/// `privacy.rules` extension. Case folding already happened on both sides.
+fn segment_matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_prefix('*') {
+        None => pattern == name,
+        Some("") => true,
+        Some(suffix) => name.ends_with(suffix),
+    }
+}
+
+/// Matches a folded rule key against a folded `catalog.schema.table.column`.
+fn key_matches(pattern: &[String; 4], key: &[String; 4]) -> bool {
+    pattern
+        .iter()
+        .zip(key)
+        .all(|(segment, name)| segment_matches(segment, name))
+}
+
+/// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
+///
+/// Rules match in file order, so an exact rule can narrow a wildcard one.
 #[must_use]
 pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, column: &str) -> Option<&'a ColumnRule> {
     let key = [
@@ -557,7 +597,7 @@ pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, colum
         ColumnRule::fold(&relation.name),
         ColumnRule::fold(column),
     ];
-    config.rules.iter().find(|rule| rule.key == key)
+    config.rules.iter().find(|rule| key_matches(&rule.key, &key))
 }
 
 /// Each resolved relation's inheritance tree, by identity.
@@ -602,12 +642,14 @@ pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool 
 
 /// Reports whether `rule` names a column of `relation`.
 fn rule_on(rule: &ColumnRule, relation: &RelationId) -> bool {
-    rule.key[..3]
-        == [
-            ColumnRule::fold(&relation.catalog),
-            ColumnRule::fold(&relation.schema),
-            ColumnRule::fold(&relation.name),
-        ]
+    [
+        ColumnRule::fold(&relation.catalog),
+        ColumnRule::fold(&relation.schema),
+        ColumnRule::fold(&relation.name),
+    ]
+    .iter()
+    .zip(&rule.key[..3])
+    .all(|(name, segment)| segment_matches(segment, name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

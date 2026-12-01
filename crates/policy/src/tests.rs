@@ -158,6 +158,50 @@ fn rule_for_another_engine_tuple_never_matches() {
     assert_eq!(positions(plan), [Position::Global]);
 }
 
+// Wildcard rules : `*` matches any segment, `*suffix` ends-with.
+
+#[test]
+fn wildcard_rules_match_across_tables_and_column_suffixes() {
+    let config = config(vec![
+        rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS"),
+        ssn("*.public.*.ssn"),
+    ]);
+    let lineage = select(vec![
+        vec![col("users", "order_user_id")],
+        vec![col("orders", "requester_user_id")],
+        vec![col("other", "ssn")],
+        vec![col("users", "name")],
+    ]);
+    assert_eq!(
+        positions(pg(&lineage, &config).expect("plan")),
+        [
+            Position::Action(privacy::Operator::Hash, privacy::Entity::EmailAddress),
+            Position::Action(privacy::Operator::Hash, privacy::Entity::EmailAddress),
+            MASKED_SSN,
+            Position::Global,
+        ]
+    );
+}
+
+#[test]
+fn an_exact_rule_wins_over_a_later_wildcard_by_file_order() {
+    // First rule in file order wins, so the exact `mask` beats the wildcard `hash`.
+    let config = config(vec![
+        ssn("shop.public.users.ssn"),
+        rule("*.*.*.ssn", privacy::Operator::Hash, "EMAIL_ADDRESS"),
+    ]);
+    assert_eq!(only(&select(vec![vec![col("users", "ssn")]]), &config), MASKED_SSN);
+}
+
+#[test]
+fn a_wildcard_rule_refuses_every_write() {
+    let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
+    let lineage = write("users", "name", vec![], StatementKind::Insert);
+    let rejection = pg(&lineage, &config).expect_err("refused");
+    assert!(matches!(rejection, Rejection::WildcardWrite { .. }));
+    assert_eq!(rejection.gate(), "wildcard");
+}
+
 #[test]
 fn ner_only_entity_labels_a_rule() {
     let config = config(vec![rule(
