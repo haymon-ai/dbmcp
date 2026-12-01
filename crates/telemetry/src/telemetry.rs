@@ -69,9 +69,8 @@ pub struct Telemetry {
 impl Telemetry {
     /// Returns the startup line every start prints, whatever the state.
     ///
-    /// It names what is sent, the endpoint's host alone, and the configured
-    /// interval, or says that nothing is sent and why; no other configured
-    /// value appears in it.
+    /// It names what is sent and the endpoint's host alone, or says that
+    /// nothing is sent and why; no other configured value appears in it.
     #[must_use]
     pub fn notice(&self) -> &str {
         &self.notice
@@ -207,13 +206,13 @@ fn provider(
     let (built, notice) = match telemetry.sink {
         Sink::Log => (
             meter_provider(Log::new(origin(endpoint), debug()), endpoint, resource, interval, retry),
-            log_notice(telemetry.interval),
+            log_notice(),
         ),
         Sink::Otlp => {
             let client = Client::new(&telemetry.destination, proxy).map_err(|error| error.to_string())?;
             (
                 meter_provider(client, endpoint, resource, interval, retry),
-                otlp_notice(endpoint, telemetry.interval),
+                otlp_notice(endpoint),
             )
         }
     };
@@ -226,21 +225,15 @@ fn provider(
     Ok((provider, notice))
 }
 
-fn otlp_notice(endpoint: &str, interval: Duration) -> String {
+fn otlp_notice(endpoint: &str) -> String {
     format!(
-        "telemetry: sending {WHAT} to {} about every {}s and at exit; turn off with DBMCP_TELEMETRY_MODE=off; \
-         details: {DETAILS}",
-        host(endpoint),
-        interval.as_secs()
+        "telemetry: sending {WHAT} to {}; turn off with DBMCP_TELEMETRY_MODE=off; details: {DETAILS}",
+        host(endpoint)
     )
 }
 
-fn log_notice(interval: Duration) -> String {
-    format!(
-        "telemetry: log mode, printing {WHAT} to stderr about every {}s and at exit instead of sending; nothing \
-         leaves this machine",
-        interval.as_secs()
-    )
+fn log_notice() -> String {
+    format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine")
 }
 
 /// Builds a meter provider exporting through `client` every `interval`.
@@ -868,19 +861,17 @@ mod tests {
     }
 
     #[test]
-    fn notice_names_the_host_alone_the_interval_and_the_off_switch() {
-        let interval = Duration::from_secs(90);
+    fn notice_names_the_host_alone_and_the_off_switch() {
         assert_eq!(
-            otlp_notice(telemetry::Config::DEFAULT_METRICS, interval),
+            otlp_notice(telemetry::Config::DEFAULT_METRICS),
             "telemetry: sending usage metrics (dbmcp version, OS and architecture, install channel, database type, \
              version line, and support tier, MCP client name and protocol version, transport, the state of one \
              randomly picked feature setting, tool-call counts and durations; no SQL, no data, no identifiers) to \
-             telemetry.haymon.ai about every 90s and at exit; turn \
-             off with DBMCP_TELEMETRY_MODE=off; details: https://dbmcp.haymon.ai/configuration/telemetry"
+             telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
+             https://dbmcp.haymon.ai/configuration/telemetry"
         );
         assert!(
-            otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a", interval)
-                .contains(" to otel.example.com about every 90s ")
+            otlp_notice("https://otel.example.com:4318/base/v1/metrics?tenant=a").contains(" to otel.example.com; ")
         );
     }
 
@@ -889,9 +880,9 @@ mod tests {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS and architecture, install \
                         channel, database type, version line, and support tier, MCP client name and protocol \
                         version, transport, the state of one randomly picked feature setting, tool-call counts and \
-                        durations; no SQL, no data, no identifiers) to stderr \
-                        about every 90s and at exit instead of sending; nothing leaves this machine";
-        assert_eq!(log_notice(Duration::from_secs(90)), expected);
+                        durations; no SQL, no data, no identifiers) to stderr instead of sending; nothing leaves \
+                        this machine";
+        assert_eq!(log_notice(), expected);
     }
 
     #[test]
