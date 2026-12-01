@@ -3,7 +3,7 @@
 //! [`serve`] maps the configured [`database::Backend`] onto the matching
 //! concrete adapter, tunnelling through SSH when configured, and runs it
 //! over the selected transport until shutdown. [`shutdown_signal`] resolves
-//! on the first shutdown signal; a second exits at once.
+//! on the first shutdown signal; the same signal again exits at once.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -171,8 +171,8 @@ where
 ///
 /// On Unix it listens for `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless
 /// ignored at startup (e.g. under `nohup`). Once the first signal arrives,
-/// a second one exits the process at once with `128 + signal`, skipping
-/// the rest of the shutdown.
+/// the same signal again exits the process at once with `128 + signal`,
+/// skipping the rest of the shutdown; a different signal is ignored.
 ///
 /// # Panics
 ///
@@ -191,11 +191,17 @@ fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     .collect();
     async move {
         let first = next_signal(&mut listeners).await;
-        info!("{} received, shutting down...", first.name);
+        let (name, number) = (first.name, first.number);
+        info!("{name} received, shutting down...");
         tokio::spawn(async move {
-            let second = next_signal(&mut listeners).await;
-            warn!("{} received during shutdown, exiting at once", second.name);
-            std::process::exit(128 + second.number);
+            loop {
+                let next = next_signal(&mut listeners).await;
+                if next.number == number {
+                    warn!("{name} received again, exiting at once");
+                    std::process::exit(128 + number);
+                }
+                info!("{} received during shutdown, ignored", next.name);
+            }
         });
     }
 }
@@ -255,8 +261,8 @@ fn ignored(signal: libc::c_int) -> bool {
 /// It listens for Ctrl-C, Ctrl-Break,
 /// a closing console window, logoff, and system shutdown; Windows ends the
 /// process about 5 seconds after a close, logoff, or shutdown event. Once
-/// the first event arrives, a second one exits the process at once with
-/// code 1, skipping the rest of the shutdown.
+/// the first event arrives, the same event again exits the process at once
+/// with code 1, skipping the rest of the shutdown; a different one is ignored.
 ///
 /// # Panics
 ///
@@ -273,11 +279,17 @@ fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
         shutdown: windows::ctrl_shutdown().expect("failed to install system shutdown handler"),
     };
     async move {
-        info!("{} received, shutting down...", events.next().await);
+        let first = events.next().await;
+        info!("{first} received, shutting down...");
         tokio::spawn(async move {
-            let second = events.next().await;
-            warn!("{second} received during shutdown, exiting at once");
-            std::process::exit(1);
+            loop {
+                let next = events.next().await;
+                if next == first {
+                    warn!("{first} received again, exiting at once");
+                    std::process::exit(1);
+                }
+                info!("{next} received during shutdown, ignored");
+            }
         });
     }
 }
