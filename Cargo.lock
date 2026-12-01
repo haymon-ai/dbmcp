@@ -1015,6 +1015,7 @@ dependencies = [
  "dbmcp-types",
  "indexmap",
  "insta",
+ "libc",
  "mimalloc",
  "rmcp",
  "serde_json",

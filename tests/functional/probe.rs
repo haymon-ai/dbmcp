@@ -71,7 +71,7 @@ pub async fn assert_unready(command: Command) {
 
 /// A running `dbmcp` HTTP server, killed on drop.
 pub struct HttpServer {
-    _child: Child,
+    child: Child,
     port: u16,
 }
 
@@ -90,11 +90,49 @@ impl HttpServer {
 
         for _ in 0..100 {
             if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-                return Self { _child: child, port };
+                return Self { child, port };
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("dbmcp did not listen on port {port} within 10s");
+    }
+
+    /// The running server process.
+    #[allow(dead_code, reason = "used by the SQLite suite only")]
+    pub fn child(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    /// Opens a `POST /mcp` whose body never completes, once the server reads it.
+    ///
+    /// The server's `100 Continue` answer marks that the request reached
+    /// the MCP service; the returned stream keeps the request open.
+    #[allow(dead_code, reason = "used by the SQLite suite only")]
+    pub async fn stall(&self) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.expect("connect");
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {AUTH_TOKEN}\r\n\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Expect: 100-continue\r\nContent-Length: 1024\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.expect("write request");
+        let mut answer = Vec::new();
+        let mut buffer = [0; 256];
+        while !String::from_utf8_lossy(&answer).contains("\r\n\r\n") {
+            let read = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut buffer))
+                .await
+                .expect("the server answers within 10s")
+                .expect("read answer");
+            assert_ne!(read, 0, "the server closed the connection");
+            answer.extend_from_slice(&buffer[..read]);
+        }
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(
+            answer.starts_with("HTTP/1.1 100 Continue"),
+            "unexpected answer: {answer}"
+        );
+        stream.write_all(b"{").await.expect("write partial body");
+        stream
     }
 
     /// Sends `GET path` without credentials and returns the status code.
