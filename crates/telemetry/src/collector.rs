@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,6 +53,37 @@ pub(crate) struct Capture(pub(crate) Arc<Mutex<Vec<Vec<u8>>>>);
 impl HttpClient for Capture {
     async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
         self.0.lock().expect("capture lock").push(request.body().to_vec());
+        Ok(Response::builder().status(200).body(Bytes::new())?)
+    }
+}
+
+/// Hands each request body to the test, then answers `200` once released.
+///
+/// Dropping the release sender opens the gate for good.
+#[derive(Debug)]
+pub(crate) struct Gate {
+    entered: Sender<Vec<u8>>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl Gate {
+    /// Returns the gate, the receiver of entered bodies, and the release sender.
+    pub(crate) fn new() -> (Self, Receiver<Vec<u8>>, Sender<()>) {
+        let (entered, bodies) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let gate = Self {
+            entered,
+            release: Mutex::new(released),
+        };
+        (gate, bodies, release)
+    }
+}
+
+#[async_trait]
+impl HttpClient for Gate {
+    async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+        let _ = self.entered.send(request.body().to_vec());
+        let _ = self.release.lock().expect("release lock").recv();
         Ok(Response::builder().status(200).body(Bytes::new())?)
     }
 }

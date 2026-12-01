@@ -2,12 +2,14 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, ObservableCounter};
+
+use crate::throttle::Wake;
 
 /// Instrumentation scope name; no scope version or attributes.
 pub(crate) const SCOPE: &str = "dbmcp";
@@ -117,11 +119,20 @@ pub(crate) struct Instruments {
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     clients: Mutex<Vec<String>>,
+    /// Asks for an early export.
+    wake: Arc<Wake>,
 }
 
 impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
-    pub(crate) fn new(meter: &Meter, transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
+    ///
+    /// Each tool call triggers `wake`.
+    pub(crate) fn new(
+        meter: &Meter,
+        transport: Transport,
+        server: fn() -> Option<Server<'static>>,
+        wake: Arc<Wake>,
+    ) -> Self {
         let started = Instant::now();
         let network = KeyValue::new("network.transport", network_transport(transport));
         let observed = network.clone();
@@ -145,6 +156,7 @@ impl Instruments {
             server,
             readied: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
+            wake,
         }
     }
 
@@ -187,6 +199,7 @@ impl Instruments {
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
         attributes.extend(protocol);
         self.calls.add(1, &attributes);
+        self.wake.trigger();
     }
 
     /// Returns `label`, or `other` once [`CLIENT_NAMES_MAX`] other names were sent.
@@ -210,7 +223,7 @@ impl Instruments {
 /// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
 /// reaches `dbmcp.tool.duration`. The first `Ok` call of the process also
 /// counts `dbmcp.process.ready` with the server [`crate::start`] was given.
-/// A no-op while telemetry is off.
+/// Asks for an early export; a no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
     outcome: Outcome,
@@ -220,6 +233,16 @@ pub fn tool_call(
 ) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_call(name, outcome, client, protocol, duration);
+    }
+}
+
+/// Asks for an early export when a client finishes connecting.
+///
+/// Call it on the MCP `initialized` notification. A no-op while telemetry
+/// is off.
+pub fn connected() {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.wake.trigger();
     }
 }
 
@@ -301,7 +324,7 @@ mod tests {
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server);
+            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::default());
             Self {
                 exporter,
                 provider,
@@ -760,12 +783,17 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(&provider.meter(SCOPE), Transport::Stdio, || {
-            Some(Server {
-                line: None,
-                tier: "best_effort",
-            })
-        });
+        let instruments = Instruments::new(
+            &provider.meter(SCOPE),
+            Transport::Stdio,
+            || {
+                Some(Server {
+                    line: None,
+                    tier: "best_effort",
+                })
+            },
+            Arc::default(),
+        );
         // The longest key and state.
         instruments.count_start(Some([
             KeyValue::new("dbmcp.config.key", "database.read_only"),

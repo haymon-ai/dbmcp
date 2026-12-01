@@ -1,16 +1,19 @@
 //! Starting and stopping the telemetry pipeline.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_types::Config;
 use dbmcp_types::database::Backend;
 use dbmcp_types::telemetry::{self, Sink};
+use dbmcp_types::{Config, Transport};
 use http::Uri;
+use opentelemetry::KeyValue;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_http::HttpClient;
 use opentelemetry_otlp::{ExporterBuildError, MetricExporter, Protocol, RetryPolicy, WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
+use tokio::task::JoinHandle;
 use tracing::level_filters::LevelFilter;
 use ureq::Proxy;
 
@@ -19,6 +22,7 @@ use crate::instruments::{Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
+use crate::throttle::{self, Wake};
 
 /// Exporter timeout; a hung export blocks every later one on the reader thread.
 ///
@@ -28,6 +32,9 @@ pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
 
 /// Largest request body; the exporter drops a larger one unsent and unretried.
 pub(crate) const MAX_REQUEST: usize = 512 * 1024;
+
+/// Shortest gap between the starts of two early flushes.
+pub(crate) const FLUSH_WINDOW: Duration = Duration::from_secs(30);
 
 /// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
 ///
@@ -54,6 +61,8 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     provider: Option<SdkMeterProvider>,
+    /// The early-export driver; set exactly when `provider` is.
+    driver: Option<JoinHandle<()>>,
     notice: String,
 }
 
@@ -70,8 +79,12 @@ impl Telemetry {
 
     /// Exports the last delta and stops the reader, within three seconds.
     ///
-    /// Returns at once when off.
+    /// Early exports stop first; the exit export queues behind one already
+    /// running. Returns at once when off.
     pub async fn shutdown(self) {
+        if let Some(driver) = self.driver {
+            driver.abort();
+        }
         let Some(provider) = self.provider else {
             return;
         };
@@ -114,12 +127,18 @@ impl Telemetry {
 /// exporter fails to build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records.
+///
+/// # Panics
+///
+/// Outside a Tokio runtime when the pipeline runs: its early exports run
+/// on a spawned task.
 pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
         Err(reason) => {
             return Telemetry {
                 provider: None,
+                driver: None,
                 notice: off(reason.as_str()),
             };
         }
@@ -128,16 +147,35 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         Ok((provider, notice)) => {
             // No random number: the start goes without a sample rather than a biased one.
             let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
-            Instruments::new(&provider.meter(SCOPE), config.transport, server).install(sample);
-            Telemetry {
-                provider: Some(provider),
-                notice,
-            }
+            running(provider, notice, config.transport, server, sample)
         }
         Err(reason) => Telemetry {
             provider: None,
+            driver: None,
             notice: off(&reason),
         },
+    }
+}
+
+/// Installs `provider`'s instruments, counts the start, and spawns its early-export driver.
+fn running(
+    provider: SdkMeterProvider,
+    notice: String,
+    transport: Transport,
+    server: fn() -> Option<Server<'static>>,
+    sample: Option<[KeyValue; 2]>,
+) -> Telemetry {
+    let wake = Arc::new(Wake::default());
+    Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake)).install(sample);
+    let flusher = provider.clone();
+    let driver = tokio::spawn(throttle::drive(wake, move || {
+        // A failed flush is lost: its delta is already reset.
+        let _ = flusher.force_flush();
+    }));
+    Telemetry {
+        provider: Some(provider),
+        driver: Some(driver),
+        notice,
     }
 }
 
@@ -269,12 +307,13 @@ mod tests {
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
     use prost::Message as _;
 
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use std::sync::mpsc::Receiver;
 
-    use dbmcp_types::{Transport, database};
+    use dbmcp_types::database;
 
     use super::*;
-    use crate::collector::{self, Answer, Collector, Seen};
+    use crate::collector::{self, Answer, Collector, Gate, Seen};
 
     /// Set in a child process to the collector URL it exports to.
     const CHILD_URL: &str = "DBMCP_TELEMETRY_TEST_URL";
@@ -484,6 +523,7 @@ mod tests {
         runtime.block_on(
             Telemetry {
                 provider: Some(provider),
+                driver: None,
                 notice: String::new(),
             }
             .shutdown(),
@@ -640,6 +680,107 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains(&abandoned)), "{lines:#?}");
     }
 
+    /// The metric names in one exported request body.
+    fn metric_names(body: &[u8]) -> Vec<String> {
+        let request = ExportMetricsServiceRequest::decode(body).expect("body decodes");
+        request
+            .resource_metrics
+            .iter()
+            .flat_map(|resource| &resource.scope_metrics)
+            .flat_map(|scope| &scope.metrics)
+            .map(|metric| metric.name.clone())
+            .collect()
+    }
+
+    /// A running pipeline exporting through `gate` only.
+    fn gated(gate: Gate) -> Telemetry {
+        let provider = meter_provider(
+            gate,
+            "http://127.0.0.1:1/v1/metrics",
+            Resource::builder_empty().build(),
+            Duration::from_hours(1),
+            RetryPolicy::disabled(),
+        )
+        .expect("provider builds");
+        running(provider, String::new(), Transport::Stdio, || None, None)
+    }
+
+    /// Waits up to 10 s for the next body the gate lets in.
+    fn next(entered: &Receiver<Vec<u8>>) -> Vec<String> {
+        metric_names(
+            &entered
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an export within 10s"),
+        )
+    }
+
+    fn call() {
+        crate::tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
+    }
+
+    #[test]
+    fn tool_call_after_quiet_exports_at_once() {
+        let (gate, entered, release) = Gate::new();
+        drop(release);
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        runtime.block_on(async {
+            let telemetry = gated(gate);
+            call();
+            let names = next(&entered);
+            telemetry.shutdown().await;
+            assert!(names.iter().any(|name| name == "dbmcp.tool.calls"), "{names:?}");
+        });
+    }
+
+    #[test]
+    fn connect_exports_at_once_and_exit_queues_behind_it() {
+        let (gate, entered, release) = Gate::new();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        runtime.block_on(async {
+            let telemetry = gated(gate);
+            crate::connected();
+            let first = next(&entered);
+            // Inside the connect export's window: only the exit export carries it.
+            call();
+            let shutdown = tokio::spawn(telemetry.shutdown());
+            release.send(()).expect("gate open");
+            let second = next(&entered);
+            release.send(()).expect("gate open");
+            shutdown.await.expect("shutdown runs");
+
+            assert!(first.iter().any(|name| name == "dbmcp.process.starts"), "{first:?}");
+            assert!(!first.iter().any(|name| name == "dbmcp.tool.calls"), "{first:?}");
+            assert!(second.iter().any(|name| name == "dbmcp.tool.calls"), "{second:?}");
+            assert!(entered.try_recv().is_err(), "a third export");
+        });
+    }
+
+    #[test]
+    fn shutdown_behind_a_hung_early_export_stays_within_its_bound() {
+        let collector = Collector::start(Answer::Hang);
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        let started = runtime.block_on(async {
+            let provider = built(&otlp(&collector.url(), &[]), None);
+            let telemetry = running(provider, String::new(), Transport::Stdio, || None, None);
+            crate::connected();
+            let waited = Instant::now();
+            while collector.seen().is_empty() {
+                assert!(waited.elapsed() < Duration::from_secs(10), "no early export");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let started = Instant::now();
+            telemetry.shutdown().await;
+            started
+        });
+        drop(runtime);
+        let elapsed = started.elapsed();
+
+        assert!(elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500), "{elapsed:?}");
+    }
+
     #[test]
     fn otlp_process_stopped_at_once_exports_its_start() {
         let collector = Collector::start(Answer::status(200));
@@ -653,7 +794,7 @@ mod tests {
         };
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.block_on(start(&config, || None).shutdown());
+        runtime.block_on(async { start(&config, || None).shutdown().await });
 
         let seen = collector.seen();
         assert_eq!(seen.len(), 1, "one exit export");
