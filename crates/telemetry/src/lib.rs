@@ -9,6 +9,7 @@
 mod client;
 #[cfg(test)]
 mod collector;
+mod export;
 mod instruments;
 mod log;
 mod resource;

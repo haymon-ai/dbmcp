@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::sync::Notify;
 
+use crate::export::Lane;
 use crate::telemetry::FLUSH_WINDOW;
 
 /// Wakes [`drive`]: every trigger sets it, the driver takes it.
@@ -28,15 +29,11 @@ impl Wake {
     }
 }
 
-/// Runs `flush` whenever [`Throttle`] says so, one at a time, until aborted.
+/// Flushes `lane` whenever [`Throttle`] says so, one at a time, until aborted.
 ///
-/// Windows grow up to `longest`. Each flush runs on a detached thread that
-/// holds `busy` at `true` while it runs; an aborted driver leaves a running
-/// one to finish on its own.
-pub(crate) async fn drive<F>(wake: Arc<Wake>, flush: F, longest: Duration, busy: Arc<watch::Sender<bool>>)
-where
-    F: Fn() + Clone + Send + 'static,
-{
+/// Windows grow up to `longest`. An aborted driver leaves a running flush
+/// to finish on its own.
+pub(crate) async fn drive(wake: Arc<Wake>, lane: Arc<Lane>, longest: Duration) {
     let mut throttle = Throttle::new(longest);
     loop {
         wake.notify.notified().await;
@@ -44,7 +41,7 @@ where
             continue;
         }
         loop {
-            detached(flush.clone(), &busy).await;
+            lane.flush().await;
             let deadline = throttle.deadline().expect("a flush opens a window");
             tokio::time::sleep_until(deadline.into()).await;
             let now = Instant::now();
@@ -55,29 +52,6 @@ where
                 break;
             }
         }
-    }
-}
-
-/// Runs `flush` on a detached thread, `busy` set while it runs, and waits for it.
-///
-/// Not tokio's blocking pool: a runtime drop waits for blocking-pool tasks
-/// without limit. The thread clears `busy`, so an aborted wait leaves it
-/// right. Without a thread the flush is skipped.
-async fn detached<F: FnOnce() + Send + 'static>(flush: F, busy: &Arc<watch::Sender<bool>>) {
-    let (done, finished) = oneshot::channel();
-    busy.send_replace(true);
-    let cleared = Arc::clone(busy);
-    let spawned = std::thread::Builder::new()
-        .name("dbmcp-telemetry-flush".to_owned())
-        .spawn(move || {
-            flush();
-            cleared.send_replace(false);
-            let _ = done.send(());
-        });
-    if spawned.is_ok() {
-        let _ = finished.await;
-    } else {
-        busy.send_replace(false);
     }
 }
 
@@ -146,49 +120,44 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-    use std::sync::mpsc;
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_otlp::RetryPolicy;
+    use opentelemetry_sdk::Resource;
 
     use super::*;
+    use crate::collector::Gate;
+    use crate::telemetry::meter_provider;
 
     const LONGEST: Duration = Duration::from_mins(5);
 
     #[test]
     fn trigger_during_a_flush_starts_no_second_one() {
-        let (entered, flushes) = mpsc::channel();
-        let (release, released) = mpsc::channel::<()>();
-        let released = Arc::new(Mutex::new(released));
+        let (gate, entered, release) = Gate::new();
+        let provider = meter_provider(
+            gate,
+            "http://127.0.0.1:1/v1/metrics",
+            Resource::builder_empty().build(),
+            Duration::from_hours(1),
+            RetryPolicy::disabled(),
+        )
+        .expect("provider builds");
+        let calls = provider.meter("dbmcp").u64_counter("dbmcp.tool.calls").build();
         let wake = Arc::new(Wake::default());
-        let busy = Arc::new(watch::channel(false).0);
-        let mut watched = busy.subscribe();
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.spawn(drive(
-            Arc::clone(&wake),
-            move || {
-                let _ = entered.send(());
-                let _ = released.lock().expect("release lock").recv();
-            },
-            LONGEST,
-            busy,
-        ));
+        runtime.spawn(drive(Arc::clone(&wake), Arc::new(Lane::new(provider)), LONGEST));
 
+        calls.add(1, &[]);
         wake.trigger();
-        flushes
+        entered
             .recv_timeout(Duration::from_secs(10))
             .expect("a flush within 10s");
+        calls.add(1, &[]);
         wake.trigger();
         wake.trigger();
 
         // A hang guard, not a timing claim: no second flush may start at all.
-        assert!(flushes.recv_timeout(Duration::from_millis(200)).is_err());
-        assert!(*watched.borrow_and_update(), "busy while the flush runs");
+        assert!(entered.recv_timeout(Duration::from_millis(200)).is_err());
         drop(release);
-        runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(10), watched.wait_for(|busy| !*busy))
-                .await
-                .expect("the flush ends within 10s")
-                .expect("busy sender alive");
-        });
     }
 
     #[test]

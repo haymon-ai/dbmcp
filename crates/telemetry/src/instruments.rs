@@ -40,8 +40,8 @@ const UNKNOWN: &str = "unknown";
 
 const OTHER: &str = "other";
 
-/// The instruments of the running pipeline; unset while telemetry is off.
-static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
+/// The running pipeline's recorder; unset while telemetry is off.
+static RECORDER: OnceLock<Recorder> = OnceLock::new();
 
 /// How a tool call ended; the `error.type` of `dbmcp.tool.calls` and `dbmcp.tool.duration`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,17 +123,11 @@ pub(crate) struct Instruments {
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     clients: Mutex<Vec<String>>,
-    wake: Arc<Wake>,
 }
 
 impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
-    pub(crate) fn new(
-        meter: &Meter,
-        transport: Transport,
-        server: fn() -> Option<Server<'static>>,
-        wake: Arc<Wake>,
-    ) -> Self {
+    pub(crate) fn new(meter: &Meter, transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
         let started = Instant::now();
         let network = KeyValue::new("network.transport", network_transport(transport));
         let observed = network.clone();
@@ -157,13 +151,7 @@ impl Instruments {
             server,
             readied: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
-            wake,
         }
-    }
-
-    /// Installs `self` process-wide and counts one start; a second call keeps the first.
-    pub(crate) fn install(self, sample: Option<[KeyValue; 2]>) {
-        INSTRUMENTS.get_or_init(|| self).count_start(sample);
     }
 
     /// Counts one `dbmcp.process.starts` with `sample`.
@@ -173,7 +161,7 @@ impl Instruments {
         self.starts.add(1, &attributes);
     }
 
-    /// Counts and times one tool call, then asks for an early export.
+    /// Counts and times one tool call.
     pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
@@ -202,12 +190,6 @@ impl Instruments {
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
         attributes.extend(protocol);
         self.calls.add(1, &attributes);
-        self.wake.trigger();
-    }
-
-    /// Asks for an early export.
-    pub(crate) fn connected(&self) {
-        self.wake.trigger();
     }
 
     /// Returns `label`, or `other` once [`CLIENT_NAMES_MAX`] other names were sent.
@@ -225,6 +207,48 @@ impl Instruments {
     }
 }
 
+/// The instruments and the early-export wake their calls trigger.
+#[derive(Debug)]
+pub(crate) struct Recorder {
+    instruments: Instruments,
+    wake: Arc<Wake>,
+}
+
+impl Recorder {
+    /// Records on `instruments` and wakes `wake` after each call.
+    pub(crate) const fn new(instruments: Instruments, wake: Arc<Wake>) -> Self {
+        Self { instruments, wake }
+    }
+
+    /// Installs `self` process-wide and counts one start; a second call keeps the first.
+    pub(crate) fn install(self, sample: Option<[KeyValue; 2]>) {
+        RECORDER.get_or_init(|| self).count_start(sample);
+    }
+
+    /// Counts one `dbmcp.process.starts` with `sample`.
+    pub(crate) fn count_start(&self, sample: Option<[KeyValue; 2]>) {
+        self.instruments.count_start(sample);
+    }
+
+    /// Counts and times one tool call, then asks for an early export.
+    pub(crate) fn tool_call(
+        &self,
+        name: Cow<'static, str>,
+        outcome: Outcome,
+        client: Option<&str>,
+        protocol: Option<&'static str>,
+        duration: Duration,
+    ) {
+        self.instruments.tool_call(name, outcome, client, protocol, duration);
+        self.wake.trigger();
+    }
+
+    /// Asks for an early export.
+    pub(crate) fn connected(&self) {
+        self.wake.trigger();
+    }
+}
+
 /// Counts one call of tool `name` and records how long it took.
 ///
 /// `client` is the client's raw name, guarded to a bounded set of labels.
@@ -239,8 +263,8 @@ pub fn tool_call(
     protocol: Option<&'static str>,
     duration: Duration,
 ) {
-    if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_call(name, outcome, client, protocol, duration);
+    if let Some(recorder) = RECORDER.get() {
+        recorder.tool_call(name, outcome, client, protocol, duration);
     }
 }
 
@@ -249,8 +273,8 @@ pub fn tool_call(
 /// Call it on the MCP `initialized` notification. A no-op while telemetry
 /// is off.
 pub fn connected() {
-    if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.connected();
+    if let Some(recorder) = RECORDER.get() {
+        recorder.connected();
     }
 }
 
@@ -333,7 +357,7 @@ mod tests {
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::default());
+            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server);
             Self {
                 exporter,
                 provider,
@@ -431,7 +455,7 @@ mod tests {
     fn recording_without_start_is_a_no_op() {
         tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
 
-        assert!(INSTRUMENTS.get().is_none());
+        assert!(RECORDER.get().is_none());
     }
 
     #[test]
@@ -793,17 +817,12 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(
-            &provider.meter(SCOPE),
-            Transport::Stdio,
-            || {
-                Some(Server {
-                    line: None,
-                    tier: "best_effort",
-                })
-            },
-            Arc::default(),
-        );
+        let instruments = Instruments::new(&provider.meter(SCOPE), Transport::Stdio, || {
+            Some(Server {
+                line: None,
+                tier: "best_effort",
+            })
+        });
         // The longest key and state.
         instruments.count_start(Some([
             KeyValue::new("dbmcp.config.key", "database.read_only"),
