@@ -12,7 +12,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams,
     ServerCapabilities, ServerConfig, Tool,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
 use crate::tool::ErrorContext;
@@ -187,6 +187,11 @@ impl ServerHandler for Server {
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         self.handler.get_tool(name)
+    }
+
+    /// Asks telemetry for an early export once the client has connected.
+    async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
+        dbmcp_telemetry::connected();
     }
 }
 
