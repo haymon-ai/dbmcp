@@ -116,6 +116,17 @@ pub enum ConfigError {
         other: String,
     },
 
+    /// An exact key an earlier wildcard rule already matches.
+    #[error("privacy.rules: {rule}: columns: item {item} can never apply; wildcard rule {other} matches it first")]
+    PrivacyRuleShadowed {
+        /// The rule's name.
+        rule: String,
+        /// The shadowed item.
+        item: usize,
+        /// The earlier wildcard rule's name.
+        other: String,
+    },
+
     /// `telemetry.endpoint` is not an absolute `http` or `https` URL.
     #[error("telemetry.endpoint: must be a valid absolute http or https URL")]
     TelemetryEndpointNotHttp,

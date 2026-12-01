@@ -182,12 +182,12 @@ pub enum Rejection {
         relation: String,
     },
 
-    /// A write while a wildcard column rule exists .
+    /// A write while a wildcard column rule exists.
     ///
     /// Wildcard rules cannot name the columns a write may fill, so the
     /// write gates cannot verify where ruled values land.
     #[error(
-        "column policy: writes are refused while a wildcard privacy rule exists; name the columns exactly to write to {relation:?}"
+        "column policy: writes are refused while privacy.rules contains a wildcard key; remove wildcard rules to write to {relation:?}"
     )]
     WildcardWrite {
         /// The write target, as `schema.name`.

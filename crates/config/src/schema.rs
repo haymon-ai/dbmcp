@@ -470,6 +470,8 @@ pub(crate) mod tests {
         for columns in [
             serde_json::json!(["users.email"]),
             serde_json::json!(["shop.users.email"]),
+            serde_json::json!(["a.b.*.d"]),
+            serde_json::json!(["*.*.users.*_id"]),
         ] {
             assert!(
                 valid(serde_json::json!({ "emails": rule(columns.clone()) })),
@@ -483,7 +485,7 @@ pub(crate) mod tests {
         for columns in [
             serde_json::json!(["a"]),
             serde_json::json!(["a.b.c.d.e"]),
-            serde_json::json!(["a.b.*.d"]),
+            serde_json::json!(["a.b.c."]),
             serde_json::json!([]),
         ] {
             assert!(

@@ -12,7 +12,7 @@ use dbmcp_types::privacy;
 
 use dbmcp_privacy::cells::{Plan, Position};
 
-use crate::plan::{Effects, Facts, Families, Names, effects, plan, touches_ruled};
+use crate::plan::{Effects, Facts, Names, effects, is_ruled, plan, touches_ruled};
 use crate::rejection::reject_lineage;
 use crate::{Cascade, CascadeAction, CatalogColumn, Family, LineageClass, Member, Rejection};
 
@@ -158,7 +158,7 @@ fn rule_for_another_engine_tuple_never_matches() {
     assert_eq!(positions(plan), [Position::Global]);
 }
 
-// Wildcard rules : `*` matches any segment, `*suffix` ends-with.
+// Wildcard rules : `*` matches any run in a segment.
 
 #[test]
 fn wildcard_rules_match_across_tables_and_column_suffixes() {
@@ -200,6 +200,35 @@ fn a_wildcard_rule_refuses_every_write() {
     let rejection = pg(&lineage, &config).expect_err("refused");
     assert!(matches!(rejection, Rejection::WildcardWrite { .. }));
     assert_eq!(rejection.gate(), "wildcard");
+}
+
+#[test]
+fn a_column_wildcard_rules_known_columns_only() {
+    let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
+    let names = facts(&[("users", &[("order_user_id", NONE)]), ("orders", &[("name", NONE)])]);
+    let known = |name: &str| names.facts.get(&table(name)).map(|facts| facts.columns.as_slice());
+    assert!(is_ruled(&table("users"), known("users"), &config));
+    assert!(!is_ruled(&table("orders"), known("orders"), &config));
+    // Unknown columns stay ruled, so a wildcard never fails open.
+    assert!(is_ruled(&table("orders"), None, &config));
+}
+
+#[test]
+fn a_column_wildcard_leaves_an_unrelated_tables_explain_alone() {
+    let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
+    let names = facts(&[("users", &[("order_user_id", NONE)]), ("orders", &[("name", NONE)])]);
+    let explained = |table_name: &str| {
+        let mut lineage = select(vec![vec![col(table_name, "name")]]);
+        lineage.statement = StatementKind::Explain(ExplainForm::Other, Box::new(StatementKind::Query));
+        lineage
+    };
+    assert!(pg_with(&explained("orders"), &config, &names).is_ok());
+    assert_eq!(
+        pg_with(&explained("users"), &config, &names),
+        Err(Rejection::Explain {
+            relation: "public.users".into()
+        })
+    );
 }
 
 #[test]
@@ -664,7 +693,7 @@ fn plain_explain_of_ruled_create_index_rejects() {
 #[test]
 fn touches_ruled_needs_a_ruled_relation() {
     let lineage = select(vec![vec![col("users", "name")]]);
-    let touches = |rules| touches_ruled(&lineage, &config(rules), &Families::new());
+    let touches = |rules| touches_ruled(&lineage, &config(rules), &Names::default());
     assert!(!touches(vec![]));
     assert!(!touches(vec![ssn("shop.public.audit.x")]));
     assert!(touches(vec![ssn("shop.public.users.ssn")]));
@@ -2316,16 +2345,16 @@ fn create_index_on_a_parent_of_a_ruled_member_rejects() {
 #[test]
 fn reads_of_a_family_with_a_ruled_member_touch_ruled() {
     let lineage = select(vec![vec![col("ptab", "id")]]);
-    let families = tree().families;
+    let names = tree();
     assert!(touches_ruled(
         &lineage,
         &config(vec![ssn("shop.public.ptab_2.x")]),
-        &families
+        &names
     ));
     assert!(!touches_ruled(
         &lineage,
         &config(vec![ssn("shop.public.inh_child.x")]),
-        &families
+        &names
     ));
 }
 

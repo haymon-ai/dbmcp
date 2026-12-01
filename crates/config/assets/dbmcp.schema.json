@@ -380,7 +380,7 @@
           ]
         },
         "rules": {
-          "description": "Column rules (YAML only; apply under rules and full): named groups of exact column keys ([[catalog.]schema.]table.column) with an entity and an optional operator; null keeps an earlier file's rules, {} clears them.",
+          "description": "Column rules (YAML only; apply under rules and full): named groups of column keys ([[catalog.]schema.]table.column) with an entity and an optional operator; a segment may hold `*` to match any run, and any wildcard rule refuses writes; null keeps an earlier file's rules, {} clears them.",
           "type": [
             "object",
             "null"
@@ -397,13 +397,13 @@
             ],
             "properties": {
               "columns": {
-                "description": "Exact column keys: table.column, schema.table.column, or catalog.schema.table.column; missing leading segments come from the backend and database.name.",
+                "description": "Column keys: table.column, schema.table.column, or catalog.schema.table.column; missing leading segments come from the backend and database.name, and a segment may hold `*` to match any run.",
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
-                  "pattern": "^[^.*\\s]+(\\.[^.*\\s]+){1,3}$"
+                  "pattern": "^[^.\\s]+(\\.[^.\\s]+){1,3}$"
                 }
               },
               "entity": {

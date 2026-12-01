@@ -71,12 +71,16 @@ The entity only labels the values: a ruled column is rewritten whether or not it
 
 A column key has two to four dot-separated segments, compared case-insensitively. Quotes and whitespace are not supported, so a name containing `.` cannot be ruled. Write each name as the catalog stores it.
 
-A segment may also be a wildcard
+A segment may also hold wildcards
 
-- `*` as a whole segment matches any name: `*.users.email` rules `users.email` in every schema, `*.*.users.email` in every database.
-- `*` starting a segment matches any name that ends with the rest: `*.*.*.code` rules every `code` column, `*.*.*.*_user_id` rules every column whose name ends in `_user_id`.
+- `*` matches any run of characters: `*` as a whole segment matches any name, `tenant_*` any name starting with `tenant_`, and `*.users.email` rules `users.email` in every schema.
+- The first segments take them too: `*.*.users.email` rules `users.email` in every database. `**` is rejected.
 
-Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, and `explain` of a write) is refused; name the columns exactly in a rule without wildcards to write.
+Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Startup stops for an exact key an earlier wildcard already matches, since it could never apply; two overlapping wildcards are not an error, and the earlier one still wins.
+
+Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly to write.
+
+A table, schema, or catalog wildcard rules a table only when one of its columns matches. Columns are unknown for relations named only by an inheritance tree (an attached partition, a family member read through a parent); a wildcard's column segment counts as ruling those, so their `EXPLAIN` is pruned or refused, their database errors are withheld, and whole-row references to them are refused.
 
 A key names the column the way the engine's SQL qualifies it, and leading segments may be left out: <Dbmcp /> fills them from the backend and `database.name`. Every key becomes the full `catalog.schema.table.column` form:
 

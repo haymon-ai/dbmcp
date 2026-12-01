@@ -189,7 +189,7 @@ impl Analyzed {
     pub fn plan<'c>(&self, config: &'c privacy::Config) -> Result<Planned<'c>, Rejection> {
         let plan = plan(&self.lineage, self.dialect, config, &self.names)?;
         let statement = &self.lineage.statement;
-        let touches = touches_ruled(&self.lineage, config, &self.names.families);
+        let touches = touches_ruled(&self.lineage, config, &self.names);
         // `PostgreSQL` runs `CREATE INDEX` outside the planning transaction, where names may rebind.
         let withholds = touches || (self.dialect == Dialect::Postgres && *statement == StatementKind::CreateIndex);
         let mode = match statement {
@@ -199,7 +199,13 @@ impl Analyzed {
             StatementKind::Explain(..) | StatementKind::Show(_) | StatementKind::Describe => Mode::Global,
             _ => Mode::Positional(plan),
         };
-        Ok(Planned::new(mode, config, self.names.families.clone(), withholds))
+        Ok(Planned::new(
+            mode,
+            config,
+            self.names.families.clone(),
+            self.names.facts.clone(),
+            withholds,
+        ))
     }
 }
 

@@ -106,8 +106,11 @@ pub(crate) fn resolve(
         for (item, key) in rule.columns.iter().enumerate() {
             let full = match key {
                 Key::Full(key) => {
-                    // A `*` catalog rules every database of the backend.
-                    if key[0] != "*" && catalog.as_ref().is_some_and(|catalog| *catalog != key[0]) {
+                    // A wildcard catalog rules every database it matches.
+                    if catalog
+                        .as_ref()
+                        .is_some_and(|catalog| !privacy::ColumnRule::segment_matches(&key[0], catalog))
+                    {
                         foreign.push(item);
                     }
                     Some(key.clone())
@@ -166,29 +169,50 @@ pub(crate) fn resolve(
     into_result(errors).map(|()| resolved)
 }
 
-/// Reports each column listed again, naming the item or rule that listed it first.
+/// Reports each column listed again, and each exact key an earlier wildcard matches.
 fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     let mut seen: HashMap<&[String; 4], &privacy::ColumnRule> = HashMap::new();
-    for column in columns {
-        let Some(first) = seen.get(&column.key) else {
-            seen.insert(&column.key, column);
+    for (index, column) in columns.iter().enumerate() {
+        if let Some(first) = seen.get(&column.key) {
+            let error = if first.name == column.name {
+                ConfigError::PrivacyRuleRepeat {
+                    rule: column.name.clone(),
+                    item: column.item,
+                    first: first.item,
+                }
+            } else {
+                ConfigError::PrivacyRuleShared {
+                    rule: column.name.clone(),
+                    item: column.item,
+                    other: first.name.clone(),
+                }
+            };
+            errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
-        };
-        let error = if first.name == column.name {
-            ConfigError::PrivacyRuleRepeat {
-                rule: column.name.clone(),
-                item: column.item,
-                first: first.item,
-            }
-        } else {
-            ConfigError::PrivacyRuleShared {
-                rule: column.name.clone(),
-                item: column.item,
-                other: first.name.clone(),
-            }
-        };
-        errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
+        }
+        // An exact key an earlier wildcard rule matches never applies: the first match wins.
+        let exact = !column.key.iter().any(|segment| segment.contains('*'));
+        if exact
+            && let Some(other) = columns[..index].iter().find(|earlier| {
+                earlier.key.iter().any(|segment| segment.contains('*'))
+                    && earlier
+                        .key
+                        .iter()
+                        .zip(&column.key)
+                        .all(|(pattern, name)| privacy::ColumnRule::segment_matches(pattern, name))
+            })
+        {
+            errors.push(
+                Diagnostic::new(ConfigError::PrivacyRuleShadowed {
+                    rule: column.name.clone(),
+                    item: column.item,
+                    other: other.name.clone(),
+                })
+                .involving(&[env::PRIVACY_RULES]),
+            );
+        }
+        seen.insert(&column.key, column);
     }
     errors
 }
@@ -276,23 +300,9 @@ fn key(node: &Node) -> Result<Key, String> {
         if segment.is_empty() {
             return Err("empty segment".into());
         }
-        // A segment is exact, `*` (any), or `*suffix` (ends-with).
-        if segment.contains('*') {
-            let tail = segment
-                .strip_prefix('*')
-                .ok_or("only a leading * is supported (any, or ends-with)")?;
-            if tail.contains('*') {
-                return Err("only a leading * is supported (any, or ends-with)".into());
-            }
-            if !tail.is_empty() {
-                if tail.chars().any(char::is_whitespace) {
-                    return Err("whitespace in a segment".into());
-                }
-                if tail.contains(['"', '`']) {
-                    return Err("quotes are not supported; write the name as the catalog stores it".into());
-                }
-            }
-            continue;
+        // A segment is exact, or has `*` runs: `*` any name, `tenant_*`, `*_id`.
+        if segment.contains("**") {
+            return Err("consecutive * in a segment".into());
         }
         if segment.chars().any(char::is_whitespace) {
             return Err("whitespace in a segment".into());
@@ -449,7 +459,7 @@ mod tests {
 
     #[test]
     fn wildcard_segments_expand_and_match_any_segment() {
-        // `*` fills like a name: short keys expand, `*` catalog passes the check.
+        // `*` fills like a name: short keys expand, a matching catalog passes the check.
         assert_eq!(
             emails(
                 database::Backend::Postgres,
@@ -458,23 +468,82 @@ mod tests {
             ),
             Ok(vec!["shop.*.users.email".to_owned(), "*.*.users.email".to_owned()])
         );
+        assert_eq!(
+            emails(
+                database::Backend::Mysql,
+                None,
+                &["*ef.shop.users.email", "def.tenant_*.users.email"]
+            ),
+            Ok(vec![
+                "*ef.shop.users.email".to_owned(),
+                "def.tenant_*.users.email".to_owned()
+            ])
+        );
     }
 
     #[test]
-    fn a_star_only_in_a_leading_position_is_valid() {
+    fn a_mismatched_wildcard_catalog_is_still_foreign() {
+        assert_eq!(
+            emails(database::Backend::Mysql, None, &["ma*s.shop.users.email"]),
+            Err(vec![
+                "privacy.rules: emails: columns: item 0: catalog segment must be def on mysql".to_owned()
+            ])
+        );
+        assert_eq!(
+            emails(database::Backend::Postgres, Some("shop"), &["*hop.public.users.email"]),
+            Ok(vec!["*hop.public.users.email".to_owned()])
+        );
+    }
+
+    #[test]
+    fn wildcard_anywhere_in_a_segment_is_valid() {
         let node = |text: &str| Node::Str(text.to_owned());
-        assert!(key(&node("*.users.email")).is_ok());
-        assert!(key(&node("public.*.ssn")).is_ok());
-        assert!(key(&node("shop.public.users.*_user_id")).is_ok());
+        for key in [
+            "*.users.email",
+            "public.*.ssn",
+            "shop.public.users.*_user_id",
+            "tenant_*.users.email",
+            "*.*.users.email*",
+            "*.*.*.pii_*_ssn",
+        ] {
+            assert!(super::key(&node(key)).is_ok(), "{key}");
+        }
         assert_eq!(
-            key(&node("a*b.users.email")).unwrap_err(),
-            "only a leading * is supported (any, or ends-with)"
+            super::key(&node("a**b.users.email")).unwrap_err(),
+            "consecutive * in a segment"
         );
         assert_eq!(
-            key(&node("**.users.email")).unwrap_err(),
-            "only a leading * is supported (any, or ends-with)"
+            super::key(&node("* .users.email")).unwrap_err(),
+            "whitespace in a segment"
         );
-        assert_eq!(key(&node("* .users.email")).unwrap_err(), "whitespace in a segment");
+        assert_eq!(
+            super::key(&node("a.\"b\".c.d")).unwrap_err(),
+            "quotes are not supported; write the name as the catalog stores it"
+        );
+    }
+
+    #[test]
+    fn an_exact_key_an_earlier_wildcard_matches_is_shadowed() {
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
+            ),
+            Err(vec![
+                "privacy.rules: ssn-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
+                    .to_owned()
+            ])
+        );
+        // An exact key before the wildcard narrows it and stays allowed.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("ssn-mask", &["users.ssn"]), ("hash-all", &["*.*.*.ssn"])]
+            ),
+            Ok(vec!["shop.public.users.ssn".to_owned(), "*.*.*.ssn".to_owned()])
+        );
     }
 
     #[test]
