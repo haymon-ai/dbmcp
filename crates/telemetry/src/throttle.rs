@@ -61,7 +61,9 @@ pub(crate) async fn drive(wake: Arc<Wake>, lane: Lane, longest: Duration) {
 /// that flush's start; triggers inside it mark it dirty. At its end a dirty
 /// window flushes again and opens the next, a clean one closes. Every flush
 /// doubles the next window, from [`FLUSH_WINDOW`] up to the longest, so a
-/// busy process settles at one early flush per longest window.
+/// busy process settles at one early flush per longest window. A trigger at
+/// least [`FLUSH_WINDOW`] after a clean close restarts the windows from
+/// [`FLUSH_WINDOW`], so early flushes stay at most one per minute.
 #[derive(Debug)]
 pub(crate) struct Throttle {
     deadline: Option<Instant>,
@@ -70,6 +72,8 @@ pub(crate) struct Throttle {
     /// Length of the next window.
     window: Duration,
     longest: Duration,
+    /// When the last window closed clean.
+    closed: Option<Instant>,
 }
 
 impl Throttle {
@@ -80,6 +84,7 @@ impl Throttle {
             dirty: false,
             window: FLUSH_WINDOW.min(longest),
             longest,
+            closed: None,
         }
     }
 
@@ -88,6 +93,12 @@ impl Throttle {
         if self.deadline.is_some() {
             self.dirty = true;
             return false;
+        }
+        if self
+            .closed
+            .is_some_and(|closed| now.saturating_duration_since(closed) >= FLUSH_WINDOW)
+        {
+            *self = Self::new(self.longest);
         }
         self.open(now);
         true
@@ -108,6 +119,7 @@ impl Throttle {
             return true;
         }
         self.deadline = None;
+        self.closed = Some(now);
         false
     }
 
@@ -205,14 +217,34 @@ mod tests {
     }
 
     #[test]
-    fn quiet_spell_keeps_the_grown_window() {
+    fn short_pause_after_a_clean_close_keeps_the_window_growing() {
         let start = Instant::now();
         let mut throttle = Throttle::new(LONGEST);
         assert!(throttle.trigger(start));
         assert!(!throttle.window_end(start + FLUSH_WINDOW));
 
-        let later = start + FLUSH_WINDOW * 10;
+        // A call every 35 s: only 5 s of quiet after the clean close.
+        let next = start + Duration::from_secs(35);
+        assert!(throttle.trigger(next));
+        assert_eq!(throttle.deadline(), Some(next + Duration::from_mins(1)));
+    }
+
+    #[test]
+    fn quiet_spell_restarts_the_window_at_its_shortest() {
+        let mut now = Instant::now();
+        let mut throttle = Throttle::new(LONGEST);
+        assert!(throttle.trigger(now));
+        for _ in 0..3 {
+            assert!(!throttle.trigger(now + Duration::from_secs(1)));
+            now = throttle.deadline().expect("window open");
+            assert!(throttle.window_end(now));
+        }
+        let deadline = throttle.deadline().expect("window open");
+        assert_eq!(deadline - now, Duration::from_mins(4));
+
+        assert!(!throttle.window_end(deadline));
+        let later = deadline + Duration::from_mins(2);
         assert!(throttle.trigger(later));
-        assert_eq!(throttle.deadline(), Some(later + FLUSH_WINDOW * 2));
+        assert_eq!(throttle.deadline(), Some(later + Duration::from_secs(30)));
     }
 }
