@@ -14,6 +14,7 @@ use dbmcp_sql::support::{self, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
+use sqlx::ConnectOptions;
 use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlSslMode};
 use tracing::{debug, info, warn};
 
@@ -133,7 +134,8 @@ impl MysqlConnection {
         let mut conn_ops = MySqlConnectOptions::new()
             .host(&config.host)
             .port(config.port)
-            .username(&config.user);
+            .username(&config.user)
+            .disable_statement_logging();
 
         if let Some(ref password) = config.password {
             conn_ops = conn_ops.password(password.expose_secret());

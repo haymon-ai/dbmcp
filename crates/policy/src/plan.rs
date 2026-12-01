@@ -16,7 +16,7 @@ use crate::rejection::Rejection;
 ///
 /// `lineage` must come from a successful analysis; map a failed one with
 /// [`reject_lineage`](crate::rejection::reject_lineage). Each rejection is
-/// logged at `info` under the `dbmcp::policy` target.
+/// logged under the `dbmcp::policy` target.
 ///
 /// # Errors
 ///

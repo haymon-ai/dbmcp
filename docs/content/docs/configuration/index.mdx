@@ -90,7 +90,7 @@ The **Type** column in the settings tables determines how a value is written:
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `log_level` | `DBMCP_LOG_LEVEL` | enum | `info` | Log level: `error`, `warn`, `info`, `debug`, `trace`. Logs go to stderr. |
+| `log_level` | `DBMCP_LOG_LEVEL` | enum | `info` | Log level: `error`, `warn`, `info`, `debug`, `trace`. Logs go to stderr. Dependencies log at `warn` at most; SQL text, database notices, and the MCP library's logs never reach it. |
 
 ## Migrating from CLI flags
 

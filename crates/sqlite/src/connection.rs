@@ -18,6 +18,7 @@ use futures_util::TryStreamExt as _;
 use serde_json::Value;
 use sqlparser::ast::Statement;
 use sqlparser::parser::Parser;
+use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePool, SqliteQueryResult};
 use sqlx::{Executor as _, SqlStr};
 use sqlx_json::RowExt as _;
@@ -170,7 +171,8 @@ impl Connection for SqliteConnection {
 fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
     let conn_ops = SqliteConnectOptions::new()
         .filename(config.name.as_deref().unwrap_or_default())
-        .read_only(config.read_only);
+        .read_only(config.read_only)
+        .disable_statement_logging();
     let mut pool_ops = sqlx::pool::PoolOptions::new()
         .max_connections(1)
         .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)

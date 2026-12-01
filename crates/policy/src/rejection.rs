@@ -208,9 +208,36 @@ impl Rejection {
     }
 
     /// Logs this rejection and returns it.
+    ///
+    /// Messages naming identifiers from the SQL log only at DEBUG.
     #[must_use]
     pub(crate) fn logged(self) -> Self {
-        tracing::info!(target: "dbmcp::policy", gate = self.gate(), "{self}");
+        let gate = self.gate();
+        let names = match self {
+            Self::Lineage(_) | Self::CatalogRounds | Self::DeniedStatement | Self::Conflict { .. } => false,
+            Self::UnknownFunction { .. }
+            | Self::UnknownType { .. }
+            | Self::DeniedRelation { .. }
+            | Self::Explain { .. }
+            | Self::ExplainAnalyze { .. }
+            | Self::RuledIndex { .. }
+            | Self::Reference { .. }
+            | Self::Laundering { .. }
+            | Self::Unnamed { .. }
+            | Self::UnnamedLaundering { .. }
+            | Self::Chosen { .. }
+            | Self::Computed { .. }
+            | Self::Trigger { .. }
+            | Self::RowMovement { .. }
+            | Self::ShadowedTarget { .. } => true,
+        };
+        if !names {
+            tracing::info!(target: "dbmcp::policy", gate, "{self}");
+        } else if tracing::enabled!(target: "dbmcp::policy", tracing::Level::DEBUG) {
+            tracing::debug!(target: "dbmcp::policy", gate, "{self}");
+        } else {
+            tracing::info!(target: "dbmcp::policy", gate, "column policy: statement refused");
+        }
         self
     }
 }

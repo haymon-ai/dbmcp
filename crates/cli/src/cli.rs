@@ -6,6 +6,9 @@
 use clap::{CommandFactory, FromArgMatches};
 use dbmcp_types::LogLevel;
 use tracing::warn;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::args::Arguments;
 use crate::error::{Error, ErrorKind};
@@ -61,6 +64,8 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
         .with_writer(std::io::stderr)
         .with_max_level(level(log_level))
         .with_ansi(false)
+        .finish()
+        .with(filter(log_level))
         .try_init();
     for warning in warnings {
         warn!("{warning}");
@@ -68,6 +73,22 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
 
     let config = loaded.map_err(ErrorKind::from)?.config;
     Ok(server::serve(&config).await?)
+}
+
+/// Builds the stderr filter for the configured log level.
+///
+/// Dependencies log at WARN at most; targets that log user SQL, values, or
+/// client strings never log.
+fn filter(level: LogLevel) -> Targets {
+    let level = self::level(level);
+    Targets::new()
+        .with_default(level.min(tracing::Level::WARN))
+        .with_target("dbmcp", level)
+        .with_target("ureq_eyeballs", level)
+        .with_target("sqlx::query", LevelFilter::OFF)
+        .with_target("sqlx::postgres::notice", LevelFilter::OFF)
+        .with_target("sqlparser", LevelFilter::OFF)
+        .with_target("rmcp", LevelFilter::OFF)
 }
 
 /// Maps the configured log level to its tracing level.
