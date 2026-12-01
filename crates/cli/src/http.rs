@@ -29,13 +29,16 @@ use crate::server::shutdown_signal;
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
 /// Each session clones `server`, sharing the underlying database
-/// connection pools. Shuts down gracefully on Ctrl-C or `SIGTERM`.
+/// connection pools. The signal handlers are installed before serving
+/// starts. On a shutdown signal it stops accepting, cancels running
+/// tool calls, and returns once open connections close.
 ///
 /// # Errors
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
 pub(crate) async fn serve(server: Server, config: &http::Config) -> Result<(), ErrorKind> {
+    let signal = shutdown_signal();
     let cancel_token = CancellationToken::new();
     let router = build_http_router(config, server, &cancel_token);
 
@@ -58,7 +61,7 @@ pub(crate) async fn serve(server: Server, config: &http::Config) -> Result<(), E
 
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            signal.await;
             cancel_token.cancel();
         })
         .await?;

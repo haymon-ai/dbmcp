@@ -1037,6 +1037,7 @@ dependencies = [
  "dbmcp-ssh",
  "dbmcp-telemetry",
  "dbmcp-types",
+ "libc",
  "rmcp",
  "secrecy",
  "sha2 0.11.1",

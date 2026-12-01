@@ -3,7 +3,9 @@
 //! [`serve`] maps the configured [`database::Backend`] onto the matching
 //! concrete adapter, tunnelling through SSH when configured, and runs it
 //! over the selected transport until shutdown.
-//! [`shutdown_signal`] resolves on Ctrl-C or `SIGTERM`.
+//! [`shutdown_signal`] installs the signal handlers and resolves on
+//! `SIGINT`, `SIGTERM`, or `SIGHUP` (unless inherited ignored, as under
+//! `nohup`) on Unix, Ctrl-C on Windows; a second signal is ignored.
 
 use std::io::Write as _;
 
@@ -137,32 +139,74 @@ where
     handler.map(Into::into).map_err(|e| ErrorKind::Init(e.to_string()))
 }
 
-/// Future that resolves when the process should shut down.
+/// Installs the shutdown signal handlers and returns a future resolving on the first.
 ///
-/// Listens for Ctrl-C on all platforms and `SIGTERM` on Unix, which
-/// is the signal `docker stop`, `systemctl stop`, and Kubernetes
-/// send to request graceful termination. Whichever arrives first
-/// wins. Shared by both transports.
-pub(crate) async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c().await.expect("failed to install Ctrl-C handler");
-    };
+/// Call it before the transport starts, so a signal never takes the OS
+/// default once a client can talk to the server. On Unix it listens for
+/// `SIGINT`, `SIGTERM` (sent by `docker stop`, `systemctl stop`, and
+/// Kubernetes), and `SIGHUP` (sent when the terminal or host closes)
+/// unless `SIGHUP` was ignored at startup, as `nohup` leaves it; on
+/// Windows for Ctrl-C. The handlers stay installed after the first
+/// signal, so a second one is ignored. Shared by both transports.
+///
+/// # Panics
+///
+/// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
+#[cfg(unix)]
+pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
+    use tokio::signal::unix::{SignalKind, signal};
 
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        () = ctrl_c => info!("Ctrl-C received, shutting down..."),
-        () = terminate => info!("SIGTERM received, shutting down..."),
+    // Read before installing any handler, which would replace it.
+    let hangup_ignored = hangup_ignored();
+    let mut interrupt = signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
+    let mut terminate = signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+    let mut hangup = (!hangup_ignored).then(|| signal(SignalKind::hangup()).expect("failed to install SIGHUP handler"));
+    async move {
+        let hangup = async {
+            match &mut hangup {
+                Some(hangup) => {
+                    hangup.recv().await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = interrupt.recv() => info!("SIGINT received, shutting down..."),
+            _ = terminate.recv() => info!("SIGTERM received, shutting down..."),
+            () = hangup => info!("SIGHUP received, shutting down..."),
+        }
     }
+}
+
+/// Installs the Ctrl-C handler and returns a future resolving on Ctrl-C.
+///
+/// Call it before the transport starts. The handler stays installed
+/// after the first Ctrl-C, so a second one is ignored.
+///
+/// # Panics
+///
+/// Panics if the handler cannot be installed, e.g. outside a Tokio runtime.
+#[cfg(not(unix))]
+pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
+    let mut ctrl_c = tokio::signal::windows::ctrl_c().expect("failed to install Ctrl-C handler");
+    async move {
+        ctrl_c.recv().await;
+        info!("Ctrl-C received, shutting down...");
+    }
+}
+
+/// Returns whether `SIGHUP` is ignored, as `nohup` leaves it for its child.
+#[cfg(unix)]
+fn hangup_ignored() -> bool {
+    let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: with a null new action, `sigaction` only writes the current
+    // disposition into `old`, which is valid for writes. Should the call
+    // fail, `old` stays all zeroes, a valid `sigaction` reading `SIG_DFL`.
+    let old = unsafe {
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), old.as_mut_ptr());
+        old.assume_init()
+    };
+    old.sa_sigaction == libc::SIG_IGN
 }
 
 #[cfg(test)]
