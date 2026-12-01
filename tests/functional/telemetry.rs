@@ -82,14 +82,6 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
         "telemetry did not start: {}",
         telemetry.notice()
     );
-    // A young process without a tool call skips its export.
-    dbmcp_telemetry::tool_call(
-        "read".into(),
-        dbmcp_telemetry::Outcome::Ok,
-        Some("functional"),
-        None,
-        Duration::from_millis(3),
-    );
     telemetry.shutdown().await;
 
     let deadline = Instant::now() + Duration::from_secs(10);
