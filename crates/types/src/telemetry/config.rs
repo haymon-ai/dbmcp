@@ -1,7 +1,5 @@
 //! Resolved telemetry settings.
 
-use std::time::Duration;
-
 use super::{Channel, Destination, Sink};
 
 /// Header names the telemetry client sets itself, lowercase; `telemetry.headers` cannot set them.
@@ -22,8 +20,6 @@ pub struct Config {
     pub sink: Sink,
     /// The collector requests go to.
     pub destination: Destination,
-    /// Average export interval; each process jitters it 75% to 125%.
-    pub interval: Duration,
     /// How this binary was installed.
     pub channel: Channel,
 }
@@ -34,9 +30,6 @@ impl Config {
 
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
     pub const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
-
-    /// Default export interval.
-    pub const DEFAULT_INTERVAL: Duration = Duration::from_hours(1);
 }
 
 #[cfg(test)]
@@ -46,10 +39,5 @@ mod tests {
     #[test]
     fn default_endpoint_is_telemetry_haymon_ai() {
         assert_eq!(Config::DEFAULT_ENDPOINT, "https://telemetry.haymon.ai");
-    }
-
-    #[test]
-    fn default_interval_is_one_hour() {
-        assert_eq!(Config::DEFAULT_INTERVAL.as_secs(), 3600);
     }
 }

@@ -43,6 +43,9 @@ pub(crate) const MAX_REQUEST: usize = 512 * 1024;
 /// Shortest gap between the starts of two early flushes; later gaps grow.
 pub(crate) const FLUSH_WINDOW: Duration = Duration::from_secs(30);
 
+/// Average period of the interval export; each process jitters it 75% to 125%.
+const EXPORT_PERIOD: Duration = Duration::from_hours(1);
+
 const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as_secs() < 60);
 
 const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database type, version \
@@ -150,12 +153,10 @@ fn off(reason: &str) -> Telemetry {
     }
 }
 
-/// The export period for `interval` and one random `draw`: 75% to 125% of it.
-///
-/// `interval` is loader-validated to at least 60 s, so `ms / 2` is never zero.
-fn jittered(interval: Duration, draw: u64) -> Duration {
-    let ms = u64::try_from(interval.as_millis()).expect("validated interval fits u64 ms");
-    Duration::from_millis(ms * 3 / 4 + draw % (ms / 2))
+/// The export period for one random `draw`: 75% to 125% of [`EXPORT_PERIOD`].
+fn jittered(draw: u64) -> Duration {
+    const HALF_MS: u64 = EXPORT_PERIOD.as_secs() * 500;
+    EXPORT_PERIOD * 3 / 4 + Duration::from_millis(draw % HALF_MS)
 }
 
 /// Builds `telemetry`'s pipeline, the notice line naming it, and its export period.
@@ -170,7 +171,7 @@ pub(crate) fn provider(
     let resource = resource::build(backend, telemetry);
     let endpoint = telemetry.destination.endpoint();
     let retry = RetryPolicy::recommended().with_max_retries(1);
-    let interval = getrandom::u64().map_or(telemetry.interval, |draw| jittered(telemetry.interval, draw));
+    let interval = getrandom::u64().map_or(EXPORT_PERIOD, jittered);
     let (built, notice) = match telemetry.sink {
         Sink::Log => (
             meter_provider(Log::new(origin(endpoint), debug()), endpoint, resource, interval, retry),
@@ -185,11 +186,7 @@ pub(crate) fn provider(
         }
     };
     let provider = built.map_err(|_| "the metrics exporter failed to build".to_owned())?;
-    tracing::debug!(
-        "telemetry: export interval {}s (configured {}s)",
-        interval.as_secs(),
-        telemetry.interval.as_secs()
-    );
+    tracing::debug!("telemetry: export period {}s", interval.as_secs());
     Ok((provider, notice, interval))
 }
 
@@ -581,26 +578,17 @@ mod tests {
     }
 
     #[test]
-    fn jittered_spans_three_quarters_to_five_quarters() {
-        // (interval, half of it in ms, lowest period, highest period)
-        let cases = [
-            (Duration::from_mins(1), 30_000, 45_000, 74_999),
-            (Duration::from_hours(24), 43_200_000, 64_800_000, 107_999_999),
-        ];
-
-        for (interval, half, low, high) in cases {
-            assert_eq!(jittered(interval, 0), Duration::from_millis(low));
-            assert_eq!(jittered(interval, half - 1), Duration::from_millis(high));
-            assert_eq!(jittered(interval, half), Duration::from_millis(low));
-        }
+    fn jittered_spans_45_to_75_minutes() {
+        assert_eq!(jittered(0), Duration::from_mins(45));
+        assert_eq!(jittered(1_799_999), Duration::from_millis(4_499_999));
+        assert_eq!(jittered(1_800_000), Duration::from_mins(45));
     }
 
     #[test]
-    fn built_pipeline_logs_its_drawn_export_interval() {
+    fn built_pipeline_logs_its_drawn_export_period() {
         let logs = capture();
         let telemetry = telemetry::Config {
             sink: Sink::Log,
-            interval: Duration::from_secs(90),
             ..collector::config("http://127.0.0.1:9/v1/metrics")
         };
 
@@ -608,16 +596,16 @@ mod tests {
 
         let lines: Vec<String> = ours(&logs)
             .into_iter()
-            .filter(|l| l.contains("export interval"))
+            .filter(|l| l.contains("export period"))
             .collect();
         assert_eq!(lines.len(), 1, "{lines:#?}");
         let drawn: u64 = lines[0]
-            .split("telemetry: export interval ")
+            .split("telemetry: export period ")
             .nth(1)
-            .and_then(|rest| rest.strip_suffix("s (configured 90s)"))
+            .and_then(|rest| rest.strip_suffix('s'))
             .and_then(|secs| secs.parse().ok())
             .unwrap_or_else(|| panic!("{lines:#?}"));
-        assert!((67..=112).contains(&drawn), "{drawn}");
+        assert!((2700..=4500).contains(&drawn), "{drawn}");
     }
 
     #[test]

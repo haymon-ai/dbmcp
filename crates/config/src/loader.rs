@@ -453,9 +453,6 @@ impl Resolver<'_> {
                     .find(|(name, _)| name == value)
                     .map_or(telemetry::Channel::Unknown, |&(_, channel)| channel)
             });
-        let interval = self
-            .int(env::TELEMETRY_INTERVAL)
-            .map_or(telemetry::Config::DEFAULT_INTERVAL, Duration::from_secs);
         let destination = match user_endpoint {
             Some(endpoint) => telemetry::Destination::Own {
                 endpoint,
@@ -470,7 +467,6 @@ impl Resolver<'_> {
         let config = telemetry::Config {
             sink,
             destination,
-            interval,
             channel,
         };
         (Ok(config), errors)
@@ -676,13 +672,12 @@ mod tests {
                     assert!(matches!(telemetry.destination, telemetry::Destination::Default));
                     telemetry::Config::DEFAULT_ENDPOINT.into()
                 }
-                "telemetry.interval" => telemetry.interval.as_secs().into(),
                 other => panic!("{other} has a schema default; compare it here"),
             };
             assert_eq!(default, &resolved, "{}", setting.path);
             compared += 1;
         }
-        assert_eq!(compared, 25);
+        assert_eq!(compared, 24);
     }
 
     #[test]
@@ -2148,7 +2143,6 @@ mod tests {
         let config = resolved(&Fixture::new()).expect("on");
         assert_eq!(config.sink, telemetry::Sink::Otlp);
         assert!(matches!(config.destination, telemetry::Destination::Default));
-        assert_eq!(config.interval.as_secs(), 3600);
     }
 
     #[test]
@@ -2167,7 +2161,6 @@ mod tests {
         assert_eq!(config.sink, telemetry::Sink::Otlp);
         assert!(is_bare_own(&config.destination));
         assert_eq!(config.destination.endpoint(), "https://otel.example:4318/v1/metrics");
-        assert_eq!(config.interval.as_secs(), 3600);
     }
 
     #[test]
@@ -2250,18 +2243,12 @@ mod tests {
                     "http://otel.example:4318/v1/metrics",
                 )
                 .env("OTEL_RESOURCE_ATTRIBUTES", "service.name=x")
-                .env("OTEL_METRIC_EXPORT_INTERVAL", "1000")
                 .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
         };
         let default = resolved(&otel(Fixture::new())).expect("OTEL_SDK_DISABLED is not read");
         assert!(
             matches!(default.destination, telemetry::Destination::Default),
             "OTEL_* never changes the endpoint"
-        );
-        assert_eq!(
-            default.interval.as_secs(),
-            3600,
-            "OTEL_METRIC_EXPORT_INTERVAL is not read"
         );
         let own = resolved(&otel(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
         assert!(is_bare_own(&own.destination));
@@ -2309,9 +2296,12 @@ mod tests {
     fn settings_are_still_checked_under_do_not_track() {
         let error = Fixture::new()
             .env(DO_NOT_TRACK, "1")
-            .env("DBMCP_TELEMETRY_INTERVAL", "59")
+            .env("DBMCP_TELEMETRY_HEADERS", "a")
             .err();
-        assert!(error.contains("telemetry.interval: must be at least 60"), "{error}");
+        assert!(
+            error.contains("telemetry.headers: item 0: expected key=value"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -2405,7 +2395,6 @@ mod tests {
   headers:
     authorization: Bearer abc
   ssl_ca: ca.pem
-  interval: 60
   resource_attributes:
     service.instance.id: a
 ",
@@ -2415,7 +2404,6 @@ mod tests {
             panic!("the user's collector");
         };
         assert_eq!(ssl_ca.as_deref(), Some(yaml.dir.path().join("conf/ca.pem").as_path()));
-        assert_eq!(config.interval.as_secs(), 60);
         assert_eq!(
             own_maps(&yaml),
             (
@@ -2487,36 +2475,6 @@ mod tests {
             resolved(&ignored).expect("on").destination,
             telemetry::Destination::Default
         ));
-    }
-
-    #[test]
-    fn interval_applies_to_either_destination_and_is_checked_in_every_mode() {
-        for (value, reason) in [
-            ("59", "telemetry.interval: must be at least 60"),
-            ("86401", "telemetry.interval: must be at most 86400"),
-        ] {
-            let error = Fixture::new()
-                .env(MODE, "off")
-                .env("DBMCP_TELEMETRY_INTERVAL", value)
-                .err();
-            assert!(error.contains(reason), "{error}");
-        }
-        let interval = |fixture: Fixture, value: &str| {
-            resolved(&fixture.env("DBMCP_TELEMETRY_INTERVAL", value))
-                .expect("on")
-                .interval
-                .as_secs()
-        };
-        let default_collector = || Fixture::new().env(MODE, "log");
-        let own = || Fixture::new().env(ENDPOINT, "http://localhost:4318");
-        assert_eq!(
-            (
-                interval(default_collector(), "60"),
-                interval(default_collector(), "86400")
-            ),
-            (60, 86400)
-        );
-        assert_eq!((interval(own(), "60"), interval(own(), "86400")), (60, 86400));
     }
 
     #[test]
