@@ -189,8 +189,9 @@ impl ServerHandler for Server {
         self.handler.get_tool(name)
     }
 
-    /// Asks telemetry for an early export once the client has connected.
+    /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.
     async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
+        tracing::info!("client initialized");
         dbmcp_telemetry::connected();
     }
 }
