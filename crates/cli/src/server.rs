@@ -41,8 +41,12 @@ const CLOSING: Duration = if Telemetry::SHUTDOWN_BOUND.as_millis() > CLOSE_TIMEO
     CLOSE_TIMEOUT
 };
 
-// Drain, then pools beside telemetry, all inside the stop timeout.
-const _: () = assert!(DRAIN_TIMEOUT.as_millis() + CLOSING.as_millis() < STOP_TIMEOUT.as_millis());
+/// Unbudgeted teardown after the last step: drops, runtime shutdown, exit.
+const HEADROOM: Duration = Duration::from_millis(500);
+
+// Drain, then pools beside telemetry, then teardown, all inside the stop timeout.
+const _: () =
+    assert!(DRAIN_TIMEOUT.as_millis() + CLOSING.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
 /// Builds the [`Server`] for `config`, serves its transport, then closes the pools.
 ///

@@ -82,8 +82,8 @@ impl Telemetry {
     /// Exports the last delta and stops the reader, within [`Self::SHUTDOWN_BOUND`].
     ///
     /// Early exports stop first; the exit export queues behind one already
-    /// running, waited for up to 2.5 seconds before the exit export's own
-    /// 3 seconds start. Returns at once when off.
+    /// running, and the whole wait stays within the bound. Returns at once
+    /// when off.
     pub async fn shutdown(self) {
         if let Some(driver) = self.driver {
             driver.abort();
