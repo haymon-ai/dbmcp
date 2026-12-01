@@ -2,7 +2,7 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai`, every `telemetry.interval` (about hourly by default) and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
@@ -105,7 +105,14 @@ Because no process identifier is sent, many processes report identical series. T
 
 ## When
 
-<Dbmcp /> exports about every `telemetry.interval` seconds (default `3600`; `60` to `86400`) and once at exit. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together (the exact interval when the system offers no random number). `DBMCP_LOG_LEVEL=debug` logs the period picked.
+<Dbmcp /> exports:
+
+- **Connect**: when a client finishes connecting (the MCP `initialized` notification).
+- **Tool calls**: after tool calls, at most once every 30 seconds. The first call after a quiet spell exports at once; calls during the next 30 seconds export together when they end. The connect export counts as the first of its 30 seconds.
+- **Interval**: about every `telemetry.interval` seconds (default `3600`; `60` to `86400`), with or without calls. Each process picks a fixed period between 75% and 125% of the interval at startup, so processes started together do not export together (the exact interval when the system offers no random number). `DBMCP_LOG_LEVEL=debug` logs the period picked.
+- **Exit**: when <Dbmcp /> [shuts down](/features/transports#shutdown) (stdin closes, `SIGINT`, `SIGTERM`, or `SIGHUP`; Ctrl-C on Windows), after any export already running. This one is best effort: Claude Code, for example, kills its servers about half a second after asking them to stop.
+
+**Killed sessions.** The connect export carries the start, and tool calls reach the collector at most 30 seconds after they end. A killed process loses only the calls since its last export and at most one interval of `dbmcp.uptime`.
 
 **Failed exports.** An export that fails with a network error or HTTP `429`, `502`, `503`, or `504` is retried once, then dropped; any other HTTP error is dropped at once. If the endpoint's IPv6 route is broken, <Dbmcp /> falls back to IPv4 after 250 ms. At exit it waits at most 3 seconds for the last export. `DBMCP_LOG_LEVEL=debug` logs each request that fails at the network level and how the exit export ended; HTTP error responses are not logged.
 
@@ -131,7 +138,7 @@ For debugging, lower `interval` to `60` as above, and reset it for production us
 | `telemetry.endpoint` | `DBMCP_TELEMETRY_ENDPOINT` | string | — (the default collector) | Base URL of your own collector, without `/v1/metrics` |
 | `telemetry.headers` | `DBMCP_TELEMETRY_HEADERS` | map | — | Request headers, e.g. an `authorization` token |
 | `telemetry.ssl_ca` | `DBMCP_TELEMETRY_SSL_CA` | path | — | Extra CA certificate for an `https` endpoint |
-| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Average export interval, `60` to `86400` |
+| `telemetry.interval` | `DBMCP_TELEMETRY_INTERVAL` | seconds | `3600` | Average period of the interval export, `60` to `86400` |
 | `telemetry.resource_attributes` | `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES` | map | — | Extra resource attributes |
 
 `telemetry.headers`, `telemetry.ssl_ca`, and `telemetry.resource_attributes` apply only to your own collector: without `telemetry.endpoint` they are ignored. Any set `telemetry.endpoint` counts as your own collector, even `https://telemetry.haymon.ai`: then these settings reach the default collector and `DO_NOT_TRACK` no longer applies, so leave it unset to use the default collector.
