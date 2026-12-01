@@ -14,6 +14,7 @@ use dbmcp_sql::support::{self, Line, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
+use sqlx::ConnectOptions;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgSslMode};
 use tracing::{debug, info, warn};
 
@@ -173,7 +174,8 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
         .port(config.port)
-        .username(&config.user);
+        .username(&config.user)
+        .disable_statement_logging();
 
     if let Some(ref password) = config.password {
         conn_ops = conn_ops.password(password.expose_secret());
