@@ -1,6 +1,6 @@
 //! Starting and stopping the telemetry pipeline.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dbmcp_types::Config;
 use dbmcp_types::database::Backend;
@@ -15,7 +15,7 @@ use tracing::level_filters::LevelFilter;
 use ureq::Proxy;
 
 use crate::client::Client;
-use crate::instruments::{self, Instruments, SCOPE, Server};
+use crate::instruments::{Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -38,9 +38,6 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
 
-/// Age under which an `otlp` process without tool calls skips its export.
-const YOUNG: Duration = Duration::from_mins(1);
-
 const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database type, version \
                     line, and support tier, MCP client name and protocol version, transport, the state of one \
                     randomly picked feature setting, tool-call counts and durations; no SQL, no data, no \
@@ -56,15 +53,8 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[derive(Debug)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
-    live: Option<Live>,
+    provider: Option<SdkMeterProvider>,
     notice: String,
-}
-
-#[derive(Debug)]
-struct Live {
-    provider: SdkMeterProvider,
-    sink: Sink,
-    started: Instant,
 }
 
 impl Telemetry {
@@ -80,20 +70,11 @@ impl Telemetry {
 
     /// Exports the last delta and stops the reader, within three seconds.
     ///
-    /// Returns at once when off. In `otlp` mode, a process younger than a
-    /// minute that counted no tool call exports nothing.
+    /// Returns at once when off.
     pub async fn shutdown(self) {
-        let Some(live) = self.live else {
+        let Some(provider) = self.provider else {
             return;
         };
-        let provider = live.provider;
-        if skips(live.sink, instruments::tool_called(), live.started.elapsed()) {
-            tracing::debug!("telemetry: young process without tool calls, export skipped");
-            // Dropping the provider would run the SDK shutdown, which exports;
-            // the process is exiting, so its reader thread ends with it.
-            std::mem::forget(provider);
-            return;
-        }
         let (done, finished) = tokio::sync::oneshot::channel();
         // A clone outlives the closure: when the spawn fails, the closure's
         // drop must not be the last one, which would export on this thread
@@ -138,7 +119,7 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         Ok(telemetry) => telemetry,
         Err(reason) => {
             return Telemetry {
-                live: None,
+                provider: None,
                 notice: off(reason.as_str()),
             };
         }
@@ -149,16 +130,12 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
             let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
             Instruments::new(&provider.meter(SCOPE), config.transport, server).install(sample);
             Telemetry {
-                live: Some(Live {
-                    provider,
-                    sink: telemetry.sink,
-                    started: Instant::now(),
-                }),
+                provider: Some(provider),
                 notice,
             }
         }
         Err(reason) => Telemetry {
-            live: None,
+            provider: None,
             notice: off(&reason),
         },
     }
@@ -166,11 +143,6 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
 
 fn off(reason: &str) -> String {
     format!("telemetry: off ({reason})")
-}
-
-/// Whether shutdown skips the export: `otlp`, no tool call, and younger than [`YOUNG`].
-fn skips(sink: Sink, called: bool, age: Duration) -> bool {
-    sink == Sink::Otlp && !called && age < YOUNG
 }
 
 /// The export period for `interval` and one random `draw`: 75% to 125% of it.
@@ -291,6 +263,7 @@ fn host(url: &str) -> String {
 mod tests {
     use std::collections::BTreeMap;
     use std::process::Command;
+    use std::time::Instant;
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
@@ -510,11 +483,7 @@ mod tests {
         let started = Instant::now();
         runtime.block_on(
             Telemetry {
-                live: Some(Live {
-                    provider,
-                    sink: Sink::Log,
-                    started: Instant::now(),
-                }),
+                provider: Some(provider),
                 notice: String::new(),
             }
             .shutdown(),
@@ -672,21 +641,31 @@ mod tests {
     }
 
     #[test]
-    fn young_otlp_process_without_calls_skips_the_export() {
-        assert!(skips(Sink::Otlp, false, Duration::ZERO));
-        assert!(skips(Sink::Otlp, false, Duration::from_secs(59)));
-    }
+    fn otlp_process_stopped_at_once_exports_its_start() {
+        let collector = Collector::start(Answer::status(200));
+        let config = Config {
+            transport: Transport::Stdio,
+            database: database::Config::default(),
+            http: None,
+            privacy: None,
+            ssh: None,
+            telemetry: Ok(collector::config(&collector.url())),
+        };
 
-    #[test]
-    fn any_call_or_a_minute_of_age_flushes_the_export() {
-        assert!(!skips(Sink::Otlp, true, Duration::ZERO));
-        assert!(!skips(Sink::Otlp, false, YOUNG));
-        assert!(!skips(Sink::Otlp, false, Duration::from_hours(1)));
-    }
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+        runtime.block_on(start(&config, || None).shutdown());
 
-    #[test]
-    fn log_always_flushes() {
-        assert!(!skips(Sink::Log, false, Duration::ZERO));
+        let seen = collector.seen();
+        assert_eq!(seen.len(), 1, "one exit export");
+        let request = ExportMetricsServiceRequest::decode(seen[0].body.as_slice()).expect("body decodes");
+        let names: Vec<&str> = request
+            .resource_metrics
+            .iter()
+            .flat_map(|resource| &resource.scope_metrics)
+            .flat_map(|scope| &scope.metrics)
+            .map(|metric| metric.name.as_str())
+            .collect();
+        assert!(names.contains(&"dbmcp.process.starts"), "{names:?}");
     }
 
     #[test]

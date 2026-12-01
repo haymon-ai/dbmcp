@@ -116,7 +116,6 @@ pub(crate) struct Instruments {
     network: KeyValue,
     server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
-    called: AtomicBool,
     clients: Mutex<Vec<String>>,
 }
 
@@ -145,7 +144,6 @@ impl Instruments {
             network,
             server,
             readied: AtomicBool::new(false),
-            called: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
         }
     }
@@ -171,7 +169,6 @@ impl Instruments {
     ) {
         let client = self.admit(client_name(client));
         let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version));
-        self.called.store(true, Ordering::Relaxed);
         if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
             let (line, tier) =
                 (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
@@ -205,15 +202,6 @@ impl Instruments {
         }
         label.to_owned()
     }
-
-    fn called(&self) -> bool {
-        self.called.load(Ordering::Relaxed)
-    }
-}
-
-/// Whether the running pipeline counted any tool call; `false` while off.
-pub(crate) fn tool_called() -> bool {
-    INSTRUMENTS.get().is_some_and(Instruments::called)
 }
 
 /// Counts one call of tool `name` and records how long it took.
@@ -412,7 +400,6 @@ mod tests {
         tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
 
         assert!(INSTRUMENTS.get().is_none());
-        assert!(!tool_called());
     }
 
     #[test]
@@ -692,18 +679,6 @@ mod tests {
                 1
             )]
         );
-    }
-
-    #[test]
-    fn any_counted_call_marks_the_process_called() {
-        let harness = Harness::new();
-        assert!(!harness.instruments.called());
-
-        harness
-            .instruments
-            .tool_call("read".into(), Outcome::Invalid, None, None, DURATION);
-
-        assert!(harness.instruments.called());
     }
 
     #[test]
