@@ -58,6 +58,8 @@ pub enum Outcome {
     Connection,
     /// The call's parameters were rejected.
     Invalid,
+    /// The call was cancelled before it finished.
+    Cancelled,
     /// Any other tool failure.
     ToolError,
 }
@@ -73,6 +75,7 @@ impl Outcome {
             Self::Timeout => "timeout",
             Self::Connection => "connection",
             Self::Invalid => "invalid",
+            Self::Cancelled => "cancelled",
             Self::ToolError => "tool_error",
         })
     }
@@ -86,6 +89,7 @@ impl Outcome {
             Self::Timeout,
             Self::Connection,
             Self::Invalid,
+            Self::Cancelled,
             Self::ToolError,
         ]
         .into_iter()
@@ -165,13 +169,15 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).count_start(sample);
     }
 
-    fn count_start(&self, sample: Option<[KeyValue; 2]>) {
+    /// Counts one `dbmcp.process.starts` with `sample`.
+    pub(crate) fn count_start(&self, sample: Option<[KeyValue; 2]>) {
         let mut attributes = vec![self.network.clone()];
         attributes.extend(sample.into_iter().flatten());
         self.starts.add(1, &attributes);
     }
 
-    fn tool_call(
+    /// Counts and times one tool call, then asks for an early export.
+    pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
         outcome: Outcome,
@@ -199,6 +205,11 @@ impl Instruments {
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
         attributes.extend(protocol);
         self.calls.add(1, &attributes);
+        self.wake.trigger();
+    }
+
+    /// Asks for an early export.
+    pub(crate) fn connected(&self) {
         self.wake.trigger();
     }
 
@@ -242,7 +253,7 @@ pub fn tool_call(
 /// is off.
 pub fn connected() {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.wake.trigger();
+        instruments.connected();
     }
 }
 
@@ -290,13 +301,14 @@ mod tests {
     use crate::resource;
     use crate::telemetry::{MAX_REQUEST, meter_provider};
 
-    const OUTCOMES: [Outcome; 7] = [
+    const OUTCOMES: [Outcome; 8] = [
         Outcome::Ok,
         Outcome::Refused,
         Outcome::DbError,
         Outcome::Timeout,
         Outcome::Connection,
         Outcome::Invalid,
+        Outcome::Cancelled,
         Outcome::ToolError,
     ];
 
@@ -537,6 +549,7 @@ mod tests {
             Some("timeout"),
             Some("connection"),
             Some("invalid"),
+            Some("cancelled"),
             Some("tool_error"),
         ];
         for outcome in OUTCOMES {

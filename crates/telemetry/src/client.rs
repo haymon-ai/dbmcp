@@ -78,7 +78,7 @@ impl Client {
             }
         }
         Ok(Self {
-            agent: agent(roots, proxy),
+            agent: agent(roots, proxy, matches!(destination, Destination::Default)),
             uri,
             headers: map,
         })
@@ -121,10 +121,14 @@ impl HttpClient for Client {
     }
 }
 
-fn agent(roots: RootCerts, proxy: Option<Proxy>) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
+/// Builds the agent; `default` keeps idle connections [`IDLE_AGE`], else ureq's default.
+fn agent(roots: RootCerts, proxy: Option<Proxy>, default: bool) -> ureq::Agent {
+    let mut config = ureq::Agent::config_builder();
+    if default {
+        config = config.max_idle_age(IDLE_AGE);
+    }
+    let config = config
         .timeout_global(Some(EXPORT_TIMEOUT))
-        .max_idle_age(IDLE_AGE)
         .max_redirects(0)
         .http_status_as_error(false)
         .proxy(proxy)

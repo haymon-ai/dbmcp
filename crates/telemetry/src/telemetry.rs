@@ -7,12 +7,12 @@ use dbmcp_types::database::Backend;
 use dbmcp_types::telemetry::{self, Sink};
 use dbmcp_types::{Config, Transport};
 use http::Uri;
-use opentelemetry::KeyValue;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_http::HttpClient;
 use opentelemetry_otlp::{ExporterBuildError, MetricExporter, Protocol, RetryPolicy, WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::level_filters::LevelFilter;
 use ureq::Proxy;
@@ -30,24 +30,28 @@ use crate::throttle::{self, Wake};
 /// one retry starts only inside it.
 pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
 
-/// How long an idle export connection stays open for reuse.
+/// How long an idle connection to the default collector stays open for reuse.
 ///
-/// Above [`FLUSH_WINDOW`], so a trailing flush finds the leading one's
-/// connection warm; below 60 s, the shortest server idle timeout seen
-/// (AWS ALB), so the client closes first.
+/// Above [`FLUSH_WINDOW`], so the first trailing flush finds the leading
+/// one's connection warm; below 60 s, the idle timeout of common load
+/// balancers such as AWS ALB, so the client closes first. Many servers close
+/// idle connections far sooner (Node.js and Apache after 5 s), so
+/// connections to an own collector keep ureq's default.
 pub(crate) const IDLE_AGE: Duration = Duration::from_secs(45);
 
 /// Largest request body; the exporter drops a larger one unsent and unretried.
 pub(crate) const MAX_REQUEST: usize = 512 * 1024;
 
-/// Shortest gap between the starts of two early flushes.
+/// Shortest gap between the starts of two early flushes; later gaps grow.
 pub(crate) const FLUSH_WINDOW: Duration = Duration::from_secs(30);
 
 const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as_secs() < 60);
 
-/// Upper bound on [`Telemetry::shutdown`]; the SDK's own wait ignores timeouts.
+/// Upper bound on the exit export; the SDK's own wait ignores timeouts.
 ///
-/// Above [`EXPORT_TIMEOUT`], so a failed exit export usually returns its
+/// Counted once an early export already running ends, or [`EXPORT_TIMEOUT`]
+/// after shutdown starts, whichever is first: the exit export queues behind
+/// it. Above [`EXPORT_TIMEOUT`], so a failed exit export usually returns its
 /// error, and logs it, inside the bound. A retry started late gets a fresh
 /// export timeout and can run past it, logged as abandoned.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -70,9 +74,16 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     provider: Option<SdkMeterProvider>,
-    /// The early-export driver; set exactly when `provider` is.
-    driver: Option<JoinHandle<()>>,
+    /// The early-export driver; set only with `provider`, inside a Tokio runtime.
+    driver: Option<Driver>,
     notice: String,
+}
+
+/// The early-export task and whether one of its flushes is running.
+#[derive(Debug)]
+struct Driver {
+    task: JoinHandle<()>,
+    busy: watch::Receiver<bool>,
 }
 
 impl Telemetry {
@@ -85,13 +96,16 @@ impl Telemetry {
         &self.notice
     }
 
-    /// Exports the last delta and stops the reader, within three seconds.
+    /// Exports the last delta and stops the reader, within 5.5 seconds.
     ///
     /// Early exports stop first; the exit export queues behind one already
-    /// running. Returns at once when off.
+    /// running, waited for up to 2.5 seconds before the exit export's own
+    /// 3 seconds start. Returns at once when off.
     pub async fn shutdown(self) {
-        if let Some(driver) = self.driver {
-            driver.abort();
+        if let Some(Driver { task, mut busy }) = self.driver {
+            task.abort();
+            // An error means the flush thread is gone, so nothing runs.
+            let _ = tokio::time::timeout(EXPORT_TIMEOUT, busy.wait_for(|busy| !*busy)).await;
         }
         let Some(provider) = self.provider else {
             return;
@@ -134,12 +148,8 @@ impl Telemetry {
 /// Telemetry is off when `config.telemetry` is `Err` or the client or
 /// exporter fails to build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
-/// records.
-///
-/// # Panics
-///
-/// Outside a Tokio runtime when the pipeline runs: its early exports run
-/// on a spawned task.
+/// records. Early exports need a Tokio runtime; outside one, only the
+/// interval and exit exports run.
 pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
@@ -152,10 +162,12 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         }
     };
     match provider(config.database.backend, telemetry, Proxy::try_from_env()) {
-        Ok((provider, notice)) => {
+        Ok((provider, notice, interval)) => {
             // No random number: the start goes without a sample rather than a biased one.
             let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
-            running(provider, notice, config.transport, server, sample)
+            let (telemetry, instruments) = running(provider, notice, interval, config.transport, server);
+            instruments.install(sample);
+            telemetry
         }
         Err(reason) => Telemetry {
             provider: None,
@@ -165,26 +177,37 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
     }
 }
 
-/// Installs `provider`'s instruments, counts the start, and spawns its early-export driver.
+/// Builds `provider`'s instruments and spawns its early-export driver, if in a runtime.
+///
+/// Early-export windows grow up to `interval`. The instruments are not yet
+/// installed process-wide.
 fn running(
     provider: SdkMeterProvider,
     notice: String,
+    interval: Duration,
     transport: Transport,
     server: fn() -> Option<Server<'static>>,
-    sample: Option<[KeyValue; 2]>,
-) -> Telemetry {
+) -> (Telemetry, Instruments) {
     let wake = Arc::new(Wake::default());
-    Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake)).install(sample);
-    let flusher = provider.clone();
-    let driver = tokio::spawn(throttle::drive(wake, move || {
-        // A failed flush is lost: its delta is already reset.
-        let _ = flusher.force_flush();
-    }));
-    Telemetry {
+    let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake));
+    let driver = tokio::runtime::Handle::try_current().ok().map(|runtime| {
+        let (busy, watched) = watch::channel(false);
+        let flusher = provider.clone();
+        let flush = move || {
+            // A failed flush is lost: its delta is already reset.
+            let _ = flusher.force_flush();
+        };
+        Driver {
+            task: runtime.spawn(throttle::drive(wake, flush, interval, Arc::new(busy))),
+            busy: watched,
+        }
+    });
+    let telemetry = Telemetry {
         provider: Some(provider),
-        driver: Some(driver),
+        driver,
         notice,
-    }
+    };
+    (telemetry, instruments)
 }
 
 fn off(reason: &str) -> String {
@@ -199,7 +222,7 @@ fn jittered(interval: Duration, draw: u64) -> Duration {
     Duration::from_millis(ms * 3 / 4 + draw % (ms / 2))
 }
 
-/// Builds `telemetry`'s pipeline and the notice line naming it.
+/// Builds `telemetry`'s pipeline, the notice line naming it, and its export period.
 ///
 /// `proxy` routes `otlp` requests. The error is a value-free reason for the
 /// notice line.
@@ -207,7 +230,7 @@ fn provider(
     backend: Backend,
     telemetry: &telemetry::Config,
     proxy: Option<Proxy>,
-) -> Result<(SdkMeterProvider, String), String> {
+) -> Result<(SdkMeterProvider, String, Duration), String> {
     let resource = resource::build(backend, telemetry);
     let endpoint = telemetry.destination.endpoint();
     let retry = RetryPolicy::recommended().with_max_retries(1);
@@ -231,7 +254,7 @@ fn provider(
         interval.as_secs(),
         telemetry.interval.as_secs()
     );
-    Ok((provider, notice))
+    Ok((provider, notice, interval))
 }
 
 fn otlp_notice(endpoint: &str) -> String {
@@ -694,8 +717,11 @@ mod tests {
             .collect()
     }
 
-    /// A running pipeline exporting through `gate` only.
-    fn gated(gate: Gate) -> Telemetry {
+    /// A running pipeline exporting through `gate` only, with its own instruments.
+    ///
+    /// The instruments stay out of the process-wide slot, so tests sharing a
+    /// process do not wake each other's pipelines.
+    fn gated(gate: Gate) -> (Telemetry, Instruments) {
         let provider = meter_provider(
             gate,
             "http://127.0.0.1:1/v1/metrics",
@@ -704,7 +730,15 @@ mod tests {
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        running(provider, String::new(), Transport::Stdio, || None, None)
+        let (telemetry, instruments) = running(
+            provider,
+            String::new(),
+            Duration::from_hours(1),
+            Transport::Stdio,
+            || None,
+        );
+        instruments.count_start(None);
+        (telemetry, instruments)
     }
 
     /// Waits up to 10 s for the next body the gate lets in.
@@ -716,8 +750,8 @@ mod tests {
         )
     }
 
-    fn call() {
-        crate::tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
+    fn call(instruments: &Instruments) {
+        instruments.tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
     }
 
     #[test]
@@ -727,8 +761,8 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         runtime.block_on(async {
-            let telemetry = gated(gate);
-            call();
+            let (telemetry, instruments) = gated(gate);
+            call(&instruments);
             let names = next(&entered);
             telemetry.shutdown().await;
             assert!(names.iter().any(|name| name == "dbmcp.tool.calls"), "{names:?}");
@@ -741,11 +775,11 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         runtime.block_on(async {
-            let telemetry = gated(gate);
-            crate::connected();
+            let (telemetry, instruments) = gated(gate);
+            instruments.connected();
             let first = next(&entered);
             // Inside the connect export's window: only the exit export carries it.
-            call();
+            call(&instruments);
             let shutdown = tokio::spawn(telemetry.shutdown());
             release.send(()).expect("gate open");
             let second = next(&entered);
@@ -760,14 +794,51 @@ mod tests {
     }
 
     #[test]
+    fn exit_export_behind_a_slow_early_export_gets_its_whole_bound() {
+        let logs = capture();
+        let (gate, entered, release) = Gate::new();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        let elapsed = runtime.block_on(async {
+            let (telemetry, instruments) = gated(gate);
+            instruments.connected();
+            next(&entered);
+            call(&instruments);
+            let started = Instant::now();
+            let shutdown = tokio::spawn(telemetry.shutdown());
+            // The early export ends just inside the export timeout; the exit
+            // export then takes longer than the bound has left from the start.
+            tokio::time::sleep(EXPORT_TIMEOUT.saturating_sub(Duration::from_millis(200))).await;
+            release.send(()).expect("gate open");
+            let exit = next(&entered);
+            assert!(exit.iter().any(|name| name == "dbmcp.tool.calls"), "{exit:?}");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            release.send(()).expect("gate open");
+            shutdown.await.expect("shutdown runs");
+            started.elapsed()
+        });
+        drop(runtime);
+
+        assert!(elapsed < EXPORT_TIMEOUT + SHUTDOWN_TIMEOUT, "{elapsed:?}");
+        let lines = ours(&logs);
+        assert!(lines.iter().any(|l| l.contains("exit export sent")), "{lines:#?}");
+    }
+
+    #[test]
     fn shutdown_behind_a_hung_early_export_stays_within_its_bound() {
         let collector = Collector::start(Answer::Hang);
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
 
         let started = runtime.block_on(async {
             let provider = built(&otlp(&collector.url(), &[]), None);
-            let telemetry = running(provider, String::new(), Transport::Stdio, || None, None);
-            crate::connected();
+            let (telemetry, instruments) = running(
+                provider,
+                String::new(),
+                Duration::from_hours(1),
+                Transport::Stdio,
+                || None,
+            );
+            instruments.connected();
             let waited = Instant::now();
             while collector.seen().is_empty() {
                 assert!(waited.elapsed() < Duration::from_secs(10), "no early export");
@@ -780,7 +851,29 @@ mod tests {
         drop(runtime);
         let elapsed = started.elapsed();
 
-        assert!(elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500), "{elapsed:?}");
+        assert!(
+            elapsed < EXPORT_TIMEOUT + SHUTDOWN_TIMEOUT + Duration::from_millis(500),
+            "{elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn start_outside_a_runtime_runs_without_early_exports() {
+        let collector = Collector::start(Answer::status(200));
+        let provider = built(&otlp(&collector.url(), &[]), None);
+
+        let (telemetry, _instruments) = running(
+            provider,
+            String::new(),
+            Duration::from_hours(1),
+            Transport::Stdio,
+            || None,
+        );
+
+        assert!(telemetry.driver.is_none());
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+        runtime.block_on(telemetry.shutdown());
+        assert_eq!(collector.seen().len(), 1, "one exit export");
     }
 
     #[test]
