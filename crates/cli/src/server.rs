@@ -2,9 +2,9 @@
 //!
 //! [`serve`] maps the configured [`database::Backend`] onto the matching
 //! concrete adapter, tunnelling through SSH when configured, and runs it
-//! over the selected transport until shutdown.
-//! [`shutdown_signal`] resolves on the first shutdown signal; a second
-//! exits at once.
+//! over the selected transport until shutdown, within the shutdown
+//! budget below. [`shutdown_signal`] resolves on the first shutdown signal;
+//! a second exits at once.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -15,17 +15,34 @@ use dbmcp_server::{ErrorContext, Server};
 use dbmcp_sql::{error_kind, support};
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
+use dbmcp_telemetry::Telemetry;
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
 use crate::error::ErrorKind;
 use crate::{http, stdio};
 
+/// The time a stop request allows before a hard kill (Docker's default).
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long open HTTP connections may drain after a shutdown signal.
+pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
+
 /// How long closing the connection pools may take at shutdown.
 ///
 /// A connection still running a statement is waited for; cancelled tool
-/// calls usually release theirs first. Runs beside telemetry's exit export.
+/// calls usually release theirs first. Runs beside telemetry's shutdown.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The longer of the two shutdown steps that run side by side.
+const CLOSING: Duration = if Telemetry::SHUTDOWN_BOUND.as_millis() > CLOSE_TIMEOUT.as_millis() {
+    Telemetry::SHUTDOWN_BOUND
+} else {
+    CLOSE_TIMEOUT
+};
+
+// Drain, then pools beside telemetry, all inside the stop timeout.
+const _: () = assert!(DRAIN_TIMEOUT.as_millis() + CLOSING.as_millis() < STOP_TIMEOUT.as_millis());
 
 /// Builds the [`Server`] for `config`, serves its transport, then closes the pools.
 ///
@@ -80,14 +97,17 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         }
     };
 
+    // Installed before the transport starts, so a signal never takes the
+    // OS default once a client can talk to the server.
+    let signal = shutdown_signal();
     let result = match config.transport {
-        Transport::Stdio => stdio::serve(server.clone()).await,
+        Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {
             let http_config = config
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(server.clone(), http_config).await
+            http::serve(server.clone(), http_config, signal).await
         }
     };
 
@@ -154,19 +174,17 @@ where
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
 ///
-/// Call it before the transport starts, so a signal never takes the OS
-/// default once a client can talk to the server. On Unix it listens for
+/// [`serve`] calls it before the transport starts. On Unix it listens for
 /// `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless ignored at startup
 /// (e.g. under `nohup`). Once the
 /// first signal arrives, a second one exits the process at once with
-/// `128 + signal`, skipping the rest of the shutdown. Shared by both
-/// transports.
+/// `128 + signal`, skipping the rest of the shutdown.
 ///
 /// # Panics
 ///
 /// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
 #[cfg(unix)]
-pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
+fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     use tokio::signal::unix::SignalKind;
 
     let mut listeners: Vec<Listener> = [
@@ -240,7 +258,7 @@ fn ignored(signal: libc::c_int) -> bool {
 
 /// Installs the console event handlers and returns a future resolving on the first.
 ///
-/// Call it before the transport starts. It listens for Ctrl-C, Ctrl-Break,
+/// [`serve`] calls it before the transport starts. It listens for Ctrl-C, Ctrl-Break,
 /// a closing console window, logoff, and system shutdown; Windows ends the
 /// process about 5 seconds after a close, logoff, or shutdown event. Once
 /// the first event arrives, a second one exits the process at once with
@@ -250,7 +268,7 @@ fn ignored(signal: libc::c_int) -> bool {
 ///
 /// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
 #[cfg(not(unix))]
-pub(crate) fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
+fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     use tokio::signal::windows;
 
     let mut events = ConsoleEvents {

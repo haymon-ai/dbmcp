@@ -18,7 +18,6 @@ use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 use std::future::IntoFuture as _;
 use std::sync::Arc;
-use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -26,28 +25,25 @@ use tracing::{info, warn};
 
 use crate::error::ErrorKind;
 use crate::probe;
-use crate::server::shutdown_signal;
-
-/// How long open connections may drain after a shutdown signal.
-///
-/// Leaves room for telemetry's exit export, at most 5.5 s, within Docker's
-/// 10 s stop timeout.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
+use crate::server::DRAIN_TIMEOUT;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
 /// Each session clones `server`, sharing the underlying database
-/// connection pools. On a shutdown signal it stops accepting, cancels running
-/// tool calls, and returns once open connections close or
-/// [`DRAIN_TIMEOUT`] after the signal; connections still open then die
-/// with the runtime.
+/// connection pools. Once `signal` resolves it stops accepting, cancels
+/// running tool calls, and returns once open connections close or
+/// [`DRAIN_TIMEOUT`] later; connections still open then die with the
+/// runtime.
 ///
 /// # Errors
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
-pub(crate) async fn serve(server: Server, config: &http::Config) -> Result<(), ErrorKind> {
-    let signal = shutdown_signal();
+pub(crate) async fn serve(
+    server: Server,
+    config: &http::Config,
+    signal: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
     let router = build_http_router(config, server, &cancel_token);
 

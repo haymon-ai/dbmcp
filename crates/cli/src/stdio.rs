@@ -8,18 +8,17 @@ use rmcp::ServiceExt;
 use tracing::{error, info};
 
 use crate::error::ErrorKind;
-use crate::server::shutdown_signal;
 
-/// Serves JSON-RPC over stdin/stdout until the client disconnects or a signal arrives.
+/// Serves JSON-RPC over stdin/stdout until the client disconnects or `signal` resolves.
 ///
-/// A signal during the handshake ends serving too.
+/// `signal` resolving during the handshake ends serving too.
 ///
 /// # Errors
 ///
 /// Returns an error if the stdio transport fails to initialize.
-pub(crate) async fn serve(server: Server) -> Result<(), ErrorKind> {
+pub(crate) async fn serve(server: Server, signal: impl Future<Output = ()>) -> Result<(), ErrorKind> {
     info!("Starting MCP server via stdio transport...");
-    let mut signal = std::pin::pin!(shutdown_signal());
+    let mut signal = std::pin::pin!(signal);
     let transport = rmcp::transport::io::stdio();
     let running = tokio::select! {
         running = server.serve(transport) => running?,
