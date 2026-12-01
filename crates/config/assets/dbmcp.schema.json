@@ -574,17 +574,6 @@
             "null"
           ]
         },
-        "interval": {
-          "description": "Average export interval in seconds.",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ],
-          "minimum": 60,
-          "maximum": 86400,
-          "default": 3600
-        },
         "resource_attributes": {
           "description": "Extra resource attributes for your own collector: a mapping, or k=v,k=v with percent-encoded keys and values. Keys starting with dbmcp. are reserved.",
           "type": [

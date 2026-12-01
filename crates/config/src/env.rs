@@ -563,8 +563,6 @@ pub const TELEMETRY_ENDPOINT: Setting = setting("telemetry.endpoint", "DBMCP_TEL
 pub const TELEMETRY_HEADERS: Setting = setting("telemetry.headers", "DBMCP_TELEMETRY_HEADERS", Kind::Map);
 /// `telemetry.ssl_ca` / `DBMCP_TELEMETRY_SSL_CA`.
 pub const TELEMETRY_SSL_CA: Setting = setting("telemetry.ssl_ca", "DBMCP_TELEMETRY_SSL_CA", FILE_PATH);
-/// `telemetry.interval` / `DBMCP_TELEMETRY_INTERVAL`, in seconds.
-pub const TELEMETRY_INTERVAL: Setting = setting("telemetry.interval", "DBMCP_TELEMETRY_INTERVAL", int(60, 86_400));
 /// `telemetry.resource_attributes` / `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES`.
 pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
     "telemetry.resource_attributes",
@@ -622,7 +620,6 @@ pub const SETTINGS: &[Setting] = &[
     TELEMETRY_ENDPOINT,
     TELEMETRY_HEADERS,
     TELEMETRY_SSL_CA,
-    TELEMETRY_INTERVAL,
     TELEMETRY_RESOURCE_ATTRIBUTES,
 ];
 
@@ -810,7 +807,7 @@ mod tests {
     #[test]
     fn every_config_field_has_a_setting() {
         // One row per leaf field of `Config` plus the top-level log level.
-        assert_eq!(SETTINGS.len(), 50);
+        assert_eq!(SETTINGS.len(), 49);
     }
 
     #[test]

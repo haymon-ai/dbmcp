@@ -31,7 +31,6 @@ pub(crate) fn config(endpoint: &str) -> telemetry::Config {
     telemetry::Config {
         sink: Sink::Otlp,
         destination: own(endpoint),
-        interval: Duration::from_hours(1),
         channel: Channel::Direct,
     }
 }
