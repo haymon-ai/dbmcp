@@ -33,7 +33,7 @@ Smoke test (config only; `<vars>` names the files):
 ```sh
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' | <vars> npx -y @haymon-ai/dbmcp@0.22.0
 ```
-JSON reply = OK; on `invalid settings:` fix only the keys named.
+A `result` reply = OK; an `error` reply's `message` names the problem: on `invalid settings:` fix only the keys named. After a fix, **Reconnect** in `/mcp`: Claude Code skips a failed plugin server for 15 minutes (`Skipping connection (recent failure cached …)`); the smoke test shows the real error meanwhile. `[redacted]` in the message = text matching a configured env value.
 
 ## Claude Code
 
