@@ -29,7 +29,8 @@ const OUTPUT_BOUNDS: [u32; 8] = [64, 256, 1024, 4096, 16384, 65536, 262_144, 1_0
 /// Upper bounds, in rounds, of the `dbmcp.policy.catalog.rounds` buckets.
 ///
 /// Changing one is a schema change for the published histogram. The last is
-/// the planner's round cap, so the bucket above it stays empty.
+/// `dbmcp_policy::CATALOG_PASSES`, the most fetches a statement can take, so
+/// the bucket above it stays empty; change it with that cap.
 const ROUNDS_BOUNDS: [u32; 7] = [0, 1, 2, 3, 4, 8, 16];
 
 /// The size recorded for a result past the last [`OUTPUT_BOUNDS`] bound.
