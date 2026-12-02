@@ -1,9 +1,11 @@
 name: CI
 
+# Pull requests test the newest version per database; master and manual runs test every one.
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -83,9 +85,6 @@ jobs:
   archive:
     name: Build Nextest Archive
     runs-on: ubuntu-24.04
-    env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -124,12 +123,23 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
+      # Builds on a ReFS Dev Drive are faster than on the runner's NTFS C: drive.
+      - uses: samypr100/setup-dev-drive@v4
+        with:
+          drive-size: 10GB
+          workspace-copy: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}
+          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      - run: cargo nextest run --workspace
+      # Every target but the database suites, which the default filter would skip.
+      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
     name: Unit Tests (macos-15)
@@ -141,10 +151,13 @@ jobs:
         with:
           # A restored ~/.cargo/bin breaks cargo subcommands on macOS runners (Swatinem/rust-cache#341).
           cache-bin: false
+          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      - run: cargo nextest run --workspace
+      # Every target but the database suites, which the default filter would skip.
+      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner
 
   helm:
     name: Helm chart
@@ -205,7 +218,7 @@ jobs:
       fail-fast: false
       matrix:
         # Quoted: unquoted YAML reads 13.0 as 13.
-        version: ["10.11", "11.4", "11.8", "12.3", "13.0"]
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["13.0"]' || '["10.11", "11.4", "11.8", "12.3", "13.0"]') }}
     env:
       RUSTUP_AUTO_INSTALL: "0"
     services:
@@ -244,21 +257,29 @@ jobs:
         with:
           name: nextest-archive
           path: ${{ runner.temp }}
+      # Extracted once; the later steps reuse the binaries.
+      - &extract-archive
+        name: Extract test archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/nx"
+          cargo-nextest nextest list --archive-file "$RUNNER_TEMP/nextest.tar.zst" --extract-to "$RUNNER_TEMP/nx" --list-type binaries-only > /dev/null
+          NX="$RUNNER_TEMP/nx/target"
+          echo "NEXTEST_REUSE=--binaries-metadata $NX/nextest/binaries-metadata.json --cargo-metadata $NX/nextest/cargo-metadata.json --target-dir-remap $NX" >> "$GITHUB_ENV"
       - name: Seed database
         run: docker exec -i ${{ job.services.mariadb.id }} mariadb -u root < tests/seed/mysql.sql
       - name: Approval tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 3306
       - name: Functional tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
         env:
           DBMCP_DB_BACKEND: mariadb
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 3306
       - name: Policy tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
+        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
         env:
           DBMCP_DB_BACKEND: mariadb
           DBMCP_DB_HOST: 127.0.0.1
@@ -266,7 +287,7 @@ jobs:
       - name: Authorize SSH test keys
         run: docker exec -i ${{ job.services.sshd.id }} sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
       - name: SSH tunnel tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
         env:
           DBMCP_DB_BACKEND: mysql
           DBMCP_DB_HOST: mariadb
@@ -287,7 +308,7 @@ jobs:
       fail-fast: false
       matrix:
         # Quoted: unquoted YAML reads 26.10 as 26.1.
-        version: ["8.4", "9.7", "26.10"]
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["26.10"]' || '["8.4", "9.7", "26.10"]') }}
     env:
       RUSTUP_AUTO_INSTALL: "0"
     services:
@@ -326,20 +347,21 @@ jobs:
         with:
           name: nextest-archive
           path: ${{ runner.temp }}
+      - *extract-archive
       - name: Seed database
         run: docker exec -i ${{ job.services.mysql.id }} mysql -u root < tests/seed/mysql.sql
       - name: Approval tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 3306
       - name: Functional tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 3306
       - name: Policy tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
+        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 3306
@@ -348,7 +370,7 @@ jobs:
       - name: Export MySQL CA certificate
         run: docker exec ${{ job.services.mysql.id }} cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql_ca.pem"
       - name: SSH tunnel tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
         env:
           TLS_TEST_CA: ${{ runner.temp }}/mysql_ca.pem
           DBMCP_DB_BACKEND: mysql
@@ -369,7 +391,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["15", "16", "17", "18", "19"]
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["19"]' || '["15", "16", "17", "18", "19"]') }}
     env:
       RUSTUP_AUTO_INSTALL: "0"
     services:
@@ -408,27 +430,28 @@ jobs:
         with:
           name: nextest-archive
           path: ${{ runner.temp }}
+      - *extract-archive
       - name: Seed database
         run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres < tests/seed/postgres.sql
       - name: Approval tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::approval_postgres)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_postgres)'
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 5432
       - name: Functional tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_postgres)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_postgres)'
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 5432
       - name: Policy tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" -E 'package(dbmcp-postgres) & kind(lib)' --run-ignored only
+        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-postgres) & kind(lib)' --run-ignored only
         env:
           DBMCP_DB_HOST: 127.0.0.1
           DBMCP_DB_PORT: 5432
       - name: Authorize SSH test keys
         run: docker exec -i ${{ job.services.sshd.id }} sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
       - name: SSH tunnel tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
         env:
           DBMCP_DB_BACKEND: postgres
           DBMCP_DB_HOST: postgres
@@ -456,13 +479,14 @@ jobs:
         with:
           name: nextest-archive
           path: ${{ runner.temp }}
+      - *extract-archive
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Approval tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::approval_sqlite)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_sqlite)'
         env:
           DB_PATH: /tmp/app.db
       - name: Functional tests
-        run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --ignore-default-filter -E 'binary_id(dbmcp::functional_sqlite)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_sqlite)'
         env:
           DB_PATH: /tmp/app.db

@@ -200,6 +200,27 @@ path = "tests/approval/postgres.rs"
 name = "approval_sqlite"
 path = "tests/approval/sqlite.rs"
 
+# Backtraces keep file and line numbers; the smaller debug info links faster.
+[profile.dev]
+debug = "line-tables-only"
+
+# The privacy recognizers compile and run hundreds of regexes; unoptimized, they
+# dominate the test run.
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = true

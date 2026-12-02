@@ -13,10 +13,12 @@ set -euo pipefail
 #   ./tests/run.sh --filter mariadb                        # Newest MariaDB
 #   ./tests/run.sh --all-versions --filter mariadb         # Every MariaDB version
 #   ./tests/run.sh --all-versions --filter mariadb_10_11   # One specific service
+#   ./tests/run.sh --jobs 1                                # One entry at a time
 #   ./tests/run.sh --help                                  # Show usage
 #
 # Environment:
 #   TIMEOUT=30      Container readiness timeout in seconds (default: 30)
+#   TESTS_JOBS=3    Matrix entries run at once (default: 3)
 #   TESTS_PROJECT   Compose project name (default: dbmcp-tests-<checkout hash>)
 # =============================================================================
 
@@ -30,6 +32,7 @@ COMPOSE_PROJECT_NAME="${TESTS_PROJECT:-dbmcp-tests-$(printf '%s' "$SCRIPT_DIR" |
 export COMPOSE_PROJECT_NAME
 TIMEOUT="${TIMEOUT:-30}"
 TEST_TYPE="${TEST_TYPE:-all}"
+JOBS="${TESTS_JOBS:-3}"
 
 # Matrix: service_name:db_type:container_port:newest
 #   service_name    — matches compose.yml service; its prefix before `_` is the
@@ -68,7 +71,17 @@ MATRIX=(
 declare -a RESULTS=()
 OVERALL_EXIT=0
 
+# Parallel runs only: the entries' logs, results, temp files, and locks.
+ENTRY_DIR=""
+
 cleanup() {
+    # Parallel entries run in their own process groups.
+    local pid
+    for pid in $(jobs -p); do
+        kill -- "-$pid" 2>/dev/null || true
+    done
+    wait 2>/dev/null || true
+    [ -n "$ENTRY_DIR" ] && rm -rf "$ENTRY_DIR"
     remove_telemetry_tls
     echo ""
     echo "Cleaning up containers..."
@@ -94,6 +107,7 @@ Options:
   --all-versions       Run every Supported version, not just the newest
   --filter <pattern>   Run only services matching pattern (substring match)
   --type <type>        Test type: functional, approval, or all (default: all)
+  --jobs <n>           Matrix entries run at once (default: 3)
   --help               Show this help message
 
 Examples:
@@ -106,9 +120,11 @@ Examples:
   ./tests/run.sh --filter telemetry                      # HTTPS telemetry collector only
   ./tests/run.sh --type functional                       # Functional tests only
   ./tests/run.sh --type approval                         # Approval/snapshot tests only
+  ./tests/run.sh --jobs 1                                # One entry at a time
 
 Environment:
   TIMEOUT=30      Container readiness timeout in seconds (default: 30)
+  TESTS_JOBS=3    Matrix entries run at once (default: 3)
   TESTS_PROJECT   Compose project name (default: dbmcp-tests-<checkout hash>)
 EOF
 }
@@ -174,15 +190,17 @@ wait_for_ready() {
     return 1
 }
 
-# Starts the sshd service once and waits for its healthcheck.
+# Starts the sshd service once and waits for its healthcheck; a failed start is not retried.
 SSHD_PORT=""
 ensure_sshd() {
+    [ "$SSHD_PORT" = failed ] && return 1
     [ -n "$SSHD_PORT" ] && return 0
 
     echo -n "  Starting sshd..."
     if ! docker compose -f "$COMPOSE_FILE" up -d --wait sshd 2>/dev/null; then
         echo " FAILED"
         docker compose -f "$COMPOSE_FILE" logs sshd 2>/dev/null | tail -20
+        SSHD_PORT=failed
         return 1
     fi
     SSHD_PORT=$(docker compose -f "$COMPOSE_FILE" port sshd 2222 2>/dev/null | cut -d: -f2)
@@ -193,7 +211,7 @@ ensure_sshd() {
 TELEMETRY_TLS=""
 TELEMETRY_ENDPOINT=""
 make_telemetry_tls() {
-    TELEMETRY_TLS=$(mktemp -d) || return 1
+    TELEMETRY_TLS=$(mktemp -d ${ENTRY_DIR:+-p "$ENTRY_DIR"}) || return 1
     local dir="$TELEMETRY_TLS"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=dbmcp test CA" \
         -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" \
@@ -374,6 +392,12 @@ run_entry() {
 
         echo "  Running cargo nextest..."
         for bin in $test_bins; do
+            # Parallel entries take turns on suites with shared state: one sshd,
+            # which the SSH suite restarts, and each approval binary's snapshots.
+            local serial=()
+            if [ -n "$ENTRY_DIR" ] && [[ "$bin" == functional_ssh || "$bin" == approval_* ]]; then
+                serial=(flock "$ENTRY_DIR/$bin.lock")
+            fi
             if [ "$bin" = "functional_ssh" ]; then
                 if ! ensure_sshd; then
                     test_exit=1
@@ -382,7 +406,7 @@ run_entry() {
                 # MySQL generates a CA on first boot; its TLS tests skip without one.
                 local tls_ca
                 local tls_env=()
-                tls_ca=$(mktemp)
+                tls_ca=$(mktemp ${ENTRY_DIR:+-p "$ENTRY_DIR"})
                 if docker compose -f "$COMPOSE_FILE" exec -T "$service" \
                     cat /var/lib/mysql/ca.pem > "$tls_ca" 2>/dev/null && [ -s "$tls_ca" ]; then
                     tls_env=("TLS_TEST_CA=$tls_ca")
@@ -395,6 +419,7 @@ run_entry() {
                     DBMCP_SSH_STRICT_HOST_KEY_CHECKING=no \
                     SSHD_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q sshd)" \
                     ${tls_env[@]+"${tls_env[@]}"} \
+                    ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
@@ -406,6 +431,7 @@ run_entry() {
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
+                    ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?
             fi
@@ -431,6 +457,91 @@ run_entry() {
     fi
 }
 
+# Runs one `service:db_type:container_port:newest` matrix entry.
+run_one() {
+    local service db_type container_port
+    IFS=':' read -r service db_type container_port _ <<< "$1"
+    if [ "$db_type" = "telemetry" ]; then
+        run_telemetry "$service" "$container_port"
+    else
+        run_entry "$service" "$db_type" "$container_port"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Parallel runs
+# ---------------------------------------------------------------------------
+
+# Prints finished entries in matrix order and merges their results.
+NEXT_ENTRY=0
+flush_entries() {
+    while [ "$NEXT_ENTRY" -lt "${#SELECTED[@]}" ] && [ -f "$ENTRY_DIR/$NEXT_ENTRY.exit" ]; do
+        cat "$ENTRY_DIR/$NEXT_ENTRY.log"
+        if [ -f "$ENTRY_DIR/$NEXT_ENTRY.result" ]; then
+            mapfile -t -O "${#RESULTS[@]}" RESULTS < "$ENTRY_DIR/$NEXT_ENTRY.result"
+        else
+            # The entry stopped before recording a result.
+            RESULTS+=("${SELECTED[$NEXT_ENTRY]%%:*}|FAIL|0|0")
+        fi
+        if [ "$(< "$ENTRY_DIR/$NEXT_ENTRY.exit")" -ne 0 ]; then
+            OVERALL_EXIT=1
+        fi
+        NEXT_ENTRY=$((NEXT_ENTRY + 1))
+    done
+}
+
+# Records entry `$2`'s exit code `$1`; the rename makes the file appear whole.
+finish_entry() {
+    echo "$1" > "$ENTRY_DIR/$2.exit.tmp"
+    mv "$ENTRY_DIR/$2.exit.tmp" "$ENTRY_DIR/$2.exit"
+}
+
+# Runs the selected entries, at most JOBS at once, each in its own subshell
+# and process group, with its output buffered to a log file.
+run_parallel() {
+    ENTRY_DIR=$(mktemp -d)
+
+    # Creates the project network and sshd before the entries race for them.
+    docker compose -f "$COMPOSE_FILE" up --no-start sshd >/dev/null 2>&1 || true
+    local entry db_type
+    for entry in "${SELECTED[@]}"; do
+        IFS=':' read -r _ db_type _ _ <<< "$entry"
+        if [[ " $(test_bins_for "$db_type") " == *" functional_ssh "* ]]; then
+            ensure_sshd || true
+            break
+        fi
+    done
+
+    set -m
+    local i=0
+    for entry in "${SELECTED[@]}"; do
+        while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
+            wait -n 2>/dev/null || true
+            flush_entries
+        done
+        echo "Started ${entry%%:*}"
+        # Under `set -m` a background job keeps the terminal as stdin; a read
+        # from it would stop the job.
+        (
+            trap 'finish_entry "$?" "$i"' EXIT
+            # Drops the results the subshell copied from the parent.
+            RESULTS=()
+            OVERALL_EXIT=0
+            run_one "$entry"
+            if [ ${#RESULTS[@]} -gt 0 ]; then
+                printf '%s\n' "${RESULTS[@]}" > "$ENTRY_DIR/$i.result"
+            fi
+            exit "$OVERALL_EXIT"
+        ) < /dev/null > "$ENTRY_DIR/$i.log" 2>&1 &
+        i=$((i + 1))
+    done
+    while [ -n "$(jobs -rp)" ]; do
+        wait -n 2>/dev/null || true
+        flush_entries
+    done
+    set +m
+}
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
@@ -441,13 +552,12 @@ print_summary() {
     echo "║ Service          ║ Status ║ Tests ║ Duration ║"
     echo "╠══════════════════╬════════╬═══════╬══════════╣"
 
-    local total_tests=0 total_duration=0 fail_count=0 entry_count=0
+    local total_tests=0 fail_count=0 entry_count=0
 
     for result in "${RESULTS[@]}"; do
         IFS='|' read -r svc status tests duration <<< "$result"
         printf "║ %-16s ║ %-6s ║ %-5s ║ %6ss ║\n" "$svc" "$status" "$tests" "$duration"
         total_tests=$((total_tests + tests))
-        total_duration=$((total_duration + duration))
         entry_count=$((entry_count + 1))
         [ "$status" != "PASS" ] && fail_count=$((fail_count + 1))
     done
@@ -456,6 +566,8 @@ print_summary() {
 
     local overall="PASS"
     [ "$fail_count" -gt 0 ] && overall="${fail_count} FAIL"
+    # Wall-clock time: parallel entries overlap.
+    local total_duration=$(( $(date +%s) - RUN_START ))
     local dfmt="${total_duration}s"
     [ "$total_duration" -ge 60 ] && dfmt="$((total_duration / 60))m $((total_duration % 60))s"
 
@@ -474,6 +586,7 @@ while [[ $# -gt 0 ]]; do
         --all-versions) ALL_VERSIONS=true; shift ;;
         --filter) FILTER="$2"; shift 2 ;;
         --type) TEST_TYPE="$2"; shift 2 ;;
+        --jobs) JOBS="$2"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
     esac
@@ -484,12 +597,22 @@ case "$TEST_TYPE" in
     *) echo "ERROR: --type must be one of: functional, approval, all"; exit 1 ;;
 esac
 
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: --jobs must be a positive integer"; exit 1
+fi
+# Parallel runs need `wait -n` (bash 4.3) and flock (util-linux).
+if [ "$JOBS" -gt 1 ] && { ! command -v flock &>/dev/null \
+    || (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 403 )); }; then
+    echo "NOTE: parallel runs need bash >= 4.3 and flock; running one entry at a time."
+    JOBS=1
+fi
+
 check_docker
 check_nextest
 
 VERSIONS="newest"
 [ "$ALL_VERSIONS" = true ] && VERSIONS="all"
-echo "Database Functional Test Suite (type: ${TEST_TYPE}, versions: ${VERSIONS})"
+echo "Database Functional Test Suite (type: ${TEST_TYPE}, versions: ${VERSIONS}, jobs: ${JOBS})"
 echo "=============================================="
 echo "Building project..."
 cargo nextest run --workspace --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
@@ -510,14 +633,14 @@ for entry in "${SELECTED[@]}"; do
 done
 [ ${#PULL[@]} -gt 0 ] && docker compose -f "$COMPOSE_FILE" pull -q "${PULL[@]}" sshd >/dev/null 2>&1 || true
 
-for entry in "${SELECTED[@]}"; do
-    IFS=':' read -r service db_type container_port _ <<< "$entry"
-    if [ "$db_type" = "telemetry" ]; then
-        run_telemetry "$service" "$container_port"
-    else
-        run_entry "$service" "$db_type" "$container_port"
-    fi
-done
+RUN_START=$(date +%s)
+if [ "$JOBS" -gt 1 ] && [ ${#SELECTED[@]} -gt 1 ]; then
+    run_parallel
+else
+    for entry in "${SELECTED[@]}"; do
+        run_one "$entry"
+    done
+fi
 
 if [ ${#RESULTS[@]} -eq 0 ]; then
     echo "No matrix entries matched filter: $FILTER"
