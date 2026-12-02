@@ -1,10 +1,8 @@
 //! Logic of the `write` tool.
 
-use dbmcp_policy::Access;
-use dbmcp_privacy::MaybeRedact as _;
+use dbmcp_policy::{Access, Enforced};
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::WriteResponse;
-use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_truncate::{Window, fit};
 use rmcp::model::ErrorData;
@@ -28,24 +26,13 @@ impl PostgresHandler {
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
-        let (rows, rows_affected, last_insert_id) = if let Some(policy) = &self.policy {
-            let timeout = self.connection.query_timeout();
-            let enforced = self
-                .enforce(policy, &query, Access::Write, timeout, database, &mut window)
-                .await?;
-            (enforced.rows, enforced.rows_affected, enforced.last_insert_id)
-        } else {
-            let (rows_affected, last_insert_id) = self
-                .connection
-                .execute_json(query.as_str(), database, |row| window.push(row))
-                .await?;
-            let rows = self
-                .redactor
-                .redact_rows(window.items)
-                .await
-                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-            (rows, rows_affected, last_insert_id)
-        };
+        let Enforced {
+            rows,
+            rows_affected,
+            last_insert_id,
+        } = self
+            .execute(&query, Access::Write, self.config.query_timeout, database, &mut window)
+            .await?;
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;
         }

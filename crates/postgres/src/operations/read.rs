@@ -3,11 +3,9 @@
 use std::borrow::Cow;
 
 use dbmcp_policy::Access;
-use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
-use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
@@ -67,19 +65,10 @@ impl PostgresHandler {
         };
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(offset, size, caps);
-        let rows = if let Some(policy) = &self.policy {
-            self.enforce(policy, &sql, Access::Read, timeout, database, &mut window)
-                .await?
-                .rows
-        } else {
-            self.connection
-                .read_json(&*sql, database, timeout, |row| window.push(row))
-                .await?;
-            self.redactor
-                .redact_rows(window.items)
-                .await
-                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
-        };
+        let rows = self
+            .execute(&sql, Access::Read, timeout, database, &mut window)
+            .await?
+            .rows;
         let fitted = fit(rows, caps);
         // A paged `SELECT` resumes past its last row; other statements count the rest.
         let (next_cursor, truncation) = match kind {

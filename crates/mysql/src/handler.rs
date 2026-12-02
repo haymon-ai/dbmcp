@@ -3,12 +3,14 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
+use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
-use dbmcp_sql::{Connection, Dialect};
+use dbmcp_sql::{Connection, Dialect, SqlError};
+use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::ServerConfig;
+use rmcp::model::{ErrorData, ServerConfig};
 use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::MysqlConnection;
@@ -97,6 +99,52 @@ impl MysqlHandler {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         }
+    }
+
+    /// Runs one query-tool statement into `window`, returning the kept rows redacted.
+    ///
+    /// With column rules this is [`enforce`](Self::enforce); without them
+    /// the window holds rows as JSON objects. A read reports no write counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    pub(crate) async fn execute(
+        &self,
+        sql: &str,
+        access: Access,
+        timeout_secs: u64,
+        database: Option<&str>,
+        window: &mut Window,
+    ) -> Result<Enforced, ErrorData> {
+        if let Some(policy) = &self.policy {
+            return self.enforce(policy, sql, access, timeout_secs, database, window).await;
+        }
+        let (rows_affected, last_insert_id) = match access {
+            Access::Read => {
+                self.connection
+                    .read_json(sql, database, timeout_secs, |row| window.push(row))
+                    .await?;
+                (0, None)
+            }
+            Access::Write => {
+                self.connection
+                    .execute_json(sql, database, timeout_secs, |row| window.push(row))
+                    .await?
+            }
+        };
+        let rows = self
+            .redactor
+            .redact_rows(std::mem::take(&mut window.items))
+            .await
+            .map_err(|error| SqlError::Redaction(error.to_string()))?;
+        Ok(Enforced {
+            rows,
+            rows_affected,
+            last_insert_id,
+        })
     }
 }
 

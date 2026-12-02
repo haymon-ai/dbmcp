@@ -212,6 +212,9 @@ where
     /// the driver yields it; the stream is read to the end, so the counts
     /// cover every statement. The sink decides which rows to keep.
     ///
+    /// `timeout_secs` replaces [`query_timeout`](Connection::query_timeout)
+    /// for this call (`0` = disabled).
+    ///
     /// # Errors
     ///
     /// See trait-level documentation. [`SqlError::ReadOnlyViolation`] in
@@ -220,6 +223,7 @@ where
         &self,
         query: Q,
         database: Option<&str>,
+        timeout_secs: u64,
         mut sink: impl FnMut(Value) + Send,
     ) -> Result<(u64, Option<u64>), SqlError>
     where
@@ -228,7 +232,7 @@ where
         if self.read_only() {
             return Err(SqlError::ReadOnlyViolation);
         }
-        execute_with_timeout(self, database, self.query_timeout(), query, async |conn, query| {
+        execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
             let sql = query.0.clone();
             let mut stream = conn.fetch_many(query);
             let mut results = Vec::new();

@@ -30,7 +30,7 @@ pub enum Access {
     Write,
 }
 
-/// Redacted rows and write counts of a statement run under the column rules.
+/// Redacted rows and write counts of a statement.
 #[derive(Debug)]
 pub struct Enforced {
     /// The kept rows, redacted, as JSON objects.

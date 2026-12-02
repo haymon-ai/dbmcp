@@ -1,10 +1,8 @@
 //! Logic of the `explain` tool.
 
 use dbmcp_policy::Access;
-use dbmcp_privacy::MaybeRedact as _;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::{ExplainResponse, resolve_timeout};
-use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::{Window, fit};
@@ -55,21 +53,10 @@ impl PostgresHandler {
         // ANALYZE executes the statement, and planning alone can run user functions.
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
-        let rows = if let Some(policy) = &self.policy {
-            self.enforce(policy, &explain_sql, Access::Read, timeout, database, &mut window)
-                .await?
-                .rows
-        } else {
-            self.connection
-                .read_json(explain_sql.as_str(), database, timeout, |row| {
-                    window.push(row);
-                })
-                .await?;
-            self.redactor
-                .redact_rows(window.items)
-                .await
-                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
-        };
+        let rows = self
+            .execute(&explain_sql, Access::Read, timeout, database, &mut window)
+            .await?
+            .rows;
         let fitted = fit(rows, caps);
 
         Ok(ExplainResponse {
