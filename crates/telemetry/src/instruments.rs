@@ -144,6 +144,25 @@ impl ExitReason {
     }
 }
 
+/// One pipeline's `dbmcp.process.exits` counter, kept by its [`crate::Telemetry`].
+#[derive(Debug, Clone)]
+pub(crate) struct Exits {
+    counter: Counter<u64>,
+    /// `network.transport`.
+    network: KeyValue,
+}
+
+impl Exits {
+    /// Counts one exit under `reason`.
+    pub(crate) fn count(&self, reason: ExitReason) {
+        let attributes = [
+            KeyValue::new("dbmcp.exit.reason", reason.as_str()),
+            self.network.clone(),
+        ];
+        self.counter.add(1, &attributes);
+    }
+}
+
 /// The connected server's line and tier, as `dbmcp.process.ready` reports them.
 #[derive(Debug, Clone, Copy)]
 pub struct Server<'a> {
@@ -160,7 +179,7 @@ pub(crate) struct Instruments {
     /// `dbmcp.process.ready`: +1 on the first `Ok` tool call.
     ready: Counter<u64>,
     /// `dbmcp.process.exits`: +1 just before the exit export.
-    exits: Counter<u64>,
+    exits: Exits,
     /// `dbmcp.tool.calls`: +1 per counted tool call.
     calls: Counter<u64>,
     /// `dbmcp.tool.duration`: seconds per counted tool call.
@@ -193,7 +212,10 @@ impl Instruments {
         Self {
             starts: meter.u64_counter("dbmcp.process.starts").with_unit("{start}").build(),
             ready: meter.u64_counter("dbmcp.process.ready").with_unit("{start}").build(),
-            exits: meter.u64_counter("dbmcp.process.exits").with_unit("{exit}").build(),
+            exits: Exits {
+                counter: meter.u64_counter("dbmcp.process.exits").with_unit("{exit}").build(),
+                network: network.clone(),
+            },
             calls: meter.u64_counter("dbmcp.tool.calls").with_unit("{call}").build(),
             duration: meter
                 .f64_histogram("dbmcp.tool.duration")
@@ -237,13 +259,9 @@ impl Instruments {
         self.starts.add(1, &attributes);
     }
 
-    /// Counts one `dbmcp.process.exits` under `reason`.
-    pub(crate) fn count_exit(&self, reason: ExitReason) {
-        let attributes = [
-            KeyValue::new("dbmcp.exit.reason", reason.as_str()),
-            self.network.clone(),
-        ];
-        self.exits.add(1, &attributes);
+    /// Returns the `dbmcp.process.exits` counter of these instruments' pipeline.
+    pub(crate) fn exits(&self) -> Exits {
+        self.exits.clone()
     }
 
     /// Counts and times one tool call, then asks for an early export.
@@ -366,13 +384,6 @@ pub fn record_catalog_rounds(rounds: u64) {
 pub fn connected() {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.connected();
-    }
-}
-
-/// Counts one `dbmcp.process.exits` under `reason`; a no-op while telemetry is off.
-pub(crate) fn count_exit(reason: ExitReason) {
-    if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.count_exit(reason);
     }
 }
 
@@ -586,7 +597,7 @@ mod tests {
             ExitReason::Transport,
             ExitReason::Other,
         ] {
-            harness.instruments.count_exit(reason);
+            harness.instruments.exits().count(reason);
         }
 
         let expected: Vec<Point> = ["bind", "other", "privacy", "ssh", "stopped", "transport"]
@@ -641,7 +652,7 @@ mod tests {
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
             harness.instruments.tool_output("read".into(), 100, false);
             harness.instruments.record_catalog_rounds(2);
-            harness.instruments.count_exit(ExitReason::Stopped);
+            harness.instruments.exits().count(ExitReason::Stopped);
 
             let exported = harness.export();
             let shape: Vec<_> = exported

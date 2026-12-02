@@ -131,7 +131,7 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         // axum's `serve` never fails, so the only I/O error is the HTTP bind.
         Err(ErrorKind::Io(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Arguments(_) | ErrorKind::Config(_)) => ExitReason::Other,
+        Err(ErrorKind::Task(_) | ErrorKind::Arguments(_) | ErrorKind::Config(_)) => ExitReason::Other,
     }
 }
 
@@ -373,8 +373,13 @@ mod tests {
             ..dbmcp_config::LoadOptions::default()
         })
         .expect_err("missing config file");
+        let panicked = tokio::runtime::Runtime::new()
+            .expect("runtime builds")
+            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
+            .expect_err("the task panics");
         let cases = [
             (Ok(()), ExitReason::Stopped),
+            (Err(ErrorKind::Task(panicked)), ExitReason::Other),
             (Err(ErrorKind::Ssh("handshake failed".into())), ExitReason::Ssh),
             (Err(ErrorKind::Init("model failed to load".into())), ExitReason::Privacy),
             (Err(ErrorKind::Io(bind)), ExitReason::Bind),

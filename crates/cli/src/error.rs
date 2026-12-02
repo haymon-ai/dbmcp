@@ -52,6 +52,10 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Config(#[from] LoadError),
 
+    /// The stdio server task panicked or was cancelled.
+    #[error("stdio server task terminated abnormally: {0}")]
+    Task(#[from] tokio::task::JoinError),
+
     /// The SSH tunnel failed to start.
     #[error("server initialisation failed: {0}")]
     Ssh(String),

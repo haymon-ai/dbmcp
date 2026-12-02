@@ -18,7 +18,7 @@ use ureq::Proxy;
 
 use crate::client::Client;
 use crate::export::{Lane, SHUTDOWN_TIMEOUT};
-use crate::instruments::{self, ExitReason, Instruments, SCOPE, Server};
+use crate::instruments::{ExitReason, Exits, Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -61,7 +61,8 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[derive(Debug)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
-    lane: Option<Lane>,
+    /// The export lane and the exits counter of its pipeline.
+    lane: Option<(Lane, Exits)>,
     /// The early-export driver; only inside a Tokio runtime.
     driver: Option<JoinHandle<()>>,
     notice: String,
@@ -89,9 +90,8 @@ impl Telemetry {
         if let Some(driver) = self.driver {
             driver.abort();
         }
-        if let Some(lane) = self.lane {
-            instruments::count_exit(reason);
-            lane.close().await;
+        if let Some((lane, exits)) = self.lane {
+            lane.close(|| exits.count(reason)).await;
         }
     }
 }
@@ -141,7 +141,7 @@ fn running(
         .ok()
         .map(|runtime| runtime.spawn(throttle::drive(wake, lane.clone(), interval)));
     let telemetry = Telemetry {
-        lane: Some(lane),
+        lane: Some((lane, instruments.exits())),
         driver,
         notice,
     };
@@ -542,6 +542,26 @@ mod tests {
             assert!(!first.iter().any(|name| name == "dbmcp.tool.calls"), "{first:?}");
             assert!(second.iter().any(|name| name == "dbmcp.tool.calls"), "{second:?}");
             assert!(entered.try_recv().is_err(), "a third export");
+        });
+    }
+
+    #[test]
+    fn exit_rides_its_own_pipelines_exit_export_behind_a_running_flush() {
+        let (gate, entered, release) = Gate::new();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        runtime.block_on(async {
+            let (telemetry, instruments) = gated(gate);
+            instruments.connected();
+            let first = next(&entered);
+            let shutdown = tokio::spawn(telemetry.shutdown(ExitReason::Ssh));
+            release.send(()).expect("gate open");
+            let second = next(&entered);
+            release.send(()).expect("gate open");
+            shutdown.await.expect("shutdown runs");
+
+            assert!(!first.iter().any(|name| name == "dbmcp.process.exits"), "{first:?}");
+            assert!(second.iter().any(|name| name == "dbmcp.process.exits"), "{second:?}");
         });
     }
 

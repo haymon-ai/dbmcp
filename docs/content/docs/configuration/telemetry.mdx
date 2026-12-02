@@ -48,7 +48,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
-| `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure) |
+| `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
 | `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
@@ -70,7 +70,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `ssh` | `on` when the SSH tunnel is configured, else `off` |
 | `http.auth` | `token` when `http.auth_token` is set, else `loopback` on a loopback bind, else `off`; HTTP transport only |
 
-**Exits.** `dbmcp.process.exits` counts once per process that started telemetry, just before the exit export, so it rides that export. A start that never becomes ready shows up here with the reason it ended. A configuration that fails to load is not counted: telemetry starts only after the configuration is valid. A process killed outright, or one that exits at once on a repeated signal, sends no exit export and so no exit.
+**Exits.** `dbmcp.process.exits` counts once per process that started telemetry, just before the exit export, so it rides that export. A start that never becomes ready shows up here with the reason it ended. A configuration that fails to load is not counted: telemetry starts only after the configuration is valid. A process killed outright, one that exits at once on a repeated signal, or one that panics on its way out sends no exit export and so no exit.
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 

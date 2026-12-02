@@ -48,8 +48,12 @@ impl Lane {
     }
 
     /// Waits up to [`EXPORT_TIMEOUT`] for a running flush, then runs the exit export within [`SHUTDOWN_TIMEOUT`].
-    pub(crate) async fn close(&self) {
+    ///
+    /// `last` records data only the exit export may carry: it runs after
+    /// the wait, so a running flush cannot collect what it records.
+    pub(crate) async fn close(&self, last: impl FnOnce()) {
         let _ = tokio::time::timeout(EXPORT_TIMEOUT, self.flushing.lock()).await;
+        last();
         let provider = self.provider.clone();
         let Some(finished) = detached("dbmcp-telemetry-shutdown", move || provider.shutdown().is_ok()) else {
             tracing::debug!("telemetry: exit export skipped, no thread for it");
@@ -109,7 +113,7 @@ mod tests {
     fn closed(provider: SdkMeterProvider) -> Duration {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         let started = Instant::now();
-        runtime.block_on(Lane::new(provider).close());
+        runtime.block_on(Lane::new(provider).close(|| ()));
         // A plain drop, as at the end of `main`: nothing may be left for it to wait on.
         drop(runtime);
         started.elapsed()
@@ -227,7 +231,7 @@ mod tests {
             // Data the flush missed, so the exit export has something to send.
             calls.add(1, &[]);
             let started = Instant::now();
-            let closing = tokio::spawn(async move { lane.close().await });
+            let closing = tokio::spawn(async move { lane.close(|| ()).await });
             // The flush ends just inside the export timeout; the exit export
             // then takes longer than the bound has left from the start.
             tokio::time::sleep(EXPORT_TIMEOUT.saturating_sub(Duration::from_millis(200))).await;
@@ -247,6 +251,45 @@ mod tests {
     }
 
     #[test]
+    fn close_records_its_last_data_only_once_a_running_flush_ends() {
+        let (gate, entered, release) = Gate::new();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        runtime.block_on(async {
+            let provider = count(provider(gate));
+            let exits = provider.meter(SCOPE).u64_counter("dbmcp.process.exits").build();
+            let lane = Lane::new(provider);
+            let flushing = tokio::spawn({
+                let lane = lane.clone();
+                async move { lane.flush().await }
+            });
+            next(&entered);
+            let recorded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let closing = tokio::spawn({
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    lane.close(move || {
+                        recorded.store(true, std::sync::atomic::Ordering::SeqCst);
+                        exits.add(1, &[]);
+                    })
+                    .await;
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(
+                !recorded.load(std::sync::atomic::Ordering::SeqCst),
+                "recorded while the flush could still collect it"
+            );
+            release.send(()).expect("gate open");
+            flushing.await.expect("flush runs");
+            next(&entered);
+            release.send(()).expect("gate open");
+            closing.await.expect("close runs");
+            assert!(recorded.load(std::sync::atomic::Ordering::SeqCst), "never recorded");
+        });
+    }
+
+    #[test]
     fn close_behind_a_hung_flush_stays_within_its_bound() {
         let collector = Collector::start(Answer::Hang);
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
@@ -263,7 +306,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let started = Instant::now();
-            lane.close().await;
+            lane.close(|| ()).await;
             started
         });
         drop(runtime);
