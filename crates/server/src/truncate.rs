@@ -62,43 +62,45 @@ impl Truncation {
     }
 }
 
-/// Kept rows cut to the caps, with their cursor and cap fields.
+/// Capped rows with their cursor and cap fields.
 #[derive(Debug)]
 pub struct Finished {
-    /// The kept rows, long values cut, trailing rows past the budget dropped.
+    /// The rows left after the caps.
     pub rows: Vec<Value>,
-    /// Where the next page starts; only a paged `SELECT` with rows left has one.
+    /// Where the next page starts.
     pub next_cursor: Option<Cursor>,
     /// The cap fields beside `rows`.
     pub truncation: Truncation,
 }
 
-/// Cuts the kept rows to `caps` and settles their cursor and cap fields.
+/// Caps the redacted rows `window` kept and settles cursor and cap fields.
 ///
-/// `rows` are the redacted rows `window` kept; its [`rest`](Window::rest)
-/// counts the rows past it. `page` is `(start, page_size)` for a paged
-/// `SELECT`: rows left over resume at a cursor, and a page the budget left
-/// short counts as cut. Without `page` nothing resumes, so every dropped
-/// row counts as omitted. Apply after PII redaction, as [`caps`] says.
+/// `page` is `(start, page_size)` for a paged `SELECT`: leftover rows resume
+/// at a cursor. Without it, every dropped row counts as omitted.
 #[must_use]
 pub fn finish(rows: Vec<Value>, window: &Window, caps: Caps, page: Option<(u64, u16)>) -> Finished {
     let fitted = fit(rows, caps);
-    let Some((start, page_size)) = page else {
-        return Finished {
-            truncation: Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
-            rows: fitted.items,
-            next_cursor: None,
-        };
+    let (next_cursor, truncation) = match page {
+        Some((start, page_size)) => {
+            // A short page with rows left over was cut by the budget, not by the page size.
+            let short = window.rest > 0 && fitted.items.len() < usize::from(page_size);
+            let next_cursor = (fitted.dropped > 0 || window.rest > 0).then(|| Cursor {
+                offset: start.saturating_add(fitted.items.len() as u64),
+            });
+            (
+                next_cursor,
+                Truncation::new(fitted.cut || fitted.dropped > 0 || short, 0),
+            )
+        }
+        None => (
+            None,
+            Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
+        ),
     };
-    // A short page with rows left over was cut by the budget, not by the page size.
-    let short = window.rest > 0 && fitted.items.len() < usize::from(page_size);
-    let next_cursor = (fitted.dropped > 0 || window.rest > 0).then(|| Cursor {
-        offset: start.saturating_add(fitted.items.len() as u64),
-    });
     Finished {
-        truncation: Truncation::new(fitted.cut || fitted.dropped > 0 || short, 0),
         rows: fitted.items,
         next_cursor,
+        truncation,
     }
 }
 
@@ -110,7 +112,6 @@ mod tests {
     use super::{Finished, HINT, RESERVED_CHARS, Truncation, caps, finish};
     use crate::listing::Cursor;
 
-    /// Caps with only a response budget of `budget` chars.
     const fn budget(budget: usize) -> Caps {
         Caps {
             string: None,
@@ -118,7 +119,6 @@ mod tests {
         }
     }
 
-    /// Pushes the numbers `1..=count` through `window` and takes the kept ones.
     fn kept(window: &mut Window, count: u64) -> Vec<Value> {
         (1..=count).for_each(|n| window.push(json!(n)));
         std::mem::take(&mut window.items)
