@@ -2,13 +2,13 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts and durations. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts, durations and output sizes. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, five instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
+<Dbmcp /> sends OTLP metrics only: one resource, six instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
 
 ### Service information
 
@@ -23,7 +23,7 @@ To stop it, see [Turn it off](#turn-it-off).
 
 ### Instruments
 
-Every instrument has delta temporality: each export carries what changed since the previous one. The counters are `u64` monotonic counters; `dbmcp.tool.duration` is an `f64` histogram in seconds with fixed buckets, described under **Durations** below.
+Every instrument has delta temporality: each export carries what changed since the previous one. The counters are `u64` monotonic counters; `dbmcp.tool.duration` is an `f64` histogram in seconds and `dbmcp.tool.output.size` a `u64` histogram in characters, both with fixed buckets, described under **Durations** and **Output sizes** below.
 
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
@@ -31,6 +31,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
+| `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `dbmcp.tool.output.truncated`, `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
 ### Attribute values
@@ -45,6 +46,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
+| `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty, missing, or `rmcp` (the placeholder the MCP SDK fills in when a client sends none), `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names besides `unknown` and `other` (`local-agent-mode` counts as one); any further name is sent as `other`.
@@ -68,6 +70,8 @@ Every instrument has delta temporality: each export carries what changed since t
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 
 **Durations.** `dbmcp.tool.duration` measures each call from dbmcp starting the tool to its result being ready, parameter checks, the database, and redaction included. It records one duration for every call `dbmcp.tool.calls` counts, rejected calls included. Each point carries the number of calls, the sum, minimum, and maximum of their durations, and a count per bucket. The bucket upper bounds, in seconds, are `0.001`, `0.0025`, `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, `30`, `60`, `120`, and `300`, plus one bucket above `300`.
+
+**Output sizes.** `dbmcp.tool.output.size` counts the characters of each successful call's JSON text result as the client receives it, after redaction and the size caps, before the untrusted-data wrapper. Each size is rounded up to its bucket's upper bound before it is recorded (a size above `1048576` is recorded as `1048577`), so the exact length is never sent. Each point carries the number of calls, the sum, minimum, and maximum of these rounded sizes, and a count per bucket. The bucket upper bounds, in characters, are `64`, `256`, `1024`, `4096`, `16384`, `65536`, `262144`, and `1048576`, plus one bucket above `1048576`.
 
 ### Differences for your own collector
 

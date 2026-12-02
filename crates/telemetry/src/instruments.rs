@@ -21,6 +21,14 @@ const DURATION_BOUNDS: [f64; 17] = [
     0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
 ];
 
+/// Upper bounds, in chars, of the `dbmcp.tool.output.size` buckets.
+///
+/// Changing one is a schema change for the published histogram.
+const OUTPUT_BOUNDS: [u32; 8] = [64, 256, 1024, 4096, 16384, 65536, 262_144, 1_048_576];
+
+/// The size recorded for a result past the last [`OUTPUT_BOUNDS`] bound.
+const OUTPUT_OVER: u64 = OUTPUT_BOUNDS[OUTPUT_BOUNDS.len() - 1] as u64 + 1;
+
 /// Longest client name sent, in bytes.
 const CLIENT_NAME_MAX: usize = 64;
 
@@ -116,6 +124,8 @@ pub(crate) struct Instruments {
     calls: Counter<u64>,
     /// `dbmcp.tool.duration`: seconds per counted tool call.
     duration: Histogram<f64>,
+    /// `dbmcp.tool.output.size`: chars per successful tool call's result.
+    output: Histogram<u64>,
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
@@ -145,6 +155,11 @@ impl Instruments {
                 .f64_histogram("dbmcp.tool.duration")
                 .with_unit("s")
                 .with_boundaries(DURATION_BOUNDS.to_vec())
+                .build(),
+            output: meter
+                .u64_histogram("dbmcp.tool.output.size")
+                .with_unit("{char}")
+                .with_boundaries(OUTPUT_BOUNDS.map(f64::from).to_vec())
                 .build(),
             _uptime: meter
                 .u64_observable_counter("dbmcp.uptime")
@@ -205,6 +220,25 @@ impl Instruments {
         self.wake.trigger();
     }
 
+    /// Records the size of one successful call's result, rounded up to its bucket's bound.
+    ///
+    /// An export often holds a single call, so an exact size would reveal
+    /// the length of the data in the result.
+    pub(crate) fn tool_output(&self, name: Cow<'static, str>, chars: usize, truncated: bool) {
+        let chars = u64::try_from(chars).unwrap_or(u64::MAX);
+        let rounded = OUTPUT_BOUNDS
+            .into_iter()
+            .map(u64::from)
+            .find(|bound| chars <= *bound)
+            .unwrap_or(OUTPUT_OVER);
+        let attributes = [
+            KeyValue::new("gen_ai.tool.name", name),
+            KeyValue::new("dbmcp.tool.output.truncated", truncated),
+            self.network.clone(),
+        ];
+        self.output.record(rounded, &attributes);
+    }
+
     /// Asks for an early export.
     pub(crate) fn connected(&self) {
         self.wake.trigger();
@@ -241,6 +275,15 @@ pub fn tool_call(
 ) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_call(name, outcome, client, protocol, duration);
+    }
+}
+
+/// Records the size, in chars, of a successful call's result to tool `name`.
+///
+/// `truncated` tells whether a size cap cut it. A no-op while telemetry is off.
+pub fn tool_output(name: Cow<'static, str>, chars: usize, truncated: bool) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.tool_output(name, chars, truncated);
     }
 }
 
@@ -284,11 +327,14 @@ fn client_name(name: Option<&str>) -> &str {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::collections::btree_map::Entry;
 
     use dbmcp_types::telemetry::{self, Channel};
     use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry_otlp::RetryPolicy;
-    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics};
+    use opentelemetry_sdk::metrics::data::{
+        AggregatedMetrics, Histogram as HistogramData, MetricData, ResourceMetrics, ScopeMetrics,
+    };
     use opentelemetry_sdk::metrics::{
         InMemoryMetricExporter, InMemoryMetricExporterBuilder, PeriodicReader, SdkMeterProvider, Temporality,
     };
@@ -369,19 +415,14 @@ mod tests {
                         );
                     }
                     AggregatedMetrics::F64(MetricData::Histogram(histogram)) => {
-                        assert_eq!(histogram.temporality(), Temporality::Delta, "{}", metric.name());
-                        let exported = entry.or_insert_with(|| Metric {
-                            kind: "histogram",
-                            unit: metric.unit().to_owned(),
-                            ..Metric::default()
-                        });
-                        for point in histogram.data_points() {
-                            exported.points.push((labels(point.attributes()), point.count()));
-                            exported.bounds = point.bounds().collect();
-                            exported.sums.push(point.sum());
-                        }
+                        add_histogram(entry, metric.unit(), histogram, |sum| sum);
                     }
-                    _ => panic!("{} is neither a u64 sum nor an f64 histogram", metric.name()),
+                    AggregatedMetrics::U64(MetricData::Histogram(histogram)) => {
+                        add_histogram(entry, metric.unit(), histogram, |sum| {
+                            u32::try_from(sum).map(f64::from).expect("test sums fit a u32")
+                        });
+                    }
+                    _ => panic!("{} is neither a u64 sum nor a histogram", metric.name()),
                 }
             }
             self.exporter.reset();
@@ -407,6 +448,26 @@ mod tests {
         points: Vec<Point>,
         bounds: Vec<f64>,
         sums: Vec<f64>,
+    }
+
+    /// Adds `histogram`'s points to its metric, each sum as `f64`.
+    fn add_histogram<T: Copy>(
+        entry: Entry<'_, String, Metric>,
+        unit: &str,
+        histogram: &HistogramData<T>,
+        sum: fn(T) -> f64,
+    ) {
+        assert_eq!(histogram.temporality(), Temporality::Delta, "{unit}");
+        let exported = entry.or_insert_with(|| Metric {
+            kind: "histogram",
+            unit: unit.to_owned(),
+            ..Metric::default()
+        });
+        for point in histogram.data_points() {
+            exported.points.push((labels(point.attributes()), point.count()));
+            exported.bounds = point.bounds().collect();
+            exported.sums.push(sum(point.sum()));
+        }
     }
 
     fn labels<'a>(attributes: impl Iterator<Item = &'a KeyValue>) -> BTreeMap<String, String> {
@@ -448,8 +509,13 @@ mod tests {
             harness
                 .instruments
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
+            harness.instruments.tool_output("read".into(), 100, false);
 
             let exported = harness.export();
+            assert_eq!(
+                exported["dbmcp.tool.output.size"].bounds,
+                [64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262_144.0, 1_048_576.0]
+            );
             assert_eq!(
                 exported["dbmcp.tool.duration"].bounds,
                 [
@@ -510,6 +576,12 @@ mod tests {
                     "histogram",
                     "s",
                     vec!["error.type", "gen_ai.tool.name", "network.transport"],
+                ),
+                (
+                    "dbmcp.tool.output.size",
+                    "histogram",
+                    "{char}",
+                    vec!["dbmcp.tool.output.truncated", "gen_ai.tool.name", "network.transport"],
                 ),
                 ("dbmcp.uptime", "counter", "s", vec!["network.transport"]),
             ]
@@ -606,6 +678,34 @@ mod tests {
             "one duration per counted call, same tool, outcome, transport"
         );
         assert_eq!(durations.sums, [1.5; OUTCOMES.len()]);
+    }
+
+    #[test]
+    fn output_sizes_are_rounded_up_to_their_bucket_per_tool_and_truncation() {
+        let harness = Harness::new();
+        // 64 + 256 + 256: a size on a bound keeps it, others round up.
+        harness.instruments.tool_output("read".into(), 64, false);
+        harness.instruments.tool_output("read".into(), 100, false);
+        harness.instruments.tool_output("read".into(), 200, false);
+        // 262_144 + 1_048_577: past the last bound is one char past it.
+        harness.instruments.tool_output("read".into(), 98_500, true);
+        harness.instruments.tool_output("read".into(), 2_000_000, true);
+
+        let output = harness
+            .export()
+            .remove("dbmcp.tool.output.size")
+            .expect("sizes exported");
+        let mut points: Vec<_> = output.points.into_iter().zip(output.sums).collect();
+        points.sort_by(|a, b| a.0.cmp(&b.0));
+        let point = |truncated, count, sum| {
+            let set = attributes(&[
+                ("gen_ai.tool.name", "read"),
+                ("dbmcp.tool.output.truncated", truncated),
+                ("network.transport", "pipe"),
+            ]);
+            ((set, count), sum)
+        };
+        assert_eq!(points, [point("false", 3, 576.0), point("true", 2, 1_310_721.0)]);
     }
 
     #[test]
@@ -825,6 +925,9 @@ mod tests {
         ];
         for client in &clients {
             for tool in ["objects", "read", "write", "explain"] {
+                for truncated in [false, true] {
+                    instruments.tool_output(tool.into(), 1, truncated);
+                }
                 for outcome in OUTCOMES {
                     for protocol in protocols {
                         instruments.tool_call(tool.into(), outcome, Some(client), protocol, DURATION);

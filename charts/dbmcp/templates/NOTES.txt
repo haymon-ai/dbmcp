@@ -23,7 +23,8 @@ Pods turn Ready once the database answers /readyz. Check with:
   kubectl --namespace {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
 
 Telemetry: by default dbmcp sends usage metrics (versions, OS, database type,
-MCP client, tool-call counts and durations, and one feature setting's state;
+MCP client, tool-call counts, durations and output sizes, and one feature
+setting's state;
 no SQL, no data, no identifiers) to the dbmcp maintainers.
 The pod log's first telemetry: line shows what this release does:
 
