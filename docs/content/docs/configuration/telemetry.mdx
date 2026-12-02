@@ -2,13 +2,13 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, which column-rule check refused a statement, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, eight instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
+<Dbmcp /> sends OTLP metrics only: one resource, nine instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
 
 ### Service information
 
@@ -34,6 +34,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
 | `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `dbmcp.tool.output.truncated`, `network.transport` |
 | `dbmcp.policy.catalog.rounds` | Histogram | `{round}` | Catalog reads per statement checked against column rules | `network.transport` |
+| `dbmcp.policy.refusals` | Counter | `{refusal}` | +1 per statement refused by a column-rule check | `dbmcp.policy.gate`, `gen_ai.tool.name`, `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
 ### Attribute values
@@ -49,6 +50,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
 | `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
+| `dbmcp.policy.gate` | The column-rule check that refused the statement, as listed under **Refusals** below |
 | `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
@@ -79,6 +81,32 @@ Every instrument has delta temporality: each export carries what changed since t
 **Output sizes.** `dbmcp.tool.output.size` counts the characters of each successful call's JSON text result as the client receives it, after redaction and the size caps, before the untrusted-data wrapper. Each size is rounded up to its bucket's upper bound before it is recorded (a size above `1048576` is recorded as `1048577`), so the exact length is never sent. Each point carries the number of calls, the sum, minimum, and maximum of these rounded sizes, and a count per bucket. The bucket upper bounds, in characters, are `64`, `256`, `1024`, `4096`, `16384`, `65536`, `262144`, and `1048576`, plus one bucket above `1048576`.
 
 **Catalog rounds.** With `privacy.rules` in effect (`privacy.mode: rules` or `full`), <Dbmcp /> checks each `read`, `write`, and `explain` statement against the rules before running it, reading the database catalog to find the columns behind each one. Each catalog read this check needs is one round: a statement that names only tables needs one, and each view it reads through can add another. `dbmcp.policy.catalog.rounds` records one value per checked statement, whatever the outcome, refused statements included, and `0` for one that needs no read. A call cancelled or timed out during the check records nothing. Catalog reads outside the check, such as re-reading a view body or an inheritance tree after the statement runs, are not counted. Nothing is recorded without column rules, for `objects`, or for a statement stopped before the check. Each point carries the number of statements, the sum, minimum, and maximum of their rounds, and a count per bucket. The bucket upper bounds are `0`, `1`, `2`, `3`, `4`, `8`, and `16`, plus one bucket above `16`, which stays empty: <Dbmcp /> never reads the catalog more than 16 times for one statement, and refuses the statement instead.
+
+**Refusals.** With `privacy.rules` in effect, `dbmcp.policy.refusals` counts each `read`, `write`, and `explain` statement a column-rule check refuses, under the check that refused it (`dbmcp.policy.gate`); see [What gets rejected](/privacy/rules#what-gets-rejected). Each refusal is also a `dbmcp.tool.calls` point with `error.type` `refused`. Refusals raised before the check are not counted here, such as read-only mode, several statements in one call, and SQL dbmcp cannot parse. Withheld database errors (`error.type` `db_error`) are not counted either. Only the check's name is sent, never its message, the clause, or any column, relation, or function name.
+
+| Gate | The statement was refused because |
+|---|---|
+| `lineage` | it could not be analyzed (unsupported SQL, unknown columns, too many catalog rounds) |
+| `function` | it calls a function dbmcp does not know |
+| `type` | it casts to a type dbmcp does not know |
+| `relation` | it reads a relation that exposes values outside its columns |
+| `statement` | it is a denied `SHOW` form |
+| `explain` | it is an `EXPLAIN` form other than the plain plan of a ruled table |
+| `explain-analyze` | it is an `EXPLAIN ANALYZE` of a ruled table (on MariaDB, any `EXPLAIN ANALYZE` while column rules exist) |
+| `index` | it creates an index on a ruled table |
+| `reference` | it uses a ruled column outside the select list |
+| `combine` | an output column combines conflicting rules |
+| `laundering` | a write would weaken a ruled value's rule, or a created column holding ruled values has no name a rule can match |
+| `chosen` | a write chooses the value of a `hash`-ruled column |
+| `computed` | a write lets the database fill a `hash`-ruled column |
+| `trigger` | a write reaches a table with triggers or rules while `hash` rules exist |
+| `row-movement` | an `UPDATE` or `MERGE` could move rows between differently ruled partitions |
+| `target` | a create target resolves to another relation than it creates |
+| `wildcard` | it is a write while a wildcard rule exists |
+| `result` | the rows the database returned did not match the checked plan |
+| `changed` | a view body or inheritance tree changed while the statement ran |
+| `backend` | on MySQL or MariaDB, the server is not the configured `database.backend` |
+| `rollback` | on MySQL or MariaDB, a write reading a view could not be rolled back |
 
 ### Differences for your own collector
 
@@ -118,7 +146,7 @@ When telemetry cannot start, it is off and the startup line names the cause, for
 
 - SQL text (`db.query.text`) isn't sent. Only the tool called is recorded and, under column rules, how many catalog reads checking the statement needed.
 - Tool arguments, tool results, and row content aren't sent. Only each call's outcome and duration are recorded.
-- Error messages and any other error text aren't sent. Only the error kind (`error.type`) and the exit reason (`dbmcp.exit.reason`) are recorded.
+- Error messages and any other error text aren't sent. Only the error kind (`error.type`), the column-rule check that refused a statement (`dbmcp.policy.gate`), and the exit reason (`dbmcp.exit.reason`) are recorded.
 - Database, schema, table, and column names aren't sent. Only the database type, version line, and support tier are recorded.
 - Host names, IP addresses (beyond the TCP connection itself), `service.instance.id`, and any other identifier aren't sent.
 - Traces, logs, and exemplars aren't sent. <Dbmcp /> exports metrics only.

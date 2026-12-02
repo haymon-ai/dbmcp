@@ -1,6 +1,7 @@
 //! Why the planner refused a statement.
 
 use dbmcp_sql_lineage::LineageError;
+use dbmcp_types::privacy::Gate;
 use thiserror::Error;
 
 /// Most analysis passes that miss names before rejecting with [`Rejection::CatalogPasses`].
@@ -193,27 +194,27 @@ pub enum Rejection {
 }
 
 impl Rejection {
-    /// The gate that raised this rejection, for logs.
+    /// The column-rule check that raised this rejection.
     #[must_use]
-    pub const fn gate(&self) -> &'static str {
+    pub const fn gate(&self) -> Gate {
         match self {
-            Self::Lineage(_) | Self::CatalogPasses => "lineage",
-            Self::UnknownFunction { .. } => "function",
-            Self::UnknownType { .. } => "type",
-            Self::DeniedRelation { .. } => "relation",
-            Self::DeniedStatement => "statement",
-            Self::Explain { .. } => "explain",
-            Self::ExplainAnalyze { .. } => "explain-analyze",
-            Self::RuledIndex { .. } => "index",
-            Self::Reference { .. } => "reference",
-            Self::Conflict { .. } => "combine",
-            Self::Laundering { .. } | Self::Unnamed { .. } | Self::UnnamedLaundering { .. } => "laundering",
-            Self::Chosen { .. } => "chosen",
-            Self::Computed { .. } => "computed",
-            Self::Trigger { .. } => "trigger",
-            Self::RowMovement { .. } => "row-movement",
-            Self::ShadowedTarget { .. } => "target",
-            Self::WildcardWrite => "wildcard",
+            Self::Lineage(_) | Self::CatalogPasses => Gate::Lineage,
+            Self::UnknownFunction { .. } => Gate::Function,
+            Self::UnknownType { .. } => Gate::Type,
+            Self::DeniedRelation { .. } => Gate::Relation,
+            Self::DeniedStatement => Gate::Statement,
+            Self::Explain { .. } => Gate::Explain,
+            Self::ExplainAnalyze { .. } => Gate::ExplainAnalyze,
+            Self::RuledIndex { .. } => Gate::Index,
+            Self::Reference { .. } => Gate::Reference,
+            Self::Conflict { .. } => Gate::Combine,
+            Self::Laundering { .. } | Self::Unnamed { .. } | Self::UnnamedLaundering { .. } => Gate::Laundering,
+            Self::Chosen { .. } => Gate::Chosen,
+            Self::Computed { .. } => Gate::Computed,
+            Self::Trigger { .. } => Gate::Trigger,
+            Self::RowMovement { .. } => Gate::RowMovement,
+            Self::ShadowedTarget { .. } => Gate::Target,
+            Self::WildcardWrite => Gate::Wildcard,
         }
     }
 
@@ -222,7 +223,7 @@ impl Rejection {
     /// Messages naming identifiers from the SQL log only at DEBUG.
     #[must_use]
     pub(crate) fn logged(self) -> Self {
-        let gate = self.gate();
+        let gate = self.gate().as_str();
         let names = match self {
             Self::Lineage(_)
             | Self::CatalogPasses

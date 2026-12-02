@@ -5973,6 +5973,11 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
         _ => "EXPLAIN ANALYZE on ruled relation",
     };
     assert!(error.message.contains(expected), "{}", error.message);
+    assert_eq!(
+        error.data,
+        Some(serde_json::json!({ "kind": "refused", "gate": "explain-analyze" })),
+        "a counted column-rule refusal"
+    );
 }
 
 #[tokio::test]
