@@ -47,7 +47,52 @@ pub struct Loaded {
 pub struct LoadError {
     /// Warnings collected before the failing stage.
     pub warnings: Vec<String>,
+    /// The transport a valid `transport` value selects, once every file was read.
+    ///
+    /// `None` when no source sets it, or when a file list, read, parse, or
+    /// interpolation failure stopped loading first.
+    pub transport: Option<Transport>,
     kind: LoadErrorKind,
+}
+
+impl LoadError {
+    /// Returns the failure's class, e.g. `invalid settings`.
+    ///
+    /// The class is the message's header without the file path, so a
+    /// caller can show it before the first problem.
+    #[must_use]
+    pub fn class(&self) -> String {
+        match &self.kind {
+            LoadErrorKind::List { .. } => "invalid file list".into(),
+            LoadErrorKind::Read { what, .. } => format!("failed to read {what}"),
+            LoadErrorKind::EnvFile { .. } => "failed to load env file".into(),
+            LoadErrorKind::Parse { .. } => "failed to parse config file".into(),
+            LoadErrorKind::Interpolate { .. } => "failed to interpolate config file".into(),
+            LoadErrorKind::Settings(_) => "invalid settings".into(),
+            LoadErrorKind::Invalid(_) => "configuration validation failed".into(),
+        }
+    }
+
+    /// Returns each problem as one line, each naming its file when it has one.
+    ///
+    /// The lines are the message's bullets; an env file's bullets gain the
+    /// file path, which the message shows only in its header.
+    #[must_use]
+    pub fn problems(&self) -> Vec<String> {
+        match &self.kind {
+            LoadErrorKind::List { origin, problem } => vec![format!("{origin}: {problem}")],
+            LoadErrorKind::Read {
+                path, origin, source, ..
+            } => vec![format!("{} (from {origin}): {source}", path.display())],
+            LoadErrorKind::EnvFile { path, errors } => errors
+                .iter()
+                .map(|error| format!("{}: {error}", path.display()))
+                .collect(),
+            LoadErrorKind::Parse { errors, .. } | LoadErrorKind::Interpolate { errors, .. } => errors.clone(),
+            LoadErrorKind::Settings(errors) => errors.iter().map(ToString::to_string).collect(),
+            LoadErrorKind::Invalid(diagnostics) => diagnostics.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 /// Why loading failed; each variant renders one user-facing message.
@@ -101,9 +146,16 @@ impl<T: fmt::Display> fmt::Display for Bullets<'_, T> {
 /// any source's value fails its setting's checks, or validation fails.
 pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
     let mut warnings = Vec::new();
-    let settings = match settings::read(options, &mut warnings) {
+    let mut transport = None;
+    let settings = match settings::read(options, &mut warnings, &mut transport) {
         Ok(settings) => settings,
-        Err(kind) => return Err(LoadError { warnings, kind }),
+        Err(kind) => {
+            return Err(LoadError {
+                warnings,
+                transport,
+                kind,
+            });
+        }
     };
 
     let resolver = Resolver {
@@ -123,6 +175,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
             }
             Err(LoadError {
                 warnings,
+                transport: settings.transport(),
                 kind: LoadErrorKind::Invalid(diagnostics),
             })
         }
@@ -597,6 +650,37 @@ mod tests {
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn failed_load_reports_the_transport_it_read() {
+        let from_file = Fixture::new()
+            .config("dbmcp.yaml", "transport: http\ndatabase:\n  port: abc\n")
+            .load()
+            .expect_err("bad port");
+        assert_eq!(from_file.transport, Some(Transport::Http));
+
+        let invalid = Fixture::new()
+            .env_file(".env", "DBMCP_TRANSPORT=http\nDBMCP_DB_BACKEND=sqlite\n")
+            .load()
+            .expect_err("sqlite without a name");
+        assert_eq!(invalid.transport, Some(Transport::Http));
+
+        let bad_transport = Fixture::new()
+            .env("DBMCP_TRANSPORT", "grpc")
+            .load()
+            .expect_err("unknown transport");
+        assert_eq!(bad_transport.transport, None);
+
+        let unread = Fixture::new()
+            .env("DBMCP_TRANSPORT", "http")
+            .config("dbmcp.yaml", "database: [\n")
+            .load()
+            .expect_err("broken YAML");
+        assert_eq!(
+            unread.transport, None,
+            "a parse failure stops before values are checked"
+        );
     }
 
     /// Names the `choices` entry for `value`.

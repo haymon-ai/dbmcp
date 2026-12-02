@@ -29,7 +29,10 @@ mod pick;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::env::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, Value};
+use dbmcp_types::Transport;
+
+use crate::choices;
+use crate::env::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::loader::LoadErrorKind;
 use crate::options::LoadOptions;
 use crate::source::Source;
@@ -86,17 +89,34 @@ impl Settings {
     pub(crate) fn sources(&self) -> &HashMap<&'static str, Source> {
         &self.sources
     }
+
+    /// Returns the transport a valid `transport` value selects, if any source sets one.
+    pub(crate) fn transport(&self) -> Option<Transport> {
+        match self.get(TRANSPORT)? {
+            Value::Choice(name) => choices::TRANSPORT
+                .iter()
+                .find(|(choice, _)| choice == name)
+                .map(|&(_, transport)| transport),
+            _ => None,
+        }
+    }
 }
 
 /// Reads every source named by `options` and returns each setting's winner.
 ///
-/// Warnings of the files read go to `warnings`, even on failure.
+/// Warnings of the files read go to `warnings`, even on failure. When
+/// every file was read but values failed their checks, the transport a
+/// valid `transport` value selects goes to `transport`.
 ///
 /// # Errors
 ///
 /// Returns the first file list, read, parse, or interpolation failure,
 /// else [`LoadErrorKind::Settings`] with every [`InputError`].
-pub(crate) fn read(options: &LoadOptions, warnings: &mut Vec<String>) -> Result<Settings, LoadErrorKind> {
+pub(crate) fn read(
+    options: &LoadOptions,
+    warnings: &mut Vec<String>,
+    transport: &mut Option<Transport>,
+) -> Result<Settings, LoadErrorKind> {
     let working_dir = options.working_dir.as_path();
     let env_list =
         layers::non_empty(&options.environment, ENV_FILE_VAR).map(|list| (list, ENV_FILE_VAR.to_owned(), working_dir));
@@ -110,7 +130,10 @@ pub(crate) fn read(options: &LoadOptions, warnings: &mut Vec<String>) -> Result<
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
     let files = ConfigFiles::read(config_files, &|name| layers.var(name), warnings)?;
-    check(&files, &layers, home).map_err(LoadErrorKind::Settings)
+    check(&files, &layers, home).map_err(|(errors, partial)| {
+        *transport = partial.transport();
+        LoadErrorKind::Settings(errors)
+    })
 }
 
 /// Checks every source's values and returns each setting's winner.
@@ -120,8 +143,12 @@ pub(crate) fn read(options: &LoadOptions, warnings: &mut Vec<String>) -> Result<
 /// # Errors
 ///
 /// Returns the config files' structure errors and every value that fails its setting's checks,
-/// from any source, sorted by [`InputError::order`].
-fn check(files: &ConfigFiles, layers: &EnvLayers<'_>, home: Option<&Path>) -> Result<Settings, Vec<InputError>> {
+/// from any source, sorted by [`InputError::order`], beside the winners of the valid values.
+fn check(
+    files: &ConfigFiles,
+    layers: &EnvLayers<'_>,
+    home: Option<&Path>,
+) -> Result<Settings, (Vec<InputError>, Settings)> {
     let mut errors = files.structure().to_vec();
     let mut settings = Settings::default();
     for &setting in SETTINGS {
@@ -165,7 +192,7 @@ fn check(files: &ConfigFiles, layers: &EnvLayers<'_>, home: Option<&Path>) -> Re
         return Ok(settings);
     }
     errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
-    Err(errors)
+    Err((errors, settings))
 }
 
 #[cfg(test)]
@@ -246,7 +273,7 @@ mod tests {
                 fs::write(self.yaml_path(), yaml).expect("write config file");
                 options.config_files.push("dbmcp.yaml".into());
             }
-            match read(&options, &mut Vec::new()) {
+            match read(&options, &mut Vec::new(), &mut None) {
                 Ok(settings) => Ok(settings),
                 Err(LoadErrorKind::Settings(errors)) => Err(errors),
                 Err(error) => panic!("readable inputs: {error}"),
@@ -447,7 +474,7 @@ mod tests {
                     working_dir: dir.path().to_path_buf(),
                     ..LoadOptions::default()
                 };
-                if let Err(error) = read(&options, &mut Vec::new()) {
+                if let Err(error) = read(&options, &mut Vec::new(), &mut None) {
                     panic!("{at}: {error}");
                 }
                 checked += 1;
