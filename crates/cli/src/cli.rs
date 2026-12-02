@@ -15,14 +15,8 @@ use crate::error::{Error, ErrorKind};
 use crate::server;
 
 /// Builds the clap command for the binary named `bin` at `version`.
-fn command(bin: &'static str, version: &'static str) -> clap::Command {
+pub(crate) fn command(bin: &'static str, version: &'static str) -> clap::Command {
     Arguments::command().name(bin).version(version)
-}
-
-/// Builds the clap command with a fixed name and version for tests.
-#[cfg(test)]
-pub(crate) fn command_for_tests() -> clap::Command {
-    command("dbmcp", "0.0.0")
 }
 
 /// Parses CLI arguments, loads the config, initializes tracing, and serves the transport.

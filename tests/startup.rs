@@ -13,7 +13,7 @@ use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, Command};
 
 /// A Claude Code style handshake: the discover probe, then `initialize`.
 const HANDSHAKE: &str = concat!(
@@ -41,8 +41,8 @@ fn dbmcp(home: &Path) -> Command {
     command
 }
 
-/// Writes `input` to the child's stdin, closes it, and waits for exit.
-async fn run(mut command: Command, input: &str) -> Output {
+/// Spawns `command` with piped stdio and writes `input` to its stdin.
+async fn spawn(mut command: Command, input: &str) -> (Child, ChildStdin) {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -50,6 +50,12 @@ async fn run(mut command: Command, input: &str) -> Output {
     let mut child = command.spawn().expect("spawn dbmcp");
     let mut stdin = child.stdin.take().expect("stdin");
     stdin.write_all(input.as_bytes()).await.expect("write stdin");
+    (child, stdin)
+}
+
+/// Writes `input` to the child's stdin, closes it, and waits for exit.
+async fn run(command: Command, input: &str) -> Output {
+    let (child, stdin) = spawn(command, input).await;
     drop(stdin);
     tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
         .await
@@ -60,21 +66,40 @@ async fn run(mut command: Command, input: &str) -> Output {
 /// Writes `input` to the child's stdin and keeps it open until exit.
 ///
 /// Returns the run time too.
-async fn run_open(mut command: Command, input: &str) -> (Output, Duration) {
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+async fn run_open(command: Command, input: &str) -> (Output, Duration) {
     let start = Instant::now();
-    let mut child = command.spawn().expect("spawn dbmcp");
-    let mut stdin = child.stdin.take().expect("stdin");
-    stdin.write_all(input.as_bytes()).await.expect("write stdin");
+    let (child, stdin) = spawn(command, input).await;
     let output = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
         .await
         .expect("dbmcp exits with stdin open")
         .expect("wait for dbmcp");
     drop(stdin);
     (output, start.elapsed())
+}
+
+/// Returns a start that fails on an invalid `DBMCP_DB_PORT`.
+fn broken_port(home: &Path) -> Command {
+    let mut command = dbmcp(home);
+    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
+    command
+}
+
+/// Spawns `command` as an rmcp client transport, discarding its stderr.
+fn client_transport(command: Command) -> TokioChildProcess {
+    TokioChildProcess::builder(command)
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn dbmcp")
+        .0
+}
+
+/// Returns the last reply's error message.
+fn last_message(output: &Output) -> String {
+    replies(output)
+        .last()
+        .and_then(|reply| reply["error"]["message"].as_str())
+        .expect("initialize reply")
+        .to_owned()
 }
 
 /// Parses each stdout line as a JSON-RPC message.
@@ -102,9 +127,7 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 #[tokio::test]
 async fn broken_setting_answers_discover_and_initialize_then_exits_1() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
-    let output = run(command, HANDSHAKE).await;
+    let output = run(broken_port(home.path()), HANDSHAKE).await;
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let replies = replies(&output);
@@ -130,13 +153,7 @@ async fn broken_setting_answers_discover_and_initialize_then_exits_1() {
 #[tokio::test]
 async fn rmcp_client_receives_the_error() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
-    let transport = TokioChildProcess::builder(command)
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn dbmcp")
-        .0;
+    let transport = client_transport(broken_port(home.path()));
     let error = ().serve(transport).await.expect_err("the handshake fails");
     match error {
         ClientInitializeError::JsonRpcError(data) => {
@@ -158,13 +175,7 @@ async fn rmcp_client_receives_the_error() {
 #[tokio::test]
 async fn auto_lifecycle_falls_back_after_method_not_found() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
-    let transport = TokioChildProcess::builder(command)
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn dbmcp")
-        .0;
+    let transport = client_transport(broken_port(home.path()));
     let lifecycle = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         legacy_version: None,
@@ -186,9 +197,7 @@ async fn auto_lifecycle_falls_back_after_method_not_found() {
 #[tokio::test]
 async fn closed_stdin_writes_nothing_and_exits_1() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
-    let output = run(command, "").await;
+    let output = run(broken_port(home.path()), "").await;
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
 }
@@ -196,8 +205,7 @@ async fn closed_stdin_writes_nothing_and_exits_1() {
 #[tokio::test]
 async fn notification_before_initialize_is_ignored() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
+    let command = broken_port(home.path());
     let input = concat!(
         r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#,
         "\n",
@@ -243,11 +251,8 @@ async fn positional_argument_is_never_echoed_to_the_client() {
 #[tokio::test]
 async fn http_transport_in_the_process_env_skips_the_answer() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command
-        .env("DBMCP_TRANSPORT", "http")
-        .env("DBMCP_DB_BACKEND", "postgres")
-        .env("DBMCP_DB_PORT", "abc");
+    let mut command = broken_port(home.path());
+    command.env("DBMCP_TRANSPORT", "http");
     let output = run(command, HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
@@ -283,11 +288,7 @@ async fn ssh_key_parse_failure_answers_with_a_fixed_reason() {
     let home = temp_home();
     let output = run(broken_ssh_key(home.path()), HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let replies = replies(&output);
-    let message = replies
-        .last()
-        .and_then(|reply| reply["error"]["message"].as_str())
-        .expect("initialize reply");
+    let message = last_message(&output);
     assert!(
         message.starts_with(
             "dbmcp could not start: SSH tunnel: failed to parse SSH key ~/id_test; details in the server log"
@@ -318,14 +319,7 @@ fn broken_ssh_key(home: &Path) -> Command {
 #[tokio::test]
 async fn init_failure_reaches_stderr_before_the_answer() {
     let home = temp_home();
-    let mut command = broken_ssh_key(home.path());
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("spawn dbmcp");
-    let mut stdin = child.stdin.take().expect("stdin");
-    stdin.write_all(HANDSHAKE.as_bytes()).await.expect("write stdin");
+    let (mut child, stdin) = spawn(broken_ssh_key(home.path()), HANDSHAKE).await;
     let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
     for _ in 0..2 {
         tokio::time::timeout(Duration::from_secs(20), lines.next_line())
@@ -407,9 +401,7 @@ async fn http_transport_in_an_env_file_survives_a_broken_config_file() {
 #[tokio::test]
 async fn open_stdin_waits_the_grace_after_initialize_then_exits() {
     let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
-    let (output, took) = run_open(command, HANDSHAKE).await;
+    let (output, took) = run_open(broken_port(home.path()), HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(replies(&output).len(), 2);
     assert!(
@@ -449,11 +441,7 @@ async fn ner_model_failure_answers_with_a_fixed_reason() {
         .env("DBMCP_PRIVACY_MODEL", &model);
     let output = run(command, HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let replies = replies(&output);
-    let message = replies
-        .last()
-        .and_then(|reply| reply["error"]["message"].as_str())
-        .expect("initialize reply");
+    let message = last_message(&output);
     assert!(
         message.starts_with("dbmcp could not start: privacy: NER model load failed (~/ner); details in the server log"),
         "{message}"

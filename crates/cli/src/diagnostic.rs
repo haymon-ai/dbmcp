@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn positional_argument_is_never_echoed() {
-        let error = crate::cli::command_for_tests()
+        let error = crate::cli::command("dbmcp", "0.0.0")
             .try_get_matches_from(["dbmcp", "MARKER-positional"])
             .expect_err("positional is rejected");
         let line = arguments(&error);
@@ -376,7 +376,7 @@ mod tests {
     }
 
     fn clap_line(args: &[&str]) -> String {
-        let error = crate::cli::command_for_tests()
+        let error = crate::cli::command("dbmcp", "0.0.0")
             .try_get_matches_from(args)
             .expect_err("arguments are rejected");
         arguments(&error)
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn unknown_flag_keeps_name_and_tip() {
-        let error = crate::cli::command_for_tests()
+        let error = crate::cli::command("dbmcp", "0.0.0")
             .try_get_matches_from(["dbmcp", "--config-filex", "a"])
             .expect_err("unknown flag is rejected");
         let line = arguments(&error);
