@@ -52,7 +52,11 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Config(#[from] LoadError),
 
-    /// Server initialisation failed (e.g. fail-closed NER model load).
+    /// The SSH tunnel failed to start.
+    #[error("server initialisation failed: {0}")]
+    Ssh(String),
+
+    /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
     Init(String),
 }

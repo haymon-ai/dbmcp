@@ -14,7 +14,7 @@ use dbmcp_server::{ErrorContext, Server};
 use dbmcp_sql::{error_kind, support};
 use dbmcp_sqlite::SqliteHandler;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_telemetry::Telemetry;
+use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
@@ -61,9 +61,10 @@ const _: () =
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Init`] when the SSH tunnel cannot start or a
-/// handler fails to initialise (e.g. a fail-closed NER model load), and
-/// the transport's error when it fails to start or serve.
+/// Returns [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
+/// [`ErrorKind::Init`] when a handler fails to initialise (e.g. a
+/// fail-closed NER model load), and the transport's error when it fails to
+/// start or serve. Telemetry counts the exit under the matching reason.
 ///
 /// # Panics
 ///
@@ -87,8 +88,9 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
-            telemetry.shutdown().await;
-            return Err(error);
+            let ended = Err(error);
+            telemetry.shutdown(exit_reason(&ended)).await;
+            return ended;
         }
     };
 
@@ -113,11 +115,24 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
         }
     };
-    tokio::join!(telemetry.shutdown(), close);
+    tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
     // Pools close through the tunnel, so the server goes first.
     drop(server);
     drop(tunnel);
     result
+}
+
+/// Classifies how [`serve`] ended as a closed `dbmcp.exit.reason`.
+const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
+    match ended {
+        Ok(()) => ExitReason::Stopped,
+        Err(ErrorKind::Ssh(_)) => ExitReason::Ssh,
+        Err(ErrorKind::Init(_)) => ExitReason::Privacy,
+        // axum's `serve` never fails, so the only I/O error is the HTTP bind.
+        Err(ErrorKind::Io(_)) => ExitReason::Bind,
+        Err(ErrorKind::Transport(_)) => ExitReason::Transport,
+        Err(ErrorKind::Arguments(_) | ErrorKind::Config(_)) => ExitReason::Other,
+    }
 }
 
 /// Starts the SSH tunnel when configured and builds the backend adapter over it.
@@ -128,7 +143,7 @@ async fn connect(config: &Config) -> Result<(Option<TunnelHandle>, Server), Erro
     };
     let tunnel = Tunnel::start(ssh, &config.database.host, config.database.port)
         .await
-        .map_err(|e| ErrorKind::Init(e.to_string()))?;
+        .map_err(|e| ErrorKind::Ssh(e.to_string()))?;
     let local_addr = tunnel.local_addr();
     let mut tunnelled = config.database.clone();
     tunnelled.host = local_addr.ip().to_string();
@@ -341,6 +356,33 @@ mod tests {
             ErrorKind::DbError => Outcome::DbError,
             ErrorKind::Timeout => Outcome::Timeout,
             ErrorKind::Connection => Outcome::Connection,
+        }
+    }
+
+    #[test]
+    fn each_serve_ending_maps_to_its_exit_reason() {
+        use dbmcp_telemetry::ExitReason;
+
+        use super::exit_reason;
+        use crate::error::ErrorKind;
+
+        let bind = std::io::Error::from(std::io::ErrorKind::AddrInUse);
+        let transport = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
+        let config = dbmcp_config::load(&dbmcp_config::LoadOptions {
+            config_files: vec!["/nonexistent/dbmcp.yaml".into()],
+            ..dbmcp_config::LoadOptions::default()
+        })
+        .expect_err("missing config file");
+        let cases = [
+            (Ok(()), ExitReason::Stopped),
+            (Err(ErrorKind::Ssh("handshake failed".into())), ExitReason::Ssh),
+            (Err(ErrorKind::Init("model failed to load".into())), ExitReason::Privacy),
+            (Err(ErrorKind::Io(bind)), ExitReason::Bind),
+            (Err(ErrorKind::Transport(transport)), ExitReason::Transport),
+            (Err(ErrorKind::Config(config)), ExitReason::Other),
+        ];
+        for (ended, reason) in cases {
+            assert_eq!(exit_reason(&ended), reason, "{ended:?}");
         }
     }
 

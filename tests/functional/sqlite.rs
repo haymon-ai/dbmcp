@@ -2353,6 +2353,11 @@ async fn log_mode_prints_the_decoded_preview_at_exit_within_two_seconds() {
 
 /// Each data point of histogram `name` in a `log` preview.
 fn histogram_points(stderr: &str, name: &str) -> Vec<Value> {
+    data_points(stderr, name, "histogram")
+}
+
+/// Each data point of `kind` (`histogram` or `sum`) metric `name` in a `log` preview.
+fn data_points(stderr: &str, name: &str, kind: &str) -> Vec<Value> {
     let mut points = Vec::new();
     for (start, _) in stderr.match_indices("telemetry: POST ") {
         let json = &stderr[start..];
@@ -2370,13 +2375,7 @@ fn histogram_points(stderr: &str, name: &str) -> Vec<Value> {
             .flat_map(|scope| scope["metrics"].as_array().into_iter().flatten())
             .filter(|metric| metric["name"] == name);
         for metric in metrics {
-            points.extend(
-                metric["histogram"]["dataPoints"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .cloned(),
-            );
+            points.extend(metric[kind]["dataPoints"].as_array().into_iter().flatten().cloned());
         }
     }
     points
@@ -2398,6 +2397,99 @@ fn count(point: &Value) -> u64 {
         .as_str()
         .and_then(|count| count.parse().ok())
         .expect("count is a u64 string")
+}
+
+/// Each `dbmcp.exit.reason` a `log` preview counts, with its count.
+fn exit_reasons(stderr: &str) -> Vec<(String, String)> {
+    data_points(stderr, "dbmcp.process.exits", "sum")
+        .iter()
+        .map(|point| {
+            let reason = attribute(point, "dbmcp.exit.reason").and_then(|value| value["stringValue"].as_str());
+            let count = point["asInt"].as_str().expect("asInt is a u64 string");
+            (reason.unwrap_or_default().to_owned(), count.to_owned())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_closed_session_as_stopped() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let stderr = probe::Stderr::capture(stderr.expect("stderr piped"));
+    let client = ().serve(transport).await.expect("mcp handshake");
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.text())
+        .await
+        .expect("dbmcp exits once stdin closes");
+
+    assert_eq!(
+        exit_reasons(&stderr),
+        [("stopped".to_owned(), "1".to_owned())],
+        "one exit, counted in the exit export:\n{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn log_mode_counts_stdin_closed_before_the_handshake_as_transport() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits once stdin closes");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "no handshake, no session:\n{stderr}");
+    assert_eq!(
+        exit_reasons(&stderr),
+        [("transport".to_owned(), "1".to_owned())],
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_failed_model_load_as_privacy() {
+    let model = tempfile::tempdir().expect("tempdir");
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .env("DBMCP_PRIVACY_MODEL", model.path());
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits when the model fails to load");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        !output.status.success(),
+        "an empty model directory must fail closed:\n{stderr}"
+    );
+    assert_eq!(
+        exit_reasons(&stderr),
+        [("privacy".to_owned(), "1".to_owned())],
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_taken_port_as_bind() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = taken.local_addr().expect("local addr").port();
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .env("DBMCP_TRANSPORT", "http")
+        .env("DBMCP_HTTP_HOST", "127.0.0.1")
+        .env("DBMCP_HTTP_PORT", port.to_string());
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits when the port is taken");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "a taken port must fail:\n{stderr}");
+    assert_eq!(exit_reasons(&stderr), [("bind".to_owned(), "1".to_owned())], "{stderr}");
 }
 
 #[tokio::test]

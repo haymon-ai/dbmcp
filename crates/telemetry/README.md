@@ -12,14 +12,14 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 ## What you get
 
 - `start()` builds an OTLP/HTTP (protobuf, delta temporality) meter provider from the resolved telemetry settings; no global provider is installed
-- Four counters and three histograms under the scope `dbmcp`: the counters `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.tool.calls`, `dbmcp.uptime`, and the histograms `dbmcp.tool.duration`, `dbmcp.tool.output.size`, and `dbmcp.policy.catalog.rounds`
+- Five counters and three histograms under the scope `dbmcp`: the counters `dbmcp.process.starts`, `dbmcp.process.ready`, `dbmcp.process.exits`, `dbmcp.tool.calls`, `dbmcp.uptime`, and the histograms `dbmcp.tool.duration`, `dbmcp.tool.output.size`, and `dbmcp.policy.catalog.rounds`
 - `tool_call()` recorder, taking the tool name, outcome, client name, protocol version, and duration; a no-op while telemetry is off
 - `tool_output()` recorder, taking the tool name, the result's size in chars, and whether a size cap cut it; a no-op while telemetry is off
 - `record_catalog_rounds()` recorder, taking the catalog rounds one statement's column-rule check took; a no-op while telemetry is off
 - Value-free attributes only: closed value lists and a guarded client name; never SQL, data, error text, or identifiers
 - An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 512 KiB request cap, no redirects, rustls, Happy Eyeballs connects (`ureq-eyeballs`)
 - `log` mode prints each request's length and SHA-256 and a decoded JSON view to stderr (a hex dump of the body at `debug`) and sends nothing
-- `Telemetry::shutdown` flushes within three seconds, so a hung collector never delays exit for long
+- `Telemetry::shutdown` counts the exit under its `ExitReason`, then flushes within three seconds, so a hung collector never delays exit for long
 
 What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry).
 
