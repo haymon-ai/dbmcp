@@ -46,7 +46,7 @@ base64 = "0.23"
 bech32 = "0.12"
 bigdecimal = "0.4"
 boon = "0.6"
-bs58 = { version = "0.5", features = ["check"] }
+bs58 = "0.5"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 fancy-regex = "0.20"

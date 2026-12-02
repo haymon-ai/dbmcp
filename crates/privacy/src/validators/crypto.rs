@@ -1,10 +1,12 @@
 //! Bitcoin address checksum validator: `Base58Check` (P2PKH/P2SH) and Bech32/Bech32m (segwit).
 
+use sha2::{Digest, Sha256};
+
 use super::prelude::*;
 
 /// Validate a Bitcoin address candidate by checksum.
 ///
-/// `1`/`3` prefix → `Base58Check` (verified via `bs58::with_check`);
+/// `1`/`3` prefix → `Base58Check` (double SHA-256 checksum and version byte);
 /// `bc1` prefix → Bech32/Bech32m (verified via `bech32::decode`);
 /// anything else (including ETH `0x...`) returns [`ValidationOutcome::Unknown`].
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
@@ -19,7 +21,13 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
 }
 
 fn base58check_passes(candidate: &str, version: u8) -> bool {
-    bs58::decode(candidate).with_check(Some(version)).into_vec().is_ok()
+    let Ok(decoded) = bs58::decode(candidate).into_vec() else {
+        return false;
+    };
+    let Some((payload, checksum)) = decoded.split_last_chunk::<4>() else {
+        return false;
+    };
+    payload.first() == Some(&version) && Sha256::digest(Sha256::digest(payload))[..4] == checksum[..]
 }
 
 fn bech32_passes(candidate: &str) -> bool {
@@ -47,6 +55,17 @@ mod tests {
             validate("16Yeky6GMjeNkAiNcBY7ZhrLoMSgg1BoyZ2"),
             ValidationOutcome::Invalid
         );
+    }
+
+    #[test]
+    fn base58check_rejects_wrong_version_byte() {
+        // A valid P2SH address (version 0x05) checked as P2PKH (0x00).
+        assert!(!super::base58check_passes("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 0x00));
+    }
+
+    #[test]
+    fn base58check_rejects_payload_shorter_than_checksum() {
+        assert!(!super::base58check_passes("111", 0x00));
     }
 
     #[test]
