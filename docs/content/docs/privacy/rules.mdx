@@ -63,7 +63,7 @@ Each entry under `privacy.rules` is one rule. The key is its name, which every e
 | `entity` | yes | The [data type](/privacy/data-types) of the values, such as `EMAIL_ADDRESS`, `PHONE_NUMBER`, or `PERSON`; for data no recognizer detects, a [rule-only](/privacy/data-types#rule-only) entity such as `FREE_TEXT` or `PASSWORD` |
 | `operator` | no | `hash`, `replace`, `mask`, or `redact`; defaults to `privacy.operator` |
 
-A key may appear in only one rule, and only once in it, however it is written; a repeat stops startup and names both places. A column several [wildcard](#column-keys) keys match takes the first matching rule.
+A key may appear in only one rule, and only once in it, however it is written; a repeat stops startup and names both places.
 
 The entity only labels the values: a ruled column is rewritten whether or not its values look like that type, and no recognizer runs on it. Machine-learning entities such as `PERSON`, `LOCATION`, and `ORGANIZATION` work as labels without `privacy.model`, so a `name` column can be ruled as `PERSON` without the model.
 
@@ -76,7 +76,7 @@ A segment may also hold wildcards:
 - `*` matches any run of characters: `*` as a whole segment matches any name, `tenant_*` any name starting with `tenant_`, and `*.users.email` rules `users.email` in every schema.
 - The first segments take them too: `*.*.users.email` rules `users.email` in every database. `**` is rejected.
 
-Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Startup stops for a key an earlier wildcard already covers, since it could never apply: `users.ssn` or `*.tenant_*.users.ssn` after `*.*.*.ssn`. Two wildcards that only overlap, such as `*_id` and `user_*`, are not an error, and the earlier one wins for the names both match; put the narrower key first.
+Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Startup stops for a key an earlier wildcard already covers, since it could never apply: `users.ssn` or `*.tenant_*.users.ssn` after `*.*.*.ssn`. Two wildcards that only overlap, such as `*_id` and `user_*`, are not an error; put the narrower key first.
 
 Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, `CREATE VIEW` included, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly to write.
 

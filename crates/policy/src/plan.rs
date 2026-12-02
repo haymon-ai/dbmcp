@@ -161,22 +161,16 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
 /// Refuses every statement but a read while any wildcard rule exists.
 ///
 /// A wildcard rule cannot name the columns a write may fill, so the write
-/// gates cannot verify where ruled values land. `CREATE VIEW` and a write
-/// whose target binds to nothing are refused too, so no write passes.
+/// gates cannot verify where ruled values land.
 fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result<(), Rejection> {
-    let read = matches!(
+    if matches!(
         statement,
         StatementKind::Query | StatementKind::Show(_) | StatementKind::Describe
-    );
-    if !read
-        && config
-            .rules
-            .iter()
-            .any(|rule| rule.key.iter().any(|segment| segment.contains('*')))
+    ) || !config.rules.iter().any(ColumnRule::is_wildcard)
     {
-        return Err(Rejection::WildcardWrite);
+        return Ok(());
     }
-    Ok(())
+    Err(Rejection::WildcardWrite)
 }
 
 /// Gates written columns, server-filled `hash` columns, then cascades and triggers.
@@ -649,8 +643,7 @@ pub(crate) fn is_ruled(relation: &RelationId, columns: Option<&[CatalogColumn]>,
 
 /// Reports whether `rule` names a column of `relation`.
 ///
-/// Only a wildcard rule consults `columns`: an exact rule covers its
-/// relation even when the list, read before a migration, lacks the column.
+/// Only a wildcard rule consults `columns`; an exact rule always covers its relation.
 fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogColumn]>) -> bool {
     let names = rule.key[..3]
         .iter()
@@ -660,13 +653,14 @@ fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogCo
             ColumnRule::fold(&relation.name),
         ])
         .all(|(segment, name)| ColumnRule::segment_matches(segment, &name));
-    names
-        && (!rule.key.iter().any(|segment| segment.contains('*'))
-            || columns.is_none_or(|columns| {
-                columns
-                    .iter()
-                    .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
-            }))
+    if !names || !rule.is_wildcard() {
+        return names;
+    }
+    columns.is_none_or(|columns| {
+        columns
+            .iter()
+            .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
+    })
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

@@ -34,8 +34,8 @@
 //!    other output column over a ruled source reads as its entity's
 //!    placeholder, `NULL` included; its ruled sources must share the entity.
 //! 9. A bare create target resolving outside the creation schema rejects.
-//! 10. While any wildcard rule exists, every statement but a query, `SHOW`,
-//!     or `DESCRIBE` rejects, `CREATE VIEW` and `EXPLAIN` of a write included.
+//! 10. While any wildcard rule exists, only a query, `SHOW`, or `DESCRIBE`
+//!     (or `EXPLAIN` of one) passes.
 //! 11. A write copying ruled values needs a bare copy into a target column
 //!     ruled with the same pair and named so a rule can match it; a computed
 //!     ruled value is laundering into any target. `CREATE VIEW` is exempt.

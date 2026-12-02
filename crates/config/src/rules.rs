@@ -191,9 +191,9 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
         }
-        // A key every name of which an earlier wildcard rule matches never applies: the first match wins.
+        // First match wins, so a covered key never applies.
         if let Some(other) = columns[..index].iter().find(|earlier| {
-            earlier.key.iter().any(|segment| segment.contains('*'))
+            earlier.is_wildcard()
                 && earlier
                     .key
                     .iter()
@@ -216,8 +216,7 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
 
 /// Returns whether `pattern` matches every name `key` matches.
 ///
-/// Each `*` of `key` becomes a space, which no segment holds, so only a
-/// `*` of `pattern` can match it.
+/// A `*` of `key` becomes a space, which no segment holds, so only a `*` of `pattern` matches it.
 fn covers(pattern: &str, key: &str) -> bool {
     privacy::ColumnRule::segment_matches(pattern, &key.replace('*', " "))
 }

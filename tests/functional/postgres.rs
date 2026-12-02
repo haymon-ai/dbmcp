@@ -5395,20 +5395,19 @@ async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, rmcp
         .map(|response| response.rows_affected)
 }
 
-/// A `*.*.*.*_id` rule hashing every `_id` column of every schema.
-fn wildcard_id_rule() -> privacy::ColumnRule {
-    privacy::ColumnRule {
-        name: "ids".into(),
-        item: 0,
-        key: ["*", "*", "*", "*_id"].map(String::from),
-        entity: "EMAIL_ADDRESS".parse().expect("known entity"),
-        operator: privacy::Operator::Hash,
-    }
-}
-
 #[tokio::test]
 async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
-    let handler = ruled_handler(None, 100, vec![wildcard_id_rule()]);
+    let handler = ruled_handler(
+        None,
+        100,
+        vec![privacy::ColumnRule {
+            name: "ids".into(),
+            item: 0,
+            key: ["*", "*", "*", "*_id"].map(String::from),
+            entity: "EMAIL_ADDRESS".parse().expect("known entity"),
+            operator: privacy::Operator::Hash,
+        }],
+    );
     let rows = ruled_read(
         &handler,
         "SELECT p.user_id, s.id FROM posts p, shadow.users s WHERE p.id = 1 AND s.id = 1",
