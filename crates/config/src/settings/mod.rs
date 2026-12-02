@@ -105,8 +105,8 @@ impl Settings {
 /// Reads every source named by `options` and returns each setting's winner.
 ///
 /// Warnings of the files read go to `warnings`, even on failure. When
-/// every file was read but values failed their checks, the transport a
-/// valid `transport` value selects goes to `transport`.
+/// every file was read and was well formed but values failed their checks,
+/// the transport a valid `transport` value selects goes to `transport`.
 ///
 /// # Errors
 ///
@@ -131,7 +131,10 @@ pub(crate) fn read(
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
     let files = ConfigFiles::read(config_files, &|name| layers.var(name), warnings)?;
     check(&files, &layers, home).map_err(|(errors, partial)| {
-        *transport = partial.transport();
+        // A structure error stops reading at its file; later files are unknown.
+        if files.structure().is_empty() {
+            *transport = partial.transport();
+        }
         LoadErrorKind::Settings(errors)
     })
 }

@@ -49,8 +49,8 @@ pub struct LoadError {
     pub warnings: Vec<String>,
     /// The transport a valid `transport` value selects, once every file was read.
     ///
-    /// `None` when no source sets it, or when a file list, read, parse, or
-    /// interpolation failure stopped loading first.
+    /// `None` when no source sets it, or when a file list, read, parse,
+    /// interpolation, or structure failure stopped loading first.
     pub transport: Option<Transport>,
     kind: LoadErrorKind,
 }
@@ -728,6 +728,16 @@ mod tests {
             .load()
             .expect_err("unknown transport");
         assert_eq!(bad_transport.transport, None);
+
+        let stopped = Fixture::new()
+            .config("base.yaml", "transport: stdio\ndatabse: {}\n")
+            .config("prod.yaml", "transport: http\n")
+            .load()
+            .expect_err("unknown key");
+        assert_eq!(
+            stopped.transport, None,
+            "a structure error stops before prod.yaml is read"
+        );
 
         let unread = Fixture::new()
             .env("DBMCP_TRANSPORT", "http")
