@@ -2494,14 +2494,7 @@ async fn log_mode_records_catalog_rounds_per_checked_statement() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn dbmcp");
-    let mut stderr = stderr.expect("stderr piped");
-    let collected = tokio::spawn(async move {
-        let mut text = String::new();
-        tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut text)
-            .await
-            .expect("stderr reads");
-        text
-    });
+    let stderr = probe::Stderr::capture(stderr.expect("stderr piped"));
     let client = ().serve(transport).await.expect("mcp handshake");
 
     // A table (1 round), a view (2), no relation (0), a refused filter on a ruled column (1).
@@ -2521,10 +2514,9 @@ async fn log_mode_records_catalog_rounds_per_checked_statement() {
     // `objects` runs no column-rule check.
     let _ = client.call_tool(CallToolRequestParams::new("objects")).await;
     client.cancel().await.expect("shutdown");
-    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), collected)
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.text())
         .await
-        .expect("dbmcp exits once stdin closes")
-        .expect("stderr task");
+        .expect("dbmcp exits once stdin closes");
 
     let points = histogram_points(&stderr, "dbmcp.policy.catalog.rounds");
     let mut total = (0, 0.0, f64::INFINITY, f64::NEG_INFINITY);

@@ -6,10 +6,7 @@ use thiserror::Error;
 /// Most analysis passes that miss names before rejecting with [`Rejection::CatalogPasses`].
 ///
 /// Each pass counts, including one whose missing names all name no relation
-/// and need no fetch; a view nests one more pass. A statement therefore runs
-/// at most this many catalog fetches: the last `dbmcp.policy.catalog.rounds`
-/// bucket bound in `dbmcp-telemetry` (`ROUNDS_BOUNDS`) and the telemetry docs
-/// assume it, so change them with it.
+/// and need no fetch; a view nests one more pass.
 pub const CATALOG_PASSES: usize = 16;
 
 /// A statement the column policy refuses to run, one variant per gate.

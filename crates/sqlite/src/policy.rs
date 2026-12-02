@@ -177,7 +177,7 @@ async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyze
         }
     }
     .await;
-    dbmcp_server::record_catalog_rounds(analysis.fetches());
+    dbmcp_server::record_catalog_rounds(analysis.rounds());
     resolved
 }
 

@@ -28,10 +28,10 @@ pub struct Analysis<'a> {
     dialect: Dialect,
     /// Every entry the backend supplied so far.
     catalog: Catalog,
-    /// Passes that reported missing names so far, fetched or not; the [`CATALOG_PASSES`] gate.
+    /// Passes that reported missing names so far, fetched or not.
     passes: usize,
-    /// Passes that returned [`Step::Missing`] so far: the backend's catalog fetches.
-    fetches: u64,
+    /// See [`Analysis::rounds`].
+    rounds: u64,
     /// The database names are read against; see [`Analysis::connected_to`].
     database: Option<String>,
     /// See [`Names`].
@@ -73,19 +73,16 @@ impl<'a> Analysis<'a> {
             dialect: dbmcp_sql::dialect(backend),
             catalog: Catalog::new(),
             passes: 0,
-            fetches: 0,
+            rounds: 0,
             database: None,
             names: Names::default(),
         }
     }
 
-    /// Returns how many catalog fetches the analysis asked for so far.
-    ///
-    /// Counts each [`Step::Missing`]; a pass whose missing names all name no
-    /// relation fetches nothing and is not counted.
+    /// Returns how many catalog fetches ([`Step::Missing`]) the analysis asked for so far.
     #[must_use]
-    pub const fn fetches(&self) -> u64 {
-        self.fetches
+    pub const fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     /// Records the schema an unqualified `CREATE` lands in; `None` when unknown.
@@ -167,7 +164,7 @@ impl<'a> Analysis<'a> {
                     }
                     self.passes += 1;
                     if !missing.is_empty() {
-                        self.fetches += 1;
+                        self.rounds += 1;
                         return Ok(Step::Missing(missing));
                     }
                 }
@@ -273,9 +270,14 @@ mod tests {
         let mut analysis = Analysis::new(sql, backend);
         analysis.connected_to(Some("app".into()));
         analysis.creates_in(creation.map(Into::into));
+        drive(&mut analysis, entry).expect("analysis")
+    }
+
+    /// Steps `analysis` to its end, answering each missing name with `entry`.
+    fn drive(analysis: &mut Analysis<'_>, entry: impl Fn(&WrittenName) -> Entry) -> Result<Analyzed, Rejection> {
         let mut entries = Vec::new();
         loop {
-            match analysis.step(entries).expect("analysis") {
+            match analysis.step(entries)? {
                 Step::Missing(names) => {
                     entries = names
                         .into_iter()
@@ -285,7 +287,7 @@ mod tests {
                         })
                         .collect();
                 }
-                Step::Done(analyzed) => return analyzed,
+                Step::Done(analyzed) => return Ok(analyzed),
             }
         }
     }
@@ -321,7 +323,7 @@ mod tests {
             assert!(matches!(analysis.step(Vec::new()), Ok(Step::Missing(_))));
         }
         assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogPasses);
-        assert_eq!(analysis.fetches(), 16);
+        assert_eq!(analysis.rounds(), 16);
     }
 
     #[test]
@@ -336,13 +338,13 @@ mod tests {
                 Rejection::Lineage(LineageClass::UnresolvedRelation),
                 "{sql}"
             );
-            assert_eq!(analysis.fetches(), 0, "{sql}");
+            assert_eq!(analysis.rounds(), 0, "{sql}");
         }
     }
 
     #[test]
-    fn fetches_count_each_catalog_round_trip() {
-        let view = |name: &WrittenName| match name.parts.last().map(|part| part.value.as_str()) {
+    fn rounds_count_each_catalog_fetch() {
+        let entry = |name: &WrittenName| match name.parts.last().map(|part| part.value.as_str()) {
             Some("v") => Entry::Resolved(Relation {
                 view_sql: Some("SELECT a FROM t".into()),
                 ..relation(RelationId::new("shop", "public", "v"), RelationKind::View, &["a"])
@@ -362,27 +364,11 @@ mod tests {
             ),
             ("SELECT z FROM t", Some(Rejection::Lineage(LineageClass::Column)), 1),
         ];
-        for (sql, rejection, fetches) in cases {
+        for (sql, rejection, rounds) in cases {
             let mut analysis = Analysis::new(sql, database::Backend::Postgres);
             analysis.connected_to(Some("app".into()));
-            let mut entries = Vec::new();
-            let ending = loop {
-                match analysis.step(entries) {
-                    Ok(Step::Missing(names)) => {
-                        entries = names
-                            .into_iter()
-                            .map(|(name, _)| {
-                                let entry = view(&name);
-                                (name, entry)
-                            })
-                            .collect();
-                    }
-                    Ok(Step::Done(_)) => break None,
-                    Err(rejection) => break Some(rejection),
-                }
-            };
-            assert_eq!(ending, rejection, "{sql}");
-            assert_eq!(analysis.fetches(), fetches, "{sql}");
+            assert_eq!(drive(&mut analysis, entry).err(), rejection, "{sql}");
+            assert_eq!(analysis.rounds(), rounds, "{sql}");
         }
     }
 

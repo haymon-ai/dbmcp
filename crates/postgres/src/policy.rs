@@ -317,7 +317,7 @@ async fn resolve(conn: &mut sqlx::PgConnection, sql: &str) -> Result<(Analyzed, 
         }
     }
     .await;
-    dbmcp_server::record_catalog_rounds(analysis.fetches());
+    dbmcp_server::record_catalog_rounds(analysis.rounds());
     resolved.map(|analyzed| (analyzed, owners))
 }
 

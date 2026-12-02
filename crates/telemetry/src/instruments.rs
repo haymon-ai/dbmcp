@@ -525,7 +525,32 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::too_many_lines, reason = "one table with a row per published instrument")]
+    fn histograms_have_the_published_bounds() {
+        let harness = Harness::new();
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+        harness.instruments.tool_output("read".into(), 100, false);
+        harness.instruments.record_catalog_rounds(2);
+
+        let exported = harness.export();
+        assert_eq!(
+            exported["dbmcp.policy.catalog.rounds"].bounds,
+            [0.0, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0]
+        );
+        assert_eq!(
+            exported["dbmcp.tool.output.size"].bounds,
+            [64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262_144.0, 1_048_576.0]
+        );
+        assert_eq!(
+            exported["dbmcp.tool.duration"].bounds,
+            [
+                0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
+            ]
+        );
+    }
+
+    #[test]
     fn instruments_have_the_published_names_kinds_units_and_attributes() {
         for (transport, spelled) in [(Transport::Stdio, "pipe"), (Transport::Http, "tcp")] {
             let harness = Harness::with(transport, || Some(SUPPORTED));
@@ -543,21 +568,6 @@ mod tests {
             harness.instruments.record_catalog_rounds(2);
 
             let exported = harness.export();
-            assert_eq!(
-                exported["dbmcp.policy.catalog.rounds"].bounds,
-                [0.0, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0]
-            );
-            assert_eq!(
-                exported["dbmcp.tool.output.size"].bounds,
-                [64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262_144.0, 1_048_576.0]
-            );
-            assert_eq!(
-                exported["dbmcp.tool.duration"].bounds,
-                [
-                    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0,
-                    300.0,
-                ]
-            );
             let shape: Vec<_> = exported
                 .into_iter()
                 .map(|(name, Metric { kind, unit, points, .. })| {
