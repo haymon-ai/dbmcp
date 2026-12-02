@@ -158,11 +158,13 @@ pub(crate) fn home() -> Option<std::path::PathBuf> {
 
 /// Reads stdin lines on a thread, so the caller can wait with a deadline.
 ///
-/// The channel closes at EOF or on a read error. A line that is not UTF-8
+/// The channel closes at EOF or on a read error, and at once when no
+/// thread can be started, so nothing is answered. A line that is not UTF-8
 /// is read lossily; it cannot parse as a request anyway.
 fn read_lines() -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
+    // A failed spawn drops the closure and its sender, closing the channel.
+    let _ = std::thread::Builder::new().spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buffer = Vec::new();
         loop {
