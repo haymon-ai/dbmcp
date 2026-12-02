@@ -13,6 +13,7 @@ use dbmcp_config::LoadError;
 #[derive(Debug, thiserror::Error)]
 #[error("{kind}")]
 pub struct Error {
+    #[source]
     pub(crate) kind: ErrorKind,
     /// Whether the stdio handshake was already answered with this error.
     pub(crate) answered: bool,
@@ -96,6 +97,15 @@ mod tests {
             ..LoadOptions::default()
         };
         dbmcp_config::load(&options).expect_err("missing config file")
+    }
+
+    #[test]
+    fn source_keeps_the_cause_chain() {
+        use std::error::Error as _;
+
+        let error = Error::from(ErrorKind::from(load_error()));
+        let kind = error.source().expect("the kind is the source");
+        assert_eq!(kind.to_string(), error.to_string());
     }
 
     #[test]
