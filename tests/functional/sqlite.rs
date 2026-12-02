@@ -2477,6 +2477,71 @@ async fn log_mode_records_durations_and_rounded_output_sizes() {
 }
 
 #[tokio::test]
+async fn log_mode_records_catalog_rounds_per_checked_statement() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("dbmcp.yaml");
+    std::fs::write(
+        &config,
+        "privacy:\n  rules:\n    email:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n",
+    )
+    .expect("write config");
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .arg("--config-file")
+        .arg(&config);
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let mut stderr = stderr.expect("stderr piped");
+    let collected = tokio::spawn(async move {
+        let mut text = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut text)
+            .await
+            .expect("stderr reads");
+        text
+    });
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    // A table (1 round), a view (2), no relation (0), a refused filter on a ruled column (1).
+    for query in [
+        "SELECT email FROM users",
+        "SELECT * FROM active_users",
+        "SELECT 1",
+        "SELECT id FROM users WHERE email = 'x'",
+    ] {
+        let arguments = serde_json::json!({ "query": query });
+        let _ = client
+            .call_tool(
+                CallToolRequestParams::new("read").with_arguments(arguments.as_object().cloned().expect("object")),
+            )
+            .await;
+    }
+    // `objects` runs no column-rule check.
+    let _ = client.call_tool(CallToolRequestParams::new("objects")).await;
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), collected)
+        .await
+        .expect("dbmcp exits once stdin closes")
+        .expect("stderr task");
+
+    let points = histogram_points(&stderr, "dbmcp.policy.catalog.rounds");
+    let mut total = (0, 0.0, f64::INFINITY, f64::NEG_INFINITY);
+    for point in &points {
+        total.0 += count(point);
+        total.1 += point["sum"].as_f64().expect("sum");
+        total.2 = total.2.min(point["min"].as_f64().expect("min"));
+        total.3 = total.3.max(point["max"].as_f64().expect("max"));
+    }
+    assert_eq!(
+        total,
+        (4, 4.0, 0.0, 2.0),
+        "one point per checked statement, refusals included:\n{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn telemetry_that_fails_to_start_says_why_at_every_log_level() {
     let dir = tempfile::tempdir().expect("tempdir");
     let ca = dir.path().join("ca.pem");

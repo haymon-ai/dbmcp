@@ -167,13 +167,18 @@ async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyze
     let schemas = queries::policy::schemas(&mut *conn).await?;
     let mut analysis = Analysis::new(sql, database::Backend::Sqlite);
     analysis.creates_in(Some("main".into()));
-    let mut entries = Vec::new();
-    loop {
-        match analysis.step(entries)? {
-            Step::Missing(names) => entries = fetch(conn, &schemas, names).await?,
-            Step::Done(analyzed) => return Ok(analyzed),
+    let resolved = async {
+        let mut entries = Vec::new();
+        loop {
+            match analysis.step(entries)? {
+                Step::Missing(names) => entries = fetch(conn, &schemas, names).await?,
+                Step::Done(analyzed) => return Ok(analyzed),
+            }
         }
     }
+    .await;
+    dbmcp_server::record_catalog_rounds(analysis.fetches());
+    resolved
 }
 
 /// Lists the relations named `tables` in any schema, in name-resolution order.

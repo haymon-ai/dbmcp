@@ -496,13 +496,18 @@ async fn resolve(
         analysis.mismatch(reason);
     }
     let mut owners = Vec::new();
-    let mut entries = Vec::new();
-    loop {
-        match analysis.step(entries)? {
-            Step::Missing(names) => entries = fetch(conn, &probe, names, &mut owners).await?,
-            Step::Done(analyzed) => return Ok((analyzed, probe, owners)),
+    let resolved = async {
+        let mut entries = Vec::new();
+        loop {
+            match analysis.step(entries)? {
+                Step::Missing(names) => entries = fetch(conn, &probe, names, &mut owners).await?,
+                Step::Done(analyzed) => return Ok(analyzed),
+            }
         }
     }
+    .await;
+    dbmcp_server::record_catalog_rounds(analysis.fetches());
+    resolved.map(|analyzed| (analyzed, probe, owners))
 }
 
 /// Builds a catalog entry for each of `names`, read in batched queries.

@@ -12,6 +12,7 @@ pub mod tool;
 pub mod truncate;
 pub mod types;
 
+pub use dbmcp_telemetry::record_catalog_rounds;
 pub use schema::{input_schema, output_schema};
 pub use server::{PoolFuture, Pools, Server, server_info};
 pub use tool::{ErrorContext, ToolHandler, ToolRouterExt, ToolSpec};
