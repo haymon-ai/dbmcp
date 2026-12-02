@@ -12,7 +12,7 @@ use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server};
 use dbmcp_sql::{error_kind, support};
-use dbmcp_sqlite::SqliteHandler;
+use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database, privacy};
@@ -195,12 +195,8 @@ pub(crate) fn build_server(
 
 /// Maps a handler constructor result into a [`Server`], failing closed.
 #[allow(clippy::result_large_err)]
-fn init<H, E>(handler: Result<H, E>) -> Result<Server, ErrorKind>
-where
-    H: Into<Server>,
-    E: std::fmt::Display,
-{
-    handler.map(Into::into).map_err(|e| ErrorKind::Privacy(e.to_string()))
+fn init<H: Into<Server>>(handler: Result<H, RedactorInitError>) -> Result<Server, ErrorKind> {
+    handler.map(Into::into).map_err(ErrorKind::Privacy)
 }
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
@@ -407,7 +403,9 @@ mod tests {
                 ExitReason::Ssh,
             ),
             (
-                Err(ErrorKind::Privacy("model failed to load".into())),
+                Err(ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner(
+                    "model failed to load".into(),
+                ))),
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),

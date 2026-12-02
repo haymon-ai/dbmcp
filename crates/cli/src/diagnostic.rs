@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use dbmcp_sqlite::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
@@ -62,7 +63,7 @@ impl Report {
     pub(crate) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
             ErrorKind::Ssh(error) => ("SSH tunnel", ssh(error)),
-            ErrorKind::Privacy(text) => ("privacy", privacy(text, config)),
+            ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
             _ => return None,
         };
         Some(Self {
@@ -187,14 +188,13 @@ fn ssh(error: &SshError) -> String {
 }
 
 /// Replaces a handler init failure's third-party text with a fixed reason.
-fn privacy(text: &str, config: &Config) -> String {
-    let model = config.privacy.as_ref().and_then(|privacy| privacy.model.as_ref());
-    match model {
-        Some(model) if text.contains("NER") => {
-            format!("NER model load failed ({}); {SEE_LOG}", model.display())
-        }
-        _ if text.contains("random privacy key") => format!("failed to generate a random privacy key; {SEE_LOG}"),
-        _ => format!("failed to initialise the privacy engine; {SEE_LOG}"),
+fn privacy(error: &RedactorInitError, config: &Config) -> String {
+    match error {
+        RedactorInitError::Ner(_) => match config.privacy.as_ref().and_then(|privacy| privacy.model.as_ref()) {
+            Some(model) => format!("NER model load failed ({}); {SEE_LOG}", model.display()),
+            None => format!("NER model load failed; {SEE_LOG}"),
+        },
+        RedactorInitError::Rng(_) => format!("failed to generate a random privacy key; {SEE_LOG}"),
     }
 }
 
@@ -337,26 +337,17 @@ mod tests {
             ssh: None,
             telemetry: Err(telemetry::Off::Mode),
         };
-        let problem = |text: &str, config: &Config| {
-            let report = Report::init(&ErrorKind::Privacy(text.into()), config).expect("an init failure");
+        let problem = |config: &Config| {
+            let error = RedactorInitError::Ner("MARKER-ort".into());
+            let report = Report::init(&ErrorKind::Privacy(error), config).expect("an init failure");
             assert_eq!(report.class, "privacy");
             report.problems.concat()
         };
-
-        let ner = "NER engine initialisation failed: NER model load failed: MARKER-ort";
         assert_eq!(
-            problem(ner, &config(Some("/models/ner"))),
+            problem(&config(Some("/models/ner"))),
             format!("NER model load failed (/models/ner); {SEE_LOG}")
         );
-        assert_eq!(
-            problem("failed to generate a random privacy key: MARKER-os", &config(None)),
-            format!("failed to generate a random privacy key; {SEE_LOG}")
-        );
-        assert_eq!(
-            problem(ner, &config(None)),
-            format!("failed to initialise the privacy engine; {SEE_LOG}"),
-            "without a model the NER text is not trusted"
-        );
+        assert_eq!(problem(&config(None)), format!("NER model load failed; {SEE_LOG}"));
     }
 
     #[test]

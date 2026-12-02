@@ -11,4 +11,5 @@ mod queries;
 mod tools;
 pub mod types;
 
+pub use dbmcp_privacy::RedactorInitError;
 pub use handler::SqliteHandler;

@@ -72,7 +72,7 @@ pub(crate) enum ErrorKind {
 
     /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
-    Privacy(String),
+    Privacy(dbmcp_sqlite::RedactorInitError),
 }
 
 #[cfg(test)]
