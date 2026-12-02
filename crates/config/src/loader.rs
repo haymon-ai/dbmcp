@@ -653,6 +653,63 @@ mod tests {
     }
 
     #[test]
+    fn failed_load_splits_into_class_and_problems() {
+        let mut missing = Fixture::new();
+        missing.options.config_files.push("missing.yaml".into());
+        let cases = [
+            (Fixture::new().env("DBMCP_CONFIG_FILE", "a.yaml,"), "invalid file list"),
+            (missing, "failed to read config file"),
+            (
+                Fixture::new().config("dbmcp.yaml", "database: [\n"),
+                "failed to parse config file",
+            ),
+            (
+                Fixture::new().config("dbmcp.yaml", "database:\n  name: ${GONE:?unset}\n"),
+                "failed to interpolate config file",
+            ),
+            (Fixture::new().env("DBMCP_DB_PORT", "abc"), "invalid settings"),
+            (
+                Fixture::new().env("DBMCP_DB_BACKEND", "sqlite"),
+                "configuration validation failed",
+            ),
+        ];
+        for (fixture, class) in cases {
+            let error = fixture.load().expect_err("load must fail");
+            let message = error.to_string();
+            assert_eq!(error.class(), class, "{message}");
+            // A file list error is one line naming its origin, without a header.
+            if class != "invalid file list" {
+                assert!(message.starts_with(class), "{message}");
+            }
+            let problems = error.problems();
+            assert!(!problems.is_empty(), "{message}");
+            for problem in problems {
+                assert!(message.contains(&problem), "{problem:?} not in {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn env_file_problems_name_their_file() {
+        let fixture = Fixture::new().env_file(".env", "not a variable\n");
+        let error = fixture.load().expect_err("broken env file");
+        assert_eq!(error.class(), "failed to load env file");
+        let path = fixture.dir.path().join(".env").display().to_string();
+        let message = error.to_string();
+        let problems = error.problems();
+        assert!(!problems.is_empty(), "{message}");
+        for problem in problems {
+            let bullet = problem
+                .strip_prefix(&format!("{path}: "))
+                .unwrap_or_else(|| panic!("{problem:?} does not name {path}"));
+            assert!(
+                message.contains(&format!("\n  - {bullet}")),
+                "{bullet:?} not in {message}"
+            );
+        }
+    }
+
+    #[test]
     fn failed_load_reports_the_transport_it_read() {
         let from_file = Fixture::new()
             .config("dbmcp.yaml", "transport: http\ndatabase:\n  port: abc\n")
