@@ -42,3 +42,23 @@ failed to interpolate config file /srv/dbmcp/dbmcp.yaml:
 ```
 
 A removed per-setting flag is rejected by the argument parser with exit code 2 (`error: unexpected argument '--db-backend' found`). See [Migrating from CLI flags](/configuration#migrating-from-cli-flags) for the variable that replaces each flag.
+
+## What your MCP client shows
+
+When an MCP client starts dbmcp over stdio and startup fails, dbmcp answers the client's handshake with the error before it exits, so the client can show why instead of a bare "connection closed". dbmcp answers the `server/discover` probe with JSON-RPC error `-32601` and `initialize` (and any other request) with `-32603`. The message starts with one line that names the problem, for example:
+
+```text
+dbmcp could not start: invalid settings: DBMCP_DB_PORT: database.port: expected non-negative integer, found string
+```
+
+It continues with every problem, any load warnings, and a reminder to fix the config and restart the server. Claude Code shows the start of this line in `/mcp` and to the model; other clients show the whole message.
+
+The client's copy differs from stderr in three ways: paths under your home directory start with `~`, a `${VAR:?message}` shows only the variable name, and errors from the SSH key parser or the NER model loader are replaced with a fixed reason that points to the server log. stderr keeps the full text, and the exit code is unchanged (1, or 2 for a command-line error).
+
+dbmcp answers only when stdin is not a terminal and the transport is stdio. When `transport` is `http`, in the process environment, an env file, or a config file, it exits at once as before. A config file dbmcp cannot read, parse, or match to the config schema hides its `transport` and that of the config files after it; `DBMCP_TRANSPORT` in the process environment or an env file still counts. An env file dbmcp cannot read leaves only the process environment. When no source dbmcp could read selects `http`, it waits at most 10 seconds for a request on an open stdin.
+
+In Claude Code:
+
+- Text that matches a value you set in the server's `env` shows as `[redacted]`, so a message can lose a path or name that happens to contain one. stderr is unchanged.
+- A plugin server that failed to start is not retried for 15 minutes; meanwhile `/mcp` shows `Skipping connection (recent failure cached …)` instead of dbmcp's message. After fixing the config, choose **Reconnect** in `/mcp`. To read the error while the failure is cached, start dbmcp yourself with the same settings and send an `initialize` request on stdin.
+

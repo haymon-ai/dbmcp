@@ -7,12 +7,14 @@ use std::process::ExitCode;
 
 use dbmcp_config::LoadError;
 
+use crate::args::EnvironmentError;
+
 /// Error returned when the CLI fails to start or run the server.
 ///
 /// The underlying cause is private; render it with [`std::fmt::Display`].
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
-pub struct Error(#[from] ErrorKind);
+pub struct Error(#[from] pub(crate) ErrorKind);
 
 impl Error {
     /// Returns the process exit code that matches this error.
@@ -38,11 +40,11 @@ pub(crate) enum ErrorKind {
     ///
     /// clap's rendered message ends with a newline, which is trimmed here.
     #[error("{}", .0.to_string().trim_end())]
-    Arguments(#[from] clap::Error),
+    Arguments(clap::Error),
 
     /// MCP transport failed to initialize.
     #[error("transport error: {0}")]
-    Transport(#[from] rmcp::service::ServerInitializeError),
+    Transport(rmcp::service::ServerInitializeError),
 
     /// The HTTP listener could not bind.
     #[error(transparent)]
@@ -52,21 +54,25 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
+    /// The process environment could not be read before loading.
+    #[error(transparent)]
+    Environment(#[from] EnvironmentError),
+
     /// The configuration could not be loaded or failed validation.
     #[error(transparent)]
     Config(#[from] LoadError),
 
     /// The stdio server task panicked or was cancelled.
     #[error("stdio server task terminated abnormally: {0}")]
-    Task(#[from] tokio::task::JoinError),
+    Task(tokio::task::JoinError),
 
     /// The SSH tunnel failed to start.
     #[error("server initialisation failed: {0}")]
-    Ssh(String),
+    Ssh(dbmcp_ssh::SshError),
 
     /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
-    Privacy(String),
+    Privacy(dbmcp_sqlite::RedactorInitError),
 }
 
 #[cfg(test)]
@@ -82,10 +88,55 @@ mod tests {
         dbmcp_config::load(&options).expect_err("missing config file")
     }
 
+    /// Asserts that no cause in `error`'s source chain repeats in its message.
+    #[track_caller]
+    fn assert_cause_shown_once(kind: ErrorKind) {
+        use std::error::Error as _;
+
+        let error = Error::from(kind);
+        let shown = error.to_string();
+        let mut cause = error.source();
+        while let Some(source) = cause {
+            assert!(
+                !shown.contains(source.to_string().trim()),
+                "{shown:?} repeats its source {source:?}"
+            );
+            cause = source.source();
+        }
+    }
+
+    #[test]
+    fn each_failure_shows_its_cause_once() {
+        let io = || std::io::Error::other("disk on fire");
+        let unknown = crate::cli::command("dbmcp", "0.0.0")
+            .try_get_matches_from(["dbmcp", "--bogus"])
+            .expect_err("unknown flag");
+        let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
+        let panicked = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime builds")
+            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
+            .expect_err("the task panics");
+        for kind in [
+            ErrorKind::Arguments(unknown),
+            ErrorKind::Transport(closed),
+            ErrorKind::Bind(io()),
+            ErrorKind::Io(io()),
+            ErrorKind::Environment(EnvironmentError::NotUtf8("DBMCP_DB_NAME".into())),
+            ErrorKind::Environment(EnvironmentError::WorkingDir(io())),
+            ErrorKind::Config(load_error()),
+            ErrorKind::Task(panicked),
+            ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
+            ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner("model".into())),
+        ] {
+            assert_cause_shown_once(kind);
+        }
+    }
+
     #[test]
     fn argument_error_keeps_clap_exit_code() {
         let clap_error = clap::Error::new(clap::error::ErrorKind::UnknownArgument);
-        let error = Error::from(ErrorKind::from(clap_error));
+        let error = Error::from(ErrorKind::Arguments(clap_error));
         assert_eq!(error.exit_code(), ExitCode::from(2));
     }
 

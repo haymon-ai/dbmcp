@@ -22,7 +22,7 @@ pub(crate) async fn serve(server: Server, signal: impl Future<Output = ()>) -> R
     let mut signal = std::pin::pin!(signal);
     let transport = rmcp::transport::io::stdio();
     let running = tokio::select! {
-        running = server.serve(transport) => running?,
+        running = server.serve(transport) => running.map_err(ErrorKind::Transport)?,
         () = &mut signal => return Ok(()),
     };
 
@@ -31,7 +31,7 @@ pub(crate) async fn serve(server: Server, signal: impl Future<Output = ()>) -> R
     // service via `RunningService`'s `Drop`.
     tokio::select! {
         res = running.waiting() => {
-            res?;
+            res.map_err(ErrorKind::Task)?;
         }
         () = signal => {}
     }

@@ -169,6 +169,10 @@ tokio = { workspace = true }
 libc = { workspace = true }
 
 [[test]]
+name = "startup"
+path = "tests/startup.rs"
+
+[[test]]
 name = "functional_mysql"
 path = "tests/functional/mysql.rs"
 

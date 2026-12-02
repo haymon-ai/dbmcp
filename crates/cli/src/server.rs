@@ -12,12 +12,13 @@ use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server};
 use dbmcp_sql::{error_kind, support};
-use dbmcp_sqlite::SqliteHandler;
+use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
+use crate::answer::Answer;
 use crate::error::ErrorKind;
 use crate::{http, stdio};
 
@@ -88,8 +89,14 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
+            let answer = Answer::new(&error, Some(config));
+            // Beside the telemetry close, so the client gets the error
+            // without waiting for the export.
+            let respond = async move {
+                let _ = tokio::task::spawn_blocking(move || answer.send()).await;
+            };
             let ended = Err(error);
-            telemetry.shutdown(exit_reason(&ended)).await;
+            tokio::join!(telemetry.shutdown(exit_reason(&ended)), respond);
             return ended;
         }
     };
@@ -130,9 +137,13 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Arguments(_) | ErrorKind::Config(_)) => {
-            ExitReason::Other
-        }
+        Err(
+            ErrorKind::Io(_)
+            | ErrorKind::Environment(_)
+            | ErrorKind::Task(_)
+            | ErrorKind::Arguments(_)
+            | ErrorKind::Config(_),
+        ) => ExitReason::Other,
     }
 }
 
@@ -144,7 +155,7 @@ async fn connect(config: &Config) -> Result<(Option<TunnelHandle>, Server), Erro
     };
     let tunnel = Tunnel::start(ssh, &config.database.host, config.database.port)
         .await
-        .map_err(|e| ErrorKind::Ssh(e.to_string()))?;
+        .map_err(ErrorKind::Ssh)?;
     let local_addr = tunnel.local_addr();
     let mut tunnelled = config.database.clone();
     tunnelled.host = local_addr.ip().to_string();
@@ -175,12 +186,8 @@ pub(crate) fn build_server(
 
 /// Maps a handler constructor result into a [`Server`], failing closed.
 #[allow(clippy::result_large_err)]
-fn init<H, E>(handler: Result<H, E>) -> Result<Server, ErrorKind>
-where
-    H: Into<Server>,
-    E: std::fmt::Display,
-{
-    handler.map(Into::into).map_err(|e| ErrorKind::Privacy(e.to_string()))
+fn init<H: Into<Server>>(handler: Result<H, RedactorInitError>) -> Result<Server, ErrorKind> {
+    handler.map(Into::into).map_err(ErrorKind::Privacy)
 }
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
@@ -382,9 +389,14 @@ mod tests {
         let cases = [
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task(panicked)), ExitReason::Other),
-            (Err(ErrorKind::Ssh("handshake failed".into())), ExitReason::Ssh),
             (
-                Err(ErrorKind::Privacy("model failed to load".into())),
+                Err(ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials)),
+                ExitReason::Ssh,
+            ),
+            (
+                Err(ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner(
+                    "model failed to load".into(),
+                ))),
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),

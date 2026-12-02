@@ -4,6 +4,7 @@
 //! configuration, initialises tracing, and serves the selected transport
 //! (`stdio` or `http`).
 
+mod answer;
 mod args;
 mod cli;
 mod error;
@@ -12,5 +13,6 @@ mod probe;
 mod server;
 mod stdio;
 
+pub use answer::report;
 pub use cli::run;
 pub use error::Error;

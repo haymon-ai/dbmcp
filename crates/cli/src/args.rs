@@ -18,6 +18,16 @@ or the YAML config files (--config-file), ranked process env > env files >
 config files > defaults.
 Every setting is listed at https://dbmcp.haymon.ai/configuration";
 
+/// Why the process environment could not be read before loading.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum EnvironmentError {
+    #[error("{0} is not valid UTF-8")]
+    NotUtf8(String),
+
+    #[error(transparent)]
+    WorkingDir(std::io::Error),
+}
+
 /// Top-level CLI arguments parsed by clap.
 #[derive(Debug, Parser)]
 #[command(about = "The privacy first MCP server for SQL databases.", after_help = AFTER_HELP)]
@@ -38,9 +48,9 @@ impl Arguments {
     ///
     /// # Errors
     ///
-    /// Returns an I/O error when the current directory cannot be read or a
-    /// `DBMCP_*` variable is not valid UTF-8.
-    pub(crate) fn load_options(&self) -> std::io::Result<LoadOptions> {
+    /// Returns [`EnvironmentError`] when the current directory cannot be
+    /// read or a `DBMCP_*` variable is not valid UTF-8.
+    pub(crate) fn load_options(&self) -> Result<LoadOptions, EnvironmentError> {
         let mut environment = HashMap::new();
         for (name, value) in std::env::vars_os() {
             match (name.into_string(), value.into_string()) {
@@ -48,7 +58,7 @@ impl Arguments {
                     environment.insert(name, value);
                 }
                 (Ok(name), Err(_)) if name.starts_with("DBMCP_") => {
-                    return Err(std::io::Error::other(format!("{name} is not valid UTF-8")));
+                    return Err(EnvironmentError::NotUtf8(name));
                 }
                 // Other non-UTF-8 entries cannot name a setting or a `${}` variable.
                 _ => {}
@@ -58,7 +68,7 @@ impl Arguments {
             config_files: self.config_file.clone(),
             env_files: self.env_file.clone(),
             environment,
-            working_dir: std::env::current_dir()?,
+            working_dir: std::env::current_dir().map_err(EnvironmentError::WorkingDir)?,
             home: dbmcp_config::home_dir(),
         })
     }
