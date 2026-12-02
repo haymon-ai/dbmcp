@@ -148,29 +148,33 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     create_target(lineage, names)?;
     let family = lineage.target.as_ref().and_then(|target| names.families.get(target));
     let effects = effects(statement, family.is_some_and(|family| family.partitioned));
+    wildcard_write(statement, config)?;
     if *statement != StatementKind::CreateView
         && let Some(target) = &lineage.target
     {
-        wildcard_write(target, config)?;
         writes(lineage, effects, target, config, names)?;
     }
     row_movement(lineage, effects, config, names)?;
     Ok(Plan { columns })
 }
 
-/// Refuses a write while any wildcard rule exists.
+/// Refuses every statement but a read while any wildcard rule exists.
 ///
 /// A wildcard rule cannot name the columns a write may fill, so the write
-/// gates cannot verify where ruled values land.
-fn wildcard_write(target: &RelationId, config: &privacy::Config) -> Result<(), Rejection> {
-    if config
-        .rules
-        .iter()
-        .any(|rule| rule.key.iter().any(|segment| segment.contains('*')))
+/// gates cannot verify where ruled values land. `CREATE VIEW` and a write
+/// whose target binds to nothing are refused too, so no write passes.
+fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result<(), Rejection> {
+    let read = matches!(
+        statement,
+        StatementKind::Query | StatementKind::Show(_) | StatementKind::Describe
+    );
+    if !read
+        && config
+            .rules
+            .iter()
+            .any(|rule| rule.key.iter().any(|segment| segment.contains('*')))
     {
-        return Err(Rejection::WildcardWrite {
-            relation: relation_name(target),
-        });
+        return Err(Rejection::WildcardWrite);
     }
     Ok(())
 }
@@ -644,6 +648,9 @@ pub(crate) fn is_ruled(relation: &RelationId, columns: Option<&[CatalogColumn]>,
 }
 
 /// Reports whether `rule` names a column of `relation`.
+///
+/// Only a wildcard rule consults `columns`: an exact rule covers its
+/// relation even when the list, read before a migration, lacks the column.
 fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogColumn]>) -> bool {
     let names = rule.key[..3]
         .iter()
@@ -654,11 +661,12 @@ fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogCo
         ])
         .all(|(segment, name)| ColumnRule::segment_matches(segment, &name));
     names
-        && columns.is_none_or(|columns| {
-            columns
-                .iter()
-                .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
-        })
+        && (!rule.key.iter().any(|segment| segment.contains('*'))
+            || columns.is_none_or(|columns| {
+                columns
+                    .iter()
+                    .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
+            }))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

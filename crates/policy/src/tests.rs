@@ -198,8 +198,16 @@ fn a_wildcard_rule_refuses_every_write() {
     let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
     let lineage = write("users", "name", vec![], StatementKind::Insert);
     let rejection = pg(&lineage, &config).expect_err("refused");
-    assert!(matches!(rejection, Rejection::WildcardWrite { .. }));
+    assert!(matches!(rejection, Rejection::WildcardWrite));
     assert_eq!(rejection.gate(), "wildcard");
+    // `CREATE VIEW`, and a write whose target binds to nothing.
+    let view = write("v", "name", vec![], StatementKind::CreateView);
+    assert!(matches!(pg(&view, &config), Err(Rejection::WildcardWrite)));
+    let mut drop = select(vec![]);
+    drop.statement = StatementKind::Drop;
+    assert!(matches!(pg(&drop, &config), Err(Rejection::WildcardWrite)));
+    // Reads still pass.
+    assert!(pg(&select(vec![vec![col("users", "name")]]), &config).is_ok());
 }
 
 #[test]
@@ -211,6 +219,24 @@ fn a_column_wildcard_rules_known_columns_only() {
     assert!(!is_ruled(&table("orders"), known("orders"), &config));
     // Unknown columns stay ruled, so a wildcard never fails open.
     assert!(is_ruled(&table("orders"), None, &config));
+}
+
+#[test]
+fn an_exact_rule_rules_its_relation_whatever_the_column_list() {
+    // A migration may add the ruled column after the catalog read.
+    let config = config(vec![ssn("shop.public.users.ssn")]);
+    let names = facts(&[("users", &[("name", NONE)])]);
+    let known = names.facts.get(&table("users")).map(|facts| facts.columns.as_slice());
+    assert!(is_ruled(&table("users"), known, &config));
+}
+
+#[test]
+fn a_table_wildcard_with_an_exact_column_rules_known_columns_only() {
+    let config = config(vec![ssn("*.*.*.ssn")]);
+    let names = facts(&[("users", &[("ssn", NONE)]), ("orders", &[("name", NONE)])]);
+    let known = |name: &str| names.facts.get(&table(name)).map(|facts| facts.columns.as_slice());
+    assert!(is_ruled(&table("users"), known("users"), &config));
+    assert!(!is_ruled(&table("orders"), known("orders"), &config));
 }
 
 #[test]

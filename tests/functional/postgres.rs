@@ -5395,6 +5395,34 @@ async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, rmcp
         .map(|response| response.rows_affected)
 }
 
+/// A `*.*.*.*_id` rule hashing every `_id` column of every schema.
+fn wildcard_id_rule() -> privacy::ColumnRule {
+    privacy::ColumnRule {
+        name: "ids".into(),
+        item: 0,
+        key: ["*", "*", "*", "*_id"].map(String::from),
+        entity: "EMAIL_ADDRESS".parse().expect("known entity"),
+        operator: privacy::Operator::Hash,
+    }
+}
+
+#[tokio::test]
+async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
+    let handler = ruled_handler(None, 100, vec![wildcard_id_rule()]);
+    let rows = ruled_read(
+        &handler,
+        "SELECT p.user_id, s.id FROM posts p, shadow.users s WHERE p.id = 1 AND s.id = 1",
+    )
+    .await
+    .expect("read");
+    assert!(is_email_token(&rows[0]["user_id"]), "{}", rows[0]);
+    assert_eq!(rows[0]["id"], 1, "{}", rows[0]);
+    let error = ruled_write(&handler, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')")
+        .await
+        .expect_err("refused");
+    assert!(error.message.contains("wildcard"), "{}", error.message);
+}
+
 /// Counts the rows of `table` whose `id` is `id`.
 async fn count_id(handler: &PostgresHandler, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
