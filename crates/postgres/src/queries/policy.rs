@@ -4,10 +4,10 @@
 //! rows; folding them into catalog entries stays in `crate::policy`.
 
 use dbmcp_policy::Access;
+use dbmcp_sql::Dialect;
+use dbmcp_sql::sanitize::quote_ident;
 use sqlx::postgres::PgRow;
 use sqlx::{FromRow as _, Row as _, SqlStr, Transaction};
-
-use super::ident;
 
 /// Starts a read-only transaction.
 const BEGIN_READ: &str = "START TRANSACTION READ ONLY";
@@ -187,9 +187,10 @@ pub(crate) type Writes = (
 
 /// Returns the quoted, qualified name `to_regclass` reads for `name` in `schema`.
 fn regclass(schema: Option<&str>, name: &str) -> String {
+    let name = quote_ident(name, Dialect::Postgres);
     match schema {
-        Some(schema) => format!("{}.{}", ident::quote(schema), ident::quote(name)),
-        None => ident::quote(name),
+        Some(schema) => format!("{}.{name}", quote_ident(schema, Dialect::Postgres)),
+        None => name,
     }
 }
 
@@ -203,7 +204,10 @@ pub(crate) async fn resolve(
     names: &[(Option<&str>, &str)],
 ) -> Result<Vec<(Resolved, Writes)>, sqlx::Error> {
     let regclasses: Vec<String> = names.iter().map(|&(schema, name)| regclass(schema, name)).collect();
-    let schemas: Vec<Option<String>> = names.iter().map(|&(schema, _)| schema.map(ident::quote)).collect();
+    let schemas: Vec<Option<String>> = names
+        .iter()
+        .map(|&(schema, _)| schema.map(|schema| quote_ident(schema, Dialect::Postgres)))
+        .collect();
     let rows: Vec<PgRow> = sqlx::query(RESOLVE)
         .bind(regclasses)
         .bind(schemas)
