@@ -251,7 +251,7 @@ Returns the execution plan for a SQL query. Supports an optional `analyze` param
 
 ## Telemetry 📊
 
-dbmcp sends usage metrics (versions, OS, database type, MCP client, tool-call counts and durations, and one feature setting's state; no SQL, no data, no identifiers) to the dbmcp maintainers. Turn it off with `DBMCP_TELEMETRY_MODE=off`; `DO_NOT_TRACK=1` also stops it unless you set your own collector. dbmcp does not detect CI, so set one of them there. See [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry) for the full payload.
+dbmcp sends usage metrics (versions, OS, database type, MCP client, tool-call counts, durations and output sizes, and one feature setting's state; no SQL, no data, no identifiers) to the dbmcp maintainers. Turn it off with `DBMCP_TELEMETRY_MODE=off`; `DO_NOT_TRACK=1` also stops it unless you set your own collector. dbmcp does not detect CI, so set one of them there. See [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry) for the full payload.
 
 ## Testing 🧪
 

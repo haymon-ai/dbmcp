@@ -20,8 +20,10 @@
 //!
 //! Every routed call is counted and timed by `dbmcp-telemetry`, from route
 //! entry to its final result; an error's value-free `kind` marker classifies
-//! it but never reaches the client.
+//! it but never reaches the client. A successful call also records its
+//! result's chars, before the envelope.
 
+use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -271,6 +273,11 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
             },
             Err(error) => (outcome(&error), Err(error)),
         };
+        if outcome == Outcome::Ok
+            && let Ok(result) = &result
+        {
+            record_output(T::name(), result);
+        }
         if let Ok(result) = &mut result {
             mark_untrusted(result);
         }
@@ -283,6 +290,23 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
         );
         result
     })
+}
+
+/// Records the chars of a successful result's text, before the envelope wraps it.
+fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
+    let chars: usize = result
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            ContentBlock::Text(text) => Some(text.text.chars().count()),
+            _ => None,
+        })
+        .sum();
+    let truncated = result
+        .structured_content
+        .as_ref()
+        .is_some_and(|value| value["truncated"] == true);
+    dbmcp_telemetry::tool_output(name, chars, truncated);
 }
 
 async fn call<H: ToolHandler, T: AsyncTool<H>>(
@@ -347,8 +371,6 @@ impl<H: ToolHandler> ToolRouterExt<H> for ToolRouter<H> {
 
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use rmcp::model::ToolAnnotations;
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};

@@ -2351,8 +2351,8 @@ async fn log_mode_prints_the_decoded_preview_at_exit_within_two_seconds() {
     assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
 }
 
-/// Each `dbmcp.tool.duration` point in a `log` preview: its `error.type` and count.
-fn durations(stderr: &str) -> Vec<(Option<String>, u64)> {
+/// Each data point of histogram `name` in a `log` preview.
+fn histogram_points(stderr: &str, name: &str) -> Vec<Value> {
     let mut points = Vec::new();
     for (start, _) in stderr.match_indices("telemetry: POST ") {
         let json = &stderr[start..];
@@ -2368,32 +2368,44 @@ fn durations(stderr: &str) -> Vec<(Option<String>, u64)> {
             .flatten()
             .flat_map(|resource| resource["scopeMetrics"].as_array().into_iter().flatten())
             .flat_map(|scope| scope["metrics"].as_array().into_iter().flatten())
-            .filter(|metric| metric["name"] == "dbmcp.tool.duration");
+            .filter(|metric| metric["name"] == name);
         for metric in metrics {
-            for point in metric["histogram"]["dataPoints"].as_array().into_iter().flatten() {
-                let error = point["attributes"]
+            points.extend(
+                metric["histogram"]["dataPoints"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .find(|attribute| attribute["key"] == "error.type")
-                    .and_then(|attribute| attribute["value"]["stringValue"].as_str())
-                    .map(ToOwned::to_owned);
-                let count = point["count"]
-                    .as_str()
-                    .and_then(|count| count.parse().ok())
-                    .expect("count is a u64 string");
-                points.push((error, count));
-            }
+                    .cloned(),
+            );
         }
     }
-    points.sort();
     points
 }
 
+/// The value of attribute `key` on an exported data point.
+fn attribute<'a>(point: &'a Value, key: &str) -> Option<&'a Value> {
+    point["attributes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|attribute| attribute["key"] == key)
+        .map(|attribute| &attribute["value"])
+}
+
+/// A data point's count, sent as a u64 string.
+fn count(point: &Value) -> u64 {
+    point["count"]
+        .as_str()
+        .and_then(|count| count.parse().ok())
+        .expect("count is a u64 string")
+}
+
 #[tokio::test]
-async fn log_mode_records_one_duration_per_tool_call_rejections_included() {
+async fn log_mode_records_durations_and_rounded_output_sizes() {
     let mut command = sqlite_command();
-    command.env("DBMCP_TELEMETRY_MODE", "log");
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .env("DBMCP_DB_MAX_CELL_CHARS", "2");
     let (transport, stderr) = TokioChildProcess::builder(command)
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -2408,7 +2420,13 @@ async fn log_mode_records_one_duration_per_tool_call_rejections_included() {
     });
     let client = ().serve(transport).await.expect("mcp handshake");
 
-    for query in [serde_json::json!(5), serde_json::json!("SELECT 1")] {
+    // Fits, is cut by the cell cap, fails in the database, is rejected.
+    for query in [
+        serde_json::json!("SELECT 'ab' AS v"),
+        serde_json::json!("SELECT 'abcdef' AS v"),
+        serde_json::json!("SELECT * FROM no_such_table"),
+        serde_json::json!(5),
+    ] {
         let arguments = serde_json::json!({ "query": query });
         let _ = client
             .call_tool(
@@ -2422,10 +2440,39 @@ async fn log_mode_records_one_duration_per_tool_call_rejections_included() {
         .expect("dbmcp exits once stdin closes")
         .expect("stderr task");
 
+    let mut durations: Vec<_> = histogram_points(&stderr, "dbmcp.tool.duration")
+        .iter()
+        .map(|point| {
+            let error = attribute(point, "error.type").and_then(|value| value["stringValue"].as_str());
+            (error.map(ToOwned::to_owned), count(point))
+        })
+        .collect();
+    durations.sort();
     assert_eq!(
-        durations(&stderr),
-        [(None, 1), (Some("invalid".to_owned()), 1)],
-        "durations missing from the preview:\n{stderr}"
+        durations,
+        [
+            (None, 2),
+            (Some("db_error".to_owned()), 1),
+            (Some("invalid".to_owned()), 1)
+        ],
+        "one duration per call, rejections included:\n{stderr}"
+    );
+
+    let mut sizes: Vec<_> = histogram_points(&stderr, "dbmcp.tool.output.size")
+        .iter()
+        .map(|point| {
+            let truncated =
+                attribute(point, "dbmcp.tool.output.truncated").and_then(|value| value["boolValue"].as_bool());
+            (truncated, count(point), point["sum"].as_f64())
+        })
+        .collect();
+    sizes.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+    assert_eq!(
+        sizes,
+        // `{"rows":[{"v":"ab"}]}` is 21 chars, in the bucket up to 64; the cut
+        // row with its `truncated` and `hint` fields falls in the one up to 1024.
+        [(Some(false), 1, Some(64.0)), (Some(true), 1, Some(1024.0))],
+        "one size per successful call, none for errors:\n{stderr}"
     );
 }
 
