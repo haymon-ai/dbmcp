@@ -66,9 +66,8 @@ impl DecodeCell for MySqlRow {
 
             "DATETIME" => self.try_get(idx).ok().map(Cell::DateTime),
 
-            // sqlx-mysql's NaiveDateTime decoder only accepts ColumnType::Datetime,
-            // not Timestamp. DateTime<Utc> accepts both; MySQL converts TIMESTAMP
-            // to the session time zone on read, which sqlx sets to `+00:00`.
+            // MySQL converts TIMESTAMP to the session time zone on read, which
+            // sqlx sets to `+00:00`, so the value is UTC.
             "TIMESTAMP" => self.try_get(idx).ok().map(Cell::DateTimeUtc),
 
             _ => None,

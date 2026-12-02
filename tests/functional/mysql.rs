@@ -1793,7 +1793,7 @@ async fn test_read_query_returns_non_null_temporal_columns() {
 }
 
 #[tokio::test]
-async fn test_read_query_temporal_values_beyond_chrono_keep_server_text() {
+async fn test_read_query_temporal_values_out_of_range_keep_server_text() {
     let handler = handler(false);
 
     let response = handler
