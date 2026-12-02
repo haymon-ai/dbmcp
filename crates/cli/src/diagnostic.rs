@@ -148,7 +148,7 @@ fn arguments(error: &clap::Error) -> String {
         Clap::InvalidUtf8 => "an argument is not valid UTF-8".to_owned(),
         _ => "invalid command line".to_owned(),
     };
-    // A suggestion names one of dbmcp's own flags.
+    // clap suggests only dbmcp's own flags, so the tip echoes no input.
     if let Some(suggested) = context(ContextKind::SuggestedArg).and_then(flag_name) {
         line.push_str("; tip: a similar argument exists: '");
         line.push_str(suggested);

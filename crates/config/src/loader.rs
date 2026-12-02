@@ -74,10 +74,10 @@ impl LoadError {
         }
     }
 
-    /// Returns each problem as one line, each naming its file when it has one.
+    /// Returns each problem as one line, as the message's bullets.
     ///
-    /// The lines are the message's bullets; an env file's bullets gain the
-    /// file path, which the message shows only in its header.
+    /// An env file's bullets gain its path, which the message shows only in
+    /// its header.
     #[must_use]
     pub fn problems(&self) -> Vec<String> {
         match &self.kind {

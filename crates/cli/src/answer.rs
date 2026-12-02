@@ -39,7 +39,6 @@ const IDLE: Duration = Duration::from_secs(10);
 /// The JSON-RPC method a dual-era client probes first.
 const DISCOVER: &str = "server/discover";
 
-/// The legacy handshake request.
 const INITIALIZE: &str = "initialize";
 
 /// Writes `error` to stderr, then answers the stdio handshake when it applies.
@@ -159,7 +158,6 @@ fn http_selected(kind: &ErrorKind) -> bool {
 /// is read lossily; it cannot parse as a request anyway.
 fn read_lines() -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
-    // A failed spawn drops the closure and its sender, closing the channel.
     let _ = std::thread::Builder::new().spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buffer = Vec::new();
