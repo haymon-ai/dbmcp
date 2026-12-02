@@ -50,8 +50,8 @@ const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as
 
 const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database type, version \
                     line, and support tier, MCP client name and protocol version, transport, the state of one \
-                    randomly picked feature setting, tool-call counts, durations, and output sizes; no SQL, no \
-                    data, no identifiers)";
+                    randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads \
+                    per column-rule check; no SQL, no data, no identifiers)";
 
 const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 
@@ -632,8 +632,8 @@ mod tests {
             otlp_notice(telemetry::Config::DEFAULT_METRICS),
             "telemetry: sending usage metrics (dbmcp version, OS and architecture, install channel, database type, \
              version line, and support tier, MCP client name and protocol version, transport, the state of one \
-             randomly picked feature setting, tool-call counts, durations, and output sizes; no SQL, no data, no \
-             identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
+             randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads per \
+             column-rule check; no SQL, no data, no identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
              https://dbmcp.haymon.ai/configuration/telemetry"
         );
         assert!(
@@ -646,8 +646,8 @@ mod tests {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS and architecture, install \
                         channel, database type, version line, and support tier, MCP client name and protocol \
                         version, transport, the state of one randomly picked feature setting, tool-call counts, \
-                        durations, and output sizes; no SQL, no data, no identifiers) to stderr instead of sending; \
-                        nothing leaves this machine";
+                        durations, and output sizes, catalog reads per column-rule check; no SQL, no data, no \
+                        identifiers) to stderr instead of sending; nothing leaves this machine";
         assert_eq!(log_notice(), expected);
     }
 
