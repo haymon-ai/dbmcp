@@ -93,6 +93,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
     use dbmcp_types::database::Backend;
@@ -264,12 +265,12 @@ mod tests {
                 async move { lane.flush().await }
             });
             next(&entered);
-            let recorded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let recorded = Arc::new(AtomicBool::new(false));
             let closing = tokio::spawn({
                 let recorded = Arc::clone(&recorded);
                 async move {
                     lane.close(move || {
-                        recorded.store(true, std::sync::atomic::Ordering::SeqCst);
+                        recorded.store(true, Ordering::SeqCst);
                         exits.add(1, &[]);
                     })
                     .await;
@@ -277,7 +278,7 @@ mod tests {
             });
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert!(
-                !recorded.load(std::sync::atomic::Ordering::SeqCst),
+                !recorded.load(Ordering::SeqCst),
                 "recorded while the flush could still collect it"
             );
             release.send(()).expect("gate open");
@@ -285,7 +286,7 @@ mod tests {
             next(&entered);
             release.send(()).expect("gate open");
             closing.await.expect("close runs");
-            assert!(recorded.load(std::sync::atomic::Ordering::SeqCst), "never recorded");
+            assert!(recorded.load(Ordering::SeqCst), "never recorded");
         });
     }
 

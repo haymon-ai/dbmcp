@@ -44,7 +44,11 @@ pub(crate) enum ErrorKind {
     #[error("transport error: {0}")]
     Transport(#[from] rmcp::service::ServerInitializeError),
 
-    /// Network I/O error (e.g., TCP bind failure).
+    /// The HTTP listener could not bind.
+    #[error(transparent)]
+    Bind(std::io::Error),
+
+    /// Network I/O error.
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
@@ -62,7 +66,7 @@ pub(crate) enum ErrorKind {
 
     /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
-    Init(String),
+    Privacy(String),
 }
 
 #[cfg(test)]

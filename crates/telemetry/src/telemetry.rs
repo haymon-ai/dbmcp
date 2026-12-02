@@ -61,7 +61,6 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[derive(Debug)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
-    /// The export lane and the exits counter of its pipeline.
     lane: Option<(Lane, Exits)>,
     /// The early-export driver; only inside a Tokio runtime.
     driver: Option<JoinHandle<()>>,
@@ -81,11 +80,9 @@ impl Telemetry {
         &self.notice
     }
 
-    /// Stops early exports, counts the exit, then exports the last delta.
+    /// Stops early exports, counts the exit under `reason`, then exports the last delta.
     ///
-    /// `reason` is sent as `dbmcp.process.exits`' `dbmcp.exit.reason` in the
-    /// exit export, which ends within [`Self::SHUTDOWN_BOUND`]. Returns at
-    /// once when off.
+    /// Ends within [`Self::SHUTDOWN_BOUND`]; returns at once when off.
     pub async fn shutdown(self, reason: ExitReason) {
         if let Some(driver) = self.driver {
             driver.abort();
@@ -135,13 +132,15 @@ fn running(
     server: fn() -> Option<Server<'static>>,
 ) -> (Telemetry, Instruments) {
     let wake = Arc::new(Wake::default());
-    let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake));
+    let meter = provider.meter(SCOPE);
+    let instruments = Instruments::new(&meter, transport, server, Arc::clone(&wake));
+    let exits = Exits::new(&meter, transport);
     let lane = Lane::new(provider);
     let driver = tokio::runtime::Handle::try_current()
         .ok()
         .map(|runtime| runtime.spawn(throttle::drive(wake, lane.clone(), interval)));
     let telemetry = Telemetry {
-        lane: Some((lane, instruments.exits())),
+        lane: Some((lane, exits)),
         driver,
         notice,
     };

@@ -50,7 +50,9 @@ pub(crate) async fn serve(
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
 
-    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
+    let listener = tokio::net::TcpListener::bind(&bind_addr)
+        .await
+        .map_err(ErrorKind::Bind)?;
     info!("Listening on http://{bind_addr}/mcp");
     info!("Health probes on http://{bind_addr}/healthz and /readyz");
     if config.auth_token.is_some() {

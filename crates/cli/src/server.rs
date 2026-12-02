@@ -62,9 +62,9 @@ const _: () =
 /// # Errors
 ///
 /// Returns [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
-/// [`ErrorKind::Init`] when a handler fails to initialise (e.g. a
-/// fail-closed NER model load), and the transport's error when it fails to
-/// start or serve. Telemetry counts the exit under the matching reason.
+/// [`ErrorKind::Privacy`] when a handler fails to initialise (e.g. a
+/// fail-closed NER model load), [`ErrorKind::Bind`] when the HTTP listener
+/// cannot bind, and the transport's error when it fails to start or serve.
 ///
 /// # Panics
 ///
@@ -127,11 +127,12 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
     match ended {
         Ok(()) => ExitReason::Stopped,
         Err(ErrorKind::Ssh(_)) => ExitReason::Ssh,
-        Err(ErrorKind::Init(_)) => ExitReason::Privacy,
-        // axum's `serve` never fails, so the only I/O error is the HTTP bind.
-        Err(ErrorKind::Io(_)) => ExitReason::Bind,
+        Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
+        Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Task(_) | ErrorKind::Arguments(_) | ErrorKind::Config(_)) => ExitReason::Other,
+        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Arguments(_) | ErrorKind::Config(_)) => {
+            ExitReason::Other
+        }
     }
 }
 
@@ -179,7 +180,7 @@ where
     H: Into<Server>,
     E: std::fmt::Display,
 {
-    handler.map(Into::into).map_err(|e| ErrorKind::Init(e.to_string()))
+    handler.map(Into::into).map_err(|e| ErrorKind::Privacy(e.to_string()))
 }
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
@@ -373,7 +374,8 @@ mod tests {
             ..dbmcp_config::LoadOptions::default()
         })
         .expect_err("missing config file");
-        let panicked = tokio::runtime::Runtime::new()
+        let panicked = tokio::runtime::Builder::new_current_thread()
+            .build()
             .expect("runtime builds")
             .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
             .expect_err("the task panics");
@@ -381,8 +383,11 @@ mod tests {
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task(panicked)), ExitReason::Other),
             (Err(ErrorKind::Ssh("handshake failed".into())), ExitReason::Ssh),
-            (Err(ErrorKind::Init("model failed to load".into())), ExitReason::Privacy),
-            (Err(ErrorKind::Io(bind)), ExitReason::Bind),
+            (
+                Err(ErrorKind::Privacy("model failed to load".into())),
+                ExitReason::Privacy,
+            ),
+            (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
             (Err(ErrorKind::Transport(transport)), ExitReason::Transport),
             (Err(ErrorKind::Config(config)), ExitReason::Other),
         ];

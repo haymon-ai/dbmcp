@@ -6,7 +6,6 @@
 //! [`tool_output`], [`record_catalog_rounds`]) and [`connected`] are no-ops
 //! until [`start`] succeeds;
 //! [`tool_call`] and [`connected`] ask for a throttled early export.
-//! [`Telemetry::shutdown`] counts the exit under its [`ExitReason`].
 
 mod client;
 #[cfg(test)]
