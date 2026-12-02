@@ -9,7 +9,7 @@
 //! 1. analyzes the statement's lineage, fetching the relations it reports
 //!    missing (`pragma_table_list`, `pragma_table_xinfo`, view bodies and
 //!    triggers from `sqlite_schema`, referential actions from
-//!    `pragma_foreign_key_list`) for at most [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds,
+//!    `pragma_foreign_key_list`) for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes,
 //! 2. plans it with [`Analyzed::plan`](dbmcp_policy::Analyzed::plan); a rejection runs nothing,
 //! 3. executes it, refusing a result that does not fit the plan before any
 //!    row is kept or a write commits,
@@ -162,7 +162,7 @@ fn readings(table: &str) -> impl Iterator<Item = (&str, &str)> {
     )
 }
 
-/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds.
+/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes.
 async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyzed, Stop> {
     let schemas = queries::policy::schemas(&mut *conn).await?;
     let mut analysis = Analysis::new(sql, database::Backend::Sqlite);

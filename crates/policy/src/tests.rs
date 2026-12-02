@@ -2162,11 +2162,11 @@ fn rejection_messages_escape_identifiers() {
 }
 
 #[test]
-fn catalog_round_cap_names_the_cap_and_gate() {
-    let rejection = Rejection::CatalogRounds.logged();
+fn catalog_pass_cap_names_the_cap_and_gate() {
+    let rejection = Rejection::CatalogPasses.logged();
     assert_eq!(
         rejection.to_string(),
-        "column policy: catalog resolution exceeded 16 rounds"
+        "column policy: catalog resolution exceeded 16 passes"
     );
     assert_eq!(rejection.gate(), "lineage");
 }

@@ -12,7 +12,7 @@
 //!    missing with `to_regclass` (so the session's `search_path` decides, as
 //!    it will when the statement runs), columns from `pg_attribute`, view
 //!    bodies from `pg_get_viewdef`, triggers and rules from `pg_trigger` and
-//!    `pg_rewrite`, and referential actions from `pg_constraint`, for at most [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds,
+//!    `pg_rewrite`, and referential actions from `pg_constraint`, for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes,
 //! 3. plans it with [`Analyzed::plan`]; a rejection runs nothing,
 //! 4. executes it, refusing a result that does not fit the plan before any
 //!    row is kept or a write commits,
@@ -291,7 +291,7 @@ fn origins(columns: &[PgColumn], owners: &Owners) -> Result<Vec<(usize, Relation
     Ok(origins)
 }
 
-/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds.
+/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes.
 ///
 /// Also returns the relations it described, by OID.
 async fn resolve(conn: &mut sqlx::PgConnection, sql: &str) -> Result<(Analyzed, Owners), Stop> {

@@ -11,7 +11,7 @@
 //! statement instead, before it runs, when any gate fails. The gates run in this order, all fail closed:
 //!
 //! 1. Lineage errors reject, and so do names still missing after
-//!    [`CATALOG_ROUNDS`] catalog rounds.
+//!    [`CATALOG_PASSES`] analysis passes.
 //! 2. Functions and cast target types missing from the dialect's built-in tables reject.
 //! 3. Denied relations (statistics, statement text, raw pages, virtual
 //!    tables) reject.
@@ -84,5 +84,5 @@ pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
 pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
 pub use self::planned::{Planned, Unfit};
-pub use self::rejection::{CATALOG_ROUNDS, LineageClass, Rejection};
+pub use self::rejection::{CATALOG_PASSES, LineageClass, Rejection};
 pub use self::relation::RelationRef;

@@ -11,15 +11,15 @@ use crate::catalog::Entry;
 use crate::deny;
 use crate::plan::{Facts, Names, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
-use crate::rejection::{CATALOG_ROUNDS, Rejection, reject_lineage};
+use crate::rejection::{CATALOG_PASSES, Rejection, reject_lineage};
 use crate::relation::RelationRef;
 
 /// One statement's lineage analysis, driven by the backend's catalog reads.
 ///
 /// Call [`Analysis::step`] with no entries first, then with an entry for
 /// each name the previous step reported missing, until it returns
-/// [`Step::Done`]. After [`CATALOG_ROUNDS`] passes that still miss names it
-/// rejects with [`Rejection::CatalogRounds`].
+/// [`Step::Done`]. After [`CATALOG_PASSES`] passes that still miss names it
+/// rejects with [`Rejection::CatalogPasses`].
 #[derive(Debug)]
 pub struct Analysis<'a> {
     /// The statement under analysis.
@@ -28,8 +28,8 @@ pub struct Analysis<'a> {
     dialect: Dialect,
     /// Every entry the backend supplied so far.
     catalog: Catalog,
-    /// Passes that reported missing names so far, fetched or not; the [`CATALOG_ROUNDS`] gate.
-    rounds: usize,
+    /// Passes that reported missing names so far, fetched or not; the [`CATALOG_PASSES`] gate.
+    passes: usize,
     /// Passes that returned [`Step::Missing`] so far: the backend's catalog fetches.
     fetches: u64,
     /// The database names are read against; see [`Analysis::connected_to`].
@@ -72,7 +72,7 @@ impl<'a> Analysis<'a> {
             sql,
             dialect: dbmcp_sql::dialect(backend),
             catalog: Catalog::new(),
-            rounds: 0,
+            passes: 0,
             fetches: 0,
             database: None,
             names: Names::default(),
@@ -114,8 +114,8 @@ impl<'a> Analysis<'a> {
     /// # Errors
     ///
     /// Returns [`Rejection::DeniedRelation`] when a missing name is denied,
-    /// before any fetch; [`Rejection::CatalogRounds`] when names are still
-    /// missing after [`CATALOG_ROUNDS`] rounds; and the lineage failure's
+    /// before any fetch; [`Rejection::CatalogPasses`] when names are still
+    /// missing after [`CATALOG_PASSES`] passes; and the lineage failure's
     /// class otherwise.
     /// Each rejection is logged.
     pub fn step(&mut self, entries: Vec<(WrittenName, Entry)>) -> Result<Step, Rejection> {
@@ -162,10 +162,10 @@ impl<'a> Analysis<'a> {
                         }
                     }
                     deny::names(self.dialect, &missing).map_err(Rejection::logged)?;
-                    if self.rounds == CATALOG_ROUNDS {
-                        return Err(Rejection::CatalogRounds.logged());
+                    if self.passes == CATALOG_PASSES {
+                        return Err(Rejection::CatalogPasses.logged());
                     }
-                    self.rounds += 1;
+                    self.passes += 1;
                     if !missing.is_empty() {
                         self.fetches += 1;
                         return Ok(Step::Missing(missing));
@@ -315,12 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_names_reject_after_the_round_cap() {
+    fn missing_names_reject_after_the_pass_cap() {
         let mut analysis = Analysis::new("SELECT a FROM t", database::Backend::Sqlite);
-        for _ in 0..CATALOG_ROUNDS {
+        for _ in 0..CATALOG_PASSES {
             assert!(matches!(analysis.step(Vec::new()), Ok(Step::Missing(_))));
         }
-        assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogRounds);
+        assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogPasses);
         assert_eq!(analysis.fetches(), 16);
     }
 
