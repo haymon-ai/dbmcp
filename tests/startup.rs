@@ -384,6 +384,23 @@ async fn http_transport_in_an_env_file_skips_the_answer() {
 }
 
 #[tokio::test]
+async fn http_transport_in_an_env_file_survives_a_broken_config_file() {
+    let home = temp_home();
+    let env_file = write(home.path(), ".env", "DBMCP_TRANSPORT=http\n");
+    let config = write(home.path(), "dbmcp.yaml", "database: [\n");
+    let mut command = dbmcp(home.path());
+    command
+        .arg("--env-file")
+        .arg(&env_file)
+        .arg("--config-file")
+        .arg(&config);
+    let (output, took) = run_open(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
+}
+
+#[tokio::test]
 async fn open_stdin_waits_the_grace_after_initialize_then_exits() {
     let home = temp_home();
     let mut command = dbmcp(home.path());

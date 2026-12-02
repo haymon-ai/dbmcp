@@ -47,10 +47,11 @@ pub struct Loaded {
 pub struct LoadError {
     /// Warnings collected before the failing stage.
     pub warnings: Vec<String>,
-    /// The transport a valid `transport` value selects, once every file was read.
+    /// The transport a valid `transport` value selects, as far as loading got.
     ///
-    /// `None` when no source sets it, or when a file list, read, parse,
-    /// interpolation, or structure failure stopped loading first.
+    /// Once the env files are read, the process env and env files decide; a
+    /// config file's value counts only when every config file was read and
+    /// was well formed. `None` when no source known by then sets it.
     pub transport: Option<Transport>,
     kind: LoadErrorKind,
 }
@@ -739,14 +740,24 @@ mod tests {
             "a structure error stops before prod.yaml is read"
         );
 
-        let unread = Fixture::new()
-            .env("DBMCP_TRANSPORT", "http")
+        let env_over_broken = Fixture::new()
+            .env_file("prod.env", "DBMCP_TRANSPORT=http\n")
             .config("dbmcp.yaml", "database: [\n")
             .load()
             .expect_err("broken YAML");
         assert_eq!(
+            env_over_broken.transport,
+            Some(Transport::Http),
+            "no config file can override an env file"
+        );
+
+        let unread = Fixture::new()
+            .config("dbmcp.yaml", "transport: http\ndatabase: [\n")
+            .load()
+            .expect_err("broken YAML");
+        assert_eq!(
             unread.transport, None,
-            "a parse failure stops before values are checked"
+            "a parse failure hides the broken file's transport"
         );
     }
 

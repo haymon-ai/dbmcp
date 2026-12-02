@@ -92,21 +92,42 @@ impl Settings {
 
     /// Returns the transport a valid `transport` value selects, if any source sets one.
     pub(crate) fn transport(&self) -> Option<Transport> {
-        match self.get(TRANSPORT)? {
-            Value::Choice(name) => choices::TRANSPORT
-                .iter()
-                .find(|(choice, _)| choice == name)
-                .map(|&(_, transport)| transport),
-            _ => None,
-        }
+        transport_of(self.get(TRANSPORT)?)
     }
+}
+
+/// Returns the transport a checked `transport` value names.
+fn transport_of(value: &Value) -> Option<Transport> {
+    match value {
+        Value::Choice(name) => choices::TRANSPORT
+            .iter()
+            .find(|(choice, _)| choice == name)
+            .map(|&(_, transport)| transport),
+        _ => None,
+    }
+}
+
+/// Returns the transport the process env and env files select, if valid.
+///
+/// No config file can override it, so it holds even when one fails.
+fn env_transport(layers: &EnvLayers<'_>, home: Option<&Path>) -> Option<Transport> {
+    let env = TRANSPORT.env?;
+    let value = layers
+        .candidates(env)
+        .filter(|(.., eligible)| *eligible)
+        .find_map(|(text, dir, ..)| {
+            let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });
+            TRANSPORT.kind.check(raw, home).ok().flatten()
+        })?;
+    transport_of(&value)
 }
 
 /// Reads every source named by `options` and returns each setting's winner.
 ///
-/// Warnings of the files read go to `warnings`, even on failure. When
-/// every file was read and was well formed but values failed their checks,
-/// the transport a valid `transport` value selects goes to `transport`.
+/// Warnings of the files read go to `warnings`, even on failure. Once the
+/// env files are read, the transport they and the process env select goes
+/// to `transport`; when every config file was read and was well formed but
+/// values failed their checks, the transport all sources select replaces it.
 ///
 /// # Errors
 ///
@@ -123,6 +144,7 @@ pub(crate) fn read(
     let home = options.home.as_deref();
     let env_files = pick::files(FileKind::Env, &options.env_files, env_list, working_dir, home)?;
     let layers = EnvLayers::read(&options.environment, env_files, warnings)?;
+    *transport = env_transport(&layers, home);
     let config_list = layers
         .candidates(CONFIG_FILE_VAR)
         .find(|(.., eligible)| *eligible)
