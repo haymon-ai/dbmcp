@@ -3,10 +3,10 @@
 use dbmcp_sql_lineage::LineageError;
 use thiserror::Error;
 
-/// Most catalog rounds a backend runs before rejecting with [`Rejection::CatalogRounds`].
+/// Most analysis passes that miss names before rejecting with [`Rejection::CatalogRounds`].
 ///
-/// Each round fetches the relations one analysis reported missing; a view
-/// nests one more round.
+/// Each pass counts, including one whose missing names all name no relation
+/// and need no fetch; a view nests one more pass.
 pub const CATALOG_ROUNDS: usize = 16;
 
 /// A statement the column policy refuses to run, one variant per gate.
