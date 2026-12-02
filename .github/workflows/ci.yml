@@ -109,14 +109,8 @@ jobs:
       RUSTUP_AUTO_INSTALL: "0"
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest@${{ env.NEXTEST_VERSION }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive
-          path: ${{ runner.temp }}
-      - run: cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst"
+      - uses: ./.github/actions/nextest-archive
+      - run: cargo-nextest nextest run $NEXTEST_REUSE
 
   unit-windows:
     name: Unit Tests (windows-2025)
@@ -250,54 +244,12 @@ jobs:
           --health-retries=60
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/nextest-archive
+      - uses: ./.github/actions/database-test
         with:
-          tool: nextest@${{ env.NEXTEST_VERSION }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive
-          path: ${{ runner.temp }}
-      # Extracted once; the later steps reuse the binaries.
-      - &extract-archive
-        name: Extract test archive
-        run: |
-          mkdir -p "$RUNNER_TEMP/nx"
-          cargo-nextest nextest list --archive-file "$RUNNER_TEMP/nextest.tar.zst" --extract-to "$RUNNER_TEMP/nx" --list-type binaries-only > /dev/null
-          NX="$RUNNER_TEMP/nx/target"
-          echo "NEXTEST_REUSE=--binaries-metadata $NX/nextest/binaries-metadata.json --cargo-metadata $NX/nextest/cargo-metadata.json --target-dir-remap $NX" >> "$GITHUB_ENV"
-      - name: Seed database
-        run: docker exec -i ${{ job.services.mariadb.id }} mariadb -u root < tests/seed/mysql.sql
-      - name: Approval tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
-        env:
-          DBMCP_DB_BACKEND: mariadb
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Policy tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
-        env:
-          DBMCP_DB_BACKEND: mariadb
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Authorize SSH test keys
-        run: docker exec -i ${{ job.services.sshd.id }} sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
-      - name: SSH tunnel tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
-        env:
-          DBMCP_DB_BACKEND: mysql
-          DBMCP_DB_HOST: mariadb
-          DBMCP_DB_PORT: 3306
-          DBMCP_SSH_HOST: 127.0.0.1
-          DBMCP_SSH_PORT: 2222
-          DBMCP_SSH_USER: dbmcp
-          DBMCP_SSH_PASSWORD: dbmcp
-          DBMCP_SSH_STRICT_HOST_KEY_CHECKING: "no"
-          SSHD_CONTAINER: ${{ job.services.sshd.id }}
+          backend: mariadb
+          container: ${{ job.services.mariadb.id }}
+          sshd: ${{ job.services.sshd.id }}
 
   mysql:
     name: MySQL ${{ matrix.version }}
@@ -340,48 +292,12 @@ jobs:
           --health-retries=60
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/nextest-archive
+      - uses: ./.github/actions/database-test
         with:
-          tool: nextest@${{ env.NEXTEST_VERSION }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive
-          path: ${{ runner.temp }}
-      - *extract-archive
-      - name: Seed database
-        run: docker exec -i ${{ job.services.mysql.id }} mysql -u root < tests/seed/mysql.sql
-      - name: Approval tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_mysql)'
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_mysql)'
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Policy tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-mysql) & kind(lib)' --run-ignored only
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 3306
-      - name: Authorize SSH test keys
-        run: docker exec -i ${{ job.services.sshd.id }} sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
-      - name: Export MySQL CA certificate
-        run: docker exec ${{ job.services.mysql.id }} cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql_ca.pem"
-      - name: SSH tunnel tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
-        env:
-          TLS_TEST_CA: ${{ runner.temp }}/mysql_ca.pem
-          DBMCP_DB_BACKEND: mysql
-          DBMCP_DB_HOST: mysql
-          DBMCP_DB_PORT: 3306
-          DBMCP_SSH_HOST: 127.0.0.1
-          DBMCP_SSH_PORT: 2222
-          DBMCP_SSH_USER: dbmcp
-          DBMCP_SSH_PASSWORD: dbmcp
-          DBMCP_SSH_STRICT_HOST_KEY_CHECKING: "no"
-          SSHD_CONTAINER: ${{ job.services.sshd.id }}
+          backend: mysql
+          container: ${{ job.services.mysql.id }}
+          sshd: ${{ job.services.sshd.id }}
 
   postgres:
     name: PostgreSQL ${{ matrix.version }}
@@ -423,45 +339,12 @@ jobs:
           --health-retries=60
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/nextest-archive
+      - uses: ./.github/actions/database-test
         with:
-          tool: nextest@${{ env.NEXTEST_VERSION }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive
-          path: ${{ runner.temp }}
-      - *extract-archive
-      - name: Seed database
-        run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres < tests/seed/postgres.sql
-      - name: Approval tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_postgres)'
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 5432
-      - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_postgres)'
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 5432
-      - name: Policy tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'package(dbmcp-postgres) & kind(lib)' --run-ignored only
-        env:
-          DBMCP_DB_HOST: 127.0.0.1
-          DBMCP_DB_PORT: 5432
-      - name: Authorize SSH test keys
-        run: docker exec -i ${{ job.services.sshd.id }} sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
-      - name: SSH tunnel tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
-        env:
-          DBMCP_DB_BACKEND: postgres
-          DBMCP_DB_HOST: postgres
-          DBMCP_DB_PORT: 5432
-          DBMCP_SSH_HOST: 127.0.0.1
-          DBMCP_SSH_PORT: 2222
-          DBMCP_SSH_USER: dbmcp
-          DBMCP_SSH_PASSWORD: dbmcp
-          DBMCP_SSH_STRICT_HOST_KEY_CHECKING: "no"
-          SSHD_CONTAINER: ${{ job.services.sshd.id }}
+          backend: postgres
+          container: ${{ job.services.postgres.id }}
+          sshd: ${{ job.services.sshd.id }}
 
   sqlite:
     name: SQLite
@@ -472,14 +355,7 @@ jobs:
       RUSTUP_AUTO_INSTALL: "0"
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest@${{ env.NEXTEST_VERSION }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive
-          path: ${{ runner.temp }}
-      - *extract-archive
+      - uses: ./.github/actions/nextest-archive
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Approval tests
