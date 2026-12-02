@@ -8,7 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bigdecimal::{BigDecimal, ToPrimitive};
 use serde_json::Value;
-use sqlx::types::chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use sqlx::types::time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// A single decoded, non-`NULL` column value, independent of its backend.
 #[derive(Debug)]
@@ -32,13 +32,13 @@ pub enum Cell {
     /// Already-parsed JSON document.
     Json(Value),
     /// Calendar date.
-    Date(NaiveDate),
+    Date(Date),
     /// Time of day without a zone.
-    Time(NaiveTime),
+    Time(Time),
     /// Date and time without a zone.
-    DateTime(NaiveDateTime),
-    /// Date and time in UTC.
-    DateTimeUtc(DateTime<Utc>),
+    DateTime(PrimitiveDateTime),
+    /// Date and time at an offset, encoded in UTC.
+    DateTimeUtc(OffsetDateTime),
 }
 
 /// Converts a [`Cell`] to its JSON shape.
@@ -58,14 +58,39 @@ pub(crate) fn encode(cell: Cell) -> Value {
         Cell::Text(v) => Value::String(v),
         Cell::Bytes(v) => Value::String(BASE64.encode(v)),
         Cell::Json(v) => v,
-        Cell::Date(v) => Value::String(v.to_string()),
-        Cell::Time(v) => Value::String(v.to_string()),
-        Cell::DateTime(v) => Value::String(format!("{}T{}", v.date(), v.time())),
+        Cell::Date(v) => Value::String(date(v)),
+        Cell::Time(v) => Value::String(time(v)),
+        Cell::DateTime(v) => Value::String(format!("{}T{}", date(v.date()), time(v.time()))),
         Cell::DateTimeUtc(v) => {
-            let n = v.naive_utc();
-            Value::String(format!("{}T{}Z", n.date(), n.time()))
+            let v = v.to_offset(UtcOffset::UTC);
+            Value::String(format!("{}T{}Z", date(v.date()), time(v.time())))
         }
     }
+}
+
+/// Writes a date as `YYYY-MM-DD`, signing years outside `0..=9999`.
+fn date(v: Date) -> String {
+    let (year, month, day) = (v.year(), u8::from(v.month()), v.day());
+    if (0..=9999).contains(&year) {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:+05}-{month:02}-{day:02}")
+    }
+}
+
+/// Writes a time as `HH:MM:SS`, with milli-, micro-, or nanosecond digits when set.
+fn time(v: Time) -> String {
+    let (hour, minute, second, nano) = (v.hour(), v.minute(), v.second(), v.nanosecond());
+    let fraction = if nano == 0 {
+        String::new()
+    } else if nano % 1_000_000 == 0 {
+        format!(".{:03}", nano / 1_000_000)
+    } else if nano % 1_000 == 0 {
+        format!(".{:06}", nano / 1_000)
+    } else {
+        format!(".{nano:09}")
+    };
+    format!("{hour:02}:{minute:02}:{second:02}{fraction}")
 }
 
 /// Maximum significant decimal digits that round-trip through `f64`.
@@ -369,9 +394,9 @@ mod tests {
 
     #[test]
     fn encode_temporal() {
-        let date = NaiveDate::from_ymd_opt(2026, 1, 2).expect("valid date");
-        let time = NaiveTime::from_hms_micro_opt(3, 4, 5, 6).expect("valid time");
-        let datetime = NaiveDateTime::new(date, time);
+        let date = Date::from_ordinal_date(2026, 2).expect("valid date");
+        let time = Time::from_hms_micro(3, 4, 5, 6).expect("valid time");
+        let datetime = PrimitiveDateTime::new(date, time);
 
         assert_eq!(encode(Cell::Date(date)), Value::from("2026-01-02"));
         assert_eq!(encode(Cell::Time(time)), Value::from("03:04:05.000006"));
@@ -380,8 +405,31 @@ mod tests {
             Value::from("2026-01-02T03:04:05.000006")
         );
         assert_eq!(
-            encode(Cell::DateTimeUtc(datetime.and_utc())),
+            encode(Cell::DateTimeUtc(datetime.assume_utc())),
             Value::from("2026-01-02T03:04:05.000006Z")
         );
+    }
+
+    #[test]
+    fn encode_time_fraction_digits() {
+        let at = |nano| Time::from_hms_nano(3, 4, 5, nano).expect("valid time");
+        assert_eq!(encode(Cell::Time(at(0))), Value::from("03:04:05"));
+        assert_eq!(encode(Cell::Time(at(500_000_000))), Value::from("03:04:05.500"));
+        assert_eq!(encode(Cell::Time(at(7))), Value::from("03:04:05.000000007"));
+    }
+
+    #[test]
+    fn encode_date_outside_four_digit_years_is_signed() {
+        let date = Date::from_ordinal_date(-1, 1).expect("valid date");
+        assert_eq!(encode(Cell::Date(date)), Value::from("-0001-01-01"));
+    }
+
+    #[test]
+    fn encode_offset_datetime_as_utc() {
+        let date = Date::from_ordinal_date(2026, 1).expect("valid date");
+        let time = Time::from_hms(1, 30, 0).expect("valid time");
+        let offset = UtcOffset::from_hms(2, 0, 0).expect("valid offset");
+        let at = PrimitiveDateTime::new(date, time).assume_offset(offset);
+        assert_eq!(encode(Cell::DateTimeUtc(at)), Value::from("2025-12-31T23:30:00Z"));
     }
 }

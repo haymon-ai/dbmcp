@@ -120,7 +120,7 @@ jobs:
       # Builds on a ReFS Dev Drive are faster than on the runner's NTFS C: drive.
       - uses: samypr100/setup-dev-drive@v4
         with:
-          drive-size: 10GB
+          drive-size: 20GB
           workspace-copy: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

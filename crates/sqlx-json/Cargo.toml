@@ -11,7 +11,7 @@ repository.workspace = true
 base64 = { workspace = true }
 bigdecimal = { workspace = true }
 serde_json = { workspace = true }
-sqlx = { workspace = true, features = ["mysql", "postgres", "sqlite", "chrono", "bigdecimal"] }
+sqlx = { workspace = true, features = ["mysql", "postgres", "sqlite", "time", "bigdecimal"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
