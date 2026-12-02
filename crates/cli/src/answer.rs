@@ -75,8 +75,9 @@ pub(crate) fn respond_until_done(message: &str) {
     respond_lines(&read_lines(), &mut std::io::stdout().lock(), message, GRACE, IDLE);
 }
 
-/// Answers each line from `lines` on `out` until the channel closes, a write fails, or a deadline passes.
+/// Answers each line from `lines` on `out` until told to stop.
 ///
+/// It stops when the channel closes, a write fails, or a deadline passes.
 /// `grace` runs from the first `initialize` reply and is never extended;
 /// `idle` runs from the last line received.
 fn respond_lines(lines: &mpsc::Receiver<String>, out: &mut impl Write, message: &str, grace: Duration, idle: Duration) {

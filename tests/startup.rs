@@ -57,7 +57,9 @@ async fn run(mut command: Command, input: &str) -> Output {
         .expect("wait for dbmcp")
 }
 
-/// Writes `input` to the child's stdin and keeps it open until exit; returns the run time too.
+/// Writes `input` to the child's stdin and keeps it open until exit.
+///
+/// Returns the run time too.
 async fn run_open(mut command: Command, input: &str) -> (Output, Duration) {
     command
         .stdin(Stdio::piped())
@@ -149,8 +151,10 @@ async fn rmcp_client_receives_the_error() {
     }
 }
 
+/// Pins the condition under which Codex falls back to the legacy handshake.
+///
 /// Codex probes in auto mode and restarts in legacy mode only when discover
-/// failed with `-32601`; this pins that condition.
+/// failed with `-32601`.
 #[tokio::test]
 async fn auto_lifecycle_falls_back_after_method_not_found() {
     let home = temp_home();
