@@ -266,6 +266,55 @@ mod tests {
     }
 
     #[test]
+    fn home_folds_only_whole_directories() {
+        let message = report(&["/home/me2/dbmcp.yaml: bad"]).render(Some(Path::new("/home/me")));
+        assert!(message.contains("/home/me2/dbmcp.yaml"), "{message}");
+
+        let message = report(&["/etc/dbmcp.yaml: bad"]).render(Some(Path::new("/")));
+        assert!(
+            message.contains("/etc/dbmcp.yaml"),
+            "a home of / is not folded: {message}"
+        );
+    }
+
+    #[test]
+    fn privacy_failures_get_a_fixed_reason() {
+        use dbmcp_types::{Transport, database, privacy, telemetry};
+
+        let config = |model: Option<&str>| Config {
+            transport: Transport::Stdio,
+            database: database::Config::default(),
+            http: None,
+            privacy: Some(privacy::Config {
+                model: model.map(Into::into),
+                ..privacy::Config::default()
+            }),
+            ssh: None,
+            telemetry: Err(telemetry::Off::Mode),
+        };
+        let problem = |text: &str, config: &Config| {
+            let report = Report::init(&ErrorKind::Privacy(text.into()), config).expect("an init failure");
+            assert_eq!(report.class, "privacy");
+            report.problems.concat()
+        };
+
+        let ner = "NER engine initialisation failed: NER model load failed: MARKER-ort";
+        assert_eq!(
+            problem(ner, &config(Some("/models/ner"))),
+            format!("NER model load failed (/models/ner); {SEE_LOG}")
+        );
+        assert_eq!(
+            problem("failed to generate a random privacy key: MARKER-os", &config(None)),
+            format!("failed to generate a random privacy key; {SEE_LOG}")
+        );
+        assert_eq!(
+            problem(ner, &config(None)),
+            format!("failed to initialise the privacy engine; {SEE_LOG}"),
+            "without a model the NER text is not trusted"
+        );
+    }
+
+    #[test]
     fn required_message_is_cut_to_the_name() {
         let message =
             report(&["f.yaml:2:13: database.password: required variable DB is missing a value: MARKER-x"]).render(None);
