@@ -14,6 +14,7 @@ use dbmcp_sqlite::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
+use crate::args::EnvironmentError;
 use crate::error::ErrorKind;
 
 /// The longest first line, in characters, kept within Claude Code's 200.
@@ -170,12 +171,11 @@ fn flag_name(arg: &str) -> Option<&str> {
     plain.then_some(name)
 }
 
-/// Names the step behind a `load_options` I/O error.
-fn environment_class(error: &std::io::Error) -> &'static str {
-    if error.to_string().ends_with("is not valid UTF-8") {
-        "invalid environment"
-    } else {
-        "cannot read the working directory"
+/// Names the step behind a `load_options` error.
+const fn environment_class(error: &EnvironmentError) -> &'static str {
+    match error {
+        EnvironmentError::NotUtf8(_) => "invalid environment",
+        EnvironmentError::WorkingDir(_) => "cannot read the working directory",
     }
 }
 
@@ -423,7 +423,15 @@ mod tests {
             Report::early(&ErrorKind::Io(io())).is_none(),
             "a runtime I/O error is not a startup failure"
         );
-        assert!(Report::early(&ErrorKind::Environment(io())).is_some());
+        let class = |error| Report::early(&ErrorKind::Environment(error)).map(|report| report.class);
+        assert_eq!(
+            class(EnvironmentError::WorkingDir(io())).as_deref(),
+            Some("cannot read the working directory")
+        );
+        assert_eq!(
+            class(EnvironmentError::NotUtf8("DBMCP_DB_NAME".into())).as_deref(),
+            Some("invalid environment")
+        );
     }
 
     #[test]

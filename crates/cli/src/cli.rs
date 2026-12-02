@@ -57,7 +57,7 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
         Err(error) => return Err(ErrorKind::from(error).into()),
     };
 
-    let options = arguments.load_options().map_err(ErrorKind::Environment)?;
+    let options = arguments.load_options().map_err(ErrorKind::from)?;
     let loaded = dbmcp_config::load(&options);
     // The log level is a setting, so logging starts once loading is done;
     // a failed load logs its warnings at the default level.

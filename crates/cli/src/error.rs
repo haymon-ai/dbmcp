@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 use dbmcp_config::LoadError;
 
+use crate::args::EnvironmentError;
+
 /// Error returned when the CLI fails to start or run the server.
 ///
 /// The underlying cause is private; render it with [`std::fmt::Display`].
@@ -53,10 +55,8 @@ pub(crate) enum ErrorKind {
     Io(#[from] std::io::Error),
 
     /// The process environment could not be read before loading.
-    ///
-    /// A `DBMCP_*` value is not UTF-8, or the working directory is unreadable.
     #[error(transparent)]
-    Environment(std::io::Error),
+    Environment(#[from] EnvironmentError),
 
     /// The configuration could not be loaded or failed validation.
     #[error(transparent)]
