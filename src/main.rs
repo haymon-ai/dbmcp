@@ -22,8 +22,10 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Ignore a failed write: a panic here would skip what follows.
+            // Ignore a failed write: a panic here would skip the answer below.
             let _ = writeln!(std::io::stderr(), "{error}");
+            // Answer a waiting MCP client's handshake.
+            dbmcp_cli::answer(&error);
             error.exit_code()
         }
     }

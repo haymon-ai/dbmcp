@@ -19,6 +19,12 @@ fn command(bin: &'static str, version: &'static str) -> clap::Command {
     Arguments::command().name(bin).version(version)
 }
 
+/// Builds the clap command with a fixed name and version for tests.
+#[cfg(test)]
+pub(crate) fn command_for_tests() -> clap::Command {
+    command("dbmcp", "0.0.0")
+}
+
 /// Parses CLI arguments, loads the config, initializes tracing, and serves the transport.
 ///
 /// # Errors
@@ -72,7 +78,7 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
     }
 
     let config = loaded.map_err(ErrorKind::from)?.config;
-    Ok(server::serve(&config).await?)
+    server::serve(&config).await
 }
 
 /// Builds the stderr filter for the configured log level.

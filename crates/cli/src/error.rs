@@ -11,8 +11,18 @@ use dbmcp_config::LoadError;
 ///
 /// The underlying cause is private; render it with [`std::fmt::Display`].
 #[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub struct Error(#[from] ErrorKind);
+#[error("{kind}")]
+pub struct Error {
+    pub(crate) kind: ErrorKind,
+    /// Whether the stdio handshake was already answered with this error.
+    pub(crate) answered: bool,
+}
+
+impl From<ErrorKind> for Error {
+    fn from(kind: ErrorKind) -> Self {
+        Self { kind, answered: false }
+    }
+}
 
 impl Error {
     /// Returns the process exit code that matches this error.
@@ -21,7 +31,7 @@ impl Error {
     /// other failure maps to [`ExitCode::FAILURE`].
     #[must_use]
     pub fn exit_code(&self) -> ExitCode {
-        match &self.0 {
+        match &self.kind {
             ErrorKind::Arguments(error) => u8::try_from(error.exit_code()).map_or(ExitCode::FAILURE, ExitCode::from),
             _ => ExitCode::FAILURE,
         }

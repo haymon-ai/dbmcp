@@ -18,7 +18,9 @@ use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
-use crate::error::ErrorKind;
+use crate::answer;
+use crate::diagnostic::Report;
+use crate::error::{Error, ErrorKind};
 use crate::{http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -71,7 +73,7 @@ const _: () =
 /// Never in practice: the HTTP config is always built alongside the
 /// `http` transport.
 #[allow(clippy::result_large_err)]
-pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
+pub(crate) async fn serve(config: &Config) -> Result<(), Error> {
     if config.database.read_only {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
@@ -88,9 +90,21 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
-            let ended = Err(error);
-            telemetry.shutdown(exit_reason(&ended)).await;
-            return ended;
+            let reason = exit_reason_of(&error);
+            // Answer the stdio handshake while telemetry closes, so the
+            // reply is not held up by its export.
+            let report = (config.transport == Transport::Stdio && !answer::stdin_is_terminal())
+                .then(|| Report::init(&error, config))
+                .flatten();
+            let answered = report.is_some();
+            let respond = async move {
+                if let Some(report) = report {
+                    let message = report.render(answer::home().as_deref());
+                    let _ = tokio::task::spawn_blocking(move || answer::respond_until_done(&message)).await;
+                }
+            };
+            tokio::join!(telemetry.shutdown(reason), respond);
+            return Err(Error { kind: error, answered });
         }
     };
 
@@ -119,24 +133,29 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     // Pools close through the tunnel, so the server goes first.
     drop(server);
     drop(tunnel);
-    result
+    Ok(result?)
 }
 
 /// Classifies how [`serve`] ended as a closed `dbmcp.exit.reason`.
 const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
     match ended {
         Ok(()) => ExitReason::Stopped,
-        Err(ErrorKind::Ssh(_)) => ExitReason::Ssh,
-        Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
-        Err(ErrorKind::Bind(_)) => ExitReason::Bind,
-        Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(
-            ErrorKind::Io(_)
-            | ErrorKind::Environment(_)
-            | ErrorKind::Task(_)
-            | ErrorKind::Arguments(_)
-            | ErrorKind::Config(_),
-        ) => ExitReason::Other,
+        Err(error) => exit_reason_of(error),
+    }
+}
+
+/// Classifies a failure as a closed `dbmcp.exit.reason`.
+const fn exit_reason_of(error: &ErrorKind) -> ExitReason {
+    match error {
+        ErrorKind::Ssh(_) => ExitReason::Ssh,
+        ErrorKind::Privacy(_) => ExitReason::Privacy,
+        ErrorKind::Bind(_) => ExitReason::Bind,
+        ErrorKind::Transport(_) => ExitReason::Transport,
+        ErrorKind::Io(_)
+        | ErrorKind::Environment(_)
+        | ErrorKind::Task(_)
+        | ErrorKind::Arguments(_)
+        | ErrorKind::Config(_) => ExitReason::Other,
     }
 }
 
