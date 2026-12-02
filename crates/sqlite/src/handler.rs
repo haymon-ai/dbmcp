@@ -3,12 +3,14 @@
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
+use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
-use dbmcp_sql::Connection;
+use dbmcp_sql::{Connection, SqlError};
+use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::ServerConfig;
+use rmcp::model::{ErrorData, ServerConfig};
 use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::SqliteConnection;
@@ -80,6 +82,51 @@ impl SqliteHandler {
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
         })
     }
+
+    /// Runs one query-tool statement into `window`, returning the kept rows redacted.
+    ///
+    /// With column rules this is [`enforce`](Self::enforce); without them
+    /// the window holds rows as JSON objects. A read reports no write counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    pub(crate) async fn execute(
+        &self,
+        sql: &str,
+        access: Access,
+        timeout_secs: u64,
+        window: &mut Window,
+    ) -> Result<Enforced, ErrorData> {
+        if let Some(policy) = &self.policy {
+            return self.enforce(policy, sql, access, timeout_secs, window).await;
+        }
+        let (rows_affected, last_insert_id) = match access {
+            Access::Read => {
+                self.connection
+                    .read_json(sql, None, timeout_secs, |row| window.push(row))
+                    .await?;
+                (0, None)
+            }
+            Access::Write => {
+                self.connection
+                    .execute_json(sql, None, timeout_secs, |row| window.push(row))
+                    .await?
+            }
+        };
+        let rows = self
+            .redactor
+            .redact_rows(std::mem::take(&mut window.items))
+            .await
+            .map_err(|error| SqlError::Redaction(error.to_string()))?;
+        Ok(Enforced {
+            rows,
+            rows_affected,
+            last_insert_id,
+        })
+    }
 }
 
 impl From<SqliteHandler> for Server {
@@ -124,6 +171,10 @@ mod tests {
     use super::*;
 
     fn handler(read_only: bool) -> SqliteHandler {
+        handler_with(read_only, None)
+    }
+
+    fn handler_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteHandler {
         SqliteHandler::new(
             &database::Config {
                 backend: database::Backend::Sqlite,
@@ -131,9 +182,61 @@ mod tests {
                 read_only,
                 ..database::Config::default()
             },
-            None,
+            privacy,
         )
         .expect("handler builds in test")
+    }
+
+    fn window() -> Window {
+        Window::new(0, None, dbmcp_truncate::Caps::default())
+    }
+
+    async fn execute_email(handler: &SqliteHandler) -> Result<Enforced, ErrorData> {
+        let mut window = window();
+        handler
+            .execute(
+                "SELECT 'jane.doe@example.com' AS email",
+                Access::Read,
+                handler.config.query_timeout,
+                &mut window,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn execute_redacts_rows_without_rules() {
+        let enforced = execute_email(&handler_with(false, Some(&privacy::Config::default())))
+            .await
+            .expect("read runs");
+        assert_eq!(enforced.rows.len(), 1);
+        let email = enforced.rows[0]["email"].as_str().expect("email is text");
+        assert!(email.starts_with("<EMAIL_ADDRESS"), "not redacted: {email}");
+        assert_eq!((enforced.rows_affected, enforced.last_insert_id), (0, None));
+    }
+
+    #[tokio::test]
+    async fn execute_passes_rows_through_with_privacy_off() {
+        let enforced = execute_email(&handler(false)).await.expect("read runs, not refused");
+        assert_eq!(
+            enforced.rows,
+            vec![serde_json::json!({ "email": "jane.doe@example.com" })]
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_refuses_writes_in_read_only_mode() {
+        let handler = handler(true);
+        let mut window = window();
+        let error = handler
+            .execute(
+                "CREATE TABLE t (a INTEGER)",
+                Access::Write,
+                handler.config.query_timeout,
+                &mut window,
+            )
+            .await
+            .expect_err("write refused");
+        assert_eq!(error, ErrorData::from(SqlError::ReadOnlyViolation));
     }
 
     fn tool_names(router: &ToolRouter<SqliteHandler>) -> Vec<String> {

@@ -114,7 +114,7 @@ pub enum SqlError {
     #[error("{0}")]
     Withheld(String),
 
-    /// The rows of a statement under column rules could not be redacted.
+    /// The rows of a statement could not be redacted.
     ///
     /// The message names no value. The only variant without an [`ErrorKind`].
     #[error("{0}")]

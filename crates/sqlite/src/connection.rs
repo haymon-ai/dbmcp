@@ -521,7 +521,10 @@ mod tests {
     }
 
     async fn counts(connection: &SqliteConnection, sql: &str) -> (u64, Option<u64>) {
-        connection.execute_json(sql, None, |_| {}).await.expect(sql)
+        connection
+            .execute_json(sql, None, connection.query_timeout(), |_| {})
+            .await
+            .expect(sql)
     }
 
     #[tokio::test]
@@ -595,7 +598,12 @@ mod tests {
         let connection = memory_with_table().await;
         let mut rows = Vec::new();
         let (rows_affected, last_insert_id) = connection
-            .execute_json("INSERT INTO t (a) VALUES (7) RETURNING a", None, |row| rows.push(row))
+            .execute_json(
+                "INSERT INTO t (a) VALUES (7) RETURNING a",
+                None,
+                connection.query_timeout(),
+                |row| rows.push(row),
+            )
             .await
             .expect("insert returning");
         assert_eq!(rows, vec![serde_json::json!({"a": 7})]);
