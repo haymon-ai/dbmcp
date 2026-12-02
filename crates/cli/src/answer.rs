@@ -44,23 +44,25 @@ const INITIALIZE: &str = "initialize";
 
 /// Writes `error` to stderr, then answers the stdio handshake when it applies.
 ///
-/// Call it once, with the error [`crate::run`] returned. An error `run`
-/// already answered was written to stderr before its answer, so it is not
-/// repeated. Otherwise it returns at once when stdin is a terminal, the
-/// error is not a startup failure, or the transport is HTTP; else it
-/// returns once stdin closes, the client is gone, or a deadline passes.
+/// Call it once, with the error [`crate::run`] returned. It returns at once
+/// when stdin is a terminal, the error is not a startup failure, or the
+/// transport is HTTP; else once stdin closes, the client is gone, or a
+/// deadline passes.
 pub fn report(error: &Error) {
-    if error.answered {
+    let kind = &error.0;
+    // `serve` reports its own init failures, so it can answer beside the
+    // telemetry close.
+    if matches!(kind, ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) {
         return;
     }
-    print(&error.kind);
-    if stdin_is_terminal() || http_selected(&error.kind) {
+    print(kind);
+    if stdin_is_terminal() || http_selected(kind) {
         return;
     }
-    let Some(report) = Report::early(&error.kind) else {
+    let Some(report) = Report::early(kind) else {
         return;
     };
-    respond_until_done(&report.render(home().as_deref()));
+    respond_until_done(&report.render(dbmcp_config::home_dir().as_deref()));
 }
 
 /// Writes `error` to stderr, ignoring a failed write.
@@ -149,11 +151,6 @@ fn http_selected(kind: &ErrorKind) -> bool {
         ErrorKind::Config(error) if error.transport.is_some() => error.transport == Some(Transport::Http),
         _ => std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value.trim().eq_ignore_ascii_case("http")),
     }
-}
-
-/// The home directory folded to `~` in the client's message.
-pub(crate) fn home() -> Option<std::path::PathBuf> {
-    dbmcp_config::home_dir()
 }
 
 /// Reads stdin lines on a thread, so the caller can wait with a deadline.

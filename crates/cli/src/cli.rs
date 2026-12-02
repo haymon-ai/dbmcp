@@ -78,7 +78,7 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
     }
 
     let config = loaded.map_err(ErrorKind::from)?.config;
-    server::serve(&config).await
+    Ok(server::serve(&config).await?)
 }
 
 /// Builds the stderr filter for the configured log level.

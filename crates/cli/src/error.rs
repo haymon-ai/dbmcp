@@ -11,19 +11,8 @@ use dbmcp_config::LoadError;
 ///
 /// The underlying cause is private; render it with [`std::fmt::Display`].
 #[derive(Debug, thiserror::Error)]
-#[error("{kind}")]
-pub struct Error {
-    #[source]
-    pub(crate) kind: ErrorKind,
-    /// Whether the stdio handshake was already answered with this error.
-    pub(crate) answered: bool,
-}
-
-impl From<ErrorKind> for Error {
-    fn from(kind: ErrorKind) -> Self {
-        Self { kind, answered: false }
-    }
-}
+#[error(transparent)]
+pub struct Error(#[from] pub(crate) ErrorKind);
 
 impl Error {
     /// Returns the process exit code that matches this error.
@@ -32,7 +21,7 @@ impl Error {
     /// other failure maps to [`ExitCode::FAILURE`].
     #[must_use]
     pub fn exit_code(&self) -> ExitCode {
-        match &self.kind {
+        match &self.0 {
             ErrorKind::Arguments(error) => u8::try_from(error.exit_code()).map_or(ExitCode::FAILURE, ExitCode::from),
             _ => ExitCode::FAILURE,
         }
@@ -97,15 +86,6 @@ mod tests {
             ..LoadOptions::default()
         };
         dbmcp_config::load(&options).expect_err("missing config file")
-    }
-
-    #[test]
-    fn source_keeps_the_cause_chain() {
-        use std::error::Error as _;
-
-        let error = Error::from(ErrorKind::from(load_error()));
-        let kind = error.source().expect("the kind is the source");
-        assert_eq!(kind.to_string(), error.to_string());
     }
 
     #[test]
