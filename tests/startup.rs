@@ -25,7 +25,11 @@ const HANDSHAKE: &str = concat!(
 
 /// Returns a `dbmcp` command with a clean environment and no telemetry.
 fn dbmcp(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_dbmcp"));
+    // Read at run time: a nextest archive runs from another target directory.
+    let mut command = Command::new(
+        std::env::var("CARGO_BIN_EXE_dbmcp")
+            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
+    );
     command
         .env_clear()
         .env("DO_NOT_TRACK", "1")
