@@ -4,10 +4,10 @@
 //! rows; folding them into catalog entries stays in `crate::policy`.
 
 use dbmcp_policy::Access;
+use dbmcp_sql::Dialect;
+use dbmcp_sql::sanitize::quote_ident;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, SqlStr, Transaction};
-
-use super::ident;
 
 /// Starts a read transaction.
 const BEGIN_READ: &str = "BEGIN";
@@ -111,7 +111,7 @@ const TRIGGERED: &str = "SELECT tbl_name FROM {schema}.sqlite_schema WHERE type 
 ///
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn triggered(conn: &mut sqlx::SqliteConnection, schema: &str) -> Result<Vec<String>, sqlx::Error> {
-    let sql = TRIGGERED.replace("{schema}", &ident::quote(schema));
+    let sql = TRIGGERED.replace("{schema}", &quote_ident(schema, Dialect::Sqlite));
     sqlx::query_scalar(AssertSqlSafe(sql)).fetch_all(conn).await
 }
 
@@ -171,7 +171,7 @@ pub(crate) async fn view_body(
     schema: &str,
     view: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    let sql = VIEW_BODY.replace("{schema}", &ident::quote(schema));
+    let sql = VIEW_BODY.replace("{schema}", &quote_ident(schema, Dialect::Sqlite));
     let create: Option<Option<String>> = sqlx::query_scalar(AssertSqlSafe(sql))
         .bind(view)
         .fetch_optional(conn)
