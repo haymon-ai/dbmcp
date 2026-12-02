@@ -14,7 +14,6 @@ dbmcp-server = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-truncate = { workspace = true }
 dbmcp-types = { workspace = true }
-indexmap = { workspace = true }
 moka = { workspace = true }
 rmcp = { workspace = true }
 schemars = { workspace = true }
@@ -23,7 +22,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sqlparser = { workspace = true }
 sqlx = { workspace = true, features = ["postgres", "json"] }
-sqlx-json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
