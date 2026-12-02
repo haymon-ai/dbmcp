@@ -7,7 +7,6 @@
 mod answer;
 mod args;
 mod cli;
-mod diagnostic;
 mod error;
 mod http;
 mod probe;

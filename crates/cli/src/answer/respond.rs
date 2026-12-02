@@ -1,15 +1,13 @@
-//! Answers the stdio handshake with a startup error.
+//! Answers each handshake request with the startup error.
 //!
-//! When startup fails before a transport runs, the client still waits for
-//! its handshake. [`answer`] reads its requests from stdin and answers
-//! each with a JSON-RPC error carrying the [`Report`]: `server/discover`
-//! with `-32601`, so a dual-era client falls back to `initialize` (Codex
-//! then restarts in legacy mode and shows the message), and `initialize`
-//! and every other request with `-32603`. Notifications and anything that
-//! is not a request get no reply. After the `initialize` reply it stays
-//! briefly, until stdin closes or [`GRACE`] passes, so a client records the
-//! error before the process exits. It never runs when stdin is a terminal
-//! or the transport is HTTP.
+//! [`run`] reads requests from stdin and answers each with a JSON-RPC error
+//! carrying the rendered message: `server/discover` with `-32601`, so a
+//! dual-era client falls back to `initialize` (Codex then restarts in
+//! legacy mode and shows the message), and `initialize` and every other
+//! request with `-32603`. Notifications and anything that is not a request
+//! get no reply. After the `initialize` reply it stays briefly, until stdin
+//! closes or [`GRACE`] passes, so a client records the error before the
+//! process exits.
 //!
 //! Hand-written and synchronous on purpose: it runs after the Tokio runtime
 //! is gone (an argument or load failure) as well as inside it, it is a pure
@@ -20,12 +18,8 @@ use std::io::{BufRead as _, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use dbmcp_types::Transport;
 use rmcp::model::{ConstString as _, DiscoverRequestMethod, ErrorCode, InitializeResultMethod};
 use rmcp::serde_json::{Value, json};
-
-use crate::diagnostic::Report;
-use crate::error::{Error, ErrorKind};
 
 /// How long the process stays after the `initialize` reply.
 const GRACE: Duration = Duration::from_millis(1500);
@@ -36,39 +30,9 @@ const GRACE: Duration = Duration::from_millis(1500);
 /// supervisor, `docker run -i`) should not hold a failed start for long.
 const IDLE: Duration = Duration::from_secs(10);
 
-/// Writes `error` to stderr, then answers the stdio handshake when it applies.
-///
-/// Call it once, with the error [`crate::run`] returned. It returns at once
-/// when stdin is a terminal, the error is not a startup failure, or the
-/// transport is HTTP; else once stdin closes, the client is gone, or a
-/// deadline passes.
-pub fn report(error: &Error) {
-    let kind = &error.0;
-    // `serve` reports its own init failures, so it can answer beside the
-    // telemetry close.
-    if matches!(kind, ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) {
-        return;
-    }
-    print(kind);
-    if let Some(report) = Report::early(kind).filter(|_| !http_selected(kind)) {
-        send(&report);
-    }
-}
-
-/// Writes `error` to stderr, ignoring a failed write.
-///
-/// A panic here would skip the answer that follows.
-pub(crate) fn print(error: &ErrorKind) {
-    let _ = writeln!(std::io::stderr(), "{error}");
-}
-
-/// Answers the stdio handshake with `report`, unless stdin is a terminal.
-pub(crate) fn send(report: &Report) {
-    if stdin_is_terminal() {
-        return;
-    }
-    let message = report.render(dbmcp_config::home_dir().as_deref());
-    respond_lines(&read_lines(), &mut std::io::stdout().lock(), &message, GRACE, IDLE);
+/// Answers the requests on stdin with `message` until a deadline or EOF.
+pub(super) fn run(message: &str) {
+    respond_lines(&read_lines(), &mut std::io::stdout().lock(), message, GRACE, IDLE);
 }
 
 /// Answers each line from `lines` on `out` until told to stop.
@@ -107,7 +71,7 @@ fn respond_lines(lines: &mpsc::Receiver<String>, out: &mut impl Write, message: 
 /// Only requests get a reply: an object with a `method` and an `id` that is
 /// a string or an integer. A float or an integer beyond 64 bits gets none,
 /// since it could not be echoed exactly.
-pub(crate) fn respond(line: &str, message: &str) -> Option<(String, bool)> {
+fn respond(line: &str, message: &str) -> Option<(String, bool)> {
     let line = line.trim_start_matches('\u{feff}').trim();
     let Ok(Value::Object(request)) = rmcp::serde_json::from_str::<Value>(line) else {
         return None;
@@ -127,23 +91,6 @@ pub(crate) fn respond(line: &str, message: &str) -> Option<(String, bool)> {
         "error": { "code": code.0, "message": message },
     });
     Some((reply.to_string(), method == InitializeResultMethod::VALUE))
-}
-
-/// Whether stdin is a terminal, where no client waits for a reply.
-fn stdin_is_terminal() -> bool {
-    use std::io::IsTerminal as _;
-    std::io::stdin().is_terminal()
-}
-
-/// Whether the failed start selected the HTTP transport.
-///
-/// A failed load names the transport its sources select, as far as it got;
-/// for an earlier failure only the raw process env is known.
-fn http_selected(kind: &ErrorKind) -> bool {
-    match kind {
-        ErrorKind::Config(error) => error.transport == Some(Transport::Http),
-        _ => std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str()),
-    }
 }
 
 /// Reads stdin lines on a thread, so the caller can wait with a deadline.
@@ -176,6 +123,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::answer::report::Report;
 
     fn reply(line: &str) -> Option<(Value, bool)> {
         respond(line, "boom").map(|(json, last)| (rmcp::serde_json::from_str(&json).expect("reply is JSON"), last))

@@ -2,7 +2,7 @@
 //!
 //! [`Report`] holds a failure's class, its problems, and the load
 //! warnings; [`Report::render`] turns them into the JSON-RPC error message
-//! the stdio responder sends. The first line stands alone, since Claude
+//! the responder sends. The first line stands alone, since Claude
 //! Code shows a model only its first 200 characters. Values are filtered
 //! for the client only: the home directory becomes `~`, a `${VAR:?msg}`
 //! message is cut to the variable's name, and third-party texts become a
@@ -31,20 +31,20 @@ const SEE_LOG: &str = "details in the server log";
 
 /// A startup failure, split for the client's message.
 #[derive(Debug)]
-pub(crate) struct Report {
+pub(super) struct Report {
     /// The failure's class, e.g. `invalid settings`.
-    pub(crate) class: String,
+    pub(super) class: String,
     /// One line per problem, unfiltered.
-    pub(crate) problems: Vec<String>,
+    pub(super) problems: Vec<String>,
     /// Load warnings collected before the failure, unfiltered.
-    pub(crate) warnings: Vec<String>,
+    pub(super) warnings: Vec<String>,
 }
 
 impl Report {
     /// Builds the report for an error that happens before the config loads.
     ///
     /// Returns `None` for errors raised later, e.g. once a transport runs.
-    pub(crate) fn early(kind: &ErrorKind) -> Option<Self> {
+    pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
         let (class, problems, warnings) = match kind {
             ErrorKind::Arguments(error) => ("invalid arguments".into(), vec![arguments(error)], Vec::new()),
             ErrorKind::Environment(error) => {
@@ -67,7 +67,7 @@ impl Report {
     /// Builds the report for a server init failure under `config`.
     ///
     /// Returns `None` for errors that are not init failures.
-    pub(crate) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
+    pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
             ErrorKind::Ssh(error) => ("SSH tunnel", ssh(error)),
             ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
@@ -81,7 +81,7 @@ impl Report {
     }
 
     /// Renders the client's message, folding `home` and its canonical path to `~`.
-    pub(crate) fn render(&self, home: Option<&Path>) -> String {
+    pub(super) fn render(&self, home: Option<&Path>) -> String {
         // A symlinked home, or Windows' `\\?\` form, shows as its canonical path.
         let canonical = home
             .and_then(|home| home.canonicalize().ok())

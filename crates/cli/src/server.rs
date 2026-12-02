@@ -18,8 +18,7 @@ use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
-use crate::answer;
-use crate::diagnostic::Report;
+use crate::answer::Answer;
 use crate::error::ErrorKind;
 use crate::{http, stdio};
 
@@ -90,17 +89,11 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     let (tunnel, server) = match connect(config).await {
         Ok(connected) => connected,
         Err(error) => {
-            // stderr before the answer: a client may end the process on it.
-            answer::print(&error);
-            let report = (config.transport == Transport::Stdio)
-                .then(|| Report::init(&error, config))
-                .flatten();
+            let answer = Answer::new(&error, Some(config));
             // Beside the telemetry close, so the client gets the error
             // without waiting for the export.
             let respond = async move {
-                if let Some(report) = report {
-                    let _ = tokio::task::spawn_blocking(move || answer::send(&report)).await;
-                }
+                let _ = tokio::task::spawn_blocking(move || answer.send()).await;
             };
             let ended = Err(error);
             tokio::join!(telemetry.shutdown(exit_reason(&ended)), respond);
