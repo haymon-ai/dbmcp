@@ -40,11 +40,11 @@ pub(crate) enum ErrorKind {
     ///
     /// clap's rendered message ends with a newline, which is trimmed here.
     #[error("{}", .0.to_string().trim_end())]
-    Arguments(#[from] clap::Error),
+    Arguments(clap::Error),
 
     /// MCP transport failed to initialize.
     #[error("transport error: {0}")]
-    Transport(#[from] rmcp::service::ServerInitializeError),
+    Transport(rmcp::service::ServerInitializeError),
 
     /// The HTTP listener could not bind.
     #[error(transparent)]
@@ -64,7 +64,7 @@ pub(crate) enum ErrorKind {
 
     /// The stdio server task panicked or was cancelled.
     #[error("stdio server task terminated abnormally: {0}")]
-    Task(#[from] tokio::task::JoinError),
+    Task(tokio::task::JoinError),
 
     /// The SSH tunnel failed to start.
     #[error("server initialisation failed: {0}")]
@@ -88,10 +88,65 @@ mod tests {
         dbmcp_config::load(&options).expect_err("missing config file")
     }
 
+    /// Asserts that no cause in `error`'s source chain repeats in its message.
+    #[track_caller]
+    fn assert_cause_shown_once(kind: ErrorKind) {
+        use std::error::Error as _;
+
+        let error = Error::from(kind);
+        let shown = error.to_string();
+        let mut cause = error.source();
+        while let Some(source) = cause {
+            assert!(
+                !shown.contains(source.to_string().trim()),
+                "{shown:?} repeats its source {source:?}"
+            );
+            cause = source.source();
+        }
+    }
+
+    #[test]
+    fn each_failure_shows_its_cause_once() {
+        let io = || std::io::Error::other("disk on fire");
+        assert_cause_shown_once(ErrorKind::Environment(EnvironmentError::NotUtf8(
+            "DBMCP_DB_NAME".into(),
+        )));
+        assert_cause_shown_once(ErrorKind::Environment(EnvironmentError::WorkingDir(io())));
+        assert_cause_shown_once(ErrorKind::Config(load_error()));
+        assert_cause_shown_once(ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials));
+        assert_cause_shown_once(ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner("model".into())));
+        assert_cause_shown_once(ErrorKind::Bind(io()));
+        assert_cause_shown_once(ErrorKind::Io(io()));
+    }
+
+    #[test]
+    fn a_failed_server_task_shows_its_cause_once() {
+        let panicked = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime builds")
+            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
+            .expect_err("the task panics");
+        assert_cause_shown_once(ErrorKind::Task(panicked));
+    }
+
+    #[test]
+    fn a_failed_transport_shows_its_cause_once() {
+        let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
+        assert_cause_shown_once(ErrorKind::Transport(closed));
+    }
+
+    #[test]
+    fn an_argument_error_shows_its_cause_once() {
+        let unknown = crate::cli::command("dbmcp", "0.0.0")
+            .try_get_matches_from(["dbmcp", "--bogus"])
+            .expect_err("unknown flag");
+        assert_cause_shown_once(ErrorKind::Arguments(unknown));
+    }
+
     #[test]
     fn argument_error_keeps_clap_exit_code() {
         let clap_error = clap::Error::new(clap::error::ErrorKind::UnknownArgument);
-        let error = Error::from(ErrorKind::from(clap_error));
+        let error = Error::from(ErrorKind::Arguments(clap_error));
         assert_eq!(error.exit_code(), ExitCode::from(2));
     }
 

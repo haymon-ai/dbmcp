@@ -48,7 +48,7 @@ pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> 
             let _ = error.print();
             return Ok(());
         }
-        Err(error) => return Err(ErrorKind::from(error).into()),
+        Err(error) => return Err(ErrorKind::Arguments(error).into()),
     };
 
     let options = arguments.load_options().map_err(ErrorKind::from)?;
