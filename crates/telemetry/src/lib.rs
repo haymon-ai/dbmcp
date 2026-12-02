@@ -4,8 +4,7 @@
 //! keeps its instruments process-wide; no global meter provider is installed,
 //! so no other crate can add data to the stream. Recording ([`tool_call`],
 //! [`tool_output`], [`record_catalog_rounds`], [`record_refusal`]) and
-//! [`connected`] are no-ops
-//! until [`start`] succeeds;
+//! [`connected`] are no-ops until [`start`] succeeds;
 //! [`tool_call`] and [`connected`] ask for a throttled early export.
 
 mod client;

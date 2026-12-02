@@ -190,7 +190,7 @@ impl Admitted<'_> {
             let text = stop.to_string();
             match stop {
                 Stop::Rejected(rejection) => SqlError::ColumnPolicy(text, Some(rejection.gate())),
-                Stop::Unfit(unfit) => SqlError::ColumnPolicy(text, Some(unfit.gate())),
+                Stop::Unfit(_) => SqlError::ColumnPolicy(text, Some(Gate::Result)),
                 Stop::Refused(refusal) => SqlError::ColumnPolicy(text, Some(refusal.into())),
                 Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(text),
             }
@@ -440,7 +440,6 @@ mod tests {
         }
     }
 
-    /// A backend refusal for tests, raised by the `changed` gate.
     #[derive(Debug, thiserror::Error)]
     #[error("backend refused")]
     struct Refused;

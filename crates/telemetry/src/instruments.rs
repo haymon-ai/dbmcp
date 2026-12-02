@@ -896,39 +896,17 @@ mod tests {
             harness.instruments.record_refusal("read".into(), unknown);
         }
 
-        let mut expected: Vec<Point> = [
-            "lineage",
-            "function",
-            "type",
-            "relation",
-            "statement",
-            "explain",
-            "explain-analyze",
-            "index",
-            "reference",
-            "combine",
-            "laundering",
-            "chosen",
-            "computed",
-            "trigger",
-            "row-movement",
-            "target",
-            "wildcard",
-            "result",
-            "changed",
-            "backend",
-            "rollback",
-        ]
-        .into_iter()
-        .map(|gate| {
-            let set = attributes(&[
-                ("dbmcp.policy.gate", gate),
-                ("gen_ai.tool.name", "read"),
-                ("network.transport", "pipe"),
-            ]);
-            (set, 1)
-        })
-        .collect();
+        let mut expected: Vec<Point> = Gate::ALL
+            .iter()
+            .map(|gate| {
+                let set = attributes(&[
+                    ("dbmcp.policy.gate", gate.as_str()),
+                    ("gen_ai.tool.name", "read"),
+                    ("network.transport", "pipe"),
+                ]);
+                (set, 1)
+            })
+            .collect();
         expected.sort();
         assert_eq!(harness.points("dbmcp.policy.refusals"), expected);
     }

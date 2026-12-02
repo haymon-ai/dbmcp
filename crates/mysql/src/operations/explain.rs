@@ -37,7 +37,6 @@ impl MysqlHandler {
     /// Returns [`SqlError::Query`] if the backend reports an error, including
     /// a plain `EXPLAIN` of a write statement.
     ///
-    /// [`SqlError::ColumnPolicy`]: dbmcp_sql::SqlError::ColumnPolicy
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
