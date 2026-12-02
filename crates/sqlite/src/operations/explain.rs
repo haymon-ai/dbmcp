@@ -1,11 +1,11 @@
 //! Logic of the `explain` tool.
 
 use dbmcp_policy::Access;
-use dbmcp_server::truncate::{Truncation, caps};
+use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::ExplainResponse;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
-use dbmcp_truncate::{Window, fit};
+use dbmcp_truncate::Window;
 use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
@@ -38,11 +38,8 @@ impl SqliteHandler {
             .execute(&explain_sql, Access::Read, self.config.query_timeout, &mut window)
             .await?
             .rows;
-        let fitted = fit(rows, caps);
+        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
 
-        Ok(ExplainResponse {
-            rows: fitted.items,
-            truncation: Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
-        })
+        Ok(ExplainResponse { rows, truncation })
     }
 }

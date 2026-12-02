@@ -1,8 +1,11 @@
 //! Cap fields and limits for query tool rows.
 
-use dbmcp_truncate::Caps;
+use dbmcp_truncate::{Caps, Window, fit};
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::Value;
+
+use crate::listing::Cursor;
 
 /// Hint returned beside `truncated: true` when a cap cut the output.
 pub const HINT: &str = "Output exceeded size caps. Select fewer or narrower columns or narrow the query; \
@@ -59,11 +62,67 @@ impl Truncation {
     }
 }
 
+/// Capped rows with their cursor and cap fields.
+#[derive(Debug)]
+pub struct Finished {
+    /// The rows left after the caps.
+    pub rows: Vec<Value>,
+    /// Where the next page starts.
+    pub next_cursor: Option<Cursor>,
+    /// The cap fields beside `rows`.
+    pub truncation: Truncation,
+}
+
+/// Caps the redacted rows `window` kept and settles cursor and cap fields.
+///
+/// `page` is `(start, page_size)` for a paged `SELECT`: leftover rows resume
+/// at a cursor. Without it, every dropped row counts as omitted.
+#[must_use]
+pub fn finish(rows: Vec<Value>, window: &Window, caps: Caps, page: Option<(u64, u16)>) -> Finished {
+    let fitted = fit(rows, caps);
+    let (next_cursor, truncation) = match page {
+        Some((start, page_size)) => {
+            // A short page with rows left over was cut by the budget, not by the page size.
+            let short = window.rest > 0 && fitted.items.len() < usize::from(page_size);
+            let next_cursor = (fitted.dropped > 0 || window.rest > 0).then(|| Cursor {
+                offset: start.saturating_add(fitted.items.len() as u64),
+            });
+            (
+                next_cursor,
+                Truncation::new(fitted.cut || fitted.dropped > 0 || short, 0),
+            )
+        }
+        None => (
+            None,
+            Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
+        ),
+    };
+    Finished {
+        rows: fitted.items,
+        next_cursor,
+        truncation,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use dbmcp_truncate::Caps;
+    use dbmcp_truncate::{Caps, Window};
+    use serde_json::{Value, json};
 
-    use super::{HINT, RESERVED_CHARS, Truncation, caps};
+    use super::{Finished, HINT, RESERVED_CHARS, Truncation, caps, finish};
+    use crate::listing::Cursor;
+
+    const fn budget(budget: usize) -> Caps {
+        Caps {
+            string: None,
+            budget: Some(budget),
+        }
+    }
+
+    fn kept(window: &mut Window, count: u64) -> Vec<Value> {
+        (1..=count).for_each(|n| window.push(json!(n)));
+        std::mem::take(&mut window.items)
+    }
 
     #[test]
     fn caps_map_zero_to_off_and_reserve_the_envelope() {
@@ -98,5 +157,51 @@ mod tests {
                 rows_omitted: Some(7),
             }
         );
+    }
+
+    #[test]
+    fn finish_ends_an_exactly_full_page_without_cursor() {
+        let mut window = Window::new(0, Some(2), Caps::default());
+        let rows = kept(&mut window, 2);
+        let Finished {
+            rows,
+            next_cursor,
+            truncation,
+        } = finish(rows, &window, Caps::default(), Some((10, 2)));
+        assert_eq!(rows, [json!(1), json!(2)]);
+        assert_eq!(next_cursor, None);
+        assert_eq!(truncation, Truncation::default());
+    }
+
+    #[test]
+    fn finish_resumes_past_the_lookahead_row_untruncated() {
+        let mut window = Window::new(0, Some(2), Caps::default());
+        let rows = kept(&mut window, 3);
+        let finished = finish(rows, &window, Caps::default(), Some((10, 2)));
+        assert_eq!(finished.rows.len(), 2);
+        assert_eq!(finished.next_cursor, Some(Cursor { offset: 12 }));
+        assert_eq!(finished.truncation, Truncation::default());
+    }
+
+    #[test]
+    fn finish_marks_a_page_the_budget_left_short() {
+        // `[1,2]` fills the 5-char budget; 3 and 4 wait for the next page.
+        let mut window = Window::new(0, Some(3), budget(5));
+        let rows = kept(&mut window, 4);
+        let finished = finish(rows, &window, budget(5), Some((7, 3)));
+        assert_eq!(finished.rows, [json!(1), json!(2)]);
+        assert_eq!(finished.next_cursor, Some(Cursor { offset: 9 }));
+        assert_eq!(finished.truncation, Truncation::new(true, 0));
+    }
+
+    #[test]
+    fn finish_counts_every_dropped_row_as_omitted_without_a_page() {
+        // The window keeps `[1,2]`; redacted rows can grow, so `fit` drops 2 too.
+        let mut window = Window::new(0, None, budget(5));
+        let rows = kept(&mut window, 3);
+        let finished = finish(rows, &window, budget(3), None);
+        assert_eq!(finished.rows, [json!(1)]);
+        assert_eq!(finished.next_cursor, None);
+        assert_eq!(finished.truncation, Truncation::new(false, 2));
     }
 }

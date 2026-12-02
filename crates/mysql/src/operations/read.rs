@@ -4,12 +4,12 @@ use std::borrow::Cow;
 
 use dbmcp_policy::Access;
 use dbmcp_server::listing::Cursor;
-use dbmcp_server::truncate::{Truncation, caps};
+use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
 use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
-use dbmcp_truncate::{Window, fit};
+use dbmcp_truncate::Window;
 use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
@@ -73,27 +73,14 @@ impl MysqlHandler {
             .execute(&sql, Access::Read, timeout, database, &mut window)
             .await?
             .rows;
-        let fitted = fit(rows, caps);
-        // A paged `SELECT` resumes past its last row; other statements count the rest.
-        let (next_cursor, truncation) = match kind {
-            StatementKind::Select => {
-                // A short page with rows left over was cut by the budget, not by the page size.
-                let short = window.rest > 0 && fitted.items.len() < usize::from(self.config.page_size);
-                let next_cursor = (fitted.dropped > 0 || window.rest > 0).then(|| Cursor {
-                    offset: start.saturating_add(fitted.items.len() as u64),
-                });
-                (
-                    next_cursor,
-                    Truncation::new(fitted.cut || fitted.dropped > 0 || short, 0),
-                )
-            }
-            StatementKind::NonSelect => (
-                None,
-                Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
-            ),
-        };
+        let page = matches!(kind, StatementKind::Select).then_some((start, self.config.page_size));
+        let Finished {
+            rows,
+            next_cursor,
+            truncation,
+        } = finish(rows, &window, caps, page);
         Ok(ReadResponse {
-            rows: fitted.items,
+            rows,
             next_cursor,
             truncation,
         })
