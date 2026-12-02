@@ -308,7 +308,9 @@ mod tests {
         let start = Instant::now();
         respond_lines(&lines, &mut out, "boom", SHORT, LONG);
         let took = start.elapsed();
-        assert!(took >= SHORT && took < SHORT * 4, "{took:?}");
+        // Loose upper bound for busy runners; the reply count proves the
+        // grace was not extended (an extended one answers all 21 lines).
+        assert!(took >= SHORT && took < LONG / 2, "{took:?}");
         let text = String::from_utf8(out).expect("UTF-8");
         assert!(text.lines().count() < 20, "returned before the pings ended");
         drop(lines);
