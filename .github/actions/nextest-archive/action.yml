@@ -1,0 +1,19 @@
+name: Nextest archive
+description: Sets up nextest with the test archive.
+
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: nextest@${{ env.NEXTEST_VERSION }}
+    - uses: actions/download-artifact@v8
+      with:
+        name: nextest-archive
+        path: ${{ runner.temp }}
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/nx"
+        cargo-nextest nextest list --archive-file "$RUNNER_TEMP/nextest.tar.zst" --extract-to "$RUNNER_TEMP/nx" --list-type binaries-only > /dev/null
+        NX="$RUNNER_TEMP/nx/target"
+        echo "NEXTEST_REUSE=--binaries-metadata $NX/nextest/binaries-metadata.json --cargo-metadata $NX/nextest/cargo-metadata.json --target-dir-remap $NX" >> "$GITHUB_ENV"

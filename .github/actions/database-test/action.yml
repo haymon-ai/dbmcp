@@ -1,0 +1,64 @@
+name: Database test
+description: Seeds a database service and runs its test suites.
+
+inputs:
+  backend:
+    required: true
+  container:
+    required: true
+  sshd:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Seed database
+      shell: bash
+      env:
+        BACKEND: ${{ inputs.backend }}
+        CONTAINER: ${{ inputs.container }}
+      run: |
+        case "$BACKEND" in
+          mariadb) docker exec -i "$CONTAINER" mariadb -u root < tests/seed/mysql.sql ;;
+          mysql) docker exec -i "$CONTAINER" mysql -u root < tests/seed/mysql.sql ;;
+          postgres) docker exec -i "$CONTAINER" psql -U postgres < tests/seed/postgres.sql ;;
+          *) echo "unknown backend: $BACKEND"; exit 1 ;;
+        esac
+        family=$([ "$BACKEND" = postgres ] && echo postgres || echo mysql)
+        port=$([ "$BACKEND" = postgres ] && echo 5432 || echo 3306)
+        {
+          echo "DB_FAMILY=$family"
+          echo "DBMCP_DB_BACKEND=$BACKEND"
+          echo "DBMCP_DB_HOST=127.0.0.1"
+          echo "DBMCP_DB_PORT=$port"
+        } >> "$GITHUB_ENV"
+    - name: Approval tests
+      shell: bash
+      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::approval_$DB_FAMILY)"
+    - name: Functional tests
+      shell: bash
+      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional_$DB_FAMILY)"
+    - name: Policy tests
+      shell: bash
+      run: cargo-nextest nextest run $NEXTEST_REUSE -E "package(dbmcp-$DB_FAMILY) & kind(lib)" --run-ignored only
+    - name: SSH tunnel tests
+      shell: bash
+      env:
+        BACKEND: ${{ inputs.backend }}
+        CONTAINER: ${{ inputs.container }}
+        SSHD_CONTAINER: ${{ inputs.sshd }}
+        DBMCP_SSH_HOST: 127.0.0.1
+        DBMCP_SSH_PORT: "2222"
+        DBMCP_SSH_USER: dbmcp
+        DBMCP_SSH_PASSWORD: dbmcp
+        DBMCP_SSH_STRICT_HOST_KEY_CHECKING: "no"
+      run: |
+        docker exec -i "$SSHD_CONTAINER" sh -c 'cat >> /config/.ssh/authorized_keys' < tests/ssh/authorized_keys
+        # MySQL generates a CA on first boot; its TLS tests skip without one.
+        if [ "$BACKEND" = mysql ]; then
+          docker exec "$CONTAINER" cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql_ca.pem"
+          export TLS_TEST_CA="$RUNNER_TEMP/mysql_ca.pem"
+        fi
+        # sshd reaches the database by its service name.
+        DBMCP_DB_BACKEND="$DB_FAMILY" DBMCP_DB_HOST="$BACKEND" DBMCP_DB_PORT="$DBMCP_DB_PORT" \
+          cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'

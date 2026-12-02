@@ -98,6 +98,9 @@ cargo test --doc --workspace       # doc tests
 ./tests/run.sh --filter mariadb
 ./tests/run.sh --filter postgres
 ./tests/run.sh --filter sqlite
+
+# One matrix entry at a time (default: 3 at once)
+./tests/run.sh --jobs 1
 ```
 
 The script handles container lifecycle, port assignment, seeding, and cleanup automatically. Docker must be installed and running.
@@ -115,7 +118,7 @@ The [Supported versions](https://dbmcp.haymon.ai/supported-versions) are listed 
 
 1. `tests/compose.yml`: one service per version.
 2. `tests/run.sh`: the `MATRIX` entry, and the `newest` flag on the newest entry per backend.
-3. `.github/workflows/ci.yml`: the backend job's quoted `version` list (such as `"26.10"`), and the `helm` job's PostgreSQL image when the newest PostgreSQL changes.
+3. `.github/workflows/ci.yml`: both quoted `version` lists of the backend job (full and pull-request, such as `"26.10"`), and the `helm` job's PostgreSQL image when the newest PostgreSQL changes.
 4. `crates/sql/src/support.rs`: the backend's Supported lines, which decide the startup warning.
 5. `docs/content/docs/supported-versions.mdx`: the versions table. A `libsqlite3-sys` bump that changes the bundled SQLite line updates the SQLite entries the same way.
 
@@ -134,9 +137,9 @@ CI automatically runs on every push and pull request:
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
 3. `cargo clippy --workspace --tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit tests and `crates/privacy/tests` on Linux, Windows, and macOS
+4. `cargo nextest run --workspace` — unit tests and `crates/privacy/tests` on Linux, Windows, and macOS (Windows and macOS select the database-free targets by name: add a new `crates/*/tests` file to both jobs' lists)
 5. `cargo test --doc --workspace` — doc tests
-6. Integration tests against every Supported version (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)) and SQLite, run with nextest from a test archive built once with `cargo nextest archive`
+6. Integration tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 
 All checks must pass before a PR can be merged.
 
