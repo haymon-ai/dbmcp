@@ -49,6 +49,14 @@ pub enum Unfit {
     Shape(#[from] ShapeError),
 }
 
+impl Unfit {
+    /// The column-rule check that raised this refusal: always [`privacy::Gate::Result`].
+    #[must_use]
+    pub const fn gate(&self) -> privacy::Gate {
+        privacy::Gate::Result
+    }
+}
+
 impl<'c> Planned<'c> {
     pub(crate) const fn new(
         mode: Mode,

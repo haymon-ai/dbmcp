@@ -401,6 +401,7 @@ mod tests {
         let names = ["a", "b"].map(String::from);
         assert_eq!(planned.check_first(&names, [ruled_origin(0)]), Ok(()));
         assert_eq!(planned.check_first(&names, [ruled_origin(1)]), Err(Unfit::Unplanned(1)));
+        assert_eq!(Unfit::Unplanned(1).gate(), privacy::Gate::Result);
     }
 
     #[test]

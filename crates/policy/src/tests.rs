@@ -199,7 +199,7 @@ fn a_wildcard_rule_refuses_every_write() {
     let lineage = write("users", "name", vec![], StatementKind::Insert);
     let rejection = pg(&lineage, &config).expect_err("refused");
     assert!(matches!(rejection, Rejection::WildcardWrite));
-    assert_eq!(rejection.gate(), "wildcard");
+    assert_eq!(rejection.gate(), privacy::Gate::Wildcard);
     let view = write("v", "name", vec![], StatementKind::CreateView);
     assert!(matches!(pg(&view, &config), Err(Rejection::WildcardWrite)));
     let mut drop = select(vec![]);
@@ -667,7 +667,7 @@ fn explain_analyze_of_ruled_relation_rejects() {
             relation: "public.users".into(),
         }
     );
-    assert_eq!(rejection.gate(), "explain-analyze");
+    assert_eq!(rejection.gate(), privacy::Gate::ExplainAnalyze);
     assert_eq!(
         rejection.to_string(),
         "column policy: EXPLAIN ANALYZE on ruled relation \"public.users\" is denied; actual row counts can reveal values, explain without ANALYZE"
@@ -678,7 +678,7 @@ fn explain_analyze_of_ruled_relation_rejects() {
 fn other_explain_of_ruled_relation_points_to_explain_query() {
     let config = config(vec![ssn("shop.public.users.ssn")]);
     let rejection = pg(&explained_users(ExplainForm::Other), &config).expect_err("rejected");
-    assert_eq!(rejection.gate(), "explain");
+    assert_eq!(rejection.gate(), privacy::Gate::Explain);
     assert_eq!(
         rejection.to_string(),
         "column policy: EXPLAIN touches ruled relation \"public.users\"; use the explain tool"
@@ -1203,7 +1203,7 @@ fn shadowed_target_rejects_before_laundering() {
         rejection.to_string(),
         "column policy: create target \"public.copy\" resolves to another relation than it creates"
     );
-    assert_eq!(rejection.gate(), "target");
+    assert_eq!(rejection.gate(), privacy::Gate::Target);
 }
 
 // Write laundering.
@@ -2076,7 +2076,7 @@ fn chosen_computed_and_trigger_messages_and_gates_are_pinned() {
         chosen.to_string(),
         "column policy: column \"public.hashed.email\" is hashed and only takes copies of columns hashed the same way, or NULL"
     );
-    assert_eq!(chosen.gate(), "chosen");
+    assert_eq!(chosen.gate(), privacy::Gate::Chosen);
     let computed = Rejection::Computed {
         column: "public.hashed.email".into(),
     };
@@ -2084,7 +2084,7 @@ fn chosen_computed_and_trigger_messages_and_gates_are_pinned() {
         computed.to_string(),
         "column policy: column \"public.hashed.email\" is hashed and filled by the database, so this write is refused"
     );
-    assert_eq!(computed.gate(), "computed");
+    assert_eq!(computed.gate(), privacy::Gate::Computed);
     let trigger = Rejection::Trigger {
         relation: "public.hashed".into(),
     };
@@ -2092,7 +2092,7 @@ fn chosen_computed_and_trigger_messages_and_gates_are_pinned() {
         trigger.to_string(),
         "column policy: relation \"public.hashed\" has triggers or rules, which may fill hashed columns, so writes to it are refused"
     );
-    assert_eq!(trigger.gate(), "trigger");
+    assert_eq!(trigger.gate(), privacy::Gate::Trigger);
 }
 
 // Messages.
@@ -2168,7 +2168,7 @@ fn catalog_pass_cap_names_the_cap_and_gate() {
         rejection.to_string(),
         "column policy: catalog resolution exceeded 16 passes"
     );
-    assert_eq!(rejection.gate(), "lineage");
+    assert_eq!(rejection.gate(), privacy::Gate::Lineage);
 }
 
 #[test]
