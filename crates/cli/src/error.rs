@@ -108,39 +108,29 @@ mod tests {
     #[test]
     fn each_failure_shows_its_cause_once() {
         let io = || std::io::Error::other("disk on fire");
-        assert_cause_shown_once(ErrorKind::Environment(EnvironmentError::NotUtf8(
-            "DBMCP_DB_NAME".into(),
-        )));
-        assert_cause_shown_once(ErrorKind::Environment(EnvironmentError::WorkingDir(io())));
-        assert_cause_shown_once(ErrorKind::Config(load_error()));
-        assert_cause_shown_once(ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials));
-        assert_cause_shown_once(ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner("model".into())));
-        assert_cause_shown_once(ErrorKind::Bind(io()));
-        assert_cause_shown_once(ErrorKind::Io(io()));
-    }
-
-    #[test]
-    fn a_failed_server_task_shows_its_cause_once() {
+        let unknown = crate::cli::command("dbmcp", "0.0.0")
+            .try_get_matches_from(["dbmcp", "--bogus"])
+            .expect_err("unknown flag");
+        let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
         let panicked = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime builds")
             .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
             .expect_err("the task panics");
-        assert_cause_shown_once(ErrorKind::Task(panicked));
-    }
-
-    #[test]
-    fn a_failed_transport_shows_its_cause_once() {
-        let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
-        assert_cause_shown_once(ErrorKind::Transport(closed));
-    }
-
-    #[test]
-    fn an_argument_error_shows_its_cause_once() {
-        let unknown = crate::cli::command("dbmcp", "0.0.0")
-            .try_get_matches_from(["dbmcp", "--bogus"])
-            .expect_err("unknown flag");
-        assert_cause_shown_once(ErrorKind::Arguments(unknown));
+        for kind in [
+            ErrorKind::Arguments(unknown),
+            ErrorKind::Transport(closed),
+            ErrorKind::Bind(io()),
+            ErrorKind::Io(io()),
+            ErrorKind::Environment(EnvironmentError::NotUtf8("DBMCP_DB_NAME".into())),
+            ErrorKind::Environment(EnvironmentError::WorkingDir(io())),
+            ErrorKind::Config(load_error()),
+            ErrorKind::Task(panicked),
+            ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
+            ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner("model".into())),
+        ] {
+            assert_cause_shown_once(kind);
+        }
     }
 
     #[test]

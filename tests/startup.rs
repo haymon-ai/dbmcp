@@ -57,6 +57,11 @@ async fn spawn(mut command: Command, input: &str) -> (Child, ChildStdin) {
 async fn run(command: Command, input: &str) -> Output {
     let (child, stdin) = spawn(command, input).await;
     drop(stdin);
+    wait(child).await
+}
+
+/// Waits up to 20 s for `child` to exit and collects its output.
+async fn wait(child: Child) -> Output {
     tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
         .await
         .expect("dbmcp exits")
@@ -69,10 +74,7 @@ async fn run(command: Command, input: &str) -> Output {
 async fn run_open(command: Command, input: &str) -> (Output, Duration) {
     let start = Instant::now();
     let (child, stdin) = spawn(command, input).await;
-    let output = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
-        .await
-        .expect("dbmcp exits with stdin open")
-        .expect("wait for dbmcp");
+    let output = wait(child).await;
     drop(stdin);
     (output, start.elapsed())
 }
@@ -91,6 +93,14 @@ fn client_transport(command: Command) -> TokioChildProcess {
         .spawn()
         .expect("spawn dbmcp")
         .0
+}
+
+/// Asserts that `command` exits 1 at once and answers nothing, with stdin open.
+async fn assert_skips_the_answer(command: Command) {
+    let (output, took) = run_open(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
 }
 
 /// Returns the last reply's error message.
@@ -226,8 +236,7 @@ async fn unknown_flag_on_a_pipe_answers_and_keeps_exit_2() {
     command.arg("--bogus");
     let output = run(command, HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(2));
-    let replies = replies(&output);
-    let message = replies[1]["error"]["message"].as_str().expect("message");
+    let message = last_message(&output);
     assert!(
         message.starts_with("dbmcp could not start: invalid arguments: unexpected argument '--bogus' found"),
         "{message}"
@@ -253,9 +262,7 @@ async fn http_transport_in_the_process_env_skips_the_answer() {
     let home = temp_home();
     let mut command = broken_port(home.path());
     command.env("DBMCP_TRANSPORT", "http");
-    let output = run(command, HANDSHAKE).await;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
+    assert_skips_the_answer(command).await;
 }
 
 #[tokio::test]
@@ -363,10 +370,7 @@ async fn http_transport_in_a_config_file_skips_the_answer() {
     );
     let mut command = dbmcp(home.path());
     command.arg("--config-file").arg(&config);
-    let (output, took) = run_open(command, HANDSHAKE).await;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty(), "{}", String::from_utf8_lossy(&output.stdout));
-    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
+    assert_skips_the_answer(command).await;
 }
 
 #[tokio::test]
@@ -375,10 +379,7 @@ async fn http_transport_in_an_env_file_skips_the_answer() {
     let env_file = write(home.path(), ".env", "DBMCP_TRANSPORT=http\nDBMCP_DB_BACKEND=sqlite\n");
     let mut command = dbmcp(home.path());
     command.arg("--env-file").arg(&env_file);
-    let (output, took) = run_open(command, HANDSHAKE).await;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
+    assert_skips_the_answer(command).await;
 }
 
 #[tokio::test]
@@ -392,10 +393,7 @@ async fn http_transport_in_an_env_file_survives_a_broken_config_file() {
         .arg(&env_file)
         .arg("--config-file")
         .arg(&config);
-    let (output, took) = run_open(command, HANDSHAKE).await;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
+    assert_skips_the_answer(command).await;
 }
 
 #[tokio::test]

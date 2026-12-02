@@ -30,7 +30,7 @@ const REQUIRED: &str = "is missing a value";
 const SEE_LOG: &str = "details in the server log";
 
 /// A startup failure, split for the client's message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct Report {
     /// The failure's class, e.g. `invalid settings`.
     pub(crate) class: String,
@@ -47,7 +47,13 @@ impl Report {
     pub(crate) fn early(kind: &ErrorKind) -> Option<Self> {
         let (class, problems, warnings) = match kind {
             ErrorKind::Arguments(error) => ("invalid arguments".into(), vec![arguments(error)], Vec::new()),
-            ErrorKind::Environment(error) => (environment_class(error).into(), vec![error.to_string()], Vec::new()),
+            ErrorKind::Environment(error) => {
+                let class = match error {
+                    EnvironmentError::NotUtf8(_) => "invalid environment",
+                    EnvironmentError::WorkingDir(_) => "cannot read the working directory",
+                };
+                (class.into(), vec![error.to_string()], Vec::new())
+            }
             ErrorKind::Config(error) => (error.class(), error.problems(), error.warnings.clone()),
             _ => return None,
         };
@@ -169,14 +175,6 @@ fn flag_name(arg: &str) -> Option<&str> {
         && body.starts_with(|c: char| c.is_ascii_alphanumeric())
         && body.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     plain.then_some(name)
-}
-
-/// Names the step behind a `load_options` error.
-const fn environment_class(error: &EnvironmentError) -> &'static str {
-    match error {
-        EnvironmentError::NotUtf8(_) => "invalid environment",
-        EnvironmentError::WorkingDir(_) => "cannot read the working directory",
-    }
 }
 
 /// Renders an SSH start failure, replacing russh's text with a fixed reason.
@@ -368,11 +366,10 @@ mod tests {
 
     #[test]
     fn positional_argument_is_never_echoed() {
-        let error = crate::cli::command("dbmcp", "0.0.0")
-            .try_get_matches_from(["dbmcp", "MARKER-positional"])
-            .expect_err("positional is rejected");
-        let line = arguments(&error);
-        assert_eq!(line, "unexpected argument found; dbmcp takes no positional arguments");
+        assert_eq!(
+            clap_line(&["dbmcp", "MARKER-positional"]),
+            "unexpected argument found; dbmcp takes no positional arguments"
+        );
     }
 
     fn clap_line(args: &[&str]) -> String {
@@ -436,10 +433,7 @@ mod tests {
 
     #[test]
     fn unknown_flag_keeps_name_and_tip() {
-        let error = crate::cli::command("dbmcp", "0.0.0")
-            .try_get_matches_from(["dbmcp", "--config-filex", "a"])
-            .expect_err("unknown flag is rejected");
-        let line = arguments(&error);
+        let line = clap_line(&["dbmcp", "--config-filex", "a"]);
         assert!(line.starts_with("unexpected argument '--config-filex' found"), "{line}");
         assert!(line.contains("tip:"), "{line}");
         assert!(!line.contains("Usage"), "{line}");
