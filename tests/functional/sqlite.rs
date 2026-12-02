@@ -2351,8 +2351,8 @@ async fn log_mode_prints_the_decoded_preview_at_exit_within_two_seconds() {
     assert!(elapsed < std::time::Duration::from_secs(2), "exit took {elapsed:?}");
 }
 
-/// Each data point of histogram `name` in a `log` preview.
-fn histogram_points(stderr: &str, name: &str) -> Vec<Value> {
+/// Each data point of `kind` (`histogram` or `sum`) metric `name` in a `log` preview.
+fn data_points(stderr: &str, name: &str, kind: &str) -> Vec<Value> {
     let mut points = Vec::new();
     for (start, _) in stderr.match_indices("telemetry: POST ") {
         let json = &stderr[start..];
@@ -2370,13 +2370,7 @@ fn histogram_points(stderr: &str, name: &str) -> Vec<Value> {
             .flat_map(|scope| scope["metrics"].as_array().into_iter().flatten())
             .filter(|metric| metric["name"] == name);
         for metric in metrics {
-            points.extend(
-                metric["histogram"]["dataPoints"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .cloned(),
-            );
+            points.extend(metric[kind]["dataPoints"].as_array().into_iter().flatten().cloned());
         }
     }
     points
@@ -2398,6 +2392,72 @@ fn count(point: &Value) -> u64 {
         .as_str()
         .and_then(|count| count.parse().ok())
         .expect("count is a u64 string")
+}
+
+/// Each `dbmcp.exit.reason` a `log` preview counts once.
+fn exit_reasons(stderr: &str) -> Vec<String> {
+    data_points(stderr, "dbmcp.process.exits", "sum")
+        .iter()
+        .map(|point| {
+            assert_eq!(point["asInt"], "1", "{stderr}");
+            let reason = attribute(point, "dbmcp.exit.reason").and_then(|value| value["stringValue"].as_str());
+            reason.unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+/// Runs `command` in `log` mode with stdin closed, expects failure, and returns its exit reasons.
+async fn failed_exit_reasons(mut command: tokio::process::Command) -> Vec<String> {
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run_to_exit(command))
+        .await
+        .expect("dbmcp exits");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    exit_reasons(&stderr)
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_closed_session_as_stopped() {
+    let mut command = sqlite_command();
+    command.env("DBMCP_TELEMETRY_MODE", "log");
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let stderr = probe::Stderr::capture(stderr.expect("stderr piped"));
+    let client = ().serve(transport).await.expect("mcp handshake");
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.text())
+        .await
+        .expect("dbmcp exits once stdin closes");
+
+    assert_eq!(exit_reasons(&stderr), ["stopped"], "{stderr}");
+}
+
+#[tokio::test]
+async fn log_mode_counts_stdin_closed_before_the_handshake_as_transport() {
+    assert_eq!(failed_exit_reasons(sqlite_command()).await, ["transport"]);
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_failed_model_load_as_privacy() {
+    let model = tempfile::tempdir().expect("tempdir");
+    let mut command = sqlite_command();
+    command.env("DBMCP_PRIVACY_MODEL", model.path());
+    assert_eq!(failed_exit_reasons(command).await, ["privacy"]);
+}
+
+#[tokio::test]
+async fn log_mode_counts_a_taken_port_as_bind() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = taken.local_addr().expect("local addr").port();
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TRANSPORT", "http")
+        .env("DBMCP_HTTP_HOST", "127.0.0.1")
+        .env("DBMCP_HTTP_PORT", port.to_string());
+    assert_eq!(failed_exit_reasons(command).await, ["bind"]);
 }
 
 #[tokio::test]
@@ -2440,7 +2500,7 @@ async fn log_mode_records_durations_and_rounded_output_sizes() {
         .expect("dbmcp exits once stdin closes")
         .expect("stderr task");
 
-    let mut durations: Vec<_> = histogram_points(&stderr, "dbmcp.tool.duration")
+    let mut durations: Vec<_> = data_points(&stderr, "dbmcp.tool.duration", "histogram")
         .iter()
         .map(|point| {
             let error = attribute(point, "error.type").and_then(|value| value["stringValue"].as_str());
@@ -2458,7 +2518,7 @@ async fn log_mode_records_durations_and_rounded_output_sizes() {
         "one duration per call, rejections included:\n{stderr}"
     );
 
-    let mut sizes: Vec<_> = histogram_points(&stderr, "dbmcp.tool.output.size")
+    let mut sizes: Vec<_> = data_points(&stderr, "dbmcp.tool.output.size", "histogram")
         .iter()
         .map(|point| {
             let truncated =
@@ -2518,7 +2578,7 @@ async fn log_mode_records_catalog_rounds_per_checked_statement() {
         .await
         .expect("dbmcp exits once stdin closes");
 
-    let points = histogram_points(&stderr, "dbmcp.policy.catalog.rounds");
+    let points = data_points(&stderr, "dbmcp.policy.catalog.rounds", "histogram");
     let mut total = (0, 0.0, f64::INFINITY, f64::NEG_INFINITY);
     for point in &points {
         total.0 += count(point);

@@ -112,6 +112,63 @@ impl Outcome {
     }
 }
 
+/// Why the process exits; the `dbmcp.exit.reason` of `dbmcp.process.exits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitReason {
+    /// A signal or the client ended the session.
+    Stopped,
+    /// The SSH tunnel failed to start.
+    Ssh,
+    /// The redactor or its NER model failed to load.
+    Privacy,
+    /// The HTTP listener could not bind.
+    Bind,
+    /// The MCP handshake or transport setup failed.
+    Transport,
+    /// Any other failure.
+    Other,
+}
+
+impl ExitReason {
+    /// Returns the `dbmcp.exit.reason` value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Ssh => "ssh",
+            Self::Privacy => "privacy",
+            Self::Bind => "bind",
+            Self::Transport => "transport",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// One pipeline's `dbmcp.process.exits` counter, kept by its [`crate::Telemetry`].
+#[derive(Debug)]
+pub(crate) struct Exits {
+    counter: Counter<u64>,
+    network: KeyValue,
+}
+
+impl Exits {
+    /// Builds the counter from `meter` for `transport`.
+    pub(crate) fn new(meter: &Meter, transport: Transport) -> Self {
+        Self {
+            counter: meter.u64_counter("dbmcp.process.exits").with_unit("{exit}").build(),
+            network: KeyValue::new("network.transport", network_transport(transport)),
+        }
+    }
+
+    pub(crate) fn count(&self, reason: ExitReason) {
+        let attributes = [
+            KeyValue::new("dbmcp.exit.reason", reason.as_str()),
+            self.network.clone(),
+        ];
+        self.counter.add(1, &attributes);
+    }
+}
+
 /// The connected server's line and tier, as `dbmcp.process.ready` reports them.
 #[derive(Debug, Clone, Copy)]
 pub struct Server<'a> {
@@ -525,6 +582,31 @@ mod tests {
     }
 
     #[test]
+    fn each_exit_counts_once_under_its_closed_reason() {
+        let harness = Harness::new();
+        let exits = Exits::new(&harness.provider.meter(SCOPE), Transport::Stdio);
+        for reason in [
+            ExitReason::Stopped,
+            ExitReason::Ssh,
+            ExitReason::Privacy,
+            ExitReason::Bind,
+            ExitReason::Transport,
+            ExitReason::Other,
+        ] {
+            exits.count(reason);
+        }
+
+        let expected: Vec<Point> = ["bind", "other", "privacy", "ssh", "stopped", "transport"]
+            .into_iter()
+            .map(|reason| {
+                let set = attributes(&[("dbmcp.exit.reason", reason), ("network.transport", "pipe")]);
+                (set, 1)
+            })
+            .collect();
+        assert_eq!(harness.points("dbmcp.process.exits"), expected);
+    }
+
+    #[test]
     fn histograms_have_the_published_bounds() {
         let harness = Harness::new();
         harness
@@ -566,6 +648,7 @@ mod tests {
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
             harness.instruments.tool_output("read".into(), 100, false);
             harness.instruments.record_catalog_rounds(2);
+            Exits::new(&harness.provider.meter(SCOPE), transport).count(ExitReason::Stopped);
 
             let exported = harness.export();
             let shape: Vec<_> = exported
@@ -593,6 +676,12 @@ mod tests {
                     "histogram",
                     "{round}",
                     vec!["network.transport"],
+                ),
+                (
+                    "dbmcp.process.exits",
+                    "counter",
+                    "{exit}",
+                    vec!["dbmcp.exit.reason", "network.transport"],
                 ),
                 (
                     "dbmcp.process.ready",

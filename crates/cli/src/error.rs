@@ -44,7 +44,11 @@ pub(crate) enum ErrorKind {
     #[error("transport error: {0}")]
     Transport(#[from] rmcp::service::ServerInitializeError),
 
-    /// Network I/O error (e.g., TCP bind failure).
+    /// The HTTP listener could not bind.
+    #[error(transparent)]
+    Bind(std::io::Error),
+
+    /// Network I/O error.
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
@@ -52,9 +56,17 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Config(#[from] LoadError),
 
-    /// Server initialisation failed (e.g. fail-closed NER model load).
+    /// The stdio server task panicked or was cancelled.
+    #[error("stdio server task terminated abnormally: {0}")]
+    Task(#[from] tokio::task::JoinError),
+
+    /// The SSH tunnel failed to start.
     #[error("server initialisation failed: {0}")]
-    Init(String),
+    Ssh(String),
+
+    /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
+    #[error("server initialisation failed: {0}")]
+    Privacy(String),
 }
 
 #[cfg(test)]

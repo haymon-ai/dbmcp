@@ -82,7 +82,7 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
         "telemetry did not start: {}",
         telemetry.notice()
     );
-    telemetry.shutdown().await;
+    telemetry.shutdown(dbmcp_telemetry::ExitReason::Stopped).await;
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

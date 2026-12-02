@@ -18,7 +18,7 @@ use ureq::Proxy;
 
 use crate::client::Client;
 use crate::export::{Lane, SHUTDOWN_TIMEOUT};
-use crate::instruments::{Instruments, SCOPE, Server};
+use crate::instruments::{ExitReason, Exits, Instruments, SCOPE, Server};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -51,7 +51,7 @@ const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as
 const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database type, version \
                     line, and support tier, MCP client name and protocol version, transport, the state of one \
                     randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads \
-                    per column-rule check; no SQL, no data, no identifiers)";
+                    per column-rule check, why the process exited; no SQL, no data, no identifiers)";
 
 const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 
@@ -61,7 +61,7 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 #[derive(Debug)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
-    lane: Option<Lane>,
+    lane: Option<(Lane, Exits)>,
     /// The early-export driver; only inside a Tokio runtime.
     driver: Option<JoinHandle<()>>,
     notice: String,
@@ -80,15 +80,15 @@ impl Telemetry {
         &self.notice
     }
 
-    /// Stops early exports, then exports the last delta within [`Self::SHUTDOWN_BOUND`].
+    /// Stops early exports, counts the exit under `reason`, then exports the last delta.
     ///
-    /// Returns at once when off.
-    pub async fn shutdown(self) {
+    /// Ends within [`Self::SHUTDOWN_BOUND`]; returns at once when off.
+    pub async fn shutdown(self, reason: ExitReason) {
         if let Some(driver) = self.driver {
             driver.abort();
         }
-        if let Some(lane) = self.lane {
-            lane.close().await;
+        if let Some((lane, exits)) = self.lane {
+            lane.close(|| exits.count(reason)).await;
         }
     }
 }
@@ -132,13 +132,15 @@ fn running(
     server: fn() -> Option<Server<'static>>,
 ) -> (Telemetry, Instruments) {
     let wake = Arc::new(Wake::default());
-    let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::clone(&wake));
+    let meter = provider.meter(SCOPE);
+    let instruments = Instruments::new(&meter, transport, server, Arc::clone(&wake));
+    let exits = Exits::new(&meter, transport);
     let lane = Lane::new(provider);
     let driver = tokio::runtime::Handle::try_current()
         .ok()
         .map(|runtime| runtime.spawn(throttle::drive(wake, lane.clone(), interval)));
     let telemetry = Telemetry {
-        lane: Some(lane),
+        lane: Some((lane, exits)),
         driver,
         notice,
     };
@@ -513,7 +515,7 @@ mod tests {
             let (telemetry, instruments) = gated(gate);
             call(&instruments);
             let names = next(&entered);
-            telemetry.shutdown().await;
+            telemetry.shutdown(ExitReason::Stopped).await;
             assert!(names.iter().any(|name| name == "dbmcp.tool.calls"), "{names:?}");
         });
     }
@@ -529,7 +531,7 @@ mod tests {
             let first = next(&entered);
             // Inside the connect export's window: only the exit export carries it.
             call(&instruments);
-            let shutdown = tokio::spawn(telemetry.shutdown());
+            let shutdown = tokio::spawn(telemetry.shutdown(ExitReason::Stopped));
             release.send(()).expect("gate open");
             let second = next(&entered);
             release.send(()).expect("gate open");
@@ -543,6 +545,26 @@ mod tests {
     }
 
     #[test]
+    fn exit_rides_its_own_pipelines_exit_export_behind_a_running_flush() {
+        let (gate, entered, release) = Gate::new();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+
+        runtime.block_on(async {
+            let (telemetry, instruments) = gated(gate);
+            instruments.connected();
+            let first = next(&entered);
+            let shutdown = tokio::spawn(telemetry.shutdown(ExitReason::Ssh));
+            release.send(()).expect("gate open");
+            let second = next(&entered);
+            release.send(()).expect("gate open");
+            shutdown.await.expect("shutdown runs");
+
+            assert!(!first.iter().any(|name| name == "dbmcp.process.exits"), "{first:?}");
+            assert!(second.iter().any(|name| name == "dbmcp.process.exits"), "{second:?}");
+        });
+    }
+
+    #[test]
     fn start_outside_a_runtime_runs_without_early_exports() {
         let collector = Collector::start(Answer::status(200));
         let provider = built(&otlp(&collector.url(), &[]), None);
@@ -552,7 +574,7 @@ mod tests {
         instruments.connected();
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.block_on(telemetry.shutdown());
+        runtime.block_on(telemetry.shutdown(ExitReason::Stopped));
         assert_eq!(collector.seen().len(), 1, "the exit export alone");
     }
 
@@ -569,7 +591,7 @@ mod tests {
         };
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.block_on(async { start(&config, || None).shutdown().await });
+        runtime.block_on(async { start(&config, || None).shutdown(ExitReason::Stopped).await });
 
         let seen = collector.seen();
         assert_eq!(seen.len(), 1, "one exit export");
@@ -633,7 +655,7 @@ mod tests {
             "telemetry: sending usage metrics (dbmcp version, OS and architecture, install channel, database type, \
              version line, and support tier, MCP client name and protocol version, transport, the state of one \
              randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads per \
-             column-rule check; no SQL, no data, no identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
+             column-rule check, why the process exited; no SQL, no data, no identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
              https://dbmcp.haymon.ai/configuration/telemetry"
         );
         assert!(
@@ -646,7 +668,7 @@ mod tests {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS and architecture, install \
                         channel, database type, version line, and support tier, MCP client name and protocol \
                         version, transport, the state of one randomly picked feature setting, tool-call counts, \
-                        durations, and output sizes, catalog reads per column-rule check; no SQL, no data, no \
+                        durations, and output sizes, catalog reads per column-rule check, why the process exited; no SQL, no data, no \
                         identifiers) to stderr instead of sending; nothing leaves this machine";
         assert_eq!(log_notice(), expected);
     }

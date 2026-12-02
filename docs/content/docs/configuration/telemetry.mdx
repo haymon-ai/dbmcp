@@ -2,13 +2,13 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, and how many catalog reads a statement's column-rule check needs. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, seven instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
+<Dbmcp /> sends OTLP metrics only: one resource, eight instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
 
 ### Service information
 
@@ -28,6 +28,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
 | `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `dbmcp.config.key`, `dbmcp.config.state`, `network.transport` |
+| `dbmcp.process.exits` | Counter | `{exit}` | +1 just before the exit export | `dbmcp.exit.reason`, `network.transport` |
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
@@ -47,6 +48,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
+| `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
 | `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
@@ -67,6 +69,8 @@ Every instrument has delta temporality: each export carries what changed since t
 | `database.ssl` | `on` when set on a backend other than SQLite, else `off` |
 | `ssh` | `on` when the SSH tunnel is configured, else `off` |
 | `http.auth` | `token` when `http.auth_token` is set, else `loopback` on a loopback bind, else `off`; HTTP transport only |
+
+**Exits.** `dbmcp.process.exits` counts once per process that started telemetry, just before the exit export, so it rides that export. A start that never becomes ready shows up here with the reason it ended. A configuration that fails to load is not counted: telemetry starts only after the configuration is valid. A process killed outright, one that exits at once on a repeated signal, or one that panics on its way out sends no exit export and so no exit.
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 
@@ -114,7 +118,7 @@ When telemetry cannot start, it is off and the startup line names the cause, for
 
 - SQL text (`db.query.text`) isn't sent. Only the tool called is recorded and, under column rules, how many catalog reads checking the statement needed.
 - Tool arguments, tool results, and row content aren't sent. Only each call's outcome and duration are recorded.
-- Error messages and any other error text aren't sent. Only the error kind (`error.type`) is recorded.
+- Error messages and any other error text aren't sent. Only the error kind (`error.type`) and the exit reason (`dbmcp.exit.reason`) are recorded.
 - Database, schema, table, and column names aren't sent. Only the database type, version line, and support tier are recorded.
 - Host names, IP addresses (beyond the TCP connection itself), `service.instance.id`, and any other identifier aren't sent.
 - Traces, logs, and exemplars aren't sent. <Dbmcp /> exports metrics only.

@@ -5,7 +5,7 @@
 
 use dbmcp_server::Server;
 use rmcp::ServiceExt;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::error::ErrorKind;
 
@@ -15,7 +15,8 @@ use crate::error::ErrorKind;
 ///
 /// # Errors
 ///
-/// Returns an error if the stdio transport fails to initialize.
+/// Returns an error if the stdio transport fails to initialize, or
+/// [`ErrorKind::Task`] if the server task panics.
 pub(crate) async fn serve(server: Server, signal: impl Future<Output = ()>) -> Result<(), ErrorKind> {
     info!("Starting MCP server via stdio transport...");
     let mut signal = std::pin::pin!(signal);
@@ -30,9 +31,7 @@ pub(crate) async fn serve(server: Server, signal: impl Future<Output = ()>) -> R
     // service via `RunningService`'s `Drop`.
     tokio::select! {
         res = running.waiting() => {
-            if let Err(join_error) = res {
-                error!("stdio server task terminated abnormally: {join_error}");
-            }
+            res?;
         }
         () = signal => {}
     }
