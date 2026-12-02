@@ -1,9 +1,9 @@
 //! Logic of the `write` tool.
 
 use dbmcp_policy::{Access, Enforced};
-use dbmcp_server::truncate::{Truncation, caps};
+use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
-use dbmcp_truncate::{Window, fit};
+use dbmcp_truncate::Window;
 use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
@@ -30,13 +30,13 @@ impl SqliteHandler {
         } = self
             .execute(&query, Access::Write, self.config.query_timeout, &mut window)
             .await?;
-        let fitted = fit(rows, caps);
+        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
 
         Ok(WriteResponse {
-            rows: fitted.items,
+            rows,
             rows_affected,
             last_insert_id,
-            truncation: Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
+            truncation,
         })
     }
 }

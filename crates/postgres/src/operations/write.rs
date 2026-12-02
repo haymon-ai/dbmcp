@@ -1,10 +1,10 @@
 //! Logic of the `write` tool.
 
 use dbmcp_policy::{Access, Enforced};
-use dbmcp_server::truncate::{Truncation, caps};
+use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Dialect;
-use dbmcp_truncate::{Window, fit};
+use dbmcp_truncate::Window;
 use rmcp::model::ErrorData;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
@@ -36,13 +36,13 @@ impl PostgresHandler {
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;
         }
-        let fitted = fit(rows, caps);
+        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
 
         Ok(WriteResponse {
-            rows: fitted.items,
+            rows,
             rows_affected,
             last_insert_id,
-            truncation: Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
+            truncation,
         })
     }
 }
