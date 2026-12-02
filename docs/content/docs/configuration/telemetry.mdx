@@ -2,13 +2,13 @@
 title: Telemetry
 ---
 
-<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, and tool-call counts, durations and output sizes. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
+<Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, and how many catalog reads a statement's column-rule check needs. It never sends SQL, query results, error text, database or table names, or identifiers. Every start prints one `telemetry:` line on stderr that says whether metrics are sent and, if so, what and where.
 
 To stop it, see [Turn it off](#turn-it-off).
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, six instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
+<Dbmcp /> sends OTLP metrics only: one resource, seven instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
 
 ### Service information
 
@@ -23,7 +23,7 @@ To stop it, see [Turn it off](#turn-it-off).
 
 ### Instruments
 
-Every instrument has delta temporality: each export carries what changed since the previous one. The counters are `u64` monotonic counters; `dbmcp.tool.duration` is an `f64` histogram in seconds and `dbmcp.tool.output.size` a `u64` histogram in characters, both with fixed buckets, described under **Durations** and **Output sizes** below.
+Every instrument has delta temporality: each export carries what changed since the previous one. The counters are `u64` monotonic counters; `dbmcp.tool.duration` is an `f64` histogram in seconds and `dbmcp.tool.output.size` a `u64` histogram in characters, both with fixed buckets, described under **Durations** and **Output sizes** below. `dbmcp.policy.catalog.rounds` is a `u64` histogram in rounds with fixed buckets, described under **Catalog rounds** below.
 
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
@@ -32,6 +32,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
 | `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `dbmcp.tool.output.truncated`, `network.transport` |
+| `dbmcp.policy.catalog.rounds` | Histogram | `{round}` | Catalog reads per statement checked against column rules | `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
 ### Attribute values
@@ -73,6 +74,8 @@ Every instrument has delta temporality: each export carries what changed since t
 
 **Output sizes.** `dbmcp.tool.output.size` counts the characters of each successful call's JSON text result as the client receives it, after redaction and the size caps, before the untrusted-data wrapper. Each size is rounded up to its bucket's upper bound before it is recorded (a size above `1048576` is recorded as `1048577`), so the exact length is never sent. Each point carries the number of calls, the sum, minimum, and maximum of these rounded sizes, and a count per bucket. The bucket upper bounds, in characters, are `64`, `256`, `1024`, `4096`, `16384`, `65536`, `262144`, and `1048576`, plus one bucket above `1048576`.
 
+**Catalog rounds.** With `privacy.rules` in effect (`privacy.mode: rules` or `full`), <Dbmcp /> checks each `read`, `write`, and `explain` statement against the rules before running it, reading the database catalog to find the columns behind each one. Each catalog read this check needs is one round: a statement that names only tables needs one, and each view it reads through can add another. `dbmcp.policy.catalog.rounds` records one value per checked statement, whatever the outcome, refused statements included, and `0` for one that needs no read. A call cancelled or timed out during the check records nothing. Catalog reads outside the check, such as re-reading a view body or an inheritance tree after the statement runs, are not counted. Nothing is recorded without column rules, for `objects`, or for a statement stopped before the check. Each point carries the number of statements, the sum, minimum, and maximum of their rounds, and a count per bucket. The bucket upper bounds are `0`, `1`, `2`, `3`, `4`, `8`, and `16`, plus one bucket above `16`, which stays empty: <Dbmcp /> never reads the catalog more than 16 times for one statement, and refuses the statement instead.
+
 ### Differences for your own collector
 
 Your own collector differs only in that:
@@ -109,7 +112,7 @@ When telemetry cannot start, it is off and the startup line names the cause, for
 
 ## Security and privacy
 
-- SQL text (`db.query.text`) isn't sent. Only the tool called is recorded.
+- SQL text (`db.query.text`) isn't sent. Only the tool called is recorded and, under column rules, how many catalog reads checking the statement needed.
 - Tool arguments, tool results, and row content aren't sent. Only each call's outcome and duration are recorded.
 - Error messages and any other error text aren't sent. Only the error kind (`error.type`) is recorded.
 - Database, schema, table, and column names aren't sent. Only the database type, version line, and support tier are recorded.

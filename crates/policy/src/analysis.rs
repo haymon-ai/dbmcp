@@ -11,15 +11,15 @@ use crate::catalog::Entry;
 use crate::deny;
 use crate::plan::{Facts, Names, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
-use crate::rejection::{CATALOG_ROUNDS, Rejection, reject_lineage};
+use crate::rejection::{CATALOG_PASSES, Rejection, reject_lineage};
 use crate::relation::RelationRef;
 
 /// One statement's lineage analysis, driven by the backend's catalog reads.
 ///
 /// Call [`Analysis::step`] with no entries first, then with an entry for
 /// each name the previous step reported missing, until it returns
-/// [`Step::Done`]. After [`CATALOG_ROUNDS`] rounds that still miss names it
-/// rejects with [`Rejection::CatalogRounds`].
+/// [`Step::Done`]. After [`CATALOG_PASSES`] passes that still miss names it
+/// rejects with [`Rejection::CatalogPasses`].
 #[derive(Debug)]
 pub struct Analysis<'a> {
     /// The statement under analysis.
@@ -28,8 +28,10 @@ pub struct Analysis<'a> {
     dialect: Dialect,
     /// Every entry the backend supplied so far.
     catalog: Catalog,
-    /// Rounds that reported missing names so far.
-    rounds: usize,
+    /// Passes that reported missing names so far, fetched or not.
+    passes: usize,
+    /// See [`Analysis::rounds`].
+    rounds: u64,
     /// The database names are read against; see [`Analysis::connected_to`].
     database: Option<String>,
     /// See [`Names`].
@@ -70,10 +72,17 @@ impl<'a> Analysis<'a> {
             sql,
             dialect: dbmcp_sql::dialect(backend),
             catalog: Catalog::new(),
+            passes: 0,
             rounds: 0,
             database: None,
             names: Names::default(),
         }
+    }
+
+    /// Returns how many catalog fetches ([`Step::Missing`]) the analysis asked for so far.
+    #[must_use]
+    pub const fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     /// Records the schema an unqualified `CREATE` lands in; `None` when unknown.
@@ -102,8 +111,8 @@ impl<'a> Analysis<'a> {
     /// # Errors
     ///
     /// Returns [`Rejection::DeniedRelation`] when a missing name is denied,
-    /// before any fetch; [`Rejection::CatalogRounds`] when names are still
-    /// missing after [`CATALOG_ROUNDS`] rounds; and the lineage failure's
+    /// before any fetch; [`Rejection::CatalogPasses`] when names are still
+    /// missing after [`CATALOG_PASSES`] passes; and the lineage failure's
     /// class otherwise.
     /// Each rejection is logged.
     pub fn step(&mut self, entries: Vec<(WrittenName, Entry)>) -> Result<Step, Rejection> {
@@ -150,11 +159,12 @@ impl<'a> Analysis<'a> {
                         }
                     }
                     deny::names(self.dialect, &missing).map_err(Rejection::logged)?;
-                    if self.rounds == CATALOG_ROUNDS {
-                        return Err(Rejection::CatalogRounds.logged());
+                    if self.passes == CATALOG_PASSES {
+                        return Err(Rejection::CatalogPasses.logged());
                     }
-                    self.rounds += 1;
+                    self.passes += 1;
                     if !missing.is_empty() {
+                        self.rounds += 1;
                         return Ok(Step::Missing(missing));
                     }
                 }
@@ -260,9 +270,14 @@ mod tests {
         let mut analysis = Analysis::new(sql, backend);
         analysis.connected_to(Some("app".into()));
         analysis.creates_in(creation.map(Into::into));
+        drive(&mut analysis, entry).expect("analysis")
+    }
+
+    /// Steps `analysis` to its end, answering each missing name with `entry`.
+    fn drive(analysis: &mut Analysis<'_>, entry: impl Fn(&WrittenName) -> Entry) -> Result<Analyzed, Rejection> {
         let mut entries = Vec::new();
         loop {
-            match analysis.step(entries).expect("analysis") {
+            match analysis.step(entries)? {
                 Step::Missing(names) => {
                     entries = names
                         .into_iter()
@@ -272,7 +287,7 @@ mod tests {
                         })
                         .collect();
                 }
-                Step::Done(analyzed) => return analyzed,
+                Step::Done(analyzed) => return Ok(analyzed),
             }
         }
     }
@@ -302,12 +317,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_names_reject_after_the_round_cap() {
+    fn missing_names_reject_after_the_pass_cap() {
         let mut analysis = Analysis::new("SELECT a FROM t", database::Backend::Sqlite);
-        for _ in 0..CATALOG_ROUNDS {
+        for _ in 0..CATALOG_PASSES {
             assert!(matches!(analysis.step(Vec::new()), Ok(Step::Missing(_))));
         }
-        assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogRounds);
+        assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogPasses);
+        assert_eq!(analysis.rounds(), 16);
     }
 
     #[test]
@@ -316,11 +332,43 @@ mod tests {
             (database::Backend::Mysql, "SELECT a FROM t"),
             (database::Backend::Sqlite, "SELECT a FROM a.b.t"),
         ] {
+            let mut analysis = Analysis::new(sql, backend);
             assert_eq!(
-                Analysis::new(sql, backend).step(Vec::new()).expect_err("unresolved"),
+                analysis.step(Vec::new()).expect_err("unresolved"),
                 Rejection::Lineage(LineageClass::UnresolvedRelation),
                 "{sql}"
             );
+            assert_eq!(analysis.rounds(), 0, "{sql}");
+        }
+    }
+
+    #[test]
+    fn rounds_count_each_catalog_fetch() {
+        let entry = |name: &WrittenName| match name.parts.last().map(|part| part.value.as_str()) {
+            Some("v") => Entry::Resolved(Relation {
+                view_sql: Some("SELECT a FROM t".into()),
+                ..relation(RelationId::new("shop", "public", "v"), RelationKind::View, &["a"])
+            }),
+            _ => table(name),
+        };
+        let cases: [(&str, Option<Rejection>, u64); 5] = [
+            ("SELECT 1", None, 0),
+            ("SELECT a FROM t", None, 1),
+            ("SELECT a FROM v", None, 2),
+            (
+                "SELECT * FROM pg_stats",
+                Some(Rejection::DeniedRelation {
+                    relation: "pg_stats".into(),
+                }),
+                0,
+            ),
+            ("SELECT z FROM t", Some(Rejection::Lineage(LineageClass::Column)), 1),
+        ];
+        for (sql, rejection, rounds) in cases {
+            let mut analysis = Analysis::new(sql, database::Backend::Postgres);
+            analysis.connected_to(Some("app".into()));
+            assert_eq!(drive(&mut analysis, entry).err(), rejection, "{sql}");
+            assert_eq!(analysis.rounds(), rounds, "{sql}");
         }
     }
 

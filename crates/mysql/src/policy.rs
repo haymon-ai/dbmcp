@@ -12,7 +12,7 @@
 //!    missing in `information_schema` (`TABLES`, `COLUMNS` with `INVISIBLE`
 //!    columns hidden from `*`, `VIEWS` bodies, `TRIGGERS`, and referential
 //!    actions from `REFERENTIAL_CONSTRAINTS` and `KEY_COLUMN_USAGE`) for at most
-//!    [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds,
+//!    [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes,
 //! 3. plans it with [`Analyzed::plan`]; a rejection runs nothing,
 //! 4. refuses a write that reads a view but cannot roll back, and on
 //!    `MySQL` pins the session's `EXPLAIN` JSON format to version 1 while a
@@ -479,7 +479,7 @@ fn origins(columns: &[MySqlColumn], probe: &Probe, owners: &[Owner]) -> Vec<(usi
     origins
 }
 
-/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_ROUNDS`](dbmcp_policy::CATALOG_ROUNDS) rounds.
+/// Analyzes `sql`, fetching missing relations for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes.
 ///
 /// Also returns the session probe and the relations it described.
 /// Refuses before analysis when the server is not the configured `backend`.
@@ -496,13 +496,18 @@ async fn resolve(
         analysis.mismatch(reason);
     }
     let mut owners = Vec::new();
-    let mut entries = Vec::new();
-    loop {
-        match analysis.step(entries)? {
-            Step::Missing(names) => entries = fetch(conn, &probe, names, &mut owners).await?,
-            Step::Done(analyzed) => return Ok((analyzed, probe, owners)),
+    let resolved = async {
+        let mut entries = Vec::new();
+        loop {
+            match analysis.step(entries)? {
+                Step::Missing(names) => entries = fetch(conn, &probe, names, &mut owners).await?,
+                Step::Done(analyzed) => return Ok(analyzed),
+            }
         }
     }
+    .await;
+    dbmcp_server::record_catalog_rounds(analysis.rounds());
+    resolved.map(|analyzed| (analyzed, probe, owners))
 }
 
 /// Builds a catalog entry for each of `names`, read in batched queries.

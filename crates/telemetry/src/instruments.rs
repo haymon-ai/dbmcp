@@ -26,6 +26,13 @@ const DURATION_BOUNDS: [f64; 17] = [
 /// Changing one is a schema change for the published histogram.
 const OUTPUT_BOUNDS: [u32; 8] = [64, 256, 1024, 4096, 16384, 65536, 262_144, 1_048_576];
 
+/// Upper bounds, in rounds, of the `dbmcp.policy.catalog.rounds` buckets.
+///
+/// Changing one is a schema change for the published histogram. The last is
+/// `dbmcp_policy::CATALOG_PASSES`, the most fetches a statement can take, so
+/// the bucket above it stays empty; change it with that cap.
+const ROUNDS_BOUNDS: [u32; 7] = [0, 1, 2, 3, 4, 8, 16];
+
 /// The size recorded for a result past the last [`OUTPUT_BOUNDS`] bound.
 const OUTPUT_OVER: u64 = OUTPUT_BOUNDS[OUTPUT_BOUNDS.len() - 1] as u64 + 1;
 
@@ -126,6 +133,8 @@ pub(crate) struct Instruments {
     duration: Histogram<f64>,
     /// `dbmcp.tool.output.size`: chars per successful tool call's result.
     output: Histogram<u64>,
+    /// `dbmcp.policy.catalog.rounds`: catalog fetches per statement checked against column rules.
+    rounds: Histogram<u64>,
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
@@ -160,6 +169,11 @@ impl Instruments {
                 .u64_histogram("dbmcp.tool.output.size")
                 .with_unit("{char}")
                 .with_boundaries(OUTPUT_BOUNDS.map(f64::from).to_vec())
+                .build(),
+            rounds: meter
+                .u64_histogram("dbmcp.policy.catalog.rounds")
+                .with_unit("{round}")
+                .with_boundaries(ROUNDS_BOUNDS.map(f64::from).to_vec())
                 .build(),
             _uptime: meter
                 .u64_observable_counter("dbmcp.uptime")
@@ -239,6 +253,11 @@ impl Instruments {
         self.output.record(rounded, &attributes);
     }
 
+    /// Records the catalog rounds one statement's analysis took.
+    pub(crate) fn record_catalog_rounds(&self, rounds: u64) {
+        self.rounds.record(rounds, std::slice::from_ref(&self.network));
+    }
+
     /// Asks for an early export.
     pub(crate) fn connected(&self) {
         self.wake.trigger();
@@ -284,6 +303,15 @@ pub fn tool_call(
 pub fn tool_output(name: Cow<'static, str>, chars: usize, truncated: bool) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_output(name, chars, truncated);
+    }
+}
+
+/// Records how many catalog rounds one statement's analysis took.
+///
+/// A no-op while telemetry is off.
+pub fn record_catalog_rounds(rounds: u64) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.record_catalog_rounds(rounds);
     }
 }
 
@@ -491,8 +519,35 @@ mod tests {
     #[test]
     fn recording_without_start_is_a_no_op() {
         tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+        record_catalog_rounds(1);
 
         assert!(INSTRUMENTS.get().is_none());
+    }
+
+    #[test]
+    fn histograms_have_the_published_bounds() {
+        let harness = Harness::new();
+        harness
+            .instruments
+            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+        harness.instruments.tool_output("read".into(), 100, false);
+        harness.instruments.record_catalog_rounds(2);
+
+        let exported = harness.export();
+        assert_eq!(
+            exported["dbmcp.policy.catalog.rounds"].bounds,
+            [0.0, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0]
+        );
+        assert_eq!(
+            exported["dbmcp.tool.output.size"].bounds,
+            [64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262_144.0, 1_048_576.0]
+        );
+        assert_eq!(
+            exported["dbmcp.tool.duration"].bounds,
+            [
+                0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
+            ]
+        );
     }
 
     #[test]
@@ -510,19 +565,9 @@ mod tests {
                 .instruments
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
             harness.instruments.tool_output("read".into(), 100, false);
+            harness.instruments.record_catalog_rounds(2);
 
             let exported = harness.export();
-            assert_eq!(
-                exported["dbmcp.tool.output.size"].bounds,
-                [64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262_144.0, 1_048_576.0]
-            );
-            assert_eq!(
-                exported["dbmcp.tool.duration"].bounds,
-                [
-                    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0,
-                    300.0,
-                ]
-            );
             let shape: Vec<_> = exported
                 .into_iter()
                 .map(|(name, Metric { kind, unit, points, .. })| {
@@ -543,6 +588,12 @@ mod tests {
                 })
                 .collect();
             let expected = [
+                (
+                    "dbmcp.policy.catalog.rounds",
+                    "histogram",
+                    "{round}",
+                    vec!["network.transport"],
+                ),
                 (
                     "dbmcp.process.ready",
                     "counter",
@@ -935,6 +986,7 @@ mod tests {
                 }
             }
         }
+        instruments.record_catalog_rounds(16);
         provider.force_flush().expect("flush succeeds");
 
         let bodies = capture.0.lock().expect("capture lock").clone();

@@ -3,11 +3,11 @@
 use dbmcp_sql_lineage::LineageError;
 use thiserror::Error;
 
-/// Most catalog rounds a backend runs before rejecting with [`Rejection::CatalogRounds`].
+/// Most analysis passes that miss names before rejecting with [`Rejection::CatalogPasses`].
 ///
-/// Each round fetches the relations one analysis reported missing; a view
-/// nests one more round.
-pub const CATALOG_ROUNDS: usize = 16;
+/// Each pass counts, including one whose missing names all name no relation
+/// and need no fetch; a view nests one more pass.
+pub const CATALOG_PASSES: usize = 16;
 
 /// A statement the column policy refuses to run, one variant per gate.
 ///
@@ -93,9 +93,9 @@ pub enum Rejection {
         position: usize,
     },
 
-    /// Resolving the statement's relations took more than [`CATALOG_ROUNDS`] catalog rounds.
-    #[error("column policy: catalog resolution exceeded {CATALOG_ROUNDS} rounds")]
-    CatalogRounds,
+    /// Resolving the statement's relations took more than [`CATALOG_PASSES`] analysis passes.
+    #[error("column policy: catalog resolution exceeded {CATALOG_PASSES} passes")]
+    CatalogPasses,
 
     /// A write copying ruled values into a column not ruled the same way.
     #[error("column policy: writing column {column:?} would weaken the rules of its source columns")]
@@ -197,7 +197,7 @@ impl Rejection {
     #[must_use]
     pub const fn gate(&self) -> &'static str {
         match self {
-            Self::Lineage(_) | Self::CatalogRounds => "lineage",
+            Self::Lineage(_) | Self::CatalogPasses => "lineage",
             Self::UnknownFunction { .. } => "function",
             Self::UnknownType { .. } => "type",
             Self::DeniedRelation { .. } => "relation",
@@ -225,7 +225,7 @@ impl Rejection {
         let gate = self.gate();
         let names = match self {
             Self::Lineage(_)
-            | Self::CatalogRounds
+            | Self::CatalogPasses
             | Self::DeniedStatement
             | Self::Conflict { .. }
             | Self::WildcardWrite => false,
