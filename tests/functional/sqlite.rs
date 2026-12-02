@@ -2594,6 +2594,78 @@ async fn log_mode_records_catalog_rounds_per_checked_statement() {
 }
 
 #[tokio::test]
+async fn log_mode_counts_refusals_by_gate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("dbmcp.yaml");
+    std::fs::write(
+        &config,
+        "privacy:\n  rules:\n    email:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n",
+    )
+    .expect("write config");
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .arg("--config-file")
+        .arg(&config);
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let stderr = probe::Stderr::capture(stderr.expect("stderr piped"));
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    // Two refusals at `reference`, one allowed read, then two refusals no column-rule check raised:
+    // several statements in one call, and a write sent to `read`.
+    for query in [
+        "SELECT id FROM users WHERE email = 'x'",
+        "SELECT id FROM users WHERE email = 'y'",
+        "SELECT email FROM users",
+        "SELECT 1; SELECT 2",
+        "INSERT INTO users (id) VALUES (99)",
+    ] {
+        let arguments = serde_json::json!({ "query": query });
+        let _ = client
+            .call_tool(
+                CallToolRequestParams::new("read").with_arguments(arguments.as_object().cloned().expect("object")),
+            )
+            .await;
+    }
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.text())
+        .await
+        .expect("dbmcp exits once stdin closes");
+
+    let label = |point: &Value, key: &str| {
+        attribute(point, key)
+            .and_then(|value| value["stringValue"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let value = |point: &Value| {
+        point["asInt"]
+            .as_str()
+            .and_then(|value| value.parse::<u64>().ok())
+            .expect("asInt is a u64 string")
+    };
+    let mut refusals = std::collections::BTreeMap::new();
+    for point in data_points(&stderr, "dbmcp.policy.refusals", "sum") {
+        let key = (label(&point, "dbmcp.policy.gate"), label(&point, "gen_ai.tool.name"));
+        *refusals.entry(key).or_insert(0) += value(&point);
+    }
+    assert_eq!(
+        refusals,
+        std::collections::BTreeMap::from([(("reference".to_owned(), "read".to_owned()), 2)]),
+        "only column-rule refusals count, under their gate:\n{stderr}"
+    );
+    let refused: u64 = data_points(&stderr, "dbmcp.tool.calls", "sum")
+        .iter()
+        .filter(|point| label(point, "error.type") == "refused")
+        .map(value)
+        .sum();
+    assert_eq!(refused, 4, "every refusal is a refused tool call:\n{stderr}");
+}
+
+#[tokio::test]
 async fn telemetry_that_fails_to_start_says_why_at_every_log_level() {
     let dir = tempfile::tempdir().expect("tempdir");
     let ca = dir.path().join("ca.pem");

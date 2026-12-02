@@ -328,6 +328,9 @@ async fn call<H: ToolHandler, T: AsyncTool<H>>(
         Err(error) => {
             let error = error.into();
             let outcome = outcome(&error);
+            if let Some(gate) = gate(&error, outcome) {
+                dbmcp_telemetry::record_refusal(T::name(), gate);
+            }
             let message = match context {
                 Some(context) => context.annotate(error),
                 None => error.message.into_owned(),
@@ -348,6 +351,14 @@ fn outcome(error: &ErrorData) -> Outcome {
         .and_then(|data| data.get("kind")?.as_str())
         .and_then(Outcome::from_kind)
         .unwrap_or(Outcome::ToolError)
+}
+
+/// Returns the column-rule check marked on a refused `error`, if any.
+fn gate(error: &ErrorData, outcome: Outcome) -> Option<&str> {
+    if outcome != Outcome::Refused {
+        return None;
+    }
+    error.data.as_ref()?.get("gate")?.as_str()
 }
 
 /// Extends [`ToolRouter`] with declarative construction from a [`ToolSpec`] table.
@@ -813,6 +824,29 @@ mod tests {
         ];
         for (error, expected) in rows {
             assert_eq!(outcome(&error), expected, "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn only_refusals_carry_their_gate() {
+        let marked = |kind: &str, gate: serde_json::Value| {
+            ErrorData::internal_error("denied", Some(serde_json::json!({ "kind": kind, "gate": gate })))
+        };
+        let rows = [
+            (marked("refused", "wildcard".into()), Some("wildcard")),
+            (kinded("denied", "refused"), None),
+            (
+                ErrorData::invalid_params(
+                    "bad",
+                    Some(serde_json::json!({ "kind": "refused", "gate": "wildcard" })),
+                ),
+                None,
+            ),
+            (marked("db_error", "wildcard".into()), None),
+            (marked("refused", 1.into()), None),
+        ];
+        for (error, expected) in rows {
+            assert_eq!(gate(&error, outcome(&error)), expected, "{:?}", error.data);
         }
     }
 

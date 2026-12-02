@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
+use dbmcp_types::privacy::Gate;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, ObservableCounter};
 
@@ -192,6 +193,8 @@ pub(crate) struct Instruments {
     output: Histogram<u64>,
     /// `dbmcp.policy.catalog.rounds`: catalog fetches per statement checked against column rules.
     rounds: Histogram<u64>,
+    /// `dbmcp.policy.refusals`: +1 per statement a column-rule check refused.
+    refusals: Counter<u64>,
     /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
@@ -231,6 +234,10 @@ impl Instruments {
                 .u64_histogram("dbmcp.policy.catalog.rounds")
                 .with_unit("{round}")
                 .with_boundaries(ROUNDS_BOUNDS.map(f64::from).to_vec())
+                .build(),
+            refusals: meter
+                .u64_counter("dbmcp.policy.refusals")
+                .with_unit("{refusal}")
                 .build(),
             _uptime: meter
                 .u64_observable_counter("dbmcp.uptime")
@@ -315,6 +322,19 @@ impl Instruments {
         self.rounds.record(rounds, std::slice::from_ref(&self.network));
     }
 
+    /// Counts one refusal of tool `name` at `gate`; an unknown gate counts nothing.
+    pub(crate) fn record_refusal(&self, name: Cow<'static, str>, gate: &str) {
+        let Some(gate) = Gate::ALL.iter().find(|known| known.as_str() == gate) else {
+            return;
+        };
+        let attributes = [
+            KeyValue::new("dbmcp.policy.gate", gate.as_str()),
+            KeyValue::new("gen_ai.tool.name", name),
+            self.network.clone(),
+        ];
+        self.refusals.add(1, &attributes);
+    }
+
     /// Asks for an early export.
     pub(crate) fn connected(&self) {
         self.wake.trigger();
@@ -369,6 +389,15 @@ pub fn tool_output(name: Cow<'static, str>, chars: usize, truncated: bool) {
 pub fn record_catalog_rounds(rounds: u64) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_catalog_rounds(rounds);
+    }
+}
+
+/// Counts one `privacy.rules` refusal of tool `name` at `gate`.
+///
+/// Records nothing for an unknown gate; a no-op while telemetry is off.
+pub fn record_refusal(name: Cow<'static, str>, gate: &str) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.record_refusal(name, gate);
     }
 }
 
@@ -577,6 +606,7 @@ mod tests {
     fn recording_without_start_is_a_no_op() {
         tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
         record_catalog_rounds(1);
+        record_refusal("read".into(), "reference");
 
         assert!(INSTRUMENTS.get().is_none());
     }
@@ -633,6 +663,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one table with a row per instrument")]
     fn instruments_have_the_published_names_kinds_units_and_attributes() {
         for (transport, spelled) in [(Transport::Stdio, "pipe"), (Transport::Http, "tcp")] {
             let harness = Harness::with(transport, || Some(SUPPORTED));
@@ -648,6 +679,7 @@ mod tests {
                 .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
             harness.instruments.tool_output("read".into(), 100, false);
             harness.instruments.record_catalog_rounds(2);
+            harness.instruments.record_refusal("read".into(), "reference");
             Exits::new(&harness.provider.meter(SCOPE), transport).count(ExitReason::Stopped);
 
             let exported = harness.export();
@@ -676,6 +708,12 @@ mod tests {
                     "histogram",
                     "{round}",
                     vec!["network.transport"],
+                ),
+                (
+                    "dbmcp.policy.refusals",
+                    "counter",
+                    "{refusal}",
+                    vec!["dbmcp.policy.gate", "gen_ai.tool.name", "network.transport"],
                 ),
                 (
                     "dbmcp.process.exits",
@@ -846,6 +884,53 @@ mod tests {
             ((set, count), sum)
         };
         assert_eq!(points, [point("false", 3, 576.0), point("true", 2, 1_310_721.0)]);
+    }
+
+    #[test]
+    fn refusals_count_per_gate_and_tool_and_drop_unknown_gates() {
+        let harness = Harness::new();
+        for gate in Gate::ALL {
+            harness.instruments.record_refusal("read".into(), gate.as_str());
+        }
+        for unknown in ["spoof", "", "Wildcard"] {
+            harness.instruments.record_refusal("read".into(), unknown);
+        }
+
+        let mut expected: Vec<Point> = [
+            "lineage",
+            "function",
+            "type",
+            "relation",
+            "statement",
+            "explain",
+            "explain-analyze",
+            "index",
+            "reference",
+            "combine",
+            "laundering",
+            "chosen",
+            "computed",
+            "trigger",
+            "row-movement",
+            "target",
+            "wildcard",
+            "result",
+            "changed",
+            "backend",
+            "rollback",
+        ]
+        .into_iter()
+        .map(|gate| {
+            let set = attributes(&[
+                ("dbmcp.policy.gate", gate),
+                ("gen_ai.tool.name", "read"),
+                ("network.transport", "pipe"),
+            ]);
+            (set, 1)
+        })
+        .collect();
+        expected.sort();
+        assert_eq!(harness.points("dbmcp.policy.refusals"), expected);
     }
 
     #[test]
@@ -1067,6 +1152,9 @@ mod tests {
             for tool in ["objects", "read", "write", "explain"] {
                 for truncated in [false, true] {
                     instruments.tool_output(tool.into(), 1, truncated);
+                }
+                for gate in Gate::ALL {
+                    instruments.record_refusal(tool.into(), gate.as_str());
                 }
                 for outcome in OUTCOMES {
                     for protocol in protocols {
