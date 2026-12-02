@@ -72,9 +72,13 @@ impl Report {
         })
     }
 
-    /// Renders the client's message, folding `home` to `~`.
+    /// Renders the client's message, folding `home` and its canonical path to `~`.
     pub(crate) fn render(&self, home: Option<&Path>) -> String {
-        let clean = |text: &String| fold_home(&cut_required(text), home);
+        // A symlinked home, or Windows' `\\?\` form, shows as its canonical path.
+        let canonical = home
+            .and_then(|home| home.canonicalize().ok())
+            .filter(|canonical| Some(canonical.as_path()) != home);
+        let clean = |text: &String| fold_home(&fold_home(&cut_required(text), canonical.as_deref()), home);
         let problems: Vec<String> = self.problems.iter().map(clean).collect();
         let mut message = first_line(&self.class, &problems);
         message.push_str("\n\n");
@@ -245,6 +249,20 @@ mod tests {
         let message = report(&["/home/me/p/dbmcp.yaml:3:9: database.port: bad"]).render(Some(Path::new("/home/me")));
         assert!(message.contains("~/p/dbmcp.yaml:3:9"));
         assert!(!message.contains("/home/me"));
+    }
+
+    #[test]
+    fn canonical_home_folds_to_tilde() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let canonical = manifest.canonicalize().expect("manifest dir exists");
+        let home = manifest.join("src").join("..");
+        let problem = canonical.join("dbmcp.yaml").display().to_string();
+        let message = report(&[&problem]).render(Some(&home));
+        assert!(
+            message.contains(&format!("~{}dbmcp.yaml", std::path::MAIN_SEPARATOR)),
+            "{message}"
+        );
+        assert!(!message.contains(&canonical.display().to_string()), "{message}");
     }
 
     #[test]
