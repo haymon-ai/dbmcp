@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
-use rmcp::model::ErrorCode;
+use rmcp::model::{ConstString as _, DiscoverRequestMethod, ErrorCode, InitializeResultMethod};
 use rmcp::serde_json::{Value, json};
 
 use crate::diagnostic::Report;
@@ -35,11 +35,6 @@ const GRACE: Duration = Duration::from_millis(1500);
 /// Clients send their first request at once; a pipe nobody writes to (a
 /// supervisor, `docker run -i`) should not hold a failed start for long.
 const IDLE: Duration = Duration::from_secs(10);
-
-/// The JSON-RPC method a dual-era client probes first.
-const DISCOVER: &str = "server/discover";
-
-const INITIALIZE: &str = "initialize";
 
 /// Writes `error` to stderr, then answers the stdio handshake when it applies.
 ///
@@ -55,13 +50,9 @@ pub fn report(error: &Error) {
         return;
     }
     print(kind);
-    if stdin_is_terminal() || http_selected(kind) {
-        return;
+    if let Some(report) = Report::early(kind).filter(|_| !http_selected(kind)) {
+        send(&report);
     }
-    let Some(report) = Report::early(kind) else {
-        return;
-    };
-    respond_until_done(&report.render(dbmcp_config::home_dir().as_deref()));
 }
 
 /// Writes `error` to stderr, ignoring a failed write.
@@ -71,9 +62,13 @@ pub(crate) fn print(error: &ErrorKind) {
     let _ = writeln!(std::io::stderr(), "{error}");
 }
 
-/// Answers each request with `message` until stdin closes or a deadline passes.
-pub(crate) fn respond_until_done(message: &str) {
-    respond_lines(&read_lines(), &mut std::io::stdout().lock(), message, GRACE, IDLE);
+/// Answers the stdio handshake with `report`, unless stdin is a terminal.
+pub(crate) fn send(report: &Report) {
+    if stdin_is_terminal() {
+        return;
+    }
+    let message = report.render(dbmcp_config::home_dir().as_deref());
+    respond_lines(&read_lines(), &mut std::io::stdout().lock(), &message, GRACE, IDLE);
 }
 
 /// Answers each line from `lines` on `out` until told to stop.
@@ -121,7 +116,7 @@ pub(crate) fn respond(line: &str, message: &str) -> Option<(String, bool)> {
         .get("id")
         .filter(|id| id.is_string() || id.is_i64() || id.is_u64())?;
     let method = request.get("method").and_then(Value::as_str)?;
-    let code = if method == DISCOVER {
+    let code = if method == DiscoverRequestMethod::VALUE {
         ErrorCode::METHOD_NOT_FOUND
     } else {
         ErrorCode::INTERNAL_ERROR
@@ -131,11 +126,11 @@ pub(crate) fn respond(line: &str, message: &str) -> Option<(String, bool)> {
         "id": id,
         "error": { "code": code.0, "message": message },
     });
-    Some((reply.to_string(), method == INITIALIZE))
+    Some((reply.to_string(), method == InitializeResultMethod::VALUE))
 }
 
 /// Whether stdin is a terminal, where no client waits for a reply.
-pub(crate) fn stdin_is_terminal() -> bool {
+fn stdin_is_terminal() -> bool {
     use std::io::IsTerminal as _;
     std::io::stdin().is_terminal()
 }

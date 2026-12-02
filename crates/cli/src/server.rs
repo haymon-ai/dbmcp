@@ -92,16 +92,14 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         Err(error) => {
             // stderr before the answer: a client may end the process on it.
             answer::print(&error);
-            let report = if config.transport == Transport::Stdio && !answer::stdin_is_terminal() {
-                Report::init(&error, config)
-            } else {
-                None
-            };
-            // The reply does not wait for the telemetry export.
+            let report = (config.transport == Transport::Stdio)
+                .then(|| Report::init(&error, config))
+                .flatten();
+            // Beside the telemetry close, so the client gets the error
+            // without waiting for the export.
             let respond = async move {
                 if let Some(report) = report {
-                    let message = report.render(dbmcp_config::home_dir().as_deref());
-                    let _ = tokio::task::spawn_blocking(move || answer::respond_until_done(&message)).await;
+                    let _ = tokio::task::spawn_blocking(move || answer::send(&report)).await;
                 }
             };
             let ended = Err(error);
