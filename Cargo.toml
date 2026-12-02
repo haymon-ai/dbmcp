@@ -41,14 +41,14 @@ ureq-eyeballs = { path = "crates/ureq-eyeballs", version = "0.22.0" }
 
 # External dependencies
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.23"
 bech32 = "0.12"
 bigdecimal = "0.4"
 boon = "0.6"
 bs58 = { version = "0.5", features = ["check"] }
 bytes = "1"
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive"] }
 fancy-regex = "0.20"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
@@ -86,7 +86,8 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = [
 percent-encoding = "2"
 prost = { version = "0.14", default-features = false, features = ["std"] }
 ring = "0.17"
-rmcp = { version = "3.11", features = [
+rmcp = { version = "3.12", default-features = false, features = [
+    "macros",
     "server",
     "transport-io",
     "transport-streamable-http-server",
@@ -99,17 +100,17 @@ serde-saphyr = { version = "2", default-features = false, features = ["deseriali
 serde_json = { version = "1.0.129", features = ["preserve_order"] }
 sha2 = "0.11"
 sqlparser = { version = "0.64", features = ["visitor"] }
-sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "json"] }
 subtle = "2.6"
 thiserror = "2"
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
-tokio = { version = "1", features = ["full"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = "0.7"
 toml = "1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1"
-tracing-subscriber = "0.3"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "smallvec", "tracing-log"] }
 # `~`: ureq-eyeballs builds on `ureq::unversioned`, which may break in minor releases.
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "socks-proxy"] }
 url = "2"
@@ -117,7 +118,7 @@ uuid = { version = "1", features = ["v4"] }
 webpki-root-certs = "1"
 
 # Dev/test dependencies
-criterion = { version = "0.8", features = ["html_reports"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
 insta = { version = "1", features = ["json", "redactions"] }
 tempfile = "3"
 
@@ -147,7 +148,7 @@ workspace = true
 [dependencies]
 dbmcp-cli = { workspace = true }
 mimalloc = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 dbmcp-config = { workspace = true }
@@ -163,7 +164,7 @@ insta = { workspace = true }
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["process", "io-util", "net", "fs"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }
