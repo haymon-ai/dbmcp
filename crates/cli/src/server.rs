@@ -130,9 +130,13 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Arguments(_) | ErrorKind::Config(_)) => {
-            ExitReason::Other
-        }
+        Err(
+            ErrorKind::Io(_)
+            | ErrorKind::Environment(_)
+            | ErrorKind::Task(_)
+            | ErrorKind::Arguments(_)
+            | ErrorKind::Config(_),
+        ) => ExitReason::Other,
     }
 }
 
@@ -144,7 +148,7 @@ async fn connect(config: &Config) -> Result<(Option<TunnelHandle>, Server), Erro
     };
     let tunnel = Tunnel::start(ssh, &config.database.host, config.database.port)
         .await
-        .map_err(|e| ErrorKind::Ssh(e.to_string()))?;
+        .map_err(ErrorKind::Ssh)?;
     let local_addr = tunnel.local_addr();
     let mut tunnelled = config.database.clone();
     tunnelled.host = local_addr.ip().to_string();
@@ -382,7 +386,10 @@ mod tests {
         let cases = [
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task(panicked)), ExitReason::Other),
-            (Err(ErrorKind::Ssh("handshake failed".into())), ExitReason::Ssh),
+            (
+                Err(ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials)),
+                ExitReason::Ssh,
+            ),
             (
                 Err(ErrorKind::Privacy("model failed to load".into())),
                 ExitReason::Privacy,

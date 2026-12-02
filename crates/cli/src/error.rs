@@ -52,6 +52,12 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
+    /// The process environment could not be read before loading.
+    ///
+    /// A `DBMCP_*` value is not UTF-8, or the working directory is unreadable.
+    #[error(transparent)]
+    Environment(std::io::Error),
+
     /// The configuration could not be loaded or failed validation.
     #[error(transparent)]
     Config(#[from] LoadError),
@@ -62,7 +68,7 @@ pub(crate) enum ErrorKind {
 
     /// The SSH tunnel failed to start.
     #[error("server initialisation failed: {0}")]
-    Ssh(String),
+    Ssh(dbmcp_ssh::SshError),
 
     /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
