@@ -1,5 +1,6 @@
 //! SQL-layer error types for validation, timeout, and query failures.
 
+use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
 /// The value-free class of a failed statement, carried in `ErrorData::data`.
@@ -104,9 +105,10 @@ pub enum SqlError {
 
     /// Column rules stopped the statement.
     ///
-    /// The message names no value.
+    /// The message names no value. The gate names the check that refused it,
+    /// `None` when no check ran.
     #[error("{0}")]
-    ColumnPolicy(String),
+    ColumnPolicy(String, Option<Gate>),
 
     /// A statement under column rules failed in the database.
     ///
@@ -136,7 +138,7 @@ impl SqlError {
             | Self::ExecutableCommentBlocked
             | Self::MultiStatement
             | Self::Parse(_)
-            | Self::ColumnPolicy(_) => ErrorKind::Refused,
+            | Self::ColumnPolicy(..) => ErrorKind::Refused,
             Self::Query(_) | Self::TableNotFound(_) | Self::Withheld(_) => ErrorKind::DbError,
             Self::QueryTimeout { .. } => ErrorKind::Timeout,
             Self::Connection(_) => ErrorKind::Connection,
@@ -147,8 +149,13 @@ impl SqlError {
 
 impl From<SqlError> for ErrorData {
     /// Converts to an internal error carrying the value-free `kind` marker.
+    ///
+    /// A column-policy refusal with a known gate also carries `gate`.
     fn from(e: SqlError) -> Self {
-        let data = e.kind().map(|kind| serde_json::json!({ "kind": kind.as_str() }));
+        let mut data = e.kind().map(|kind| serde_json::json!({ "kind": kind.as_str() }));
+        if let (Some(data), SqlError::ColumnPolicy(_, Some(gate))) = (data.as_mut(), &e) {
+            data["gate"] = gate.as_str().into();
+        }
         Self::internal_error(e.to_string(), data)
     }
 }
@@ -195,12 +202,27 @@ mod tests {
             SqlError::ExecutableCommentBlocked,
             SqlError::MultiStatement,
             SqlError::Parse("SQL parse error: unexpected token".into()),
-            SqlError::ColumnPolicy("denied".into()),
+            SqlError::ColumnPolicy("denied".into(), Some(Gate::Reference)),
+            SqlError::ColumnPolicy("denied".into(), None),
         ];
         for error in refusals {
             let shown = error.to_string();
             assert_eq!(kind_of(error), Some(ErrorKind::Refused), "{shown}");
         }
+    }
+
+    #[test]
+    fn column_policy_carries_its_gate_only_when_known() {
+        let gated = ErrorData::from(SqlError::ColumnPolicy("denied".into(), Some(Gate::Wildcard)));
+        assert_eq!(gated.message, "denied");
+        assert_eq!(
+            gated.data,
+            Some(serde_json::json!({ "kind": "refused", "gate": "wildcard" }))
+        );
+
+        let ungated = ErrorData::from(SqlError::ColumnPolicy("denied".into(), None));
+        assert_eq!(ungated.message, "denied");
+        assert_eq!(ungated.data, Some(serde_json::json!({ "kind": "refused" })));
     }
 
     #[test]

@@ -95,6 +95,15 @@ enum Refusal {
     FamilyChanged,
 }
 
+impl From<Refusal> for privacy::Gate {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Unresolved(_) => Self::Result,
+            Refusal::ViewChanged | Refusal::FamilyChanged => Self::Changed,
+        }
+    }
+}
+
 /// Session state that decides how names resolve.
 struct Probe {
     /// The connected database: the catalog segment of rule keys.
@@ -576,6 +585,17 @@ mod tests {
     use dbmcp_policy::NamePart;
 
     use super::*;
+
+    #[test]
+    fn refusals_map_to_their_gates() {
+        for (refusal, gate) in [
+            (Refusal::Unresolved(0), privacy::Gate::Result),
+            (Refusal::ViewChanged, privacy::Gate::Changed),
+            (Refusal::FamilyChanged, privacy::Gate::Changed),
+        ] {
+            assert_eq!(privacy::Gate::from(refusal), gate);
+        }
+    }
 
     const DB: &str = "app";
 

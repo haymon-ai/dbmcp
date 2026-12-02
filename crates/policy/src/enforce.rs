@@ -16,6 +16,7 @@ use std::mem;
 use dbmcp_privacy::Redactor;
 use dbmcp_sql::SqlError;
 use dbmcp_truncate::Window;
+use dbmcp_types::privacy::Gate;
 use serde_json::Value;
 use sqlx::{Database, Transaction};
 
@@ -144,6 +145,7 @@ pub fn admit(redactor: Option<&Redactor>, access: Access, read_only: bool) -> Re
     let Some(redactor) = redactor else {
         return Err(SqlError::ColumnPolicy(
             "column policy: column rules need PII redaction enabled".into(),
+            None,
         ));
     };
     if access == Access::Write && read_only {
@@ -175,18 +177,23 @@ impl Admitted<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ColumnPolicy`] with the reason the column rules
+    /// Returns [`SqlError::ColumnPolicy`] with the reason and gate the column rules
     /// or the backend stopped the statement, [`SqlError::Withheld`] for a
     /// database error (withheld or not), [`SqlError::Redaction`] with the
     /// redactor's error, else the [`SqlError`] of anything else that failed.
-    pub async fn finish<E: std::fmt::Display>(
+    pub async fn finish<E: std::fmt::Display + Into<Gate>>(
         self,
         ran: Result<Result<Run<'_>, Stop<E>>, SqlError>,
         window: &mut Window,
     ) -> Result<Enforced, SqlError> {
-        let Run { planned, executed } = ran?.map_err(|stop| match stop {
-            Stop::Rejected(_) | Stop::Unfit(_) | Stop::Refused(_) => SqlError::ColumnPolicy(stop.to_string()),
-            Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(stop.to_string()),
+        let Run { planned, executed } = ran?.map_err(|stop| {
+            let text = stop.to_string();
+            match stop {
+                Stop::Rejected(rejection) => SqlError::ColumnPolicy(text, Some(rejection.gate())),
+                Stop::Unfit(unfit) => SqlError::ColumnPolicy(text, Some(unfit.gate())),
+                Stop::Refused(refusal) => SqlError::ColumnPolicy(text, Some(refusal.into())),
+                Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(text),
+            }
         })?;
         let rows = mem::take(&mut window.items).into_iter().map(values).collect();
         let rows = planned
@@ -372,7 +379,7 @@ mod tests {
         let redactor = redactor(&config);
         let missing = admit(None, Access::Read, false).expect_err("no redactor");
         assert!(
-            matches!(missing, SqlError::ColumnPolicy(ref message) if message.contains("column policy")),
+            matches!(missing, SqlError::ColumnPolicy(ref message, None) if message.contains("column policy")),
             "{missing}"
         );
         let write = admit(Some(&redactor), Access::Write, true).expect_err("read-only");
@@ -433,18 +440,34 @@ mod tests {
         }
     }
 
+    /// A backend refusal for tests, raised by the `changed` gate.
+    #[derive(Debug, thiserror::Error)]
+    #[error("backend refused")]
+    struct Refused;
+
+    impl From<Refused> for privacy::Gate {
+        fn from(_: Refused) -> Self {
+            Self::Changed
+        }
+    }
+
     #[tokio::test]
     async fn refusals_finish_as_column_policy() {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
         let mut window = Window::new(0, None, Caps::default());
-        for stop in [
-            Stop::Unfit(Unfit::Unplanned(0)),
-            Stop::Refused("backend refused".to_owned()),
+        for (stop, gate) in [
+            (Stop::Rejected(Rejection::WildcardWrite), privacy::Gate::Wildcard),
+            (Stop::Unfit(Unfit::Unplanned(0)), privacy::Gate::Result),
+            (Stop::Refused(Refused), privacy::Gate::Changed),
         ] {
+            let text = stop.to_string();
             let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert!(matches!(error, SqlError::ColumnPolicy(_)), "{error:?}");
+            assert!(
+                matches!(error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate),
+                "{error:?}"
+            );
         }
     }
 

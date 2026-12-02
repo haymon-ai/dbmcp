@@ -103,6 +103,16 @@ enum Refusal {
     ViewChanged,
 }
 
+impl From<Refusal> for privacy::Gate {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::BackendMismatch(_) => Self::Backend,
+            Refusal::Unrollable => Self::Rollback,
+            Refusal::ViewChanged => Self::Changed,
+        }
+    }
+}
+
 /// Session state that decides how names resolve.
 struct Probe {
     /// The default database, which bare names resolve in.
@@ -723,6 +733,21 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_map_to_their_gates() {
+        let mismatch = BackendMismatch {
+            configured: database::Backend::Mysql,
+            server: database::Backend::Mariadb,
+        };
+        for (refusal, gate) in [
+            (Refusal::BackendMismatch(mismatch), privacy::Gate::Backend),
+            (Refusal::Unrollable, privacy::Gate::Rollback),
+            (Refusal::ViewChanged, privacy::Gate::Changed),
+        ] {
+            assert_eq!(privacy::Gate::from(refusal), gate);
+        }
+    }
 
     fn probe(lower_case: i64) -> Probe {
         Probe {

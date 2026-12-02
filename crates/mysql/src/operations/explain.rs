@@ -3,9 +3,10 @@
 use dbmcp_policy::Access;
 use dbmcp_server::truncate::{Truncation, caps};
 use dbmcp_server::types::{ExplainResponse, resolve_timeout};
+use dbmcp_sql::SqlError;
 use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::{Window, fit};
-use dbmcp_types::database;
+use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
@@ -31,11 +32,12 @@ impl MysqlHandler {
     /// character or comment the server reads otherwise.
     /// Returns [`SqlError::ReadOnlyViolation`] if `analyze` is true and
     /// the query is a write statement.
-    /// Returns an internal error if `analyze` is true on `MariaDB`
+    /// Returns [`SqlError::ColumnPolicy`] if `analyze` is true on `MariaDB`
     /// while column rules exist.
     /// Returns [`SqlError::Query`] if the backend reports an error, including
     /// a plain `EXPLAIN` of a write statement.
     ///
+    /// [`SqlError::ColumnPolicy`]: dbmcp_sql::SqlError::ColumnPolicy
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
@@ -56,10 +58,11 @@ impl MysqlHandler {
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.
         if analyze && self.config.backend == database::Backend::Mariadb && self.policy.is_some() {
-            return Err(ErrorData::internal_error(
-                "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE",
-                None,
-            ));
+            return Err(SqlError::ColumnPolicy(
+                "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE".into(),
+                Some(privacy::Gate::ExplainAnalyze),
+            )
+            .into());
         }
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
