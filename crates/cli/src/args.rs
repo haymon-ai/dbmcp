@@ -21,11 +21,9 @@ Every setting is listed at https://dbmcp.haymon.ai/configuration";
 /// Why the process environment could not be read before loading.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum EnvironmentError {
-    /// A `DBMCP_*` variable's value is not UTF-8.
     #[error("{0} is not valid UTF-8")]
     NotUtf8(String),
 
-    /// The working directory cannot be read.
     #[error(transparent)]
     WorkingDir(std::io::Error),
 }

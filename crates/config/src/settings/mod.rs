@@ -96,7 +96,6 @@ impl Settings {
     }
 }
 
-/// Returns the transport a checked `transport` value names.
 fn transport_of(value: &Value) -> Option<Transport> {
     match value {
         Value::Choice(name) => Some(choose(choices::TRANSPORT, name)),
@@ -110,7 +109,6 @@ fn first_transport<'a>(mut values: impl Iterator<Item = Raw<'a>>, home: Option<&
     transport_of(&value)
 }
 
-/// Returns the env candidates of `env` as raw values, with source and eligibility.
 fn env_values<'a>(layers: &'a EnvLayers<'_>, env: &'static str) -> impl Iterator<Item = (Raw<'a>, Source, bool)> {
     layers.candidates(env).map(|(text, dir, source, eligible)| {
         let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });

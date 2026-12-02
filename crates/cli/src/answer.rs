@@ -282,7 +282,6 @@ mod tests {
             sender
                 .send(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#.into())
                 .expect("send");
-            // Later requests are still answered but do not extend the grace.
             for id in 1..=20 {
                 std::thread::sleep(Duration::from_millis(20));
                 if sender
