@@ -206,14 +206,33 @@ fn cut_required(text: &str) -> String {
     }
 }
 
-/// Rewrites paths under `home` to start with `~`.
+/// Rewrites `home`, and paths under it, to start with `~`.
+///
+/// Only a whole path is folded: `home` must start the text or follow a
+/// space, quote, `(` or `=`, and end it or be followed by a separator or
+/// punctuation. A root (`/`, `C:\`) is never folded.
 fn fold_home(text: &str, home: Option<&Path>) -> String {
-    let Some(home) = home.and_then(Path::to_str).filter(|home| home.len() > 1) else {
+    let Some(home) = home.and_then(Path::to_str) else {
         return text.to_owned();
     };
     let home = home.trim_end_matches(['/', '\\']);
-    text.replace(&format!("{home}/"), "~/")
-        .replace(&format!("{home}\\"), "~\\")
+    if home.is_empty() || home.ends_with(':') {
+        return text.to_owned();
+    }
+    let starts = |c: char| c.is_whitespace() || matches!(c, '(' | '\'' | '"' | '`' | '=');
+    let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '\\' | ':' | ')' | '\'' | '"' | '`' | ',' | ';');
+    let mut folded = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in text.match_indices(home) {
+        let after = at + home.len();
+        if text[..at].chars().next_back().is_none_or(starts) && text[after..].chars().next().is_none_or(ends) {
+            folded.push_str(&text[copied..at]);
+            folded.push('~');
+            copied = after;
+        }
+    }
+    folded.push_str(&text[copied..]);
+    folded
 }
 
 #[cfg(test)]
@@ -274,6 +293,32 @@ mod tests {
         assert!(
             message.contains("/etc/dbmcp.yaml"),
             "a home of / is not folded: {message}"
+        );
+    }
+
+    #[test]
+    fn home_folds_only_at_the_start_of_a_path() {
+        let home = Some(Path::new("/home/me"));
+        assert_eq!(
+            fold_home("/mnt/backup/home/me/dbmcp.yaml: bad", home),
+            "/mnt/backup/home/me/dbmcp.yaml: bad"
+        );
+        assert_eq!(
+            fold_home(
+                "failed to read config file /home/me (from --config-file): Is a directory",
+                home
+            ),
+            "failed to read config file ~ (from --config-file): Is a directory"
+        );
+        assert_eq!(fold_home("'/home/me/a', /home/me/b", home), "'~/a', ~/b");
+        assert_eq!(
+            fold_home(r"C:\data\dbmcp.yaml: bad", Some(Path::new(r"C:\"))),
+            r"C:\data\dbmcp.yaml: bad",
+            "a drive root is not folded"
+        );
+        assert_eq!(
+            fold_home(r"C:\Users\me\dbmcp.yaml: bad", Some(Path::new(r"C:\Users\me"))),
+            r"~\dbmcp.yaml: bad"
         );
     }
 
