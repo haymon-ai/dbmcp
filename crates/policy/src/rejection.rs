@@ -242,7 +242,8 @@ impl Rejection {
             | Self::Computed { .. }
             | Self::Trigger { .. }
             | Self::RowMovement { .. }
-            | Self::ShadowedTarget { .. } => true,
+            | Self::ShadowedTarget { .. }
+            | Self::WildcardWrite { .. } => true,
         };
         if !names {
             tracing::info!(target: "dbmcp::policy", gate, "{self}");
