@@ -143,13 +143,12 @@ pub(crate) fn stdin_is_terminal() -> bool {
 
 /// Whether the failed start selected the HTTP transport.
 ///
-/// A load that read the env files names the transport its sources select,
-/// as far as it got. Otherwise only the raw process env is known, so a
-/// broken HTTP deployment exits without waiting on stdin.
+/// A failed load names the transport its sources select, as far as it got;
+/// for an earlier failure only the raw process env is known.
 fn http_selected(kind: &ErrorKind) -> bool {
     match kind {
-        ErrorKind::Config(error) if error.transport.is_some() => error.transport == Some(Transport::Http),
-        _ => std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value.trim().eq_ignore_ascii_case("http")),
+        ErrorKind::Config(error) => error.transport == Some(Transport::Http),
+        _ => std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str()),
     }
 }
 

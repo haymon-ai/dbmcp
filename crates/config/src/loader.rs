@@ -49,9 +49,9 @@ pub struct LoadError {
     pub warnings: Vec<String>,
     /// The transport a valid `transport` value selects, as far as loading got.
     ///
-    /// Once the env files are read, the process env and env files decide; a
-    /// config file's value counts only when every config file was read and
-    /// was well formed. `None` when no source known by then sets it.
+    /// The process env always counts and the env files once read; a config
+    /// file's value only when every config file was read and was well
+    /// formed. `None` when no source known by then sets it.
     pub transport: Option<Transport>,
     kind: LoadErrorKind,
 }
@@ -555,7 +555,7 @@ impl Resolver<'_> {
 ///
 /// Panics when `name` is missing, which cannot happen: each setting's
 /// choices are the names in its [`crate::choices`] table.
-fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
+pub(crate) fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
     choices
         .iter()
         .find(|(choice, _)| *choice == name)
@@ -749,6 +749,15 @@ mod tests {
             env_over_broken.transport,
             Some(Transport::Http),
             "no config file can override an env file"
+        );
+
+        let mut env_unread = Fixture::new().env("DBMCP_TRANSPORT", "http");
+        env_unread.options.env_files.push("missing.env".into());
+        let env_unread = env_unread.load().expect_err("missing env file");
+        assert_eq!(
+            env_unread.transport,
+            Some(Transport::Http),
+            "the process env counts before any file is read"
         );
 
         let unread = Fixture::new()

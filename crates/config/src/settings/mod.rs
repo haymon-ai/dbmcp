@@ -33,7 +33,7 @@ use dbmcp_types::Transport;
 
 use crate::choices;
 use crate::env::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
-use crate::loader::LoadErrorKind;
+use crate::loader::{LoadErrorKind, choose};
 use crate::options::LoadOptions;
 use crate::source::Source;
 use files::ConfigFiles;
@@ -99,35 +99,29 @@ impl Settings {
 /// Returns the transport a checked `transport` value names.
 fn transport_of(value: &Value) -> Option<Transport> {
     match value {
-        Value::Choice(name) => choices::TRANSPORT
-            .iter()
-            .find(|(choice, _)| choice == name)
-            .map(|&(_, transport)| transport),
+        Value::Choice(name) => Some(choose(choices::TRANSPORT, name)),
         _ => None,
     }
 }
 
-/// Returns the transport the process env and env files select, if valid.
-///
-/// No config file can override it, so it holds even when one fails.
-fn env_transport(layers: &EnvLayers<'_>, home: Option<&Path>) -> Option<Transport> {
-    let env = TRANSPORT.env?;
-    let value = layers
-        .candidates(env)
-        .filter(|(.., eligible)| *eligible)
-        .find_map(|(text, dir, ..)| {
-            let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });
-            TRANSPORT.kind.check(raw, home).ok().flatten()
-        })?;
+/// Returns the transport the first valid value in `values` selects.
+fn first_transport<'a>(mut values: impl Iterator<Item = Raw<'a>>, home: Option<&Path>) -> Option<Transport> {
+    let value = values.find_map(|raw| TRANSPORT.kind.check(raw, home).ok().flatten())?;
     transport_of(&value)
+}
+
+/// Returns each env candidate of `env` as a raw value, its source, and whether it may win.
+fn env_values<'a>(layers: &'a EnvLayers<'_>, env: &'static str) -> impl Iterator<Item = (Raw<'a>, Source, bool)> {
+    layers.candidates(env).map(|(text, dir, source, eligible)| {
+        let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });
+        (raw, source, eligible)
+    })
 }
 
 /// Reads every source named by `options` and returns each setting's winner.
 ///
-/// Warnings of the files read go to `warnings`, even on failure. Once the
-/// env files are read, the transport they and the process env select goes
-/// to `transport`; when every config file was read and was well formed but
-/// values failed their checks, the transport all sources select replaces it.
+/// Warnings of the files read go to `warnings`, even on failure, and the
+/// transport known so far to `transport` (see [`crate::LoadError::transport`]).
 ///
 /// # Errors
 ///
@@ -142,9 +136,18 @@ pub(crate) fn read(
     let env_list =
         layers::non_empty(&options.environment, ENV_FILE_VAR).map(|list| (list, ENV_FILE_VAR.to_owned(), working_dir));
     let home = options.home.as_deref();
+    let transport_env = TRANSPORT.env.expect("transport has an env name");
+    // No file can override the process env, nor a config file the env files.
+    *transport = first_transport(
+        layers::non_empty(&options.environment, transport_env)
+            .map(Raw::Text)
+            .into_iter(),
+        home,
+    );
     let env_files = pick::files(FileKind::Env, &options.env_files, env_list, working_dir, home)?;
     let layers = EnvLayers::read(&options.environment, env_files, warnings)?;
-    *transport = env_transport(&layers, home);
+    let eligible = env_values(&layers, transport_env).filter(|(.., eligible)| *eligible);
+    *transport = first_transport(eligible.map(|(raw, ..)| raw), home);
     let config_list = layers
         .candidates(CONFIG_FILE_VAR)
         .find(|(.., eligible)| *eligible)
@@ -182,11 +185,7 @@ fn check(
         // A YAML-only setting has no env candidates.
         let candidates = env
             .into_iter()
-            .flat_map(|env| layers.candidates(env))
-            .map(|(text, dir, source, eligible)| {
-                let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });
-                (raw, source, eligible)
-            })
+            .flat_map(|env| env_values(layers, env))
             // A later config file wins where it sets a value; unset ones let earlier files through.
             .chain(files.candidates(path).map(|(raw, source)| (raw, source, true)));
         for (raw, source, eligible) in candidates {
