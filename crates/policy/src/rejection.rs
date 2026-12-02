@@ -187,12 +187,9 @@ pub enum Rejection {
     /// Wildcard rules cannot name the columns a write may fill, so the
     /// write gates cannot verify where ruled values land.
     #[error(
-        "column policy: writes are refused while privacy.rules contains a wildcard key; remove wildcard rules to write to {relation:?}"
+        "column policy: writes are refused while privacy.rules contains a wildcard key; remove wildcard rules to write"
     )]
-    WildcardWrite {
-        /// The write target, as `schema.name`.
-        relation: String,
-    },
+    WildcardWrite,
 }
 
 impl Rejection {
@@ -216,7 +213,7 @@ impl Rejection {
             Self::Trigger { .. } => "trigger",
             Self::RowMovement { .. } => "row-movement",
             Self::ShadowedTarget { .. } => "target",
-            Self::WildcardWrite { .. } => "wildcard",
+            Self::WildcardWrite => "wildcard",
         }
     }
 
@@ -227,7 +224,11 @@ impl Rejection {
     pub(crate) fn logged(self) -> Self {
         let gate = self.gate();
         let names = match self {
-            Self::Lineage(_) | Self::CatalogRounds | Self::DeniedStatement | Self::Conflict { .. } => false,
+            Self::Lineage(_)
+            | Self::CatalogRounds
+            | Self::DeniedStatement
+            | Self::Conflict { .. }
+            | Self::WildcardWrite => false,
             Self::UnknownFunction { .. }
             | Self::UnknownType { .. }
             | Self::DeniedRelation { .. }
@@ -242,8 +243,7 @@ impl Rejection {
             | Self::Computed { .. }
             | Self::Trigger { .. }
             | Self::RowMovement { .. }
-            | Self::ShadowedTarget { .. }
-            | Self::WildcardWrite { .. } => true,
+            | Self::ShadowedTarget { .. } => true,
         };
         if !names {
             tracing::info!(target: "dbmcp::policy", gate, "{self}");

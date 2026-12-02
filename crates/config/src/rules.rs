@@ -169,7 +169,7 @@ pub(crate) fn resolve(
     into_result(errors).map(|()| resolved)
 }
 
-/// Reports each column listed again, and each exact key an earlier wildcard matches.
+/// Reports each column listed again, and each key an earlier wildcard rule covers.
 fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     let mut seen: HashMap<&[String; 4], &privacy::ColumnRule> = HashMap::new();
@@ -191,18 +191,15 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
         }
-        // An exact key an earlier wildcard rule matches never applies: the first match wins.
-        let exact = !column.key.iter().any(|segment| segment.contains('*'));
-        if exact
-            && let Some(other) = columns[..index].iter().find(|earlier| {
-                earlier.key.iter().any(|segment| segment.contains('*'))
-                    && earlier
-                        .key
-                        .iter()
-                        .zip(&column.key)
-                        .all(|(pattern, name)| privacy::ColumnRule::segment_matches(pattern, name))
-            })
-        {
+        // First match wins, so a covered key never applies.
+        if let Some(other) = columns[..index].iter().find(|earlier| {
+            earlier.is_wildcard()
+                && earlier
+                    .key
+                    .iter()
+                    .zip(&column.key)
+                    .all(|(pattern, key)| covers(pattern, key))
+        }) {
             errors.push(
                 Diagnostic::new(ConfigError::PrivacyRuleShadowed {
                     rule: column.name.clone(),
@@ -215,6 +212,13 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
         seen.insert(&column.key, column);
     }
     errors
+}
+
+/// Returns whether `pattern` matches every name `key` matches.
+///
+/// A `*` of `key` becomes a space, which no segment holds, so only a `*` of `pattern` matches it.
+fn covers(pattern: &str, key: &str) -> bool {
+    privacy::ColumnRule::segment_matches(pattern, &key.replace('*', " "))
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -543,6 +547,39 @@ mod tests {
                 &[("ssn-mask", &["users.ssn"]), ("hash-all", &["*.*.*.ssn"])]
             ),
             Ok(vec!["shop.public.users.ssn".to_owned(), "*.*.*.ssn".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_wildcard_key_an_earlier_wildcard_covers_is_shadowed() {
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("hash-all", &["*.*.*.ssn"]), ("tenant-mask", &["*.tenant_*.users.ssn"])]
+            ),
+            Err(vec![
+                "privacy.rules: tenant-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
+                    .to_owned()
+            ])
+        );
+        // Overlap without cover stays allowed: `*_id` and `user_*` share only some names.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("ids", &["*.*.*.*_id"]), ("users", &["*.*.*.user_*"])]
+            ),
+            Ok(vec!["*.*.*.*_id".to_owned(), "*.*.*.user_*".to_owned()])
+        );
+        // A star in the later key must meet a star in the earlier one: `a*` does not cover `*`.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
+            ),
+            Ok(vec!["*.*.*.a*".to_owned(), "*.*.*.*".to_owned()])
         );
     }
 

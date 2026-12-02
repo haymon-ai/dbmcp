@@ -34,23 +34,28 @@
 //!    other output column over a ruled source reads as its entity's
 //!    placeholder, `NULL` included; its ruled sources must share the entity.
 //! 9. A bare create target resolving outside the creation schema rejects.
-//! 10. A write copying ruled values needs a bare copy into a target column
+//! 10. While any wildcard rule exists, only a query, `SHOW`, or `DESCRIBE`
+//!     (or `EXPLAIN` of one) passes.
+//! 11. A write copying ruled values needs a bare copy into a target column
 //!     ruled with the same pair and named so a rule can match it; a computed
 //!     ruled value is laundering into any target. `CREATE VIEW` is exempt.
-//! 11. A `hash`-ruled column written by a statement takes only same-hashed
+//! 12. A `hash`-ruled column written by a statement takes only same-hashed
 //!     bare copies, `NULL`, or `DEFAULT` when it has no default; a write that
 //!     lets the server fill one (an omitted column's default, a generated or
 //!     on-update column) rejects, and so does a fired cascade that sets a
 //!     `hash`-ruled child column to its default or copies into it from a
 //!     parent not hashed under the same pair.
-//! 12. While any `hash` rule exists, a write to a relation with triggers or
+//! 13. While any `hash` rule exists, a write to a relation with triggers or
 //!     rules rejects, and so does one firing a cascade into such a table.
-//! 13. An `UPDATE` or `MERGE` through a partitioned table rejects while its
+//! 14. An `UPDATE` or `MERGE` through a partitioned table rejects while its
 //!     leaf partitions read a ruled column under different pairs: a row
 //!     moved between them would be read back under other rules.
 //!
-//! Each column matches the rule whose folded key equals its folded
-//! `catalog.schema.table.column`. Every read-side lookup also covers the
+//! Each column takes the first rule, in file order, whose folded key matches
+//! its folded `catalog.schema.table.column` segment by segment, a `*`
+//! matching any run. A table, schema, or catalog wildcard rules a relation
+//! only when one of its catalog columns matches; an exact rule rules its
+//! relation whatever the column list. Every read-side lookup also covers the
 //! relation's `PostgreSQL` inheritance [`Family`]: a column is ruled by the
 //! rules on the same-named column of its ancestors, its descendants, and
 //! their other ancestors, never its siblings, so rows read through a parent

@@ -98,6 +98,12 @@ impl ColumnRule {
         segment.to_lowercase()
     }
 
+    /// Reports whether any segment of the key holds a `*`.
+    #[must_use]
+    pub fn is_wildcard(&self) -> bool {
+        self.key.iter().any(|segment| segment.contains('*'))
+    }
+
     /// Matches one folded key segment against a folded name.
     ///
     /// Each `*` matches any run of characters: `*` matches every name,

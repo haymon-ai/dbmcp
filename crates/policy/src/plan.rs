@@ -148,31 +148,29 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     create_target(lineage, names)?;
     let family = lineage.target.as_ref().and_then(|target| names.families.get(target));
     let effects = effects(statement, family.is_some_and(|family| family.partitioned));
+    wildcard_write(statement, config)?;
     if *statement != StatementKind::CreateView
         && let Some(target) = &lineage.target
     {
-        wildcard_write(target, config)?;
         writes(lineage, effects, target, config, names)?;
     }
     row_movement(lineage, effects, config, names)?;
     Ok(Plan { columns })
 }
 
-/// Refuses a write while any wildcard rule exists.
+/// Refuses every statement but a read while any wildcard rule exists.
 ///
 /// A wildcard rule cannot name the columns a write may fill, so the write
 /// gates cannot verify where ruled values land.
-fn wildcard_write(target: &RelationId, config: &privacy::Config) -> Result<(), Rejection> {
-    if config
-        .rules
-        .iter()
-        .any(|rule| rule.key.iter().any(|segment| segment.contains('*')))
+fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result<(), Rejection> {
+    if matches!(
+        statement,
+        StatementKind::Query | StatementKind::Show(_) | StatementKind::Describe
+    ) || !config.rules.iter().any(ColumnRule::is_wildcard)
     {
-        return Err(Rejection::WildcardWrite {
-            relation: relation_name(target),
-        });
+        return Ok(());
     }
-    Ok(())
+    Err(Rejection::WildcardWrite)
 }
 
 /// Gates written columns, server-filled `hash` columns, then cascades and triggers.
@@ -644,6 +642,8 @@ pub(crate) fn is_ruled(relation: &RelationId, columns: Option<&[CatalogColumn]>,
 }
 
 /// Reports whether `rule` names a column of `relation`.
+///
+/// Only a wildcard rule consults `columns`; an exact rule always covers its relation.
 fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogColumn]>) -> bool {
     let names = rule.key[..3]
         .iter()
@@ -653,12 +653,14 @@ fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogCo
             ColumnRule::fold(&relation.name),
         ])
         .all(|(segment, name)| ColumnRule::segment_matches(segment, &name));
-    names
-        && columns.is_none_or(|columns| {
-            columns
-                .iter()
-                .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
-        })
+    if !names || !rule.is_wildcard() {
+        return names;
+    }
+    columns.is_none_or(|columns| {
+        columns
+            .iter()
+            .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
+    })
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

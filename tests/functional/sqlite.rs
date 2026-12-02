@@ -3499,6 +3499,34 @@ async fn ruled_write(handler: &SqliteHandler, query: &str) -> Result<u64, rmcp::
         .map(|response| response.rows_affected)
 }
 
+#[tokio::test]
+async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
+    let handler = SqliteHandler::new(
+        &base_db_config(false),
+        Some(&privacy::Config {
+            key: Some(PRIVACY_TEST_KEY.into()),
+            rules: vec![privacy::ColumnRule {
+                name: "ids".into(),
+                item: 0,
+                key: ["*", "*", "*", "*_id"].map(String::from),
+                entity: "EMAIL_ADDRESS".parse().expect("known entity"),
+                operator: privacy::Operator::Hash,
+            }],
+            ..privacy::Config::default()
+        }),
+    )
+    .expect("handler builds");
+    let rows = ruled_read(&handler, "SELECT p.user_id, p.title FROM posts p WHERE p.id = 1")
+        .await
+        .expect("read");
+    assert!(is_email_token(&rows[0]["user_id"]), "{}", rows[0]);
+    assert!(rows[0]["title"].is_string(), "{}", rows[0]);
+    let error = ruled_write(&handler, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')")
+        .await
+        .expect_err("refused");
+    assert!(error.message.contains("wildcard"), "{}", error.message);
+}
+
 /// Counts the rows of `table` whose `id` is `id`.
 async fn count_id(handler: &SqliteHandler, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");

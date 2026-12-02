@@ -5572,6 +5572,35 @@ async fn ruled_write_refusal(handler: &MysqlHandler, query: &str) -> String {
         .into_owned()
 }
 
+#[tokio::test]
+async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
+    let handler = MysqlHandler::new(
+        &base_db_config(false),
+        Some(&privacy::Config {
+            key: Some(PRIVACY_TEST_KEY.into()),
+            rules: vec![privacy::ColumnRule {
+                name: "ids".into(),
+                item: 0,
+                key: ["*", "*", "*", "*_id"].map(String::from),
+                entity: "EMAIL_ADDRESS".parse().expect("known entity"),
+                operator: privacy::Operator::Hash,
+            }],
+            ..privacy::Config::default()
+        }),
+    )
+    .expect("handler builds");
+    let rows = ruled_read(
+        &handler,
+        "SELECT p.user_id, e.name FROM app.posts p, analytics.events e WHERE p.id = 1 AND e.id = 1",
+    )
+    .await
+    .expect("read");
+    assert!(is_email_token(&rows[0]["user_id"]), "{}", rows[0]);
+    assert_eq!(rows[0]["name"], "signup", "{}", rows[0]);
+    let message = ruled_write_refusal(&handler, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')").await;
+    assert!(message.contains("wildcard"), "{message}");
+}
+
 fn is_email_token(value: &Value) -> bool {
     value.as_str().is_some_and(|v| v.starts_with("<EMAIL_ADDRESS_"))
 }

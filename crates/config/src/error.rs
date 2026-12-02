@@ -116,7 +116,7 @@ pub enum ConfigError {
         other: String,
     },
 
-    /// An exact key an earlier wildcard rule already matches.
+    /// A key whose every column an earlier wildcard rule already matches.
     #[error("privacy.rules: {rule}: columns: item {item} can never apply; wildcard rule {other} matches it first")]
     PrivacyRuleShadowed {
         /// The rule's name.
