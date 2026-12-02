@@ -4,7 +4,6 @@
 //! delegates to [`dbmcp_cli::run`].
 
 use mimalloc::MiMalloc;
-use std::io::Write as _;
 use std::process::ExitCode;
 
 #[global_allocator]
@@ -22,10 +21,8 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Ignore a failed write: a panic here would skip the answer below.
-            let _ = writeln!(std::io::stderr(), "{error}");
-            // Answer a waiting MCP client's handshake.
-            dbmcp_cli::answer(&error);
+            // stderr, then a waiting MCP client's handshake answer.
+            dbmcp_cli::report(&error);
             error.exit_code()
         }
     }

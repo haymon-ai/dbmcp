@@ -12,7 +12,7 @@ use rmcp::model::ProtocolVersion;
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _};
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 
 /// A Claude Code style handshake: the discover probe, then `initialize`.
@@ -277,15 +277,7 @@ async fn required_variable_message_and_home_stay_off_the_client() {
 #[tokio::test]
 async fn ssh_key_parse_failure_answers_with_a_fixed_reason() {
     let home = temp_home();
-    let key = write(home.path(), "id_test", "not a key\n");
-    let mut command = dbmcp(home.path());
-    command
-        .env("DBMCP_DB_BACKEND", "postgres")
-        .env("DBMCP_SSH_HOST", "127.0.0.1")
-        .env("DBMCP_SSH_USER", "tester")
-        .env("DBMCP_SSH_KEY", &key)
-        .env("DBMCP_SSH_STRICT_HOST_KEY_CHECKING", "no");
-    let output = run(command, HANDSHAKE).await;
+    let output = run(broken_ssh_key(home.path()), HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let replies = replies(&output);
     let message = replies
@@ -298,6 +290,59 @@ async fn ssh_key_parse_failure_answers_with_a_fixed_reason() {
         ),
         "{message}"
     );
+    let stderr = stderr(&output);
+    assert_eq!(
+        stderr.matches("failed to parse SSH key").count(),
+        1,
+        "written once: {stderr}"
+    );
+}
+
+/// Returns an SSH start that fails on a key that does not parse.
+fn broken_ssh_key(home: &Path) -> Command {
+    let key = write(home, "id_test", "not a key\n");
+    let mut command = dbmcp(home);
+    command
+        .env("DBMCP_DB_BACKEND", "postgres")
+        .env("DBMCP_SSH_HOST", "127.0.0.1")
+        .env("DBMCP_SSH_USER", "tester")
+        .env("DBMCP_SSH_KEY", &key)
+        .env("DBMCP_SSH_STRICT_HOST_KEY_CHECKING", "no");
+    command
+}
+
+#[tokio::test]
+async fn init_failure_reaches_stderr_before_the_answer() {
+    let home = temp_home();
+    let mut command = broken_ssh_key(home.path());
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("spawn dbmcp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(HANDSHAKE.as_bytes()).await.expect("write stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(20), lines.next_line())
+            .await
+            .expect("a reply in time")
+            .expect("read stdout")
+            .expect("a reply line");
+    }
+    // A client may kill the process as soon as it has the answer.
+    child.start_kill().expect("kill dbmcp");
+    child.wait().await.expect("wait for dbmcp");
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut stderr)
+        .await
+        .expect("read stderr");
+    assert!(stderr.contains("failed to parse SSH key"), "{stderr}");
+    drop(stdin);
 }
 
 #[tokio::test]

@@ -42,20 +42,32 @@ const DISCOVER: &str = "server/discover";
 /// The legacy handshake request.
 const INITIALIZE: &str = "initialize";
 
-/// Answers the stdio handshake with `error` when it applies.
+/// Writes `error` to stderr, then answers the stdio handshake when it applies.
 ///
-/// Call it once, after printing `error` to stderr. It returns at once when
-/// the handshake was already answered, stdin is a terminal, the error is
-/// not a startup failure, or the transport is HTTP; otherwise it returns
-/// once stdin closes, the client is gone, or a deadline passes.
-pub fn answer(error: &Error) {
-    if error.answered || stdin_is_terminal() || http_selected(&error.kind) {
+/// Call it once, with the error [`crate::run`] returned. An error `run`
+/// already answered was written to stderr before its answer, so it is not
+/// repeated. Otherwise it returns at once when stdin is a terminal, the
+/// error is not a startup failure, or the transport is HTTP; else it
+/// returns once stdin closes, the client is gone, or a deadline passes.
+pub fn report(error: &Error) {
+    if error.answered {
+        return;
+    }
+    print(&error.kind);
+    if stdin_is_terminal() || http_selected(&error.kind) {
         return;
     }
     let Some(report) = Report::early(&error.kind) else {
         return;
     };
     respond_until_done(&report.render(home().as_deref()));
+}
+
+/// Writes `error` to stderr, ignoring a failed write.
+///
+/// A panic here would skip the answer that follows.
+pub(crate) fn print(error: &ErrorKind) {
+    let _ = writeln!(std::io::stderr(), "{error}");
 }
 
 /// Answers each request with `message` until stdin closes or a deadline passes.

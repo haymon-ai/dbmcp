@@ -97,6 +97,11 @@ pub(crate) async fn serve(config: &Config) -> Result<(), Error> {
                 .then(|| Report::init(&error, config))
                 .flatten();
             let answered = report.is_some();
+            // stderr first: a client may end the process once it has the
+            // answer, which points to the server log.
+            if answered {
+                answer::print(&error);
+            }
             let respond = async move {
                 if let Some(report) = report {
                     let message = report.render(answer::home().as_deref());

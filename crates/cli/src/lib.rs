@@ -14,6 +14,6 @@ mod probe;
 mod server;
 mod stdio;
 
-pub use answer::answer;
+pub use answer::report;
 pub use cli::run;
 pub use error::Error;
