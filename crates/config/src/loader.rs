@@ -1731,8 +1731,8 @@ mod tests {
                 "emails: columns: item 0: empty segment",
             ),
             (
-                "    emails:\n      columns: ['a.b.*.d']\n      entity: URL\n".into(),
-                "emails: columns: item 0: * is not supported",
+                "    emails:\n      columns: ['a.b.c.d**e']\n      entity: URL\n".into(),
+                "emails: columns: item 0: consecutive * in a segment",
             ),
             (
                 "    emails:\n      columns: ['a.b. c.d']\n      entity: URL\n".into(),

@@ -181,6 +181,18 @@ pub enum Rejection {
         /// The relation the name resolved to, as `schema.name`.
         relation: String,
     },
+
+    /// A write while a wildcard column rule exists.
+    ///
+    /// Wildcard rules cannot name the columns a write may fill, so the
+    /// write gates cannot verify where ruled values land.
+    #[error(
+        "column policy: writes are refused while privacy.rules contains a wildcard key; remove wildcard rules to write to {relation:?}"
+    )]
+    WildcardWrite {
+        /// The write target, as `schema.name`.
+        relation: String,
+    },
 }
 
 impl Rejection {
@@ -204,6 +216,7 @@ impl Rejection {
             Self::Trigger { .. } => "trigger",
             Self::RowMovement { .. } => "row-movement",
             Self::ShadowedTarget { .. } => "target",
+            Self::WildcardWrite { .. } => "wildcard",
         }
     }
 

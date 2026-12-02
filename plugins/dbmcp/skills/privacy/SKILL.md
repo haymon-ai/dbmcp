@@ -18,7 +18,7 @@ privacy:
       operator: replace       # optional
 ```
 
-- Exact keys (no `*`, quotes, spaces). Check each with `objects` (`detail: "full"`); unmatched keys are silently ignored.
+- Keys are `table.column`, `schema.table.column`, or `catalog.schema.table.column`; a segment may hold `*` to match any run (`tenant_*`, `*_user_id`), but no quotes or spaces, and `**` is rejected. While any wildcard key exists, every `write` is refused. Check each key with `objects` (`detail: "full"`); unmatched keys are silently ignored.
 - Short keys need `database.name` (PostgreSQL: any; MySQL/MariaDB: `table.column`; SQLite: never, it fills `main.main`); PostgreSQL fills `public`, not `search_path`.
 - One rule per column. The entity only labels; every value is rewritten. Use a rule-only entity (`FREE_TEXT`, `MIXED_CONTENT`, `PASSWORD`, `AUTH_TOKEN`, `USER_ID`, `NATIONAL_ID`, …) where no detected type fits; never a stand-in.
 - YAML only; the last config file setting `privacy.rules` wins whole. Applies under `rules` and `full`, not `none`.
