@@ -87,7 +87,6 @@ percent-encoding = "2"
 prost = { version = "0.14", default-features = false, features = ["std"] }
 ring = "0.17"
 rmcp = { version = "3.12", default-features = false, features = [
-    "macros",
     "server",
     "transport-io",
     "transport-streamable-http-server",

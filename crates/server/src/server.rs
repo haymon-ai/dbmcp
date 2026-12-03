@@ -8,6 +8,7 @@ use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams,
     ServerCapabilities, ServerConfig, Tool,
@@ -15,7 +16,7 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
-use crate::tool::ErrorContext;
+use crate::tool::{ErrorContext, ToolHandler};
 
 /// Hardcoded product name matching the root binary crate.
 const NAME: &str = "dbmcp";
@@ -46,11 +47,12 @@ pub struct Server {
 /// Boxed `Send` future returned by [`DynHandler`] request methods.
 type HandlerFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ErrorData>> + Send + 'a>>;
 
-/// Object-safe view of the [`ServerHandler`] methods backends override.
+/// Object-safe view of a backend's server info and tool router.
 ///
 /// [`ServerHandler`] returns `impl Future`, so it cannot be a trait object.
-/// Every method not listed here keeps rmcp's default on [`Server`], which
-/// matches what each backend inherits today.
+/// `get_info` comes from the backend's [`ServerHandler`]; tool calls, listing
+/// and lookup go through [`ToolHandler::tool_router`]. Every method not
+/// listed here keeps rmcp's default on [`Server`].
 trait DynHandler: Send + Sync {
     fn get_info(&self) -> ServerConfig;
 
@@ -60,16 +62,12 @@ trait DynHandler: Send + Sync {
         context: RequestContext<RoleServer>,
     ) -> HandlerFuture<'_, CallToolResponse>;
 
-    fn list_tools(
-        &self,
-        request: Option<PaginatedRequestParams>,
-        context: RequestContext<RoleServer>,
-    ) -> HandlerFuture<'_, ListToolsResult>;
+    fn list_tools(&self) -> Vec<Tool>;
 
     fn get_tool(&self, name: &str) -> Option<Tool>;
 }
 
-impl<H: ServerHandler> DynHandler for H {
+impl<H: ServerHandler + ToolHandler> DynHandler for H {
     fn get_info(&self) -> ServerConfig {
         ServerHandler::get_info(self)
     }
@@ -79,19 +77,15 @@ impl<H: ServerHandler> DynHandler for H {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> HandlerFuture<'_, CallToolResponse> {
-        Box::pin(ServerHandler::call_tool(self, request, context))
+        Box::pin(self.tool_router().call(ToolCallContext::new(self, request, context)))
     }
 
-    fn list_tools(
-        &self,
-        request: Option<PaginatedRequestParams>,
-        context: RequestContext<RoleServer>,
-    ) -> HandlerFuture<'_, ListToolsResult> {
-        Box::pin(ServerHandler::list_tools(self, request, context))
+    fn list_tools(&self) -> Vec<Tool> {
+        self.tool_router().list_all()
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        ServerHandler::get_tool(self, name)
+        self.tool_router().get(name).cloned()
     }
 }
 
@@ -125,7 +119,7 @@ impl Server {
     /// adapter itself is never cloned.
     pub fn new<S>(handler: S) -> Self
     where
-        S: ServerHandler + Pools,
+        S: ServerHandler + ToolHandler + Pools,
     {
         let handler = Arc::new(handler);
         Self {
@@ -171,18 +165,14 @@ impl ServerHandler for Server {
 
     /// Lists the backend's tools without cache hints.
     ///
-    /// rmcp's `tool_handler` default advertises `cacheScope: public` for a
-    /// tool list that depends on server config. Clearing the hints lets rmcp
-    /// fill the conservative `ttlMs: 0` / `cacheScope: private` instead.
+    /// The tool list depends on server config, so no hint is set: rmcp
+    /// fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
         &self,
-        request: Option<PaginatedRequestParams>,
-        context: RequestContext<RoleServer>,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let mut result = self.handler.list_tools(request, context).await?;
-        result.ttl_ms = None;
-        result.cache_scope = None;
-        Ok(result)
+        Ok(ListToolsResult::with_all_items(self.handler.list_tools()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

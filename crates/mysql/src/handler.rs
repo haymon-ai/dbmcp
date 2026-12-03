@@ -9,9 +9,9 @@ use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSp
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
+use rmcp::ServerHandler;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
-use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::MysqlConnection;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
@@ -49,6 +49,9 @@ const TOOLS: &[ToolSpec<MysqlHandler>] = &[
 ///
 /// Composes one `MysqlConnection` (which owns the pool and
 /// the pool initialization logic) with the per-backend MCP tool router.
+///
+/// Serve it through [`Server`]: its own [`ServerHandler`] impl only
+/// supplies `get_info`, so served directly it lists and calls no tools.
 #[derive(Clone)]
 pub struct MysqlHandler {
     pub(crate) config: database::Config,
@@ -156,6 +159,10 @@ impl From<MysqlHandler> for Server {
 }
 
 impl ToolHandler for MysqlHandler {
+    fn tool_router(&self) -> &ToolRouter<Self> {
+        &self.tool_router
+    }
+
     fn redact_error(&self, message: &str) -> String {
         self.redactor.redact_message(message)
     }
@@ -171,7 +178,6 @@ impl Pools for MysqlHandler {
     }
 }
 
-#[tool_handler(router = self.tool_router)]
 impl ServerHandler for MysqlHandler {
     fn get_info(&self) -> ServerConfig {
         let mut info = server_info();

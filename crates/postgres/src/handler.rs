@@ -9,9 +9,9 @@ use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSp
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
+use rmcp::ServerHandler;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
-use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::PostgresConnection;
 
@@ -51,6 +51,9 @@ const TOOLS: &[ToolSpec<PostgresHandler>] = &[
 /// Composes one `PostgresConnection` (which owns every pool
 /// and the pool initialization logic) with the per-backend MCP tool
 /// router.
+///
+/// Serve it through [`Server`]: its own [`ServerHandler`] impl only
+/// supplies `get_info`, so served directly it lists and calls no tools.
 #[derive(Clone)]
 pub struct PostgresHandler {
     pub(crate) config: database::Config,
@@ -151,6 +154,10 @@ impl From<PostgresHandler> for Server {
 }
 
 impl ToolHandler for PostgresHandler {
+    fn tool_router(&self) -> &ToolRouter<Self> {
+        &self.tool_router
+    }
+
     fn redact_error(&self, message: &str) -> String {
         self.redactor.redact_message(message)
     }
@@ -166,7 +173,6 @@ impl Pools for PostgresHandler {
     }
 }
 
-#[tool_handler(router = self.tool_router)]
 impl ServerHandler for PostgresHandler {
     fn get_info(&self) -> ServerConfig {
         let mut info = server_info();
