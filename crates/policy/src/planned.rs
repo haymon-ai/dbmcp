@@ -1,7 +1,5 @@
 //! A planned statement: its result checks, error withholding, and redaction.
 
-use std::collections::BTreeMap;
-
 use dbmcp_privacy::cells::{Cells, Plan, Position, ShapeError, check_columns};
 use dbmcp_privacy::{RedactionError, Redactor};
 use dbmcp_sql_lineage::{Dialect, RelationId};
@@ -9,7 +7,7 @@ use dbmcp_types::privacy;
 use serde_json::Value;
 
 use crate::explain;
-use crate::plan::{Facts, Families, covering, covers_ruled, is_ruled, known_columns};
+use crate::plan::{Families, covering, covers_ruled, is_ruled};
 
 /// A planned statement, bound to the `privacy.rules` it was planned under.
 ///
@@ -20,8 +18,6 @@ pub struct Planned<'c> {
     config: &'c privacy::Config,
     /// The inheritance trees the statement was planned with.
     families: Families,
-    /// Each resolved relation's write facts; their columns name rules' matches.
-    facts: BTreeMap<RelationId, Facts>,
     withholds: bool,
     /// Whether a first row passed [`Planned::check_first`].
     fit: bool,
@@ -50,18 +46,11 @@ pub enum Unfit {
 }
 
 impl<'c> Planned<'c> {
-    pub(crate) const fn new(
-        mode: Mode,
-        config: &'c privacy::Config,
-        families: Families,
-        facts: BTreeMap<RelationId, Facts>,
-        withholds: bool,
-    ) -> Self {
+    pub(crate) const fn new(mode: Mode, config: &'c privacy::Config, families: Families, withholds: bool) -> Self {
         Self {
             mode,
             config,
             families,
-            facts,
             withholds,
             fit: false,
         }
@@ -83,7 +72,7 @@ impl<'c> Planned<'c> {
     #[must_use]
     pub fn joined_ruled(&self, owner: &RelationId, relation: &RelationId) -> bool {
         relation != owner
-            && is_ruled(relation, known_columns(&self.facts, relation), self.config)
+            && is_ruled(relation, self.config)
             && !self
                 .families
                 .get(owner)
@@ -117,7 +106,7 @@ impl<'c> Planned<'c> {
                     Some(column) => covering(self.config, &self.families, &relation, column)
                         .next()
                         .is_some(),
-                    None => covers_ruled(self.config, &self.families, &self.facts, &relation),
+                    None => covers_ruled(self.config, &self.families, &relation),
                 };
                 let rewritten = matches!(
                     plan.columns.get(position).map(|planned| planned.position),
@@ -194,9 +183,9 @@ mod tests {
         Plan { columns }
     }
 
-    /// A plan of `mode` under `config` with no inheritance trees or facts.
+    /// A plan of `mode` under `config` with no inheritance trees.
     fn new_planned(mode: Mode, config: &privacy::Config, withholds: bool) -> Planned<'_> {
-        Planned::new(mode, config, Families::new(), BTreeMap::new(), withholds)
+        Planned::new(mode, config, Families::new(), withholds)
     }
 
     /// `count` result column names.
@@ -330,7 +319,7 @@ mod tests {
                 descendants: Vec::new(),
             },
         )]);
-        let planned = Planned::new(Mode::Global, &config, families, BTreeMap::new(), true);
+        let planned = Planned::new(Mode::Global, &config, families, true);
         let other = RelationId::new("shop", "public", "u");
         assert!(planned.joined_ruled(&other, &parent));
         assert!(!planned.joined_ruled(&child, &parent));

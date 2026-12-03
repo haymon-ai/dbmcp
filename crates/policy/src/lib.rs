@@ -53,9 +53,9 @@
 //!
 //! Each column takes the first rule, in file order, whose folded key matches
 //! its folded `catalog.schema.table.column` segment by segment, a `*`
-//! matching any run. A table, schema, or catalog wildcard rules a relation
-//! only when one of its catalog columns matches; an exact rule rules its
-//! relation whatever the column list. Every read-side lookup also covers the
+//! matching any run. A rule rules every relation its catalog, schema, and
+//! table segments match, whatever the column list, so a column added after
+//! the catalog read never passes unruled. Every read-side lookup also covers the
 //! relation's `PostgreSQL` inheritance [`Family`]: a column is ruled by the
 //! rules on the same-named column of its ancestors, its descendants, and
 //! their other ancestors, never its siblings, so rows read through a parent

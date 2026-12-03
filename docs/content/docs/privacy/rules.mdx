@@ -80,7 +80,7 @@ Rules match in file order and the first match wins, so an exact rule can narrow 
 
 Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, `CREATE VIEW` included, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly to write.
 
-A table, schema, or catalog wildcard rules a table only when one of its columns matches. Columns are unknown for relations named only by an inheritance tree (an attached partition, a family member read through a parent); a wildcard's column segment counts as ruling those, so their `EXPLAIN` is pruned or refused, their database errors are withheld, and whole-row references to them are refused.
+A rule rules every table its catalog, schema, and table segments match, whether or not the table has a matching column, so a column added while a statement runs is never read raw. Such a table's `EXPLAIN` is pruned or refused, its database errors are withheld, and whole-row references to it are refused. A column-only wildcard such as `*.*.*.*_ssn` therefore rules every table; write the table segments out (`users.*_ssn`) to keep the others unruled.
 
 A key names the column the way the engine's SQL qualifies it, and leading segments may be left out: <Dbmcp /> fills them from the backend and `database.name`. Every key becomes the full `catalog.schema.table.column` form:
 

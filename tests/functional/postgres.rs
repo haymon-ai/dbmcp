@@ -5419,6 +5419,28 @@ async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
     assert!(error.message.contains("wildcard"), "{}", error.message);
 }
 
+#[tokio::test]
+async fn column_rules_wildcard_keys_rule_tables_without_a_matching_column() {
+    // A column added after the catalog read must not leave the table unruled.
+    let handler = ruled_handler(
+        None,
+        100,
+        vec![privacy::ColumnRule {
+            name: "ssn".into(),
+            item: 0,
+            key: ["*", "*", "audit", "*_ssn"].map(String::from),
+            entity: "US_SSN".parse().expect("known entity"),
+            operator: privacy::Operator::Mask,
+        }],
+    );
+    let refusal = ruled_refusal(&handler, "SELECT a FROM audit a WHERE id = 1").await;
+    assert!(refusal.contains("column policy"), "{refusal}");
+    let rows = ruled_read(&handler, "SELECT u FROM users u WHERE id = 1")
+        .await
+        .expect("unmatched table");
+    assert_eq!(rows.len(), 1);
+}
+
 /// Counts the rows of `table` whose `id` is `id`.
 async fn count_id(handler: &PostgresHandler, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
