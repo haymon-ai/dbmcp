@@ -1,0 +1,6 @@
+Contact: mailto:security@haymon.ai
+Contact: https://github.com/haymon-ai/dbmcp/security/advisories/new
+Expires: 2027-12-01T00:00:00.000Z
+Policy: https://github.com/haymon-ai/dbmcp/blob/master/SECURITY.md
+Preferred-Languages: en
+Canonical: https://dbmcp.haymon.ai/.well-known/security.txt
