@@ -9,7 +9,7 @@ PostgreSQL backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MC
 
 ## What you get
 
-- `PostgresHandler` ready to plug into any `rmcp::ServerHandler`-compatible MCP transport
+- `PostgresHandler`, served as an MCP server through `dbmcp_server::Server`
 - Full MCP tool surface: `objects` (tables, views, materialized views, triggers, functions, procedures, databases), `read`, `write`, `explain`
 - Per-database connection pool cache (`moka`) — cheap per-call `database` switches
 - Read-only by default — write tools hidden unless explicitly disabled

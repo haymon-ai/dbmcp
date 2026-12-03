@@ -11,7 +11,6 @@ use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
-use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::SqliteConnection;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
@@ -137,6 +136,21 @@ impl From<SqliteHandler> for Server {
 }
 
 impl ToolHandler for SqliteHandler {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = server_info();
+        info.server_info.description = Some(DESCRIPTION.into());
+        info.instructions = Some(if self.config.read_only {
+            INSTRUCTIONS_READ_ONLY.into()
+        } else {
+            INSTRUCTIONS.into()
+        });
+        info
+    }
+
+    fn tool_router(&self) -> &ToolRouter<Self> {
+        &self.tool_router
+    }
+
     fn redact_error(&self, message: &str) -> String {
         self.redactor.redact_message(message)
     }
@@ -149,20 +163,6 @@ impl Pools for SqliteHandler {
 
     fn shutdown(&self) -> PoolFuture<'_, ()> {
         Box::pin(async move { self.connection.shutdown().await })
-    }
-}
-
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for SqliteHandler {
-    fn get_info(&self) -> ServerConfig {
-        let mut info = server_info();
-        info.server_info.description = Some(DESCRIPTION.into());
-        info.instructions = Some(if self.config.read_only {
-            INSTRUCTIONS_READ_ONLY.into()
-        } else {
-            INSTRUCTIONS.into()
-        });
-        info
     }
 }
 

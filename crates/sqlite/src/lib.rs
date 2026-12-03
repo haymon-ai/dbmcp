@@ -1,7 +1,7 @@
 //! `SQLite` backend crate.
 //!
-//! Provides [`SqliteHandler`] for database operations with MCP
-//! tool registration via [`ServerHandler`](rmcp::ServerHandler).
+//! Provides [`SqliteHandler`] for database operations, served as an MCP
+//! [`Server`](dbmcp_server::Server).
 
 mod connection;
 mod handler;

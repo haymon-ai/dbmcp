@@ -11,7 +11,6 @@ use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
-use rmcp::{ServerHandler, tool_handler};
 
 use crate::connection::PostgresConnection;
 
@@ -151,23 +150,6 @@ impl From<PostgresHandler> for Server {
 }
 
 impl ToolHandler for PostgresHandler {
-    fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message)
-    }
-}
-
-impl Pools for PostgresHandler {
-    fn ping(&self) -> PoolFuture<'_, bool> {
-        Box::pin(async move { self.connection.ping().await.is_ok() })
-    }
-
-    fn shutdown(&self) -> PoolFuture<'_, ()> {
-        Box::pin(async move { self.connection.shutdown().await })
-    }
-}
-
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for PostgresHandler {
     fn get_info(&self) -> ServerConfig {
         let mut info = server_info();
         info.server_info.description = Some(DESCRIPTION.into());
@@ -181,6 +163,24 @@ impl ServerHandler for PostgresHandler {
             .into(),
         );
         info
+    }
+
+    fn tool_router(&self) -> &ToolRouter<Self> {
+        &self.tool_router
+    }
+
+    fn redact_error(&self, message: &str) -> String {
+        self.redactor.redact_message(message)
+    }
+}
+
+impl Pools for PostgresHandler {
+    fn ping(&self) -> PoolFuture<'_, bool> {
+        Box::pin(async move { self.connection.ping().await.is_ok() })
+    }
+
+    fn shutdown(&self) -> PoolFuture<'_, ()> {
+        Box::pin(async move { self.connection.shutdown().await })
     }
 }
 

@@ -33,13 +33,19 @@ use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart, schema_for_empty_input};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
-use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, ServerConfig, Tool};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Backend handler hooks the tool registry calls at tool-call time.
-pub trait ToolHandler: Send + Sync + 'static {
+/// Backend handler hooks [`crate::Server`] serves.
+pub trait ToolHandler: Sized + Send + Sync + 'static {
+    /// Returns the server info advertised to clients.
+    fn get_info(&self) -> ServerConfig;
+
+    /// Returns the router holding this handler's tools.
+    fn tool_router(&self) -> &ToolRouter<Self>;
+
     /// Rewrites a tool error message before it is returned to the client.
     ///
     /// Backends use this to apply PII redaction to error text. The returned
@@ -397,9 +403,27 @@ mod tests {
     /// Test handler whose hook optionally masks the email in [`ERROR`].
     struct Handler {
         redact: bool,
+        router: ToolRouter<Self>,
+    }
+
+    impl Handler {
+        fn new(redact: bool) -> Self {
+            Self {
+                redact,
+                router: ToolRouter::new(),
+            }
+        }
     }
 
     impl ToolHandler for Handler {
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::default()
+        }
+
+        fn tool_router(&self) -> &ToolRouter<Self> {
+            &self.router
+        }
+
         fn redact_error(&self, message: &str) -> String {
             if self.redact {
                 message.replace("jane@doe.com", "<EMAIL_ADDRESS>")
@@ -559,7 +583,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_error_becomes_tool_result_with_is_error() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke::<Handler, FailingTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), ERROR);
@@ -567,7 +591,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_error_passes_through_redact_error_hook() {
-        let handler = Handler { redact: true };
+        let handler = Handler::new(true);
         let output = invoke::<Handler, FailingTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), REDACTED);
@@ -575,7 +599,7 @@ mod tests {
 
     #[tokio::test]
     async fn error_context_is_appended_before_redaction() {
-        let handler = Handler { redact: true };
+        let handler = Handler::new(true);
         let context = ErrorContext::new(|_| Some("SSH tunnel: auth failed for jane@doe.com".into()));
         let output = invoke::<Handler, FailingTool>(
             &handler,
@@ -595,7 +619,7 @@ mod tests {
 
     #[tokio::test]
     async fn error_context_without_cause_leaves_message_unchanged() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke::<Handler, FailingTool>(
             &handler,
             JsonObject::new(),
@@ -611,7 +635,7 @@ mod tests {
 
     #[tokio::test]
     async fn error_context_callback_sees_the_error() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let context = ErrorContext::new(|error| error.message.contains("Duplicate").then(|| "seen".into()));
         let output = invoke::<Handler, FailingTool>(
             &handler,
@@ -628,7 +652,7 @@ mod tests {
 
     #[tokio::test]
     async fn error_context_applies_to_tools_without_input() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let context = ErrorContext::new(|_| Some("SSH tunnel: down".into()));
         let output = invoke_without_params::<Handler, NoInputTool>(
             &handler,
@@ -644,7 +668,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_input_tool_runs_with_default_parameter() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke_without_params::<Handler, NoInputTool>(&handler, CallPart::default()).await;
 
         assert_eq!(error_text(&output), ERROR);
@@ -652,7 +676,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_output_text_is_wrapped_and_structured_content_kept() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
         let expected = serde_json::json!({ "note": NOTE });
 
@@ -665,7 +689,7 @@ mod tests {
 
     #[tokio::test]
     async fn envelope_boundary_differs_per_call() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let first = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
         let second = invoke::<Handler, RowsTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
@@ -729,8 +753,7 @@ mod tests {
             .as_object()
             .cloned()
             .expect("object arguments");
-        let output =
-            invoke_pinned::<Handler, ScopedTool>(&Handler { redact: false }, arguments, CallPart::default()).await;
+        let output = invoke_pinned::<Handler, ScopedTool>(&Handler::new(false), arguments, CallPart::default()).await;
 
         let result = output.expect("tool result");
         assert_eq!(result.is_error, Some(false));
@@ -780,7 +803,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_parameters_are_rejected_on_the_unpinned_path() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke::<Handler, RowsTool>(&handler, malformed(), CallPart::default()).await;
 
         assert_rejected(output);
@@ -788,7 +811,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_parameters_are_rejected_on_the_pinned_path() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke_pinned::<Handler, RowsTool>(&handler, malformed(), CallPart::default()).await;
 
         assert_rejected(output);
@@ -796,7 +819,7 @@ mod tests {
 
     #[tokio::test]
     async fn calls_report_their_outcome() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
 
         let (ok, _) = call::<Handler, RowsTool>(&handler, Request::default(), None).await;
         let (failed, _) = call::<Handler, FailingTool>(&handler, Request::default(), None).await;
@@ -946,7 +969,7 @@ mod tests {
 
     #[tokio::test]
     async fn is_error_results_carry_no_kind() {
-        let handler = Handler { redact: false };
+        let handler = Handler::new(false);
         let output = invoke::<Handler, OfflineTool>(&handler, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), "Database error: reset");

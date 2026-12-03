@@ -19,7 +19,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rmcp::model::{ConstString as _, DiscoverRequestMethod, ErrorCode, InitializeResultMethod};
-use rmcp::serde_json::{Value, json};
+use serde_json::{Value, json};
 
 /// How long the process stays after the `initialize` reply.
 const GRACE: Duration = Duration::from_millis(1500);
@@ -73,7 +73,7 @@ fn respond_lines(lines: &mpsc::Receiver<String>, out: &mut impl Write, message: 
 /// since it could not be echoed exactly.
 fn respond(line: &str, message: &str) -> Option<(String, bool)> {
     let line = line.trim_start_matches('\u{feff}').trim();
-    let Ok(Value::Object(request)) = rmcp::serde_json::from_str::<Value>(line) else {
+    let Ok(Value::Object(request)) = serde_json::from_str::<Value>(line) else {
         return None;
     };
     let id = request
@@ -126,7 +126,7 @@ mod tests {
     use crate::answer::report::Report;
 
     fn reply(line: &str) -> Option<(Value, bool)> {
-        respond(line, "boom").map(|(json, last)| (rmcp::serde_json::from_str(&json).expect("reply is JSON"), last))
+        respond(line, "boom").map(|(json, last)| (serde_json::from_str(&json).expect("reply is JSON"), last))
     }
 
     #[test]
@@ -205,7 +205,7 @@ mod tests {
         };
         let message = report.render(Some(Path::new("/home/me")));
         let (json, _) = respond(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#, &message).expect("answered");
-        let reply: Value = rmcp::serde_json::from_str(&json).expect("JSON");
+        let reply: Value = serde_json::from_str(&json).expect("JSON");
         assert_eq!(reply["error"]["message"], message.as_str());
         assert!(!json.contains('\n'), "one JSON-RPC message per line");
     }

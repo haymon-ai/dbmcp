@@ -21,6 +21,7 @@ dbmcp-telemetry = { workspace = true }
 dbmcp-types = { workspace = true }
 rmcp = { workspace = true }
 secrecy = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
