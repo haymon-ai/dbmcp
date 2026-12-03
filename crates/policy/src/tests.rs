@@ -209,47 +209,34 @@ fn a_wildcard_rule_refuses_every_write() {
 }
 
 #[test]
-fn a_column_wildcard_rules_known_columns_only() {
-    let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
-    let names = facts(&[("users", &[("order_user_id", NONE)]), ("orders", &[("name", NONE)])]);
-    let known = |name: &str| names.facts.get(&table(name)).map(|facts| facts.columns.as_slice());
-    assert!(is_ruled(&table("users"), known("users"), &config));
-    assert!(!is_ruled(&table("orders"), known("orders"), &config));
-    // Unknown columns stay ruled, so a wildcard never fails open.
-    assert!(is_ruled(&table("orders"), None, &config));
+fn a_wildcard_rule_rules_every_matching_relation_whatever_the_column_list() {
+    // A column added after the catalog read must not pass unruled.
+    let any = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
+    assert!(is_ruled(&table("users"), &any));
+    assert!(is_ruled(&table("orders"), &any));
+    let narrow = config(vec![ssn("*.public.users.*")]);
+    assert!(is_ruled(&table("users"), &narrow));
+    assert!(!is_ruled(&table("orders"), &narrow));
+    assert!(!is_ruled(&RelationId::new("shop", "audit", "users"), &narrow));
 }
 
 #[test]
-fn an_exact_rule_rules_its_relation_whatever_the_column_list() {
+fn an_exact_rule_rules_its_relation_only() {
     let config = config(vec![ssn("shop.public.users.ssn")]);
-    let names = facts(&[("users", &[("name", NONE)])]);
-    let known = names.facts.get(&table("users")).map(|facts| facts.columns.as_slice());
-    assert!(is_ruled(&table("users"), known, &config));
+    assert!(is_ruled(&table("users"), &config));
+    assert!(!is_ruled(&table("orders"), &config));
 }
 
 #[test]
-fn a_table_wildcard_with_an_exact_column_rules_known_columns_only() {
-    let config = config(vec![ssn("*.*.*.ssn")]);
-    let names = facts(&[("users", &[("ssn", NONE)]), ("orders", &[("name", NONE)])]);
-    let known = |name: &str| names.facts.get(&table(name)).map(|facts| facts.columns.as_slice());
-    assert!(is_ruled(&table("users"), known("users"), &config));
-    assert!(!is_ruled(&table("orders"), known("orders"), &config));
-}
-
-#[test]
-fn a_column_wildcard_leaves_an_unrelated_tables_explain_alone() {
+fn a_wildcard_refuses_explain_of_a_matching_relation_without_a_matching_column() {
     let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
-    let names = facts(&[("users", &[("order_user_id", NONE)]), ("orders", &[("name", NONE)])]);
-    let explained = |table_name: &str| {
-        let mut lineage = select(vec![vec![col(table_name, "name")]]);
-        lineage.statement = StatementKind::Explain(ExplainForm::Other, Box::new(StatementKind::Query));
-        lineage
-    };
-    assert!(pg_with(&explained("orders"), &config, &names).is_ok());
+    let names = facts(&[("orders", &[("name", NONE)])]);
+    let mut lineage = select(vec![vec![col("orders", "name")]]);
+    lineage.statement = StatementKind::Explain(ExplainForm::Other, Box::new(StatementKind::Query));
     assert_eq!(
-        pg_with(&explained("users"), &config, &names),
+        pg_with(&lineage, &config, &names),
         Err(Rejection::Explain {
-            relation: "public.users".into()
+            relation: "public.orders".into()
         })
     );
 }

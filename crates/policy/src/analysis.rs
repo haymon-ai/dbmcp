@@ -209,13 +209,7 @@ impl Analyzed {
             StatementKind::Explain(..) | StatementKind::Show(_) | StatementKind::Describe => Mode::Global,
             _ => Mode::Positional(plan),
         };
-        Ok(Planned::new(
-            mode,
-            config,
-            self.names.families.clone(),
-            self.names.facts.clone(),
-            withholds,
-        ))
+        Ok(Planned::new(mode, config, self.names.families.clone(), withholds))
     }
 }
 

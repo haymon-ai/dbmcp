@@ -229,12 +229,11 @@ mod tests {
     use crate::plan::Families;
     use crate::planned::Mode;
     use dbmcp_privacy::cells::Plan;
-    use std::collections::BTreeMap;
 
     type TestStop = Stop<Infallible>;
 
     fn planned(config: &privacy::Config, withholds: bool) -> Planned<'_> {
-        Planned::new(Mode::Global, config, Families::new(), BTreeMap::new(), withholds)
+        Planned::new(Mode::Global, config, Families::new(), withholds)
     }
 
     fn executed() -> Executed {
@@ -481,7 +480,6 @@ mod tests {
                 Mode::Positional(Plan { columns: Vec::new() }),
                 &config,
                 Families::new(),
-                BTreeMap::new(),
                 true,
             ),
             executed: executed(),

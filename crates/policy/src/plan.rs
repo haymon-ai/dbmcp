@@ -100,7 +100,7 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     }
     if *statement == StatementKind::CreateIndex
         && let Some(target) = &lineage.target
-        && covers_ruled(config, &names.families, &names.facts, target)
+        && covers_ruled(config, &names.families, target)
     {
         return Err(Rejection::RuledIndex {
             relation: relation_name(target),
@@ -401,11 +401,7 @@ fn cascades_and_triggers(
         if edge.action != CascadeAction::Delete
             && let Some(other) = config.rules.iter().find(|rule| {
                 rule.operator == privacy::Operator::Hash
-                    && rule_on(
-                        rule,
-                        &edge.child.relation,
-                        known_columns(&names.facts, &edge.child.relation),
-                    )
+                    && rule_on(rule, &edge.child.relation)
                     && rule.key[3] != ColumnRule::fold(&edge.child.column)
             })
         {
@@ -625,52 +621,30 @@ fn direct<'a>(
         .filter_map(move |relation| rule(config, relation, column))
 }
 
-/// Returns `relation`'s columns when the catalog supplied them.
-pub(crate) fn known_columns<'a>(
-    facts: &'a BTreeMap<RelationId, Facts>,
-    relation: &RelationId,
-) -> Option<&'a [CatalogColumn]> {
-    facts.get(relation).map(|facts| facts.columns.as_slice())
-}
-
 /// Reports whether any rule names a column of `relation`.
 ///
-/// `columns` are the relation's columns when the catalog supplied them; a
-/// missing list leaves the rule's column matching unknown (fail closed).
-pub(crate) fn is_ruled(relation: &RelationId, columns: Option<&[CatalogColumn]>, config: &privacy::Config) -> bool {
-    config.rules.iter().any(|rule| rule_on(rule, relation, columns))
+/// A rule names one when its catalog, schema, and table segments match,
+/// whatever columns the catalog read reported: a column added after that
+/// read would otherwise pass unruled (fail closed).
+pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool {
+    config.rules.iter().any(|rule| rule_on(rule, relation))
 }
 
-/// Reports whether `rule` names a column of `relation`.
-///
-/// Only a wildcard rule consults `columns`; an exact rule always covers its relation.
-fn rule_on(rule: &ColumnRule, relation: &RelationId, columns: Option<&[CatalogColumn]>) -> bool {
-    let names = rule.key[..3]
+/// Reports whether `rule`'s catalog, schema, and table segments match `relation`.
+fn rule_on(rule: &ColumnRule, relation: &RelationId) -> bool {
+    rule.key[..3]
         .iter()
         .zip([
             ColumnRule::fold(&relation.catalog),
             ColumnRule::fold(&relation.schema),
             ColumnRule::fold(&relation.name),
         ])
-        .all(|(segment, name)| ColumnRule::segment_matches(segment, &name));
-    if !names || !rule.is_wildcard() {
-        return names;
-    }
-    columns.is_none_or(|columns| {
-        columns
-            .iter()
-            .any(|column| ColumnRule::segment_matches(&rule.key[3], &ColumnRule::fold(&column.name)))
-    })
+        .all(|(segment, name)| ColumnRule::segment_matches(segment, &name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.
-pub(crate) fn covers_ruled(
-    config: &privacy::Config,
-    families: &Families,
-    facts: &BTreeMap<RelationId, Facts>,
-    relation: &RelationId,
-) -> bool {
-    reach(families, relation).any(|relation| is_ruled(relation, known_columns(facts, relation), config))
+pub(crate) fn covers_ruled(config: &privacy::Config, families: &Families, relation: &RelationId) -> bool {
+    reach(families, relation).any(|relation| is_ruled(relation, config))
 }
 
 /// Returns the first touched relation whose family has a ruled column.
@@ -679,7 +653,7 @@ fn ruled_relation<'a>(lineage: &'a Lineage, config: &privacy::Config, names: &Na
         .relations
         .iter()
         .map(|relation| &relation.id)
-        .find(|id| covers_ruled(config, &names.families, &names.facts, id))
+        .find(|id| covers_ruled(config, &names.families, id))
 }
 
 /// Combines the rules of `sources` reaching a value by `flow`; `None` on a conflict.
