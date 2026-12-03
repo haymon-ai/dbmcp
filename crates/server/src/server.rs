@@ -2,7 +2,7 @@
 //!
 //! Provides the cloneable, type-erased [`Server`] consumed by the
 //! stdio and HTTP transports, plus [`server_info`] used by per-backend
-//! [`ServerHandler`] implementations.
+//! [`ToolHandler::get_info`] implementations.
 
 use std::fmt;
 use std::pin::Pin;
@@ -47,12 +47,9 @@ pub struct Server {
 /// Boxed `Send` future returned by [`DynHandler`] request methods.
 type HandlerFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ErrorData>> + Send + 'a>>;
 
-/// Object-safe view of a backend's server info and tool router.
+/// Object-safe view of a [`ToolHandler`].
 ///
-/// [`ServerHandler`] returns `impl Future`, so it cannot be a trait object.
-/// `get_info` comes from the backend's [`ServerHandler`]; tool calls, listing
-/// and lookup go through [`ToolHandler::tool_router`]. Every method not
-/// listed here keeps rmcp's default on [`Server`].
+/// [`ToolHandler`] is not object safe, so [`Server`] holds this instead.
 trait DynHandler: Send + Sync {
     fn get_info(&self) -> ServerConfig;
 
@@ -67,9 +64,9 @@ trait DynHandler: Send + Sync {
     fn get_tool(&self, name: &str) -> Option<Tool>;
 }
 
-impl<H: ServerHandler + ToolHandler> DynHandler for H {
+impl<H: ToolHandler> DynHandler for H {
     fn get_info(&self) -> ServerConfig {
-        ServerHandler::get_info(self)
+        ToolHandler::get_info(self)
     }
 
     fn call_tool(
@@ -119,7 +116,7 @@ impl Server {
     /// adapter itself is never cloned.
     pub fn new<S>(handler: S) -> Self
     where
-        S: ServerHandler + ToolHandler + Pools,
+        S: ToolHandler + Pools,
     {
         let handler = Arc::new(handler);
         Self {

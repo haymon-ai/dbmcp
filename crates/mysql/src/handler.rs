@@ -9,7 +9,6 @@ use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSp
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::ServerHandler;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
 
@@ -49,9 +48,6 @@ const TOOLS: &[ToolSpec<MysqlHandler>] = &[
 ///
 /// Composes one `MysqlConnection` (which owns the pool and
 /// the pool initialization logic) with the per-backend MCP tool router.
-///
-/// Serve it through [`Server`]: its own [`ServerHandler`] impl only
-/// supplies `get_info`, so served directly it lists and calls no tools.
 #[derive(Clone)]
 pub struct MysqlHandler {
     pub(crate) config: database::Config,
@@ -159,6 +155,21 @@ impl From<MysqlHandler> for Server {
 }
 
 impl ToolHandler for MysqlHandler {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = server_info();
+        info.server_info.description = Some(DESCRIPTION.into());
+        info.instructions = Some(
+            match (self.config.read_only, self.config.name.is_some()) {
+                (false, false) => INSTRUCTIONS,
+                (true, false) => INSTRUCTIONS_READ_ONLY,
+                (false, true) => INSTRUCTIONS_PINNED,
+                (true, true) => INSTRUCTIONS_READ_ONLY_PINNED,
+            }
+            .into(),
+        );
+        info
+    }
+
     fn tool_router(&self) -> &ToolRouter<Self> {
         &self.tool_router
     }
@@ -175,23 +186,6 @@ impl Pools for MysqlHandler {
 
     fn shutdown(&self) -> PoolFuture<'_, ()> {
         Box::pin(async move { self.connection.shutdown().await })
-    }
-}
-
-impl ServerHandler for MysqlHandler {
-    fn get_info(&self) -> ServerConfig {
-        let mut info = server_info();
-        info.server_info.description = Some(DESCRIPTION.into());
-        info.instructions = Some(
-            match (self.config.read_only, self.config.name.is_some()) {
-                (false, false) => INSTRUCTIONS,
-                (true, false) => INSTRUCTIONS_READ_ONLY,
-                (false, true) => INSTRUCTIONS_PINNED,
-                (true, true) => INSTRUCTIONS_READ_ONLY_PINNED,
-            }
-            .into(),
-        );
-        info
     }
 }
 

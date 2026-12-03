@@ -1,7 +1,7 @@
 //! MySQL/MariaDB backend crate.
 //!
-//! Provides [`MysqlHandler`] for database operations with MCP
-//! tool registration via [`ServerHandler`](rmcp::ServerHandler).
+//! Provides [`MysqlHandler`] for database operations, served as an MCP
+//! [`Server`](dbmcp_server::Server).
 
 mod connection;
 mod flavour;

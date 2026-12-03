@@ -9,7 +9,6 @@ use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSp
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::ServerHandler;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{ErrorData, ServerConfig};
 
@@ -39,9 +38,6 @@ const TOOLS: &[ToolSpec<SqliteHandler>] = &[
 ///
 /// Composes one `SqliteConnection` (which owns the pool and
 /// the pool initialization logic) with the per-backend MCP tool router.
-///
-/// Serve it through [`Server`]: its own [`ServerHandler`] impl only
-/// supplies `get_info`, so served directly it lists and calls no tools.
 #[derive(Clone)]
 pub struct SqliteHandler {
     pub(crate) config: database::Config,
@@ -140,6 +136,17 @@ impl From<SqliteHandler> for Server {
 }
 
 impl ToolHandler for SqliteHandler {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = server_info();
+        info.server_info.description = Some(DESCRIPTION.into());
+        info.instructions = Some(if self.config.read_only {
+            INSTRUCTIONS_READ_ONLY.into()
+        } else {
+            INSTRUCTIONS.into()
+        });
+        info
+    }
+
     fn tool_router(&self) -> &ToolRouter<Self> {
         &self.tool_router
     }
@@ -156,19 +163,6 @@ impl Pools for SqliteHandler {
 
     fn shutdown(&self) -> PoolFuture<'_, ()> {
         Box::pin(async move { self.connection.shutdown().await })
-    }
-}
-
-impl ServerHandler for SqliteHandler {
-    fn get_info(&self) -> ServerConfig {
-        let mut info = server_info();
-        info.server_info.description = Some(DESCRIPTION.into());
-        info.instructions = Some(if self.config.read_only {
-            INSTRUCTIONS_READ_ONLY.into()
-        } else {
-            INSTRUCTIONS.into()
-        });
-        info
     }
 }
 
