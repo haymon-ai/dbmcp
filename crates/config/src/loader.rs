@@ -165,11 +165,14 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
         environment: &options.environment,
     };
     match resolver.build() {
-        Ok((config, log_level)) => Ok(Loaded {
-            config,
-            log_level,
-            warnings,
-        }),
+        Ok((config, log_level)) => {
+            warnings.extend(resolver.telemetry_warning());
+            Ok(Loaded {
+                config,
+                log_level,
+                warnings,
+            })
+        }
         Err(mut diagnostics) => {
             for diagnostic in &mut diagnostics {
                 diagnostic.attach_sources(settings.sources());
@@ -455,10 +458,28 @@ impl Resolver<'_> {
         }
     }
 
+    /// Warns when telemetry settings are set but `telemetry.mode` is not.
+    fn telemetry_warning(&self) -> Option<String> {
+        if self.is_set(env::TELEMETRY_MODE) {
+            return None;
+        }
+        let set: Vec<&str> = SETTINGS
+            .iter()
+            .filter(|setting| setting.path.starts_with("telemetry.") && self.is_set(**setting))
+            .map(|setting| setting.path)
+            .collect();
+        (!set.is_empty()).then(|| {
+            format!(
+                "{} set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send",
+                set.join(", ")
+            )
+        })
+    }
+
     /// Resolves telemetry to its section, or why it is off.
     ///
-    /// Off under `mode: off`, and under `DO_NOT_TRACK` for `otlp` to the
-    /// default collector. A set `telemetry.endpoint` gives
+    /// Off under `mode: off`, the default, and under `DO_NOT_TRACK` for
+    /// `otlp` to the default collector. A set `telemetry.endpoint` gives
     /// [`telemetry::Destination::Own`] with the user's extras, else
     /// [`telemetry::Destination::Default`]. Also returns the settings'
     /// problems, checked in every mode.
@@ -792,7 +813,7 @@ mod tests {
         let http = active.config.http.as_ref().expect("http");
         let privacy = active.config.privacy.as_ref().expect("privacy");
         let ssh = active.config.ssh.as_ref().expect("ssh");
-        let telemetry = plain.config.telemetry.as_ref().expect("telemetry");
+        let telemetry = otlp().ok().config.telemetry.expect("telemetry");
         let document = crate::schema::tests::document();
         let mut compared = 0;
         for setting in SETTINGS {
@@ -833,11 +854,8 @@ mod tests {
                 }
                 "ssh.keepalive_interval" => ssh.keepalive_interval.as_secs().into(),
                 "telemetry.mode" => {
-                    let mode = match telemetry.sink {
-                        telemetry::Sink::Otlp => telemetry::Mode::Otlp,
-                        telemetry::Sink::Log => telemetry::Mode::Log,
-                    };
-                    choice(choices::TELEMETRY_MODE, &mode)
+                    assert_eq!(plain.config.telemetry.as_ref().err(), Some(&telemetry::Off::Mode));
+                    choice(choices::TELEMETRY_MODE, &telemetry::Mode::Off)
                 }
                 "telemetry.endpoint" => {
                     assert!(matches!(telemetry.destination, telemetry::Destination::Default));
@@ -2309,9 +2327,49 @@ mod tests {
         )
     }
 
+    /// A fixture that opts in with `telemetry.mode: otlp` from the process env.
+    fn otlp() -> Fixture {
+        Fixture::new().env(MODE, "otlp")
+    }
+
     #[test]
-    fn telemetry_defaults_to_otlp_to_the_default_endpoint() {
-        let config = resolved(&Fixture::new()).expect("on");
+    fn telemetry_defaults_to_off_even_with_an_endpoint() {
+        assert_eq!(resolved(&Fixture::new()).err(), Some(telemetry::Off::Mode));
+        let fixture = Fixture::new().env(ENDPOINT, "https://otel.example:4318");
+        assert_eq!(resolved(&fixture).err(), Some(telemetry::Off::Mode));
+    }
+
+    #[test]
+    fn telemetry_settings_without_a_mode_warn() {
+        let loaded = Fixture::new().env(ENDPOINT, "https://otel.example:4318").ok();
+        assert_eq!(
+            loaded.warnings,
+            [
+                "telemetry.endpoint set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send"
+            ]
+        );
+        let yaml = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "telemetry:\n  endpoint: https://otel.example:4318\n  headers: {a: secret}\n",
+            )
+            .ok();
+        assert_eq!(yaml.warnings.len(), 1, "{:?}", yaml.warnings);
+        assert!(yaml.warnings[0].starts_with("telemetry.endpoint, telemetry.headers set "));
+        assert!(!yaml.warnings[0].contains("secret"));
+        for mode in ["otlp", "log"] {
+            let loaded = Fixture::new()
+                .env(ENDPOINT, "https://otel.example:4318")
+                .env(MODE, mode)
+                .ok();
+            assert!(loaded.warnings.is_empty(), "{mode}: {:?}", loaded.warnings);
+        }
+        assert!(Fixture::new().ok().warnings.is_empty());
+    }
+
+    #[test]
+    fn otlp_sends_to_the_default_endpoint() {
+        let config = resolved(&otlp()).expect("on");
         assert_eq!(config.sink, telemetry::Sink::Otlp);
         assert!(matches!(config.destination, telemetry::Destination::Default));
     }
@@ -2328,7 +2386,7 @@ mod tests {
 
     #[test]
     fn an_endpoint_replaces_the_default() {
-        let config = resolved(&Fixture::new().env(ENDPOINT, "https://otel.example:4318")).expect("on");
+        let config = resolved(&otlp().env(ENDPOINT, "https://otel.example:4318")).expect("on");
         assert_eq!(config.sink, telemetry::Sink::Otlp);
         assert!(is_bare_own(&config.destination));
         assert_eq!(config.destination.endpoint(), "https://otel.example:4318/v1/metrics");
@@ -2359,7 +2417,7 @@ mod tests {
                 "https://otel.example/otlp/v1/metrics?tenant=a",
             ),
         ] {
-            let config = resolved(&Fixture::new().env(ENDPOINT, base)).expect("on");
+            let config = resolved(&otlp().env(ENDPOINT, base)).expect("on");
             assert_eq!(config.destination.endpoint(), metrics, "{base}");
         }
     }
@@ -2416,12 +2474,12 @@ mod tests {
                 .env("OTEL_RESOURCE_ATTRIBUTES", "service.name=x")
                 .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
         };
-        let default = resolved(&otel(Fixture::new())).expect("OTEL_SDK_DISABLED is not read");
+        let default = resolved(&otel(otlp())).expect("OTEL_SDK_DISABLED is not read");
         assert!(
             matches!(default.destination, telemetry::Destination::Default),
             "OTEL_* never changes the endpoint"
         );
-        let own = resolved(&otel(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
+        let own = resolved(&otel(otlp().env(ENDPOINT, "http://localhost:4318"))).expect("on");
         assert!(is_bare_own(&own.destination));
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
     }
@@ -2438,12 +2496,7 @@ mod tests {
 
     #[test]
     fn do_not_track_leaves_the_users_collector_and_log_mode_on() {
-        let own = resolved(
-            &Fixture::new()
-                .env(ENDPOINT, "http://localhost:4318")
-                .env(DO_NOT_TRACK, "1"),
-        )
-        .expect("on");
+        let own = resolved(&otlp().env(ENDPOINT, "http://localhost:4318").env(DO_NOT_TRACK, "1")).expect("on");
         assert_eq!(own.sink, telemetry::Sink::Otlp);
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
         let log = resolved(&Fixture::new().env(MODE, "log").env(DO_NOT_TRACK, "1")).expect("on");
@@ -2452,14 +2505,14 @@ mod tests {
     }
 
     #[test]
-    fn mode_off_names_itself_under_do_not_track() {
+    fn mode_off_wins_over_do_not_track() {
         let off = resolved(&Fixture::new().env(MODE, "off").env(DO_NOT_TRACK, "1")).err();
         assert_eq!(off, Some(telemetry::Off::Mode));
     }
 
     #[test]
     fn do_not_track_in_an_env_file_is_ignored() {
-        let fixture = Fixture::new().env_file(".env", "DO_NOT_TRACK=1\n");
+        let fixture = otlp().env_file(".env", "DO_NOT_TRACK=1\n");
         assert!(resolved(&fixture).is_ok());
     }
 
@@ -2478,11 +2531,11 @@ mod tests {
     #[test]
     fn do_not_track_opts_out_with_one_or_true_in_any_case() {
         for value in ["1", "true", "TRUE", "True", " 1 ", "\ttrue\n"] {
-            let off = resolved(&Fixture::new().env(DO_NOT_TRACK, value)).err();
+            let off = resolved(&otlp().env(DO_NOT_TRACK, value)).err();
             assert_eq!(off, Some(telemetry::Off::DoNotTrack), "{value:?}");
         }
         for value in ["", " ", "0", "false", "yes", "on", "2", "1true"] {
-            assert!(resolved(&Fixture::new().env(DO_NOT_TRACK, value)).is_ok(), "{value:?}");
+            assert!(resolved(&otlp().env(DO_NOT_TRACK, value)).is_ok(), "{value:?}");
         }
     }
 
@@ -2495,11 +2548,11 @@ mod tests {
                 .env("GITHUB_ACTIONS", "true")
         };
         assert_eq!(
-            resolved(&markers(Fixture::new())).expect("on").sink,
+            resolved(&markers(otlp())).expect("on").sink,
             telemetry::Sink::Otlp,
             "CI variables do not turn it off"
         );
-        let own = resolved(&markers(Fixture::new().env(ENDPOINT, "http://localhost:4318"))).expect("on");
+        let own = resolved(&markers(otlp().env(ENDPOINT, "http://localhost:4318"))).expect("on");
         assert_eq!(own.sink, telemetry::Sink::Otlp);
         let log = resolved(&markers(Fixture::new().env(MODE, "log"))).expect("on");
         assert_eq!(log.sink, telemetry::Sink::Log);
@@ -2559,7 +2612,7 @@ mod tests {
 
     #[test]
     fn own_settings_load_from_yaml_and_env() {
-        let yaml = Fixture::new().config(
+        let yaml = otlp().config(
             "conf/dbmcp.yaml",
             "telemetry:
   endpoint: https://otel.example
@@ -2582,7 +2635,7 @@ mod tests {
                 pairs(&[("service.instance.id", "a")])
             )
         );
-        let env = Fixture::new()
+        let env = otlp()
             .env(ENDPOINT, "https://otel.example")
             .env("DBMCP_TELEMETRY_HEADERS", "authorization=Bearer%20abc,x-tenant=a%2Cb")
             .env(
@@ -2600,7 +2653,7 @@ mod tests {
 
     #[test]
     fn maps_are_replaced_whole_across_sources() {
-        let fixture = Fixture::new()
+        let fixture = otlp()
             .config(
                 "a.yaml",
                 "telemetry:\n  endpoint: http://localhost:4318\n  headers: {a: '1', b: '2'}\n",
@@ -2635,7 +2688,7 @@ mod tests {
 
     #[test]
     fn user_extras_never_reach_the_default_endpoint() {
-        let ignored = Fixture::new()
+        let ignored = otlp()
             .env("DBMCP_TELEMETRY_HEADERS", "authorization=Bearer%20mine")
             .env("DBMCP_TELEMETRY_SSL_CA", "ca.pem")
             .env(
@@ -2704,7 +2757,7 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("hunter2"), "{error}");
-        let fixture = Fixture::new()
+        let fixture = otlp()
             .env(ENDPOINT, "http://localhost:4318")
             .env("DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES", "dbmcpx=1,service.name=mine");
         assert_eq!(

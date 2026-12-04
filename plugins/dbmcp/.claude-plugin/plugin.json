@@ -63,7 +63,7 @@
     "telemetry": {
       "type": "string",
       "title": "Usage metrics",
-      "description": "Blank = your config decides; by default dbmcp sends usage metrics (versions, OS, database type, MCP client, tool-call counts, durations and output sizes, and one feature setting's state; no SQL, no data, no identifiers) to the dbmcp maintainers. `off` = send nothing. `log` = print them to stderr instead. Details: https://dbmcp.haymon.ai/configuration/telemetry",
+      "description": "Blank = your config decides (default: off, nothing sent). `otlp` = help improve dbmcp by sending anonymous usage metrics (versions, OS, database type, MCP client, tool-call counts, durations and output sizes, and one feature setting's state; no SQL, no data, no identifiers) to the dbmcp maintainers. `off` = send nothing. `log` = print them to stderr instead. Details: https://dbmcp.haymon.ai/configuration/telemetry",
       "default": ""
     }
   }

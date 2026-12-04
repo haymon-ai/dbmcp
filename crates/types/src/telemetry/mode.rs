@@ -13,7 +13,7 @@ pub enum Mode {
 
 impl Mode {
     /// The mode an unset `telemetry.mode` resolves to.
-    pub const DEFAULT: Self = Self::Otlp;
+    pub const DEFAULT: Self = Self::Off;
 
     /// Returns the setting value.
     #[must_use]
@@ -51,7 +51,7 @@ mod tests {
     }
 
     #[test]
-    fn unset_mode_resolves_to_otlp() {
-        assert_eq!(Mode::DEFAULT, Mode::Otlp);
+    fn unset_mode_resolves_to_off() {
+        assert_eq!(Mode::DEFAULT, Mode::Off);
     }
 }

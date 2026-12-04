@@ -86,7 +86,9 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         })
     });
     // Bypass the subscriber so no log level hides the notice.
-    let _ = writeln!(std::io::stderr().lock(), "{}", telemetry.notice());
+    if let Some(notice) = telemetry.notice() {
+        let _ = writeln!(std::io::stderr().lock(), "{notice}");
+    }
 
     let tunnel = match &config.ssh {
         None => None,
