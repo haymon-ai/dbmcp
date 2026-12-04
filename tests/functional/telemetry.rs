@@ -63,6 +63,7 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
         [
             ("DBMCP_DB_BACKEND", "sqlite".to_owned()),
             ("DBMCP_DB_NAME", "telemetry.db".to_owned()),
+            ("DBMCP_TELEMETRY_MODE", "otlp".to_owned()),
             ("DBMCP_TELEMETRY_ENDPOINT", endpoint),
             ("DBMCP_TELEMETRY_SSL_CA", ca),
             ("DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES", format!("test.run={run}")),
@@ -77,10 +78,10 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
     .expect("config loads");
 
     let telemetry = dbmcp_telemetry::start(&loaded.config, || None);
+    let notice = telemetry.notice().unwrap_or_default();
     assert!(
-        telemetry.notice().starts_with("telemetry: sending "),
-        "telemetry did not start: {}",
-        telemetry.notice()
+        notice.starts_with("telemetry: sending "),
+        "telemetry did not start: {notice}"
     );
     telemetry.shutdown(dbmcp_telemetry::ExitReason::Stopped).await;
 

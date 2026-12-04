@@ -65,20 +65,21 @@ pub struct Telemetry {
     lane: Option<(Lane, Exits)>,
     /// The early-export driver; only inside a Tokio runtime.
     driver: Option<JoinHandle<()>>,
-    notice: String,
+    notice: Option<String>,
 }
 
 impl Telemetry {
     /// Longest [`Self::shutdown`] can take: a running early export, then the exit export.
     pub const SHUTDOWN_BOUND: Duration = EXPORT_TIMEOUT.saturating_add(SHUTDOWN_TIMEOUT);
 
-    /// Returns the startup line every start prints, whatever the state.
+    /// Returns the startup line to print, or `None` under `telemetry.mode: off`.
     ///
     /// It names what is sent and the endpoint's host alone, or says that
     /// nothing is sent and why; no other configured value appears in it.
+    /// Off by `telemetry.mode`, the default, prints nothing.
     #[must_use]
-    pub fn notice(&self) -> &str {
-        &self.notice
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// Stops early exports, counts the exit under `reason`, then exports the last delta.
@@ -100,13 +101,21 @@ impl Telemetry {
 /// carries one randomly picked feature setting's state. `server` reports
 /// the connected server's line and tier, read on the first `Ok` tool call.
 /// Telemetry is off when `config.telemetry` is `Err` or the client or
-/// exporter fails to build; [`Telemetry::notice`] then names the reason.
+/// exporter fails to build; [`Telemetry::notice`] then names the reason,
+/// except under `telemetry.mode: off`.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.
 pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
+        Err(telemetry::Off::Mode) => {
+            return Telemetry {
+                lane: None,
+                driver: None,
+                notice: None,
+            };
+        }
         Err(reason) => return off(reason.as_str()),
     };
     match provider(config.database.backend, telemetry, Proxy::try_from_env()) {
@@ -143,7 +152,7 @@ fn running(
     let telemetry = Telemetry {
         lane: Some((lane, exits)),
         driver,
-        notice,
+        notice: Some(notice),
     };
     (telemetry, instruments)
 }
@@ -152,7 +161,7 @@ fn off(reason: &str) -> Telemetry {
     Telemetry {
         lane: None,
         driver: None,
-        notice: format!("telemetry: off ({reason})"),
+        notice: Some(format!("telemetry: off ({reason})")),
     }
 }
 
@@ -677,10 +686,10 @@ mod tests {
     }
 
     #[test]
-    fn off_notice_names_the_reason() {
+    fn off_notice_names_the_reason_but_mode_off_prints_nothing() {
         for (off, expected) in [
-            (telemetry::Off::Mode, "telemetry: off (telemetry.mode)"),
-            (telemetry::Off::DoNotTrack, "telemetry: off (DO_NOT_TRACK)"),
+            (telemetry::Off::Mode, None),
+            (telemetry::Off::DoNotTrack, Some("telemetry: off (DO_NOT_TRACK)")),
         ] {
             let config = Config {
                 transport: Transport::Stdio,
@@ -708,7 +717,7 @@ mod tests {
 
         assert_eq!(
             off(&reason).notice(),
-            "telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)"
+            Some("telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)")
         );
     }
 }

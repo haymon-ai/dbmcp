@@ -535,7 +535,7 @@
       "additionalProperties": false,
       "properties": {
         "mode": {
-          "description": "otlp: export over OTLP/HTTP; log: print the request to stderr, send nothing; off: build nothing. Unset with an endpoint: otlp to that endpoint.",
+          "description": "otlp: export over OTLP/HTTP; log: print the request to stderr, send nothing; off (default): build nothing, send nothing.",
           "type": [
             "string",
             "null"
@@ -546,10 +546,10 @@
             "off",
             null
           ],
-          "default": "otlp"
+          "default": "off"
         },
         "endpoint": {
-          "description": "Base http or https URL of the OTLP collector; /v1/metrics is appended. Unset sends to https://telemetry.haymon.ai; set it to send to your own collector instead.",
+          "description": "Base http or https URL of the OTLP collector; /v1/metrics is appended. Used with mode otlp. Unset sends to https://telemetry.haymon.ai; set it to send to your own collector instead.",
           "type": [
             "string",
             "null"
