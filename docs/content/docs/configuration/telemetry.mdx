@@ -143,7 +143,7 @@ The default collector stores only the keys and values listed here and drops the 
 Remove the setting that turned it on, or set `telemetry.mode: off` (`DBMCP_TELEMETRY_MODE=off`). Off is the default, and it prints no `telemetry:` line.
 
 - **Helm**: `config.telemetry.mode: "off"`, quoted, because Helm reads a bare `off` as `false`, which fails startup.
-- **Claude Code plugin**: set **Usage metrics** to `off`, or leave it blank, in `/plugin configure`.
+- **Claude Code plugin**: set **Usage metrics** to `off` in `/plugin configure`. Blank leaves it to your config and env files, which may set `telemetry.mode: otlp`.
 - **Codex plugin**: remove `DBMCP_TELEMETRY_MODE=otlp` from the plugin's env file, or set it to `off`.
 
 `off` also stops export to [your own collector](#send-it-to-your-own-collector) and `log` mode.
@@ -185,7 +185,7 @@ Because no process identifier is sent, many processes report identical series. T
 
 ## Send it to your own collector
 
-Set `telemetry.mode: otlp` and `telemetry.endpoint` to send to your OpenTelemetry collector over OTLP/HTTP (protobuf) **instead** of the default collector. The endpoint alone sends nothing, because `telemetry.mode` defaults to `off`.
+Set `telemetry.mode: otlp` and `telemetry.endpoint` to send to your OpenTelemetry collector over OTLP/HTTP (protobuf) **instead** of the default collector. The endpoint alone sends nothing, because `telemetry.mode` defaults to `off`: <Dbmcp /> then logs a warning at startup naming the telemetry settings that are set without a mode.
 
 ```yaml
 telemetry:

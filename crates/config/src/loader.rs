@@ -165,11 +165,14 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
         environment: &options.environment,
     };
     match resolver.build() {
-        Ok((config, log_level)) => Ok(Loaded {
-            config,
-            log_level,
-            warnings,
-        }),
+        Ok((config, log_level)) => {
+            warnings.extend(resolver.telemetry_warning());
+            Ok(Loaded {
+                config,
+                log_level,
+                warnings,
+            })
+        }
         Err(mut diagnostics) => {
             for diagnostic in &mut diagnostics {
                 diagnostic.attach_sources(settings.sources());
@@ -453,6 +456,29 @@ impl Resolver<'_> {
             categories,
             model: self.path(env::PRIVACY_MODEL),
         }
+    }
+
+    /// Warns when telemetry settings are set but `telemetry.mode` is not.
+    ///
+    /// The mode defaults to `off`, so those settings alone send nothing.
+    fn telemetry_warning(&self) -> Option<String> {
+        let extras = [
+            env::TELEMETRY_ENDPOINT,
+            env::TELEMETRY_HEADERS,
+            env::TELEMETRY_SSL_CA,
+            env::TELEMETRY_RESOURCE_ATTRIBUTES,
+        ];
+        let set: Vec<&str> = extras
+            .into_iter()
+            .filter(|setting| self.is_set(*setting))
+            .map(|setting| setting.path)
+            .collect();
+        (!set.is_empty() && !self.is_set(env::TELEMETRY_MODE)).then(|| {
+            format!(
+                "{} set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send",
+                set.join(", ")
+            )
+        })
     }
 
     /// Resolves telemetry to its section, or why it is off.
@@ -2328,6 +2354,34 @@ mod tests {
         assert_eq!(resolved(&fixture).err(), Some(telemetry::Off::Mode));
         let yaml = Fixture::new().config("dbmcp.yaml", "telemetry:\n  endpoint: https://otel.example:4318\n");
         assert_eq!(resolved(&yaml).err(), Some(telemetry::Off::Mode));
+    }
+
+    #[test]
+    fn telemetry_settings_without_a_mode_warn() {
+        let loaded = Fixture::new().env(ENDPOINT, "https://otel.example:4318").ok();
+        assert_eq!(
+            loaded.warnings,
+            [
+                "telemetry.endpoint set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send"
+            ]
+        );
+        let yaml = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "telemetry:\n  endpoint: https://otel.example:4318\n  headers: {a: secret}\n",
+            )
+            .ok();
+        assert_eq!(yaml.warnings.len(), 1, "{:?}", yaml.warnings);
+        assert!(yaml.warnings[0].starts_with("telemetry.endpoint, telemetry.headers set "));
+        assert!(!yaml.warnings[0].contains("secret"));
+        for mode in ["otlp", "log", "off"] {
+            let loaded = Fixture::new()
+                .env(ENDPOINT, "https://otel.example:4318")
+                .env(MODE, mode)
+                .ok();
+            assert!(loaded.warnings.is_empty(), "{mode}: {:?}", loaded.warnings);
+        }
+        assert!(Fixture::new().ok().warnings.is_empty());
     }
 
     #[test]

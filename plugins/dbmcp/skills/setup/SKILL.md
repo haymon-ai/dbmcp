@@ -50,11 +50,11 @@ A `result` reply = OK; an `error` reply's `message` names the problem: on `inval
 
 ## Telemetry
 
-Off by default. Ask once per setup, after a passing smoke test; skip when Usage metrics, `DBMCP_TELEMETRY_MODE`, or `telemetry.mode` is already set (any value), or the user declined before:
+Off by default. Ask once per setup, after a passing smoke test. Skip when `telemetry.mode` (dbmcp YAML) or `DBMCP_TELEMETRY_MODE` (dbmcp `.env`, shell) is already set to any value: that records an earlier choice. Claude Code's Usage metrics field is not visible to you, so there first ask whether it is set in `/plugin configure`; skip if it is.
 
 - Ask: "dbmcp can send anonymous usage metrics (versions, OS, database type, MCP client, tool-call counts, durations and output sizes, and one feature setting's state; no SQL, no data, no identifiers) to its maintainers. It helps them decide which databases, clients, and tools to work on. Would you like to turn it on? Details: https://dbmcp.haymon.ai/configuration/telemetry" Offer two equal answers, none preselected: "Yes, I'd like to help" / "No, thanks".
-- Yes: Claude Code: the user sets Usage metrics to `otlp` in `/plugin configure` (or set `telemetry.mode: otlp` in the dbmcp YAML you manage); Codex: add `DBMCP_TELEMETRY_MODE=otlp` to the dbmcp `.env`. Thank them; say `off` turns it off again.
-- No, or no answer: change nothing, never ask again.
+- Record either answer, so later setups skip the question: `otlp` for yes, `off` for no. Claude Code: set `telemetry.mode` in the dbmcp YAML you manage, else the user sets Usage metrics in `/plugin configure`; Codex: `DBMCP_TELEMETRY_MODE=` in the dbmcp `.env`.
+- Yes: thank them; say `off` turns it off again. No answer: change nothing.
 - When asked later, set `otlp`, `off`, or `log` (in the field, the `.env`, or `telemetry.mode` in the YAML).
 
 ## Errors
