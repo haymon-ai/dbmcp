@@ -51,6 +51,12 @@ pub trait ToolHandler: Sized + Send + Sync + 'static {
     /// Backends use this to apply PII redaction to error text. The returned
     /// string is sent verbatim, so implementations must fail closed.
     fn redact_error(&self, message: &str) -> String;
+
+    /// Resolves to `true` when the default database answers a trivial query.
+    fn ping(&self) -> impl Future<Output = bool> + Send;
+
+    /// Awaits a clean close of all connection pools. Idempotent.
+    fn shutdown(&self) -> impl Future<Output = ()> + Send;
 }
 
 /// Supplies extra context appended to selected tool error messages.
@@ -431,6 +437,12 @@ mod tests {
                 message.to_owned()
             }
         }
+
+        async fn ping(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&self) {}
     }
 
     #[derive(Default, Deserialize, JsonSchema)]

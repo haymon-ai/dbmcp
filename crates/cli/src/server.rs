@@ -1,20 +1,22 @@
 //! Server construction and process lifecycle helpers.
 //!
-//! [`serve`] maps the configured [`database::Backend`] onto the matching
-//! concrete adapter, tunnelling through SSH when configured, and runs it
-//! over the selected transport until shutdown. [`shutdown_signal`] resolves
-//! on the first shutdown signal; the same signal again exits at once.
+//! [`serve`] starts the SSH tunnel when configured, maps the configured
+//! [`Backend`] onto the matching handler, and serves it over the
+//! selected transport until shutdown. [`shutdown_signal`] resolves on the
+//! first shutdown signal; the same signal again exits at once.
 
+use std::borrow::Cow;
 use std::io::Write as _;
 use std::time::Duration;
 
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
-use dbmcp_server::{ErrorContext, Server};
+use dbmcp_server::{ErrorContext, Server, ToolHandler};
 use dbmcp_sql::{error_kind, support};
 use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Telemetry};
+use dbmcp_types::database::Backend;
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
@@ -45,7 +47,7 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
-/// Builds the [`Server`] for `config`, serves its transport, then closes the pools.
+/// Serves `config`'s backend over its transport, then closes the pools.
 ///
 /// Does **not** establish a database connection up front. Each adapter
 /// defers pool creation until the first tool invocation, allowing the MCP
@@ -86,20 +88,55 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     // Bypass the subscriber so no log level hides the notice.
     let _ = writeln!(std::io::stderr().lock(), "{}", telemetry.notice());
 
-    let (tunnel, server) = match connect(config).await {
-        Ok(connected) => connected,
+    let tunnel = match &config.ssh {
+        None => None,
+        Some(ssh) => match Tunnel::start(ssh, &config.database.host, config.database.port).await {
+            Ok(tunnel) => Some(tunnel),
+            Err(error) => return fail(config, telemetry, ErrorKind::Ssh(error)).await,
+        },
+    };
+    match config.database.backend {
+        Backend::Sqlite => run(config, telemetry, tunnel, SqliteHandler::new).await,
+        Backend::Postgres => run(config, telemetry, tunnel, PostgresHandler::new).await,
+        Backend::Mysql | Backend::Mariadb => run(config, telemetry, tunnel, MysqlHandler::new).await,
+    }
+}
+
+/// Builds one backend handler with `factory`, serves its transport, then closes its pools.
+#[allow(clippy::result_large_err)]
+async fn run<H: ToolHandler>(
+    config: &Config,
+    telemetry: Telemetry,
+    tunnel: Option<TunnelHandle>,
+    factory: fn(&database::Config, Option<&privacy::Config>) -> Result<H, RedactorInitError>,
+) -> Result<(), ErrorKind> {
+    let handler = {
+        let mut database = Cow::Borrowed(&config.database);
+        if let Some(tunnel) = &tunnel {
+            let local_addr = tunnel.local_addr();
+            let database = database.to_mut();
+            database.host = local_addr.ip().to_string();
+            database.port = local_addr.port();
+        }
+        factory(&database, config.privacy.as_ref())
+    };
+    let handler = match handler {
+        Ok(handler) => handler,
         Err(error) => {
-            let answer = Answer::new(&error, Some(config));
-            // Beside the telemetry close, so the client gets the error
-            // without waiting for the export.
-            let respond = async move {
-                let _ = tokio::task::spawn_blocking(move || answer.send()).await;
-            };
-            let ended = Err(error);
-            tokio::join!(telemetry.shutdown(exit_reason(&ended)), respond);
-            return ended;
+            drop(tunnel);
+            return fail(config, telemetry, ErrorKind::Privacy(error)).await;
         }
     };
+    let mut server = Server::new(handler);
+    if let Some(tunnel) = &tunnel {
+        let last_error = tunnel.last_error().clone();
+        server = server.with_error_context(ErrorContext::new(move |error| {
+            (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
+                .then(|| last_error.get())
+                .flatten()
+                .map(|cause| format!("SSH tunnel: {cause}"))
+        }));
+    }
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -129,6 +166,20 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     result
 }
 
+/// Answers the handshake with a failed start beside the telemetry close.
+///
+/// The client gets the error without waiting for the export.
+#[allow(clippy::result_large_err)]
+async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), ErrorKind> {
+    let answer = Answer::new(&error, Some(config));
+    let respond = async move {
+        let _ = tokio::task::spawn_blocking(move || answer.send()).await;
+    };
+    let ended = Err(error);
+    tokio::join!(telemetry.shutdown(exit_reason(&ended)), respond);
+    ended
+}
+
 /// Classifies how [`serve`] ended as a closed `dbmcp.exit.reason`.
 const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
     match ended {
@@ -145,49 +196,6 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
             | ErrorKind::Config(_),
         ) => ExitReason::Other,
     }
-}
-
-/// Starts the SSH tunnel when configured and builds the backend adapter over it.
-#[allow(clippy::result_large_err)]
-async fn connect(config: &Config) -> Result<(Option<TunnelHandle>, Server), ErrorKind> {
-    let Some(ssh) = &config.ssh else {
-        return Ok((None, build_server(&config.database, config.privacy.as_ref())?));
-    };
-    let tunnel = Tunnel::start(ssh, &config.database.host, config.database.port)
-        .await
-        .map_err(ErrorKind::Ssh)?;
-    let local_addr = tunnel.local_addr();
-    let mut tunnelled = config.database.clone();
-    tunnelled.host = local_addr.ip().to_string();
-    tunnelled.port = local_addr.port();
-    let last_error = tunnel.last_error().clone();
-    let context = ErrorContext::new(move |error| {
-        (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
-            .then(|| last_error.get())
-            .flatten()
-            .map(|cause| format!("SSH tunnel: {cause}"))
-    });
-    let server = build_server(&tunnelled, config.privacy.as_ref())?.with_error_context(context);
-    Ok((Some(tunnel), server))
-}
-
-/// Builds the backend adapter selected by `database.backend`.
-#[allow(clippy::result_large_err)]
-pub(crate) fn build_server(
-    database: &database::Config,
-    privacy: Option<&privacy::Config>,
-) -> Result<Server, ErrorKind> {
-    match database.backend {
-        database::Backend::Sqlite => init(SqliteHandler::new(database, privacy)),
-        database::Backend::Postgres => init(PostgresHandler::new(database, privacy)),
-        database::Backend::Mysql | database::Backend::Mariadb => init(MysqlHandler::new(database, privacy)),
-    }
-}
-
-/// Maps a handler constructor result into a [`Server`], failing closed.
-#[allow(clippy::result_large_err)]
-fn init<H: Into<Server>>(handler: Result<H, RedactorInitError>) -> Result<Server, ErrorKind> {
-    handler.map(Into::into).map_err(ErrorKind::Privacy)
 }
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.

@@ -11,7 +11,7 @@ use dbmcp_types::database;
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
-fn server(read_only: bool, pinned: bool) -> Server {
+fn server(read_only: bool, pinned: bool) -> Server<MysqlHandler> {
     let database = database::Config {
         backend: database::Backend::Mysql,
         host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
@@ -23,7 +23,7 @@ fn server(read_only: bool, pinned: bool) -> Server {
         read_only,
         ..database::Config::default()
     };
-    MysqlHandler::new(&database, None).expect("handler builds").into()
+    Server::new(MysqlHandler::new(&database, None).expect("handler builds"))
 }
 
 #[tokio::test]

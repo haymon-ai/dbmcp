@@ -1,11 +1,10 @@
 //! Shared MCP server wrapper and metadata.
 //!
-//! Provides the cloneable, type-erased [`Server`] consumed by the
+//! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports, plus [`server_info`] used by per-backend
 //! [`ToolHandler::get_info`] implementations.
 
 use std::fmt;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use rmcp::handler::server::tool::ToolCallContext;
@@ -30,98 +29,34 @@ const TITLE: &str = "dbmcp";
 /// Website URL, derived from the workspace `Cargo.toml` at compile time.
 const HOMEPAGE: &str = env!("CARGO_PKG_HOMEPAGE");
 
-/// Cloneable, type-erased MCP server.
+/// Cloneable MCP server over one backend handler `H`.
 ///
-/// Wraps any backend adapter behind an [`Arc`] using the private
-/// `DynHandler` trait for type erasure. All database backends produce the same concrete
-/// type, eliminating the need for enum dispatch. The same `Arc` is held
-/// a second time as a [`Pools`] view so transports can probe and drain
-/// pools via [`Server::ping`] and [`Server::shutdown`].
-#[derive(Clone)]
-pub struct Server {
-    handler: Arc<dyn DynHandler>,
-    pools: Arc<dyn Pools>,
+/// Clones share the handler's [`Arc`], and with it the connection pools.
+pub struct Server<H> {
+    handler: Arc<H>,
     error_context: Option<ErrorContext>,
 }
 
-/// Boxed `Send` future returned by [`DynHandler`] request methods.
-type HandlerFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ErrorData>> + Send + 'a>>;
-
-/// Object-safe view of a [`ToolHandler`].
-///
-/// [`ToolHandler`] is not object safe, so [`Server`] holds this instead.
-trait DynHandler: Send + Sync {
-    fn get_info(&self) -> ServerConfig;
-
-    fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> HandlerFuture<'_, CallToolResponse>;
-
-    fn list_tools(&self) -> Vec<Tool>;
-
-    fn get_tool(&self, name: &str) -> Option<Tool>;
-}
-
-impl<H: ToolHandler> DynHandler for H {
-    fn get_info(&self) -> ServerConfig {
-        ToolHandler::get_info(self)
-    }
-
-    fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> HandlerFuture<'_, CallToolResponse> {
-        Box::pin(self.tool_router().call(ToolCallContext::new(self, request, context)))
-    }
-
-    fn list_tools(&self) -> Vec<Tool> {
-        self.tool_router().list_all()
-    }
-
-    fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.tool_router().get(name).cloned()
+impl<H> Clone for Server<H> {
+    fn clone(&self) -> Self {
+        Self {
+            handler: Arc::clone(&self.handler),
+            error_context: self.error_context.clone(),
+        }
     }
 }
 
-/// Boxed `Send` future returned by [`Pools`] methods.
-pub type PoolFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// Probes and closes the connection pools the server owns.
-///
-/// Implemented by each backend handler so transports can check database
-/// reachability and drain pools gracefully on shutdown, separate from
-/// the type-erased [`Server`].
-pub trait Pools: Send + Sync {
-    /// Resolves to `true` when the default database answers a trivial query.
-    fn ping(&self) -> PoolFuture<'_, bool>;
-
-    /// Awaits a clean close of all pools. Idempotent.
-    fn shutdown(&self) -> PoolFuture<'_, ()>;
-}
-
-impl fmt::Debug for Server {
+impl<H> fmt::Debug for Server<H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Server").finish_non_exhaustive()
     }
 }
 
-impl Server {
-    /// Creates a new server from any backend adapter.
-    ///
-    /// One [`Arc`] is shared as two trait-object views — `DynHandler`
-    /// for request handling and [`Pools`] for pool probing and draining — so the
-    /// adapter itself is never cloned.
-    pub fn new<S>(handler: S) -> Self
-    where
-        S: ToolHandler + Pools,
-    {
-        let handler = Arc::new(handler);
+impl<H: ToolHandler> Server<H> {
+    /// Creates a new server from a backend handler.
+    pub fn new(handler: H) -> Self {
         Self {
-            handler: handler.clone(),
-            pools: handler,
+            handler: Arc::new(handler),
             error_context: None,
         }
     }
@@ -135,16 +70,16 @@ impl Server {
 
     /// Returns `true` when the default database answers a trivial query.
     pub async fn ping(&self) -> bool {
-        self.pools.ping().await
+        self.handler.ping().await
     }
 
     /// Closes every live connection pool. Idempotent.
     pub async fn shutdown(&self) {
-        self.pools.shutdown().await;
+        self.handler.shutdown().await;
     }
 }
 
-impl ServerHandler for Server {
+impl<H: ToolHandler> ServerHandler for Server<H> {
     fn get_info(&self) -> ServerConfig {
         self.handler.get_info()
     }
@@ -157,7 +92,10 @@ impl ServerHandler for Server {
         if let Some(error_context) = &self.error_context {
             context.extensions.insert(error_context.clone());
         }
-        self.handler.call_tool(request, context).await
+        self.handler
+            .tool_router()
+            .call(ToolCallContext::new(&*self.handler, request, context))
+            .await
     }
 
     /// Lists the backend's tools without cache hints.
@@ -169,11 +107,11 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.handler.list_tools()))
+        Ok(ListToolsResult::with_all_items(self.handler.tool_router().list_all()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.handler.get_tool(name)
+        self.handler.tool_router().get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.
