@@ -5,7 +5,7 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{PoolFuture, Pools, Server, ToolHandler, ToolRouterExt, ToolSpec, server_info};
+use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec, server_info};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
@@ -142,13 +142,6 @@ impl PostgresHandler {
     }
 }
 
-impl From<PostgresHandler> for Server {
-    /// Wraps a [`PostgresHandler`] in the type-erased MCP server.
-    fn from(handler: PostgresHandler) -> Self {
-        Self::new(handler)
-    }
-}
-
 impl ToolHandler for PostgresHandler {
     fn get_info(&self) -> ServerConfig {
         let mut info = server_info();
@@ -172,15 +165,13 @@ impl ToolHandler for PostgresHandler {
     fn redact_error(&self, message: &str) -> String {
         self.redactor.redact_message(message)
     }
-}
 
-impl Pools for PostgresHandler {
-    fn ping(&self) -> PoolFuture<'_, bool> {
-        Box::pin(async move { self.connection.ping().await.is_ok() })
+    async fn ping(&self) -> bool {
+        self.connection.ping().await.is_ok()
     }
 
-    fn shutdown(&self) -> PoolFuture<'_, ()> {
-        Box::pin(async move { self.connection.shutdown().await })
+    async fn shutdown(&self) {
+        self.connection.shutdown().await;
     }
 }
 

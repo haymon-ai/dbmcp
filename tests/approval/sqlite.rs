@@ -16,19 +16,19 @@ use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
-fn server(read_only: bool) -> Server {
+fn server(read_only: bool) -> Server<SqliteHandler> {
     server_with_privacy(read_only, None)
 }
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
-fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server {
+fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server<SqliteHandler> {
     let database = database::Config {
         backend: database::Backend::Sqlite,
         name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         read_only,
         ..database::Config::default()
     };
-    SqliteHandler::new(&database, privacy).expect("handler builds").into()
+    Server::new(SqliteHandler::new(&database, privacy).expect("handler builds"))
 }
 
 /// Calls tool `name` through the client and returns its completed result.

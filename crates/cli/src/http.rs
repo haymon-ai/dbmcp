@@ -9,7 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use dbmcp_server::Server;
+use dbmcp_server::{Server, ToolHandler};
 use dbmcp_types::http;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -39,8 +39,8 @@ use crate::server::DRAIN_TIMEOUT;
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
-pub(crate) async fn serve(
-    server: Server,
+pub(crate) async fn serve<H: ToolHandler>(
+    server: Server<H>,
     config: &http::Config,
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
@@ -95,7 +95,11 @@ pub(crate) async fn serve(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router(http_config: &http::Config, server: Server, cancel_token: &CancellationToken) -> axum::Router {
+fn build_http_router<H: ToolHandler>(
+    http_config: &http::Config,
+    server: Server<H>,
+    cancel_token: &CancellationToken,
+) -> axum::Router {
     let pinged = server.clone();
     let probes = probe::router(
         move || -> probe::PingFuture {
@@ -187,6 +191,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
+    use dbmcp_sqlite::SqliteHandler;
     use dbmcp_types::database;
     use secrecy::SecretString;
     use tower::ServiceExt;
@@ -218,7 +223,7 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = crate::server::build_server(&sqlite_memory_db_config(), None).expect("server builds in test");
+        let server = Server::new(SqliteHandler::new(&sqlite_memory_db_config(), None).expect("server builds in test"));
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }
