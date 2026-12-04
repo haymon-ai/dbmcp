@@ -930,7 +930,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dbmcp"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-cli",
  "dbmcp-config",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-cli"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "axum",
  "clap",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-config"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "boon",
  "dbmcp-types",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-mysql"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-policy",
  "dbmcp-privacy",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-policy"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-privacy",
  "dbmcp-sql",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-postgres"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-policy",
  "dbmcp-privacy",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-privacy"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.23.1",
  "bech32",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-server"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.23.1",
  "dbmcp-telemetry",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-sql"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-sql-lineage",
  "dbmcp-types",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-sql-lineage"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "serde",
  "sqlparser",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-sqlite"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dbmcp-policy",
  "dbmcp-privacy",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-ssh"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.23.1",
  "dbmcp-types",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-telemetry"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-truncate"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "dbmcp-types"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "http",
  "secrecy",
@@ -3947,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "sqlx-json"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.23.1",
  "bigdecimal",
@@ -4685,7 +4685,7 @@ dependencies = [
 
 [[package]]
 name = "ureq-eyeballs"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "tracing",
  "ureq",

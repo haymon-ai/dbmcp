@@ -2,6 +2,45 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.23.0](https://github.com/haymon-ai/dbmcp/compare/2ca6286a22fbf5b9cb32a3bdb172324a5ce3cb56..v0.23.0) - 2026-12-04
+
+#### 💥 Breaking Changes
+- (**telemetry**) nothing is sent unless telemetry.mode: otlp (DBMCP_TELEMETRY_MODE=otlp) is set, also for your own collector set through telemetry.endpoint. - ([76aac19](https://github.com/haymon-ai/dbmcp/commit/76aac199dcebe07fd2a94fc9e7f166b964e79dfc))
+- (**telemetry**) `telemetry.interval` is gone. A YAML config that still sets it fails startup as an unknown key; `DBMCP_TELEMETRY_INTERVAL` is ignored. - ([e053735](https://github.com/haymon-ai/dbmcp/commit/e0537355d1c42c39297d1c499414ca449e54a451))
+#### 🚀 Features
+- (**cli**) answer the stdio handshake with startup errors (#510) - ([5d8cd41](https://github.com/haymon-ai/dbmcp/commit/5d8cd41fc18486bb946666ca0393ff4852ea5d6e)) - [@athopen](https://github.com/athopen)
+- (**privacy**) wildcard column keys in privacy.rules (#482) - ([86ebe9e](https://github.com/haymon-ai/dbmcp/commit/86ebe9ea7634acd109b62567e3a686d0db587f5c)) - Fabio Esposito
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**telemetry**) turn usage metrics off by default (#523) - ([76aac19](https://github.com/haymon-ai/dbmcp/commit/76aac199dcebe07fd2a94fc9e7f166b964e79dfc)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) count privacy.rules refusals by gate (#509) - ([b714111](https://github.com/haymon-ai/dbmcp/commit/b71411196c64616b7b194bf02f4e6ca18fbfd083)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) count process exits by closed reason (#507) - ([43ce9b6](https://github.com/haymon-ai/dbmcp/commit/43ce9b6572ca1e7855817c044279c4d0d3fd90dc)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) add policy catalog rounds histogram (#504) - ([b98f05c](https://github.com/haymon-ai/dbmcp/commit/b98f05c6a353b3f2eda2f94a20ac69fdfad5ff40)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) add tool output size histogram (#503) - ([2cd4459](https://github.com/haymon-ai/dbmcp/commit/2cd44596d785b7b8828be982b34812265af4a177)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) sample more config keys (#497) - ([17d6ed7](https://github.com/haymon-ai/dbmcp/commit/17d6ed7ee75b9dc85e0a057291de3995e1d92bbd)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**telemetry**) remove telemetry.interval and hard-code the export period (#487) - ([e053735](https://github.com/haymon-ai/dbmcp/commit/e0537355d1c42c39297d1c499414ca449e54a451)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) export at connect and after tool calls, bound the shutdown (#483) - ([1719b65](https://github.com/haymon-ai/dbmcp/commit/1719b654dd1d6e571a77204a65f334049f3497bb)) - [@athopen](https://github.com/athopen)
+#### 🐛 Bug Fixes
+- (**cli**) exit at once only when the same signal repeats (#489) - ([42cd60c](https://github.com/haymon-ai/dbmcp/commit/42cd60c105a8f67f4d783f902bf78f72b9248378)) - [@athopen](https://github.com/athopen)
+- (**deps**) bump pin-project-lite to 0.2.19 (#513) - ([de90a1b](https://github.com/haymon-ai/dbmcp/commit/de90a1bc703cf62393fce593b96c2bd8accb8a93)) - [@athopen](https://github.com/athopen)
+- (**deps**) bump russh to 0.65.4 for three client advisories (#480) - ([b9cbc5f](https://github.com/haymon-ai/dbmcp/commit/b9cbc5fea318bacfb997eeadf15f83134c561853)) - dependabot[bot]
+- (**policy**) log wildcard write rejections like other named gates (#499) - ([3210f12](https://github.com/haymon-ai/dbmcp/commit/3210f121599e6110c8019cd36d8702d885b06678)) - [@athopen](https://github.com/athopen)
+- (**privacy**) rule every relation a wildcard key's table segments match (#520) - ([996280c](https://github.com/haymon-ai/dbmcp/commit/996280c89a2acbd1a4bfc3b6b73de8e942ba5f90)) - [@athopen](https://github.com/athopen)
+- (**privacy**) keep exact rules on a stale column list, refuse every wildcard write (#500) - ([02c4007](https://github.com/haymon-ai/dbmcp/commit/02c4007d89be94ba1c1bc01cbf44efab9fbf7b45)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) restart the throttle window after a quiet spell (#488) - ([14be586](https://github.com/haymon-ai/dbmcp/commit/14be5867b46875ed7291bb5207fab2cc75c1b123)) - [@athopen](https://github.com/athopen)
+- keep user SQL and client strings out of the stderr log (#496) - ([9ebcc70](https://github.com/haymon-ai/dbmcp/commit/9ebcc701ed4bbd513fa7775be594ab69f4dc7bbc)) - [@athopen](https://github.com/athopen)
+#### 📚 Documentation
+- (**database**) match listed versions to the Supported versions (#477) - ([2ca6286](https://github.com/haymon-ai/dbmcp/commit/2ca6286a22fbf5b9cb32a3bdb172324a5ce3cb56)) - [@athopen](https://github.com/athopen)
+- (**templates**) advise literal table prefixes, not wildcards (#519) - ([3ce18ea](https://github.com/haymon-ai/dbmcp/commit/3ce18eac6bcc801dccb07ac23424306befe56060)) - [@athopen](https://github.com/athopen)
+- publish security.txt (RFC 9116) (#517) - ([42b6661](https://github.com/haymon-ai/dbmcp/commit/42b6661c779de8257f2d5170ef9a86b7713f2811)) - [@athopen](https://github.com/athopen)
+#### 🚜 Refactoring
+- (**server**) make Server generic over its handler (#522) - ([7f76d76](https://github.com/haymon-ai/dbmcp/commit/7f76d76bf795d4b433c24796ee0f2ab4892f943a)) - [@athopen](https://github.com/athopen)
+- (**server**) route tools without rmcp's macros (#521) - ([40250ce](https://github.com/haymon-ai/dbmcp/commit/40250ce16a6752b532ab38ace0e0ff1c758fca39)) - [@athopen](https://github.com/athopen)
+- (**server**) finish query-tool pages in one step (#514) - ([090a08c](https://github.com/haymon-ai/dbmcp/commit/090a08cd9318f1cee4b7ff8ae0e621bd0bd37077)) - [@athopen](https://github.com/athopen)
+- (**sql**) quote identifiers by dialect (#506) - ([c44d7ca](https://github.com/haymon-ai/dbmcp/commit/c44d7ca1536ecb8fa4bf333ec65305b537432b99)) - [@athopen](https://github.com/athopen)
+- (**sql**) take one Dialect enum at every entry point (#478) - ([4d1d7af](https://github.com/haymon-ai/dbmcp/commit/4d1d7afe0476c8de53030276c16b20da719e1c95)) - [@athopen](https://github.com/athopen)
+- run query-tool statements through one handler method (#505) - ([5a624a3](https://github.com/haymon-ai/dbmcp/commit/5a624a333fcce9819368c821de525822346b22d9)) - [@athopen](https://github.com/athopen)
+
+- - -
+
 ## [v0.22.0](https://github.com/haymon-ai/dbmcp/compare/58bb20ab1d7fd8945b51c4bfe1448d57df44d75c..v0.22.0) - 2026-11-30
 
 #### 💥 Breaking Changes
