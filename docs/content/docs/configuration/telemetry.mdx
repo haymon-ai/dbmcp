@@ -8,7 +8,7 @@ If you turn it on, <Dbmcp /> sends usage metrics to the dbmcp maintainers' colle
 
 ## Turn it on
 
-dbmcp is a small open-source project, and these numbers are how its maintainers learn which databases, versions, MCP clients, and tools people actually use, and where things are slow or fail. If you can, please consider turning it on. It is one setting, you can see exactly what it sends below, and you can turn it off again at any time.
+dbmcp is a small open-source project, and these numbers are how its maintainers learn which databases, versions, MCP clients, and tools people actually use, and where things are slow or fail. If you can, please consider turning it on; you can turn it off again at any time.
 
 Set `telemetry.mode: otlp` in the config file, or `DBMCP_TELEMETRY_MODE=otlp` in the process env or an [env file](/configuration/env-files). The startup line then reads `telemetry: sending usage metrics (…) to telemetry.haymon.ai; …`.
 
@@ -17,9 +17,7 @@ Set `telemetry.mode: otlp` in the config file, or `DBMCP_TELEMETRY_MODE=otlp` in
 - **Docker**: add `-e DBMCP_TELEMETRY_MODE=otlp` to `docker run`.
 - **Helm**: `config.telemetry.mode: otlp`.
 
-Want to look first? Set `telemetry.mode: log`: <Dbmcp /> prints each request to stderr instead of sending it, so nothing leaves your machine.
-
-Thank you!
+Want to look first? Set `telemetry.mode: log`: <Dbmcp /> prints each request to stderr instead of sending it, starting with the one sent when a client connects. Thank you!
 
 ## What is sent
 
@@ -140,13 +138,11 @@ The default collector stores only the keys and values listed here and drops the 
 
 ## Turn it off
 
-Remove the setting that turned it on, or set `telemetry.mode: off` (`DBMCP_TELEMETRY_MODE=off`). Off is the default, and it prints no `telemetry:` line.
+Remove the setting that turned it on, or set `telemetry.mode: off` (`DBMCP_TELEMETRY_MODE=off`). Off prints no `telemetry:` line.
 
 - **Helm**: `config.telemetry.mode: "off"`, quoted, because Helm reads a bare `off` as `false`, which fails startup.
 - **Claude Code plugin**: set **Usage metrics** to `off` in `/plugin configure`. Blank leaves it to your config and env files, which may set `telemetry.mode: otlp`.
 - **Codex plugin**: remove `DBMCP_TELEMETRY_MODE=otlp` from the plugin's env file, or set it to `off`.
-
-`off` also stops export to [your own collector](#send-it-to-your-own-collector) and `log` mode.
 
 When telemetry is on but cannot start, it is off and the startup line names the cause, for example `telemetry: off (telemetry.ssl_ca holds no readable PEM certificate)`. The line prints at every log level.
 
@@ -154,7 +150,7 @@ When telemetry is on but cannot start, it is off and the startup line names the 
 
 <Dbmcp /> honours the [Console Do Not Track](https://web.archive.org/web/2022/https://consoledonottrack.com/) convention. When the process env sets `DO_NOT_TRACK` to `1` or `true` (any case, surrounding whitespace ignored), nothing is sent to the default collector, even with `telemetry.mode: otlp`, and the startup line reads `telemetry: off (DO_NOT_TRACK)`. Any other value, including `0`, `false`, or empty, is ignored.
 
-`DO_NOT_TRACK` only stops export to the default collector: [your own collector](#send-it-to-your-own-collector) and `log` mode keep working. It is read from the process env only, not from env files. When `telemetry.mode` is `off`, no line prints.
+`DO_NOT_TRACK` only stops export to the default collector: [your own collector](#send-it-to-your-own-collector) and `log` mode keep working. It is read from the process env only, not from env files.
 
 ## Security and privacy
 
@@ -196,8 +192,6 @@ telemetry:
   resource_attributes:
     deployment.environment.name: production
 ```
-
-To check what would be sent without sending it, set `telemetry.mode: log`: <Dbmcp /> prints each request to stderr instead, starting with the one sent when a client connects.
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|

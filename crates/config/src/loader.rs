@@ -459,21 +459,16 @@ impl Resolver<'_> {
     }
 
     /// Warns when telemetry settings are set but `telemetry.mode` is not.
-    ///
-    /// The mode defaults to `off`, so those settings alone send nothing.
     fn telemetry_warning(&self) -> Option<String> {
-        let extras = [
-            env::TELEMETRY_ENDPOINT,
-            env::TELEMETRY_HEADERS,
-            env::TELEMETRY_SSL_CA,
-            env::TELEMETRY_RESOURCE_ATTRIBUTES,
-        ];
-        let set: Vec<&str> = extras
-            .into_iter()
-            .filter(|setting| self.is_set(*setting))
+        if self.is_set(env::TELEMETRY_MODE) {
+            return None;
+        }
+        let set: Vec<&str> = SETTINGS
+            .iter()
+            .filter(|setting| setting.path.starts_with("telemetry.") && self.is_set(**setting))
             .map(|setting| setting.path)
             .collect();
-        (!set.is_empty() && !self.is_set(env::TELEMETRY_MODE)).then(|| {
+        (!set.is_empty()).then(|| {
             format!(
                 "{} set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send",
                 set.join(", ")
@@ -859,14 +854,8 @@ mod tests {
                 }
                 "ssh.keepalive_interval" => ssh.keepalive_interval.as_secs().into(),
                 "telemetry.mode" => {
-                    let mode = match &plain.config.telemetry {
-                        Ok(telemetry) => match telemetry.sink {
-                            telemetry::Sink::Otlp => telemetry::Mode::Otlp,
-                            telemetry::Sink::Log => telemetry::Mode::Log,
-                        },
-                        Err(_) => telemetry::Mode::Off,
-                    };
-                    choice(choices::TELEMETRY_MODE, &mode)
+                    assert_eq!(plain.config.telemetry.as_ref().err(), Some(&telemetry::Off::Mode));
+                    choice(choices::TELEMETRY_MODE, &telemetry::Mode::Off)
                 }
                 "telemetry.endpoint" => {
                     assert!(matches!(telemetry.destination, telemetry::Destination::Default));
@@ -2344,16 +2333,10 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_defaults_to_off() {
+    fn telemetry_defaults_to_off_even_with_an_endpoint() {
         assert_eq!(resolved(&Fixture::new()).err(), Some(telemetry::Off::Mode));
-    }
-
-    #[test]
-    fn an_endpoint_alone_stays_off() {
         let fixture = Fixture::new().env(ENDPOINT, "https://otel.example:4318");
         assert_eq!(resolved(&fixture).err(), Some(telemetry::Off::Mode));
-        let yaml = Fixture::new().config("dbmcp.yaml", "telemetry:\n  endpoint: https://otel.example:4318\n");
-        assert_eq!(resolved(&yaml).err(), Some(telemetry::Off::Mode));
     }
 
     #[test]
@@ -2374,7 +2357,7 @@ mod tests {
         assert_eq!(yaml.warnings.len(), 1, "{:?}", yaml.warnings);
         assert!(yaml.warnings[0].starts_with("telemetry.endpoint, telemetry.headers set "));
         assert!(!yaml.warnings[0].contains("secret"));
-        for mode in ["otlp", "log", "off"] {
+        for mode in ["otlp", "log"] {
             let loaded = Fixture::new()
                 .env(ENDPOINT, "https://otel.example:4318")
                 .env(MODE, mode)
@@ -2516,13 +2499,13 @@ mod tests {
         let own = resolved(&otlp().env(ENDPOINT, "http://localhost:4318").env(DO_NOT_TRACK, "1")).expect("on");
         assert_eq!(own.sink, telemetry::Sink::Otlp);
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
-        let log = resolved(&otlp().env(MODE, "log").env(DO_NOT_TRACK, "1")).expect("on");
+        let log = resolved(&Fixture::new().env(MODE, "log").env(DO_NOT_TRACK, "1")).expect("on");
         assert_eq!(log.sink, telemetry::Sink::Log);
         assert!(matches!(log.destination, telemetry::Destination::Default));
     }
 
     #[test]
-    fn mode_off_names_itself_under_do_not_track() {
+    fn mode_off_wins_over_do_not_track() {
         let off = resolved(&Fixture::new().env(MODE, "off").env(DO_NOT_TRACK, "1")).err();
         assert_eq!(off, Some(telemetry::Off::Mode));
     }

@@ -59,7 +59,7 @@ const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 /// Telemetry for this process: a running pipeline, or off with the reason.
 ///
 /// [`start`] always returns one; off holds no pipeline.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
     lane: Option<(Lane, Exits)>,
@@ -76,7 +76,6 @@ impl Telemetry {
     ///
     /// It names what is sent and the endpoint's host alone, or says that
     /// nothing is sent and why; no other configured value appears in it.
-    /// Off by `telemetry.mode`, the default, prints nothing.
     #[must_use]
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
@@ -101,22 +100,15 @@ impl Telemetry {
 /// carries one randomly picked feature setting's state. `server` reports
 /// the connected server's line and tier, read on the first `Ok` tool call.
 /// Telemetry is off when `config.telemetry` is `Err` or the client or
-/// exporter fails to build; [`Telemetry::notice`] then names the reason,
-/// except under `telemetry.mode: off`.
+/// exporter fails to build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.
 pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
-        Err(telemetry::Off::Mode) => {
-            return Telemetry {
-                lane: None,
-                driver: None,
-                notice: None,
-            };
-        }
-        Err(reason) => return off(reason.as_str()),
+        Err(telemetry::Off::Mode) => return Telemetry::default(),
+        Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
     match provider(config.database.backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {

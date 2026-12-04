@@ -22,17 +22,11 @@ Pods turn Ready once the database answers /readyz. Check with:
 
   kubectl --namespace {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
 
-Telemetry is off by default: dbmcp sends nothing. If you'd like to help
-improve dbmcp, please consider turning on anonymous usage metrics (versions,
-OS, database type, MCP client, tool-call counts, durations and output sizes,
-and one feature setting's state; no SQL, no data, no identifiers):
+Telemetry is off by default. If you'd like to help improve dbmcp, please
+consider turning on anonymous usage metrics (no SQL, no data, no identifiers):
 
   config:
     telemetry:
       mode: otlp
-
-When on, the pod log's telemetry: line shows what is sent:
-
-  kubectl --namespace {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }} | grep telemetry:
 
 Details: https://dbmcp.haymon.ai/configuration/telemetry

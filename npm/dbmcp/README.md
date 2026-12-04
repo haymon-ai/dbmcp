@@ -25,6 +25,6 @@ Supported platforms: Linux x64 and arm64 (glibc 2.34+ and libstdc++ from GCC 12+
 
 ## Telemetry
 
-Telemetry is off by default: dbmcp sends nothing unless you turn it on. If you'd like to help improve dbmcp, please consider setting `DBMCP_TELEMETRY_MODE=otlp`. It sends anonymous usage metrics (versions, OS, database type, MCP client, tool-call counts, durations and output sizes, and one feature setting's state; no SQL, no data, no identifiers) to the dbmcp maintainers, and tells us which databases, clients, and tools to work on. Set `DBMCP_TELEMETRY_MODE=log` to see what would be sent without sending it. See [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry) for the full payload.
+Telemetry is off by default: dbmcp sends nothing unless you turn it on. If you'd like to help improve dbmcp, please consider setting `DBMCP_TELEMETRY_MODE=otlp`: it sends anonymous usage metrics (no SQL, no data, no identifiers) to the dbmcp maintainers. `DBMCP_TELEMETRY_MODE=log` shows what would be sent without sending it. See [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry) for the full payload.
 
 See the [documentation](https://dbmcp.haymon.ai/) for every setting and the [repository](https://github.com/haymon-ai/dbmcp) for source and issues.
