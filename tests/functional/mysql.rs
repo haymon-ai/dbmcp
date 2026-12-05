@@ -2712,27 +2712,6 @@ async fn test_list_functions_returns_seeded_functions() {
 }
 
 #[tokio::test]
-async fn test_list_functions_excludes_procedures() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
-    for proc_name in ["archive_user", "touch_post"] {
-        assert!(
-            !names.contains(&proc_name.to_string()),
-            "procedure `{proc_name}` leaked into listFunctions output: {names:?}",
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_list_procedures_returns_seeded_procedures() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler

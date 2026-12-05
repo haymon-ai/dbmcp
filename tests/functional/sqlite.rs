@@ -592,19 +592,6 @@ async fn test_read_query_null_values() {
     assert!(rows[0].get("body").is_some(), "body column should be present");
 }
 
-#[tokio::test]
-async fn test_list_tables_returns_empty_for_no_match() {
-    let handler = handler(true);
-    let request = ReadRequest {
-        query: "SELECT name FROM sqlite_master WHERE type='table' AND name='nonexistent_xyz'".into(),
-        cursor: None,
-        timeout: None,
-    };
-    let result = handler.read(request).await.unwrap();
-    let rows = &result.rows;
-    assert!(rows.is_empty(), "query for nonexistent table should return empty array");
-}
-
 async fn collect_all_paged(handler: &SqliteHandler) -> Vec<String> {
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;

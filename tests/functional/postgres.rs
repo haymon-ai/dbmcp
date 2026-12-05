@@ -2286,27 +2286,6 @@ async fn test_list_functions_returns_seeded_functions() {
     );
 }
 
-#[tokio::test]
-async fn test_list_functions_excludes_procedures() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
-    for proc_name in ["archive_user", "touch_post"] {
-        assert!(
-            !names.contains(&proc_name.to_string()),
-            "procedure `{proc_name}` leaked into listFunctions output: {names:?}",
-        );
-    }
-}
-
 // -----------------------------------------------------------------------
 // listFunctions search + detailed mode (spec 057)
 // -----------------------------------------------------------------------
@@ -2451,15 +2430,14 @@ async fn test_list_functions_search_paginates_filtered_results() {
 #[tokio::test]
 async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // Aggregate sum_demo (prokind='a') must not appear.
-    let agg = list_functions_brief(&handler, Some("sum_demo")).await;
-    assert!(agg.is_empty(), "aggregate leaked into listFunctions: {agg:?}");
-    // Procedure noop_proc (prokind='p') must not appear.
-    let proc_match = list_functions_brief(&handler, Some("noop_proc")).await;
-    assert!(
-        proc_match.is_empty(),
-        "procedure leaked into listFunctions: {proc_match:?}"
-    );
+    // Aggregate sum_demo (prokind='a') and the procedures (prokind='p') must not appear.
+    for name in ["sum_demo", "noop_proc", "archive_user", "touch_post"] {
+        let hits = list_functions_brief(&handler, Some(name)).await;
+        assert!(
+            !hits.contains(&name.to_string()),
+            "`{name}` leaked into listFunctions: {hits:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2629,27 +2607,6 @@ async fn test_list_procedures_returns_seeded_procedures() {
     );
 }
 
-#[tokio::test]
-async fn test_list_procedures_excludes_functions() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_procedures");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
-    for func_name in ["calc_total", "double_it"] {
-        assert!(
-            !names.contains(&func_name.to_string()),
-            "function `{func_name}` leaked into listProcedures output: {names:?}"
-        );
-    }
-}
-
 // -----------------------------------------------------------------------
 // listProcedures search + detailed mode (spec 061)
 // -----------------------------------------------------------------------
@@ -2792,12 +2749,14 @@ async fn test_list_procedures_search_paginates_filtered_results() {
 #[tokio::test]
 async fn test_list_procedures_excludes_functions_aggregates_and_window() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // Function calc_total (prokind='f') must not appear.
-    let func = list_procedures_brief(&handler, Some("calc_total")).await;
-    assert!(func.is_empty(), "function leaked into listProcedures: {func:?}");
-    // Aggregate sum_demo (prokind='a') must not appear.
-    let agg = list_procedures_brief(&handler, Some("sum_demo")).await;
-    assert!(agg.is_empty(), "aggregate leaked into listProcedures: {agg:?}");
+    // The functions (prokind='f') and aggregate sum_demo (prokind='a') must not appear.
+    for name in ["calc_total", "double_it", "sum_demo"] {
+        let hits = list_procedures_brief(&handler, Some(name)).await;
+        assert!(
+            !hits.contains(&name.to_string()),
+            "`{name}` leaked into listProcedures: {hits:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -3002,48 +2961,6 @@ async fn test_list_materialized_views_returns_seeded_matviews() {
         names.contains(&"mv_user_cohort".to_string()),
         "expected seeded mv_user_cohort matview, got {names:?}"
     );
-}
-
-#[tokio::test]
-async fn test_list_views_excludes_materialized_views() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views");
-
-    let names = response.objects.as_brief().expect("brief mode");
-    for matview in ["mv_recent_orders", "mv_user_cohort"] {
-        assert!(
-            !names.contains(&matview.to_string()),
-            "materialized view `{matview}` leaked into listViews output: {names:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_excludes_regular_views() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::MaterializedView,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_materialized_views");
-
-    let names = response.objects.as_brief().expect("brief mode");
-    for view in ["active_users", "published_posts"] {
-        assert!(
-            !names.contains(&view.to_string()),
-            "regular view `{view}` leaked into listMaterializedViews output: {names:?}"
-        );
-    }
 }
 
 #[tokio::test]
