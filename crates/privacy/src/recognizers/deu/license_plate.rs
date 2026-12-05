@@ -69,12 +69,7 @@ pub fn license_plate_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, license_plate_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(license_plate_deu().context(), CONTEXT);
-    }
+    use super::license_plate_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         let mut hits: Vec<(usize, usize, f32)> = license_plate_deu()

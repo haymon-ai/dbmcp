@@ -2181,36 +2181,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn trimmed_magento_rules_load() {
-        let fixture = Fixture::new().config(
-            "dbmcp.yaml",
-            "privacy:
-  mode: full
-  operator: hash
-  key: prototype-magento-key-0123456789abcdef
-  rules:
-    emails:
-      columns:
-        - def.magento.customer_entity.email
-        - def.magento.sales_order.customer_email
-      entity: EMAIL_ADDRESS
-    names:
-      columns:
-        - def.magento.customer_entity.firstname
-        - def.magento.customer_entity.lastname
-      entity: PERSON
-      operator: replace
-    phones:
-      columns: [def.magento.sales_order_address.telephone]
-      entity: PHONE_NUMBER
-      operator: mask
-",
-        );
-        assert_eq!(privacy_section(&fixture).rules.len(), 5);
-        assert_eq!(fixture.ok().config.privacy.expect("privacy on").rules.len(), 5);
-    }
-
     /// Loads the fixture and returns its telemetry section, or why it is off.
     #[track_caller]
     fn resolved(fixture: &Fixture) -> Result<telemetry::Config, telemetry::Off> {

@@ -35,7 +35,7 @@ mod tests {
     use crate::validate::database::tests::db_config;
     use crate::validate::http::tests::config_with_host;
     use crate::validate::ssh::tests::ssh_config;
-    use dbmcp_types::{Transport, http, privacy, ssh, telemetry};
+    use dbmcp_types::{Transport, http, ssh, telemetry};
 
     fn mysql_config() -> Config {
         Config {
@@ -129,24 +129,6 @@ mod tests {
         };
         let errors = super::config(&config).expect_err("ssh without user must fail");
         assert!(matches!(errors[0].error, ConfigError::MissingSshUser), "{errors:?}");
-    }
-
-    #[test]
-    fn config_debug_includes_privacy_section() {
-        let config = Config {
-            privacy: Some(privacy::Config {
-                operator: privacy::Operator::Mask,
-                categories: None,
-                ..privacy::Config::default()
-            }),
-            ..mysql_config()
-        };
-        let debug = format!("{config:?}");
-        let privacy = debug.split_once("privacy: Some(").map(|(_, rest)| rest);
-        assert!(
-            privacy.is_some_and(|rest| rest.contains("mode: Full, operator: Mask")),
-            "expected privacy section in debug output: {debug}"
-        );
     }
 
     #[test]

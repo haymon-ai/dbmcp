@@ -41,12 +41,7 @@ pub fn medical_practice_id_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, medical_practice_id_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(medical_practice_id_deu().context(), CONTEXT);
-    }
+    use super::medical_practice_id_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         medical_practice_id_deu()

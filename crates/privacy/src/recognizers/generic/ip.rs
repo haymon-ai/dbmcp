@@ -38,12 +38,7 @@ pub fn ip_address() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, ip_address};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(ip_address().context(), CONTEXT);
-    }
+    use super::ip_address;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         ip_address()

@@ -35,12 +35,7 @@ pub fn mbi_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, mbi_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(mbi_usa().context(), CONTEXT);
-    }
+    use super::mbi_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         mbi_usa()

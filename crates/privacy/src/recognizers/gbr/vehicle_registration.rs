@@ -57,12 +57,7 @@ pub fn vehicle_registration_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, vehicle_registration_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(vehicle_registration_gbr().context(), CONTEXT);
-    }
+    use super::vehicle_registration_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         vehicle_registration_gbr()

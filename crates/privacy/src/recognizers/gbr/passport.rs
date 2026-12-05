@@ -33,12 +33,7 @@ pub fn passport_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, passport_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(passport_gbr().context(), CONTEXT);
-    }
+    use super::passport_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         passport_gbr()

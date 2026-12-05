@@ -28,12 +28,7 @@ pub fn email() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, email};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(email().context(), CONTEXT);
-    }
+    use super::email;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         email()

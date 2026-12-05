@@ -53,3 +53,22 @@ impl Backend {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Backend;
+
+    #[test]
+    fn defaults_per_backend() {
+        let cases = [
+            (Backend::Mysql, "root", 3306),
+            (Backend::Mariadb, "root", 3306),
+            (Backend::Postgres, "postgres", 5432),
+            (Backend::Sqlite, "", 0),
+        ];
+        for (backend, user, port) in cases {
+            assert_eq!(backend.default_user(), user, "{backend:?} user");
+            assert_eq!(backend.default_port(), port, "{backend:?} port");
+        }
+    }
+}

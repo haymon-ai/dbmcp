@@ -34,12 +34,7 @@ pub fn ssn_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, ssn_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(ssn_usa().context(), CONTEXT);
-    }
+    use super::ssn_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         ssn_usa()

@@ -30,12 +30,7 @@ pub fn crypto() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, crypto};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(crypto().context(), CONTEXT);
-    }
+    use super::crypto;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         crypto()

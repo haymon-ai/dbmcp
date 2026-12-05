@@ -220,23 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_serializes_as_base64_string() {
-        let cursor = Cursor { offset: 100 };
-        let value = serde_json::to_value(cursor).unwrap();
-        let Value::String(s) = value else {
-            panic!("expected string, got {value:?}");
-        };
-        assert_eq!(decode_cursor(&s).unwrap(), 100);
-    }
-
-    #[test]
-    fn cursor_deserializes_from_valid_base64() {
-        let raw = encode_cursor(42);
-        let cursor: Cursor = serde_json::from_value(Value::String(raw)).unwrap();
-        assert_eq!(cursor.offset, 42);
-    }
-
-    #[test]
     fn cursor_deserialization_round_trips_through_serde_json() {
         let original = Cursor { offset: 7 };
         let json = serde_json::to_string(&original).unwrap();

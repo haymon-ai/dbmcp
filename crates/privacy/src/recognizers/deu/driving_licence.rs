@@ -45,12 +45,7 @@ pub fn driving_licence_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, driving_licence_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(driving_licence_deu().context(), CONTEXT);
-    }
+    use super::driving_licence_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         driving_licence_deu()

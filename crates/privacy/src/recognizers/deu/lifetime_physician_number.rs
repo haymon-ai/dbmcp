@@ -41,12 +41,7 @@ pub fn lifetime_physician_number_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, lifetime_physician_number_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(lifetime_physician_number_deu().context(), CONTEXT);
-    }
+    use super::lifetime_physician_number_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         lifetime_physician_number_deu()

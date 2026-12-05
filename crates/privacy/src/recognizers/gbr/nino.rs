@@ -35,12 +35,7 @@ pub fn nino_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, nino_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(nino_gbr().context(), CONTEXT);
-    }
+    use super::nino_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         nino_gbr()

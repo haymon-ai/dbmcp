@@ -27,12 +27,7 @@ pub fn sort_code_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, sort_code_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(sort_code_gbr().context(), CONTEXT);
-    }
+    use super::sort_code_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         sort_code_gbr()

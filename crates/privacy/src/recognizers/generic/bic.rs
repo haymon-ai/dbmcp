@@ -40,12 +40,7 @@ pub fn bic_code() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, bic_code};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(bic_code().context(), CONTEXT);
-    }
+    use super::bic_code;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         bic_code()

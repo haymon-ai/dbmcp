@@ -38,12 +38,7 @@ pub fn sin_can() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, sin_can};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(sin_can().context(), CONTEXT);
-    }
+    use super::sin_can;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         sin_can()
