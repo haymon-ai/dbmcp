@@ -12,7 +12,7 @@ use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 impl MysqlHandler {
     /// Lists one page of database objects of the requested kind.
     ///
-    /// A blank `database` targets the active database.
+    /// An unset `database` targets the active database.
     ///
     /// # Errors
     ///
@@ -30,7 +30,7 @@ impl MysqlHandler {
             database,
         }: ObjectsRequest,
     ) -> Result<ListObjectsResponse, ToolError> {
-        let requested = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let requested = database.as_deref();
         let database = requested.unwrap_or_else(|| self.connection.default_database_name());
         let page_size = self.config.page_size;
         let search = search.as_deref();

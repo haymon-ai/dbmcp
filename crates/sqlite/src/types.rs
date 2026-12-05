@@ -3,6 +3,7 @@
 //! `SQLite` operates on a single file, so these types have no `database` field.
 
 use dbmcp_server::listing::Cursor;
+use dbmcp_server::types::non_blank;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -29,7 +30,7 @@ pub struct ObjectsRequest {
     pub kind: ObjectKind,
     /// Optional case-insensitive filter on object names. The input is used within a `LIKE`
     /// clause: `%` matches any sequence of characters and `_` matches any single character.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub search: Option<String>,
     /// How much metadata to return per object. Defaults to `names`.
     #[serde(default)]
@@ -89,5 +90,16 @@ mod tests {
         assert_eq!(req.kind, ObjectKind::Trigger);
         assert_eq!(req.search.as_deref(), Some("audit"));
         assert_eq!(req.detail, Detail::Full);
+    }
+
+    #[test]
+    fn objects_request_trims_search_and_treats_blank_as_unset() {
+        let parse = |search: &str| {
+            serde_json::from_value::<ObjectsRequest>(serde_json::json!({"search": search}))
+                .expect("parses")
+                .search
+        };
+        assert_eq!(parse("  "), None);
+        assert_eq!(parse(" audit "), Some("audit".into()));
     }
 }

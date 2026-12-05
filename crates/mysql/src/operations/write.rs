@@ -36,8 +36,6 @@ impl MysqlHandler {
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
         validate_write(&query, self.dialect())?;
 
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
-
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let Enforced {
@@ -45,7 +43,13 @@ impl MysqlHandler {
             rows_affected,
             last_insert_id,
         } = self
-            .execute(&query, Access::Write, self.config.query_timeout, database, &mut window)
+            .execute(
+                &query,
+                Access::Write,
+                self.config.query_timeout,
+                database.as_deref(),
+                &mut window,
+            )
             .await?;
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;

@@ -1,6 +1,7 @@
 //! `MySQL`/`MariaDB`-specific MCP tool request types.
 
 use dbmcp_server::listing::Cursor;
+use dbmcp_server::types::non_blank;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -33,7 +34,7 @@ pub struct ObjectsRequest {
     pub kind: ObjectKind,
     /// Optional case-insensitive filter on object names. The input is used within a `LIKE`
     /// clause: `%` matches any sequence of characters and `_` matches any single character.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub search: Option<String>,
     /// How much metadata to return per object. Defaults to `names`.
     #[serde(default)]
@@ -42,6 +43,26 @@ pub struct ObjectsRequest {
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Database to list objects from. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ObjectsRequest;
+    use serde_json::json;
+
+    #[test]
+    fn objects_request_trims_strings_and_treats_blank_as_unset() {
+        let parse = |value: &str| {
+            serde_json::from_value::<ObjectsRequest>(json!({"database": value, "search": value})).expect("parses")
+        };
+        let blank = parse("  ");
+        assert_eq!((blank.database, blank.search), (None, None));
+        let padded = parse(" app ");
+        assert_eq!(
+            (padded.database, padded.search),
+            (Some("app".into()), Some("app".into()))
+        );
+    }
 }
