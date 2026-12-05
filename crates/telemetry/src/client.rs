@@ -1,5 +1,8 @@
 //! `otlp` mode client: rebuilds each request from its body over ureq, since
 //! the exporter merges `OTEL_EXPORTER_OTLP[_METRICS]_HEADERS` into it.
+//!
+//! The agent chains SOCKS, then CONNECT, then [`ureq_eyeballs::Eyeballs`]
+//! as the TCP step, then rustls.
 
 use std::io::Read as _;
 

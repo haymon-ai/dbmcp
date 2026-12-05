@@ -15,6 +15,9 @@
 //! pipeline misbehaves. One `tracing::info!` event with target
 //! `dbmcp::pii` is emitted per [`Redactor::apply`] call when at least
 //! one span was rewritten.
+//!
+//! Without `privacy.key` the `hash` key is random per process, so tokens
+//! change on restart and differ across replicas.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};

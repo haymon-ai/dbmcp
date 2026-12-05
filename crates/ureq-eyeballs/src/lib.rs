@@ -24,6 +24,9 @@
 //! Add TLS (`RustlsConnector`) after [`Eyeballs`] and SOCKS
 //! (`SocksConnector`) before it, as in ureq's `DefaultConnector`. A SOCKS
 //! connection passes through [`Eyeballs`] untouched.
+//!
+//! Built on `ureq::unversioned`, which may break in minor releases; the
+//! workspace therefore pins `ureq` with `~`.
 
 mod connector;
 mod race;

@@ -1,4 +1,8 @@
 //! Cap fields and limits for query tool rows.
+//!
+//! On a paged `SELECT`, a page the budget cuts short counts as cut and its
+//! leftover rows resume at a cursor; elsewhere every dropped row counts as
+//! omitted.
 
 use dbmcp_truncate::{Caps, Window, fit};
 use schemars::JsonSchema;

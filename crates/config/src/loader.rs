@@ -14,6 +14,10 @@
 //!    activation rules and resolving a sqlite database name from a config
 //!    or env file against that file's directory, then run
 //!    [`validate::config`] on it.
+//!
+//! Telemetry resolves from [`LoadOptions`]'s environment alone, never from
+//! `OTEL_*`, and detects no CI (CI sets `DO_NOT_TRACK`). `DO_NOT_TRACK`
+//! counts when it is `1` or `true`, trimmed, in any case.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
