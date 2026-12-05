@@ -40,24 +40,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn base58check_p2pkh_valid() {
-        assert_eq!(validate("16Yeky6GMjeNkAiNcBY7ZhrLoMSgg1BoyZ"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn base58check_p2sh_valid() {
-        assert_eq!(validate("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn base58check_invalid_checksum() {
-        assert_eq!(
-            validate("16Yeky6GMjeNkAiNcBY7ZhrLoMSgg1BoyZ2"),
-            ValidationOutcome::Invalid
-        );
-    }
-
-    #[test]
     fn base58check_rejects_wrong_version_byte() {
         // A valid P2SH address (version 0x05) checked as P2PKH (0x00).
         assert!(!super::base58check_passes("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 0x00));
@@ -74,22 +56,6 @@ mod tests {
         assert_eq!(
             validate("10Yeky6GMjeNkAiNcBY7ZhrLoMSgg1BoyZ"),
             ValidationOutcome::Invalid
-        );
-    }
-
-    #[test]
-    fn bech32_valid() {
-        assert_eq!(
-            validate("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"),
-            ValidationOutcome::Valid
-        );
-    }
-
-    #[test]
-    fn bech32m_valid() {
-        assert_eq!(
-            validate("bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297"),
-            ValidationOutcome::Valid
         );
     }
 

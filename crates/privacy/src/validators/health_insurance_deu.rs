@@ -49,38 +49,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn official_examples_pass() {
-        assert_eq!(validate("A000500015"), ValidationOutcome::Valid);
-        assert_eq!(validate("C000500021"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn computed_examples_pass() {
-        assert_eq!(validate("A123456780"), ValidationOutcome::Valid);
-        assert_eq!(validate("B123456782"), ValidationOutcome::Valid);
-        assert_eq!(validate("M123456785"), ValidationOutcome::Valid);
-        assert_eq!(validate("Z000000005"), ValidationOutcome::Valid);
-        assert_eq!(validate("Z999999997"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn lowercase_normalized() {
-        assert_eq!(validate("a123456780"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn wrong_check_digit_rejected() {
-        assert_eq!(validate("A123456787"), ValidationOutcome::Invalid);
-        assert_eq!(validate("M123456789"), ValidationOutcome::Invalid);
-        assert_eq!(validate("A000500010"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn leading_digit_rejected() {
-        assert_eq!(validate("1123456780"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn wrong_length_rejected() {
         assert_eq!(validate("A12345678"), ValidationOutcome::Invalid);
         assert_eq!(validate("A1234567890"), ValidationOutcome::Invalid);

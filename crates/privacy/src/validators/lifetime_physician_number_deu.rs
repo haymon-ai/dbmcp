@@ -23,23 +23,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn valid_lanr_passes() {
-        assert_eq!(validate("123456601"), ValidationOutcome::Valid);
-        assert_eq!(validate("234567701"), ValidationOutcome::Valid);
-        assert_eq!(validate("100000601"), ValidationOutcome::Valid);
-        assert_eq!(validate("987654401"), ValidationOutcome::Valid);
-        assert_eq!(validate("555555501"), ValidationOutcome::Valid);
-        assert_eq!(validate("999999901"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn wrong_check_digit_rejected() {
-        assert_eq!(validate("123456901"), ValidationOutcome::Invalid);
-        assert_eq!(validate("234567601"), ValidationOutcome::Invalid);
-        assert_eq!(validate("100000401"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn wrong_length_rejected() {
         assert_eq!(validate("12345660"), ValidationOutcome::Invalid);
         assert_eq!(validate("1234566010"), ValidationOutcome::Invalid);

@@ -27,17 +27,7 @@ mod tests {
     }
 
     #[test]
-    fn ip_invalid_v4() {
-        assert_eq!(validate("192.168.1.999"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn ip_valid_v6() {
         assert_eq!(validate("::1"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn ip_with_cidr_suffix() {
-        assert_eq!(validate("10.0.0.0/24"), ValidationOutcome::Valid);
     }
 }

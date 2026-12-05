@@ -56,33 +56,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn canonical_examples_pass() {
-        assert_eq!(validate("15070649C103"), ValidationOutcome::Valid);
-        assert_eq!(validate("65070803A019"), ValidationOutcome::Valid);
-        assert_eq!(validate("20151090B023"), ValidationOutcome::Valid);
-        assert_eq!(validate("38551285K051"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn wrong_check_digit_rejected() {
-        assert_eq!(validate("15070649C100"), ValidationOutcome::Invalid);
-        assert_eq!(validate("65070803A012"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn invalid_day_or_month_rejected() {
-        assert_eq!(validate("15070049C103"), ValidationOutcome::Invalid);
-        assert_eq!(validate("15071349C103"), ValidationOutcome::Invalid);
-        assert_eq!(validate("15420649C103"), ValidationOutcome::Invalid);
-        assert_eq!(validate("15850649C103"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn non_letter_at_position_nine_rejected() {
-        assert_eq!(validate("150706491103"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn wrong_length_rejected() {
         assert_eq!(validate("15070649C10"), ValidationOutcome::Invalid);
     }

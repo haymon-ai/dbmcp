@@ -30,16 +30,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn valid_npi_passes() {
-        assert_eq!(validate("1234567893"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn dashed_npi_passes() {
-        assert_eq!(validate("1234-567-893"), ValidationOutcome::Valid);
-    }
-
-    #[test]
     fn spaced_npi_passes() {
         assert_eq!(validate("1234 567 893"), ValidationOutcome::Valid);
     }

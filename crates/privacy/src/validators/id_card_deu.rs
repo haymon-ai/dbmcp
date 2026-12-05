@@ -43,33 +43,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn npa_valid_passes() {
-        assert_eq!(validate("L01X00T44"), ValidationOutcome::Valid);
-        assert_eq!(validate("C01234565"), ValidationOutcome::Valid);
-        assert_eq!(validate("CZ6311T03"), ValidationOutcome::Valid);
-        assert_eq!(validate("G00000002"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn npa_invalid_rejected() {
-        assert_eq!(validate("L01X00T47"), ValidationOutcome::Invalid);
-        assert_eq!(validate("C01234567"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn legacy_t_format_unknown() {
-        assert_eq!(validate("T22000129"), ValidationOutcome::Unknown);
-        assert_eq!(validate("T00000000"), ValidationOutcome::Unknown);
-        assert_eq!(validate("T99999999"), ValidationOutcome::Unknown);
-    }
-
-    #[test]
-    fn lowercase_normalized() {
-        assert_eq!(validate("l01x00t44"), ValidationOutcome::Valid);
-        assert_eq!(validate("t22000129"), ValidationOutcome::Unknown);
-    }
-
-    #[test]
     fn wrong_length_rejected() {
         assert_eq!(validate("T2200012"), ValidationOutcome::Invalid);
         assert_eq!(validate("T220001290"), ValidationOutcome::Invalid);

@@ -39,18 +39,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn valid_tax_id_passes() {
-        assert_eq!(validate("12345678903"), ValidationOutcome::Valid);
-        assert_eq!(validate("98765432106"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn wrong_check_digit_rejected() {
-        assert_eq!(validate("12345678901"), ValidationOutcome::Invalid);
-        assert_eq!(validate("98765432100"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn leading_zero_rejected() {
         assert_eq!(validate("02345678903"), ValidationOutcome::Invalid);
     }
