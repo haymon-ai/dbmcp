@@ -1,4 +1,4 @@
-//! Typed PII span returned by recognizers and the analyzer engine.
+//! Detection and anonymization result types.
 
 use std::borrow::Cow;
 
@@ -36,7 +36,7 @@ pub enum Detector {
 pub struct AnalysisExplanation {
     /// Recognizer that emitted the result.
     pub recognizer_name: Cow<'static, str>,
-    /// Regex name that matched (`None` for non-regex recognizers, future use).
+    /// Regex name that matched; `None` for NER spans.
     pub pattern_name: Option<Cow<'static, str>>,
     /// Regex's base score, before validator adjustment.
     pub original_score: Score,
