@@ -45,7 +45,7 @@ const FILLER: &str = "the quick brown fox jumps over the lazy dog while logs shi
 /// Build a deterministic payload of approximately `size_bytes` bytes by
 /// interleaving filler prose with `positives` modulo the input slice.
 #[must_use]
-pub fn synth_payload(size_bytes: usize, positives: &[String]) -> String {
+pub fn synth_payload(size_bytes: usize, positives: &[&str]) -> String {
     assert!(!positives.is_empty(), "positives must not be empty");
     let mut out = String::with_capacity(size_bytes + 256);
     let mut cycle = positives.iter().cycle();
@@ -60,15 +60,7 @@ pub fn synth_payload(size_bytes: usize, positives: &[String]) -> String {
 /// Build a mixed payload using samples of every entity above.
 #[must_use]
 pub fn mixed_payload(size_bytes: usize) -> String {
-    synth_payload(size_bytes, &pii_pool(&[EMAIL, CREDIT_CARD, IBAN, IP, URL]))
-}
-
-/// Concatenate the samples of each set into a single pool.
-#[must_use]
-pub fn pii_pool(sets: &[&[&str]]) -> Vec<String> {
-    sets.iter()
-        .flat_map(|set| set.iter().map(|v| (*v).to_owned()))
-        .collect()
+    synth_payload(size_bytes, &[EMAIL, CREDIT_CARD, IBAN, IP, URL].concat())
 }
 
 /// Pre-compute analyzer results for `text` so anonymizer benches don't pay

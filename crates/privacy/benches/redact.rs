@@ -9,11 +9,11 @@ use serde_json::{Map, Value, json};
 
 mod common;
 
-use common::{CREDIT_CARD, EMAIL, IBAN, IP, pii_pool};
+use common::{CREDIT_CARD, EMAIL, IBAN, IP};
 
 const POOL: &[&[&str]] = &[EMAIL, IP, CREDIT_CARD, IBAN];
 
-fn flat_rows(pool: &[String]) -> Vec<Value> {
+fn flat_rows(pool: &[&str]) -> Vec<Value> {
     const ROWS: usize = 1000;
     const COLS: usize = 10;
     let mut out = Vec::with_capacity(ROWS);
@@ -22,7 +22,7 @@ fn flat_rows(pool: &[String]) -> Vec<Value> {
         for c in 0..COLS {
             let key = format!("col_{c}");
             let cell = if (r * COLS + c).is_multiple_of(3) {
-                pool[(r + c) % pool.len()].clone()
+                pool[(r + c) % pool.len()].to_owned()
             } else {
                 format!("plain text cell {r}/{c} no pii here")
             };
@@ -33,11 +33,11 @@ fn flat_rows(pool: &[String]) -> Vec<Value> {
     out
 }
 
-fn nested_jsonb_rows(pool: &[String]) -> Vec<Value> {
+fn nested_jsonb_rows(pool: &[&str]) -> Vec<Value> {
     const ROWS: usize = 100;
     let mut out = Vec::with_capacity(ROWS);
     for r in 0..ROWS {
-        let leaf_pii = pool[r % pool.len()].clone();
+        let leaf_pii = pool[r % pool.len()];
         let leaf_plain = format!("user_event_{r}");
         let payload = json!({
             "id": r,
@@ -48,10 +48,10 @@ fn nested_jsonb_rows(pool: &[String]) -> Vec<Value> {
                         "contact": leaf_pii,
                         "label": leaf_plain,
                     },
-                    "tags": ["alpha", "beta", pool[(r + 1) % pool.len()].clone()],
+                    "tags": ["alpha", "beta", pool[(r + 1) % pool.len()]],
                 },
                 "audit": [
-                    {"event": "login", "src": pool[(r + 2) % pool.len()].clone()},
+                    {"event": "login", "src": pool[(r + 2) % pool.len()]},
                     {"event": "view", "src": "192.0.2.0"},
                 ],
             },
@@ -61,7 +61,7 @@ fn nested_jsonb_rows(pool: &[String]) -> Vec<Value> {
     out
 }
 
-fn large_blob_rows(pool: &[String]) -> Vec<Value> {
+fn large_blob_rows(pool: &[&str]) -> Vec<Value> {
     const ROWS: usize = 10;
     const TARGET: usize = 64 * 1024;
     let mut out = Vec::with_capacity(ROWS);
@@ -86,7 +86,7 @@ fn bench_redact_shapes(c: &mut Criterion) {
     let redactor = Redactor::from_config(Some(&config))
         .expect("replace needs no key or model")
         .expect("pii is enabled");
-    let pool = pii_pool(POOL);
+    let pool = POOL.concat();
 
     let shapes: [(&str, Vec<Value>); 3] = [
         ("flat_rows", flat_rows(&pool)),
