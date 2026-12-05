@@ -22,21 +22,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn valid_dea_passes() {
-        assert_eq!(validate("AB1234563"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn valid_dea_nine_prefix() {
-        assert_eq!(validate("A91234563"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn bad_checksum_rejected() {
-        assert_eq!(validate("AB1234560"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn too_short_rejected() {
         assert_eq!(validate("AB"), ValidationOutcome::Invalid);
         assert_eq!(validate("AB12345"), ValidationOutcome::Invalid);

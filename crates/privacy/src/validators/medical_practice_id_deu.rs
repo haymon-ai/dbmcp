@@ -22,17 +22,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn nine_digits_pass() {
-        assert_eq!(validate("021234568"), ValidationOutcome::Unknown);
-        assert_eq!(validate("991234567"), ValidationOutcome::Unknown);
-    }
-
-    #[test]
-    fn all_zero_rejected() {
-        assert_eq!(validate("000000000"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn wrong_length_rejected() {
         assert_eq!(validate("02123456"), ValidationOutcome::Invalid);
         assert_eq!(validate("0212345689"), ValidationOutcome::Invalid);

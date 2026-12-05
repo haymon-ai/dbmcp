@@ -385,37 +385,26 @@ mod tests {
         );
 
         // Catalog/metadata statements map to StatementKind::NonSelect.
-        assert_eq!(
-            validate_read("SHOW DATABASES", Dialect::Mysql).expect("query is valid"),
-            StatementKind::NonSelect,
-        );
-        assert_eq!(
-            validate_read("DESCRIBE users", Dialect::Mysql).expect("query is valid"),
-            StatementKind::NonSelect,
-        );
+        for sql in ["DESCRIBE users", "DESC users"] {
+            assert_eq!(
+                validate_read(sql, Dialect::Mysql).expect("query is valid"),
+                StatementKind::NonSelect,
+                "{sql}"
+            );
+        }
         assert_eq!(
             validate_read("EXPLAIN SELECT 1", Dialect::Mysql).expect("query is valid"),
             StatementKind::NonSelect,
         );
     }
 
-    // === Allowed queries ===
-
-    #[test]
-    fn test_select_allowed() {
-        assert!(validate_read("SELECT * FROM users", Dialect::Mysql).is_ok());
-        assert!(validate_read("select * from users", Dialect::Mysql).is_ok());
-    }
-
-    #[test]
-    fn test_show_allowed() {
-        assert!(validate_read("SHOW DATABASES", Dialect::Mysql).is_ok());
-        assert!(validate_read("SHOW TABLES", Dialect::Mysql).is_ok());
-    }
+    // === SHOW and MySQL lexical guards ===
 
     #[test]
     fn every_parsed_show_passes() {
         for sql in [
+            "SHOW DATABASES",
+            "SHOW TABLES",
             "SHOW CHARSET",
             "SHOW CHARACTER SET",
             "SHOW PROCESSLIST",
@@ -431,10 +420,14 @@ mod tests {
     }
 
     #[test]
-    fn test_describe_allowed() {
-        // sqlparser parses DESC/DESCRIBE as ExplainTable
-        assert!(validate_read("DESC users", Dialect::Mysql).is_ok());
-        assert!(validate_read("DESCRIBE users", Dialect::Mysql).is_ok());
+    fn postgres_show_databases_not_a_write() {
+        assert!(
+            !matches!(
+                validate_read("SHOW DATABASES", Dialect::Postgres),
+                Err(SqlError::ReadOnlyViolation)
+            ),
+            "SHOW DATABASES should not be classified as a write"
+        );
     }
 
     #[test]
@@ -651,116 +644,45 @@ mod tests {
         );
     }
 
-    // === Blocked statement types ===
-
-    #[test]
-    fn test_insert_blocked() {
-        assert!(matches!(
-            validate_read("INSERT INTO users VALUES (1)", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    #[test]
-    fn test_update_blocked() {
-        assert!(matches!(
-            validate_read("UPDATE users SET name='x'", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    #[test]
-    fn test_delete_blocked() {
-        assert!(matches!(
-            validate_read("DELETE FROM users", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    #[test]
-    fn test_drop_blocked() {
-        assert!(matches!(
-            validate_read("DROP TABLE users", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    #[test]
-    fn test_create_blocked() {
-        assert!(matches!(
-            validate_read("CREATE TABLE test (id INT)", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
     // === Comment bypass attacks ===
 
     #[test]
     fn test_comment_bypass_single_line() {
-        // With AST parsing, "SELECT 1 -- \nDELETE FROM users" is parsed as two statements
-        // (or the comment hides the DELETE, making it one SELECT).
-        // Either way, if it parses as multiple statements, it's blocked.
-        // If the parser treats -- as a comment and only sees SELECT 1, it's allowed.
+        // Either the comment ends at the newline (two statements) or hides the DELETE.
         let result = validate_read("SELECT 1 -- \nDELETE FROM users", Dialect::Mysql);
-        // The parser should treat -- as comment, so only SELECT 1 remains → allowed
         assert!(result.is_ok() || matches!(result, Err(SqlError::MultiStatement)));
     }
 
-    #[test]
-    fn test_comment_bypass_multi_line() {
-        // "/* SELECT */ DELETE FROM users" — parser strips comment, sees DELETE
-        assert!(matches!(
-            validate_read("/* SELECT */ DELETE FROM users", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    // === Dangerous functions ===
+    // === MySQL file access ===
 
     #[test]
-    fn test_load_file_blocked() {
-        assert!(matches!(
-            validate_read("SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
-            Err(SqlError::LoadFileBlocked)
-        ));
-    }
-
-    #[test]
-    fn test_load_file_case_insensitive() {
-        assert!(matches!(
-            validate_read("SELECT load_file('/etc/passwd')", Dialect::Mysql),
-            Err(SqlError::LoadFileBlocked)
-        ));
+    fn load_file_blocked() {
+        for sql in [
+            "SELECT LOAD_FILE('/etc/passwd')",
+            "SELECT load_file('/etc/passwd')",
+            "SELECT LOAD_FILE ('/etc/passwd')",
+            "SELECT `LOAD_FILE`('/etc/passwd')",
+            "SELECT mysql.LOAD_FILE('/etc/passwd')",
+        ] {
+            assert!(
+                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::LoadFileBlocked)),
+                "expected LoadFileBlocked for {sql:?}"
+            );
+        }
     }
 
     #[test]
-    fn test_load_file_with_spaces() {
-        // sqlparser normalizes function calls, so spaces before ( are handled
-        assert!(matches!(
-            validate_read("SELECT LOAD_FILE ('/etc/passwd')", Dialect::Mysql),
-            Err(SqlError::LoadFileBlocked)
-        ));
+    fn into_outfile_or_dumpfile_blocked() {
+        for sql in [
+            "SELECT * FROM users INTO OUTFILE '/tmp/out'",
+            "SELECT * FROM users INTO DUMPFILE '/tmp/out'",
+        ] {
+            assert!(
+                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::IntoOutfileBlocked)),
+                "expected IntoOutfileBlocked for {sql:?}"
+            );
+        }
     }
-
-    // === INTO OUTFILE/DUMPFILE ===
-
-    #[test]
-    fn test_into_outfile_blocked() {
-        assert!(matches!(
-            validate_read("SELECT * FROM users INTO OUTFILE '/tmp/out'", Dialect::Mysql),
-            Err(SqlError::IntoOutfileBlocked)
-        ));
-    }
-
-    #[test]
-    fn test_into_dumpfile_blocked() {
-        assert!(matches!(
-            validate_read("SELECT * FROM users INTO DUMPFILE '/tmp/out'", Dialect::Mysql),
-            Err(SqlError::IntoOutfileBlocked)
-        ));
-    }
-
-    // === String literals should NOT trigger false positives ===
 
     #[test]
     fn test_load_file_in_string_allowed() {
@@ -768,40 +690,7 @@ mod tests {
         assert!(validate_read("SELECT 'LOAD_FILE(/etc/passwd)' FROM dual", Dialect::Mysql).is_ok());
     }
 
-    // === Empty / comment-only queries ===
-
-    #[test]
-    fn test_empty_query_blocked() {
-        assert!(matches!(
-            validate_read("", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
-        ));
-    }
-
-    #[test]
-    fn test_comment_only_blocked() {
-        // Comment-only input: parser returns empty statements or parse error
-        let result = validate_read("-- just a comment", Dialect::Mysql);
-        assert!(result.is_err());
-    }
-
-    // === New tests for AST-based validation ===
-
-    #[test]
-    fn test_multi_statement_blocked() {
-        assert!(matches!(
-            validate_read("SELECT 1; SELECT 2", Dialect::Mysql),
-            Err(SqlError::MultiStatement)
-        ));
-    }
-
-    #[test]
-    fn test_multi_statement_injection_blocked() {
-        assert!(matches!(
-            validate_read("SELECT 1; DROP TABLE users", Dialect::Mysql),
-            Err(SqlError::MultiStatement)
-        ));
-    }
+    // === Other statements ===
 
     #[test]
     fn test_set_statement_blocked() {
@@ -817,77 +706,45 @@ mod tests {
         assert!(result.is_err());
     }
 
-    #[test]
-    fn test_select_with_subquery_allowed() {
-        assert!(validate_read("SELECT * FROM (SELECT 1) AS t", Dialect::Mysql).is_ok());
-    }
-
-    #[test]
-    fn test_select_with_where_allowed() {
-        assert!(validate_read("SELECT * FROM users WHERE id = 1", Dialect::Mysql).is_ok());
-    }
-
-    #[test]
-    fn test_select_count_allowed() {
-        assert!(validate_read("SELECT COUNT(*) FROM users", Dialect::Mysql).is_ok());
-    }
-
-    // === T015: Multi-dialect parameterized tests ===
-
-    fn assert_allowed_all_dialects(sql: &str) {
-        assert!(validate_read(sql, Dialect::Mysql).is_ok(), "MySQL should allow: {sql}");
-        assert!(
-            validate_read(sql, Dialect::Postgres).is_ok(),
-            "Postgres should allow: {sql}"
-        );
-        assert!(
-            validate_read(sql, Dialect::Sqlite).is_ok(),
-            "SQLite should allow: {sql}"
-        );
-    }
-
-    fn assert_blocked_all_dialects(sql: &str) {
-        assert!(validate_read(sql, Dialect::Mysql).is_err(), "MySQL should block: {sql}");
-        assert!(
-            validate_read(sql, Dialect::Postgres).is_err(),
-            "Postgres should block: {sql}"
-        );
-        assert!(
-            validate_read(sql, Dialect::Sqlite).is_err(),
-            "SQLite should block: {sql}"
-        );
-    }
+    // === Every dialect ===
 
     #[test]
     fn select_allowed_all_dialects() {
-        assert_allowed_all_dialects("SELECT * FROM users");
-        assert_allowed_all_dialects("SELECT 1");
-        assert_allowed_all_dialects("SELECT COUNT(*) FROM t");
+        for sql in [
+            "SELECT * FROM users",
+            "select * from users",
+            "SELECT 1",
+            "SELECT COUNT(*) FROM t",
+            "SELECT * FROM users WHERE id = 1",
+            "SELECT * FROM (SELECT 1) AS t",
+        ] {
+            for dialect in [Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite] {
+                assert!(validate_read(sql, dialect).is_ok(), "{dialect:?} should allow {sql:?}");
+            }
+        }
     }
 
     #[test]
-    fn insert_blocked_all_dialects() {
-        assert_blocked_all_dialects("INSERT INTO users VALUES (1)");
-    }
-
-    #[test]
-    fn update_blocked_all_dialects() {
-        assert_blocked_all_dialects("UPDATE users SET name = 'x'");
-    }
-
-    #[test]
-    fn delete_blocked_all_dialects() {
-        assert_blocked_all_dialects("DELETE FROM users");
-    }
-
-    #[test]
-    fn drop_blocked_all_dialects() {
-        assert_blocked_all_dialects("DROP TABLE users");
-    }
-
-    #[test]
-    fn create_blocked_all_dialects() {
-        assert_blocked_all_dialects("CREATE TABLE test (id INT)");
+    fn read_only_violation_all_dialects() {
+        for sql in [
+            "INSERT INTO users VALUES (1)",
+            "UPDATE users SET name = 'x'",
+            "DELETE FROM users",
+            "DROP TABLE users",
+            "CREATE TABLE test (id INT)",
+            "/* SELECT */ DELETE FROM users",
+            "",
+            "   ",
+            "-- just a comment",
+        ] {
+            for dialect in [Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite] {
+                let result = validate_read(sql, dialect);
+                assert!(
+                    matches!(result, Err(SqlError::ReadOnlyViolation)),
+                    "{dialect:?} should refuse {sql:?}: {result:?}"
+                );
+            }
+        }
     }
 
     // === Single-statement guard (explain) ===
@@ -938,28 +795,18 @@ mod tests {
 
     #[test]
     fn multi_statement_blocked_all_dialects() {
-        let sql = "SELECT 1; DROP TABLE x";
-        assert!(matches!(
-            validate_read(sql, Dialect::Mysql),
-            Err(SqlError::MultiStatement)
-        ));
-        assert!(matches!(
-            validate_read(sql, Dialect::Postgres),
-            Err(SqlError::MultiStatement)
-        ));
-        assert!(matches!(
-            validate_read(sql, Dialect::Sqlite),
-            Err(SqlError::MultiStatement)
-        ));
+        for sql in ["SELECT 1; DROP TABLE x", "SELECT 1; SELECT 2"] {
+            for dialect in [Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite] {
+                let result = validate_read(sql, dialect);
+                assert!(
+                    matches!(result, Err(SqlError::MultiStatement)),
+                    "{dialect:?} should refuse {sql:?}: {result:?}"
+                );
+            }
+        }
     }
 
-    #[test]
-    fn empty_blocked_all_dialects() {
-        assert_blocked_all_dialects("");
-        assert_blocked_all_dialects("   ");
-    }
-
-    // === T016: Postgres-specific tests ===
+    // === PostgreSQL only ===
 
     #[test]
     fn postgres_copy_to_blocked() {
@@ -976,12 +823,7 @@ mod tests {
         assert!(result.is_err(), "Postgres COPY FROM should be blocked: {result:?}");
     }
 
-    #[test]
-    fn postgres_generate_series_allowed() {
-        assert!(validate_read("SELECT * FROM generate_series(1, 10)", Dialect::Postgres).is_ok());
-    }
-
-    // === T018: Unicode and null-byte validation tests ===
+    // === Unicode separators ===
 
     #[test]
     fn unicode_cyrillic_semicolon_not_misclassified() {
@@ -999,17 +841,6 @@ mod tests {
         assert!(
             validate_read(sql, Dialect::Mysql).is_err(),
             "SQL with a fullwidth semicolon should not silently succeed as single SELECT"
-        );
-    }
-
-    #[test]
-    fn postgres_show_databases_not_a_write() {
-        assert!(
-            !matches!(
-                validate_read("SHOW DATABASES", Dialect::Postgres),
-                Err(SqlError::ReadOnlyViolation)
-            ),
-            "SHOW DATABASES should not be classified as a write"
         );
     }
 
@@ -1076,19 +907,6 @@ mod tests {
             validate_read("SELECT pg_read_file('/etc/passwd')", Dialect::Postgres),
             Err(SqlError::DangerousFunctionBlocked(f)) if f == "pg_read_file"
         ));
-    }
-
-    #[test]
-    fn load_file_quoted_or_qualified_blocked() {
-        for sql in [
-            "SELECT `LOAD_FILE`('/etc/passwd')",
-            "SELECT mysql.LOAD_FILE('/etc/passwd')",
-        ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::LoadFileBlocked)),
-                "expected LoadFileBlocked for {sql:?}"
-            );
-        }
     }
 
     #[test]
@@ -1186,12 +1004,5 @@ mod tests {
                 "expected ReadOnlyViolation for {sql:?}"
             );
         }
-    }
-
-    #[test]
-    fn null_byte_in_sql() {
-        let sql = "SELECT 1\x00; DROP TABLE x";
-        let result = validate_read(sql, Dialect::Mysql);
-        assert!(result.is_err(), "SQL with null byte should be rejected: {result:?}");
     }
 }

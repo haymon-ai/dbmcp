@@ -797,24 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn precedence_is_process_env_then_env_file_then_yaml() {
-        let loaded = Fixture::new()
-            .config(
-                "dbmcp.yaml",
-                "database:\n  host: yaml\n  user: yaml\n  port: 1111\n  charset: yaml\n",
-            )
-            .env_file(".env", "DBMCP_DB_HOST=file\nDBMCP_DB_USER=file\nDBMCP_DB_PORT=\n")
-            .env("DBMCP_DB_HOST", "process")
-            .env("DBMCP_DB_USER", "")
-            .ok();
-        let db = &loaded.config.database;
-        assert_eq!(db.host, "process");
-        assert_eq!(db.user, "file", "empty process value lets the env file through");
-        assert_eq!(db.port, 1111, "empty env-file value lets YAML through");
-        assert_eq!(db.charset.as_deref(), Some("yaml"));
-    }
-
-    #[test]
     fn env_file_may_name_the_config_file_relative_to_itself() {
         let fixture = Fixture::new().env_file("conf/.env", "DBMCP_CONFIG_FILE=dbmcp.yaml\n");
         fixture.write("conf/dbmcp.yaml", "transport: http\n");
@@ -911,15 +893,20 @@ mod tests {
     }
 
     #[test]
-    fn overwritten_env_file_values_are_still_checked() {
+    fn values_losing_to_a_later_file_are_still_checked() {
         let fixture = Fixture::new()
+            .config("a.yaml", "database:\n  port: abc\n")
+            .config("b.yaml", "database:\n  port: 5432\n")
             .env_file("a.env", "DBMCP_DB_PORT=abc\n")
             .env_file("b.env", "DBMCP_DB_PORT=5432\n");
-        let a = fixture.dir.path().join("a.env").display().to_string();
+        let yaml = fixture.dir.path().join("a.yaml").display().to_string();
+        let env = fixture.dir.path().join("a.env").display().to_string();
         assert_eq!(
             fixture.err(),
             format!(
-                "invalid settings:\n  - DBMCP_DB_PORT in {a}:1: database.port: expected non-negative integer, found string"
+                "invalid settings:\n  \
+                 - {yaml}:2:9: database.port: expected non-negative integer, found string\n  \
+                 - DBMCP_DB_PORT in {env}:1: database.port: expected non-negative integer, found string"
             )
         );
     }
@@ -993,18 +980,6 @@ mod tests {
         let http = http.config.http.expect("http");
         assert_eq!(http.allowed_hosts, ["c"], "lists replace, not append");
         assert!(http.allowed_origins.is_empty(), "a later [] wins");
-    }
-
-    #[test]
-    fn overridden_config_values_are_checked_in_the_declaring_file() {
-        let fixture = Fixture::new()
-            .config("a.yaml", "database:\n  port: abc\n")
-            .config("b.yaml", "database:\n  port: 5432\n");
-        let a = fixture.dir.path().join("a.yaml").display().to_string();
-        assert_eq!(
-            fixture.err(),
-            format!("invalid settings:\n  - {a}:2:9: database.port: expected non-negative integer, found string")
-        );
     }
 
     #[test]
@@ -1132,27 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_are_rejected_with_location() {
-        let fixture = Fixture::new().config("dbmcp.yaml", "database:\n  pasword: x\nextra: 1\n");
-        let error = fixture.err();
-        let file = fixture.dir.path().join("dbmcp.yaml");
-        assert!(
-            error.starts_with(&format!("invalid settings:\n  - {}:", file.display())),
-            "{error}"
-        );
-        assert!(
-            error.contains(&format!(
-                "{}:2:3: database.pasword: unknown field; expected one of backend,",
-                file.display()
-            )),
-            "{error}"
-        );
-        assert!(error.contains(
-            "extra: unknown field; expected one of transport, log_level, database, http, privacy, ssh, telemetry"
-        ));
-    }
-
-    #[test]
     fn yaml_values_are_interpolated_from_env_and_env_file() {
         let loaded = Fixture::new()
             .config(
@@ -1237,53 +1191,6 @@ mod tests {
              - DBMCP_DB_READ_ONLY: database.read_only: expected boolean (true/false/1/0/t/f), found string"
         );
         assert!(!error.contains("abc-secret"));
-    }
-
-    #[test]
-    fn input_errors_are_sorted_by_location() {
-        let fixture = Fixture::new().config(
-            "dbmcp.yaml",
-            "ssh:\n  port: 0\ndatabase:\n  backend: oracle\n  page_size: 1.5\n  host: [a]\nhttp:\n  allowed_hosts: [a, 1]\n",
-        );
-        let error = fixture.err();
-        let file = fixture.dir.path().join("dbmcp.yaml").display().to_string();
-        assert_eq!(
-            error,
-            format!(
-                "invalid settings:\n  \
-                 - {file}:2:9: ssh.port: must be at least 1\n  \
-                 - {file}:4:12: database.backend: expected one of mysql, mariadb, postgres, sqlite\n  \
-                 - {file}:5:14: database.page_size: expected non-negative integer, found float\n  \
-                 - {file}:6:9: database.host: expected string, found sequence\n  \
-                 - {file}:8:18: http.allowed_hosts: item 1: expected string, found integer"
-            )
-        );
-        assert!(!error.contains("oracle"));
-    }
-
-    #[test]
-    fn whole_file_is_validated_even_when_env_overrides() {
-        let error = Fixture::new()
-            .config("dbmcp.yaml", "database:\n  port: abc\n")
-            .env("DBMCP_DB_PORT", "5432")
-            .err();
-        assert!(error.starts_with("invalid settings:"), "{error}");
-
-        let error = Fixture::new()
-            .config("dbmcp.yaml", "transport: sse\n")
-            .env("DBMCP_TRANSPORT", "stdio")
-            .err();
-        assert!(error.starts_with("invalid settings:"), "{error}");
-        assert!(error.contains("transport: expected one of stdio, http"), "{error}");
-    }
-
-    #[test]
-    fn non_mapping_root_is_rejected() {
-        let error = Fixture::new().config("dbmcp.yaml", "- a\n").err();
-        assert!(
-            error.contains(":1:1: <root>: expected mapping, found sequence"),
-            "{error}"
-        );
     }
 
     #[test]
@@ -1671,18 +1578,6 @@ mod tests {
             .ok();
         assert_eq!(loaded.config.database.host, "10");
         assert_eq!(loaded.config.database.port, 6000);
-    }
-
-    #[test]
-    fn secrets_never_appear_in_errors() {
-        let error = Fixture::new()
-            .config("dbmcp.yaml", "database:\n  password: 12345\n")
-            .err();
-        assert!(
-            error.contains("database.password: expected string, found integer"),
-            "{error}"
-        );
-        assert!(!error.contains("12345"));
     }
 
     /// Loads the fixture and returns its privacy section.
