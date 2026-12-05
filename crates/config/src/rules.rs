@@ -175,11 +175,12 @@ pub(crate) fn resolve(
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
 fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagnostic> {
+    let catalog = catalog.filter(|catalog| !catalog.is_empty());
     let keys: Vec<[Segment; 4]> = columns
         .iter()
         .map(|column| {
             let mut key = column.key.clone();
-            if let Some(catalog) = catalog.filter(|catalog| !catalog.is_empty())
+            if let Some(catalog) = catalog
                 && key[0].matches(catalog)
             {
                 key[0] = Segment::exact(catalog);
@@ -207,7 +208,6 @@ fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagno
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
         }
-        // First match wins, so a shadowed key never applies.
         if !shadowed(key, &keys[..index]) {
             continue;
         }

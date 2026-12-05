@@ -13,14 +13,20 @@ const SEARCH_LIMIT: usize = 10_000;
 
 /// Whether earlier keys together match every name tuple `key` matches.
 ///
-/// `key` must match some name tuple. A single earlier key that does is
-/// always found; past an internal search limit the union counts as not.
+/// A key that matches no name tuple is never shadowed. A single earlier key
+/// that matches every one is always found; past an internal search limit the
+/// union counts as not.
 #[must_use]
 pub fn shadowed(key: &[Segment], earlier: &[impl AsRef<[Segment]>]) -> bool {
     let key = [steps(key)];
     let earlier = all_steps(earlier);
-    escapes(&key, &[])
-        && (earlier.iter().any(|one| !escapes(&key, std::slice::from_ref(one))) || !escapes(&key, &earlier))
+    escapes(&key, &[]) != Some(false)
+        && match escapes(&key, &earlier) {
+            Some(escaped) => !escaped,
+            None => earlier
+                .iter()
+                .any(|one| escapes(&key, std::slice::from_ref(one)) == Some(false)),
+        }
 }
 
 /// Whether `candidate` is the first match for some name tuple `key` matches, after `earlier`.
@@ -28,13 +34,13 @@ pub fn shadowed(key: &[Segment], earlier: &[impl AsRef<[Segment]>]) -> bool {
 /// Gives up and returns `true` past an internal search limit.
 #[must_use]
 pub fn first_match(key: &[Segment], candidate: &[Segment], earlier: &[impl AsRef<[Segment]>]) -> bool {
-    escapes(&[steps(key), steps(candidate)], &all_steps(earlier))
+    escapes(&[steps(key), steps(candidate)], &all_steps(earlier)) != Some(false)
 }
 
 /// Whether some name tuple every key in `within` matches escapes every key in `earlier`.
 ///
-/// Gives up and returns `true` past [`SEARCH_LIMIT`].
-fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> bool {
+/// `None` when the search gives up past [`SEARCH_LIMIT`].
+fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> Option<bool> {
     let symbols = minterms(within.iter().chain(earlier));
     let start = State {
         within: vec![0; within.len()],
@@ -45,13 +51,13 @@ fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> bool {
     let mut queue = VecDeque::from([start]);
     while let Some(state) = queue.pop_front() {
         if seen.len() > SEARCH_LIMIT {
-            return true;
+            return None;
         }
         if state.filled
             && state.within.iter().zip(within).all(|(&at, key)| at == key.len())
             && !state.earlier.iter().any(|&(index, at)| at == earlier[index].len())
         {
-            return true;
+            return Some(true);
         }
         let mut next = Vec::new();
         for (index, &at) in state.within.iter().enumerate() {
@@ -90,7 +96,7 @@ fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> bool {
             }
         }
     }
-    false
+    Some(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -102,7 +108,6 @@ struct State {
     filled: bool,
 }
 
-/// One piece of a joined key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Token(Token),
@@ -120,7 +125,6 @@ enum Symbol {
     Separator,
 }
 
-/// Joins a key's segments into one step list.
 fn steps(key: &[Segment]) -> Vec<Step> {
     let mut steps = Vec::new();
     for (index, segment) in key.iter().enumerate() {
@@ -128,19 +132,23 @@ fn steps(key: &[Segment]) -> Vec<Step> {
             steps.push(Step::Separator);
         }
         match segment {
-            Segment::Exact(literal) => steps.extend(literal.0.chars().map(|c| Step::Token(Token::Char(c)))),
+            Segment::Exact(_) => steps.extend(
+                segment
+                    .as_exact()
+                    .into_iter()
+                    .flat_map(str::chars)
+                    .map(|c| Step::Token(Token::Char(c))),
+            ),
             Segment::Glob(glob) => steps.extend(glob.tokens.iter().copied().map(Step::Token)),
         }
     }
     steps
 }
 
-/// Joins every key of `keys`.
 fn all_steps(keys: &[impl AsRef<[Segment]>]) -> Vec<Vec<Step>> {
     keys.iter().map(|key| steps(key.as_ref())).collect()
 }
 
-/// Cuts the alphabet of `keys` into minterms.
 fn minterms<'k>(keys: impl IntoIterator<Item = &'k Vec<Step>>) -> Vec<Symbol> {
     let mut symbols: BTreeSet<Symbol> = keys
         .into_iter()

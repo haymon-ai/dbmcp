@@ -297,7 +297,6 @@ pub(crate) fn into_result(diagnostics: Vec<Diagnostic>) -> Result<(), Vec<Diagno
     }
 }
 
-/// Names the rules that shadow a key: one alone, several collectively.
 fn shadowing(others: &[String]) -> String {
     match others {
         [other] => format!("rule {other} matches it"),

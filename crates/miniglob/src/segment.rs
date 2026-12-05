@@ -37,7 +37,7 @@ impl Segment {
 
 /// Folded literal text; built only by [`Segment::exact`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Literal(pub(crate) String);
+pub struct Literal(String);
 
 /// A folded segment holding at least one `*`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
