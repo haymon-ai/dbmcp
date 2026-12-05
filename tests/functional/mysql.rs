@@ -5851,20 +5851,6 @@ async fn test_objects_kind_database_rejects_database_parameter() {
 }
 
 #[tokio::test]
-async fn test_objects_kind_database_treats_blank_search_as_unset() {
-    let response = handler(false, false, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            search: Some("  ".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("blank search lists every database");
-    let dbs = response.objects.into_brief().expect("database names");
-    assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
-}
-
-#[tokio::test]
 async fn test_write_drop_database_evicts_its_pool() {
     // One session per pool: the session that drops its own default database
     // is the one a later call on that database would reuse.

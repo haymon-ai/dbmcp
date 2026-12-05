@@ -146,9 +146,8 @@ pub async fn paginate<T, E>(
 
 /// Fetches one page of a brief/detailed `objects` tool response.
 ///
-/// Trims `search` and drops it when blank, then runs `brief` or `full`
-/// depending on `detail`. Both closures receive the [`Page`] and the
-/// normalised search pattern; `brief` returns entity names, `full`
+/// Runs `brief` or `full` depending on `detail`. Both closures receive
+/// the [`Page`] and the search pattern; `brief` returns entity names, `full`
 /// returns name → metadata pairs in the SQL `ORDER BY` order. Paging
 /// follows [`paginate`].
 ///
@@ -163,14 +162,12 @@ pub async fn list_objects<E>(
     brief: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<String>, E>,
     full: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<(String, Value)>, E>,
 ) -> Result<ListObjectsResponse, E> {
-    let pattern = search.map(str::trim).filter(|s| !s.is_empty());
-
     if detail == Detail::Full {
-        let (rows, next_cursor) = paginate(cursor, page_size, |page| full(page, pattern)).await?;
+        let (rows, next_cursor) = paginate(cursor, page_size, |page| full(page, search)).await?;
         return Ok(ListObjectsResponse::detailed(rows.into_iter().collect(), next_cursor));
     }
 
-    let (names, next_cursor) = paginate(cursor, page_size, |page| brief(page, pattern)).await?;
+    let (names, next_cursor) = paginate(cursor, page_size, |page| brief(page, search)).await?;
     Ok(ListObjectsResponse::brief(names, next_cursor))
 }
 
@@ -400,30 +397,5 @@ mod tests {
         let map = response.objects.as_detailed().expect("detailed objects");
         assert_eq!(map.keys().collect::<Vec<_>>(), ["b", "a"]);
         assert!(response.next_cursor.is_none());
-    }
-
-    #[tokio::test]
-    async fn list_objects_trims_search_and_drops_blank() {
-        for (search, expected) in [
-            (None, None),
-            (Some(""), None),
-            (Some("   "), None),
-            (Some("  ord "), Some("ord")),
-        ] {
-            let mut seen = None;
-            let _ = list_objects(
-                None,
-                5,
-                search,
-                Detail::Names,
-                async |_, pattern| {
-                    seen = Some(pattern.map(str::to_owned));
-                    Ok::<_, Infallible>(Vec::new())
-                },
-                async |_, _| unreachable!(),
-            )
-            .await;
-            assert_eq!(seen, Some(expected.map(str::to_owned)), "search = {search:?}");
-        }
     }
 }

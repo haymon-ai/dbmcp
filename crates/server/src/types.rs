@@ -111,13 +111,11 @@ pub fn unavailable_kind(kind: &str, reason: &str) -> rmcp::ErrorData {
 
 /// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
 ///
-/// A blank `search` counts as unset, as in [`list_objects`](crate::listing::list_objects).
-///
 /// # Errors
 ///
 /// Returns an invalid-params error when either option is set.
 pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<(), rmcp::ErrorData> {
-    if search.is_some_and(|s| !s.trim().is_empty()) || detail == Detail::Full {
+    if search.is_some() || detail == Detail::Full {
         Err(rmcp::ErrorData::invalid_params(
             format!("kind `{kind}` lists names only: omit `search` and `detail`"),
             None,
@@ -127,7 +125,7 @@ pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<()
     }
 }
 
-/// Deserializes an optional name, trimmed; a blank one counts as unset.
+/// Deserializes an optional string, trimmed; a blank one counts as unset.
 ///
 /// # Errors
 ///
@@ -292,10 +290,8 @@ mod tests {
     }
 
     #[test]
-    fn names_only_treats_blank_search_as_unset() {
+    fn names_only_rejects_search_and_full_detail() {
         assert!(names_only("view", None, Detail::Names).is_ok());
-        assert!(names_only("view", Some(""), Detail::Names).is_ok());
-        assert!(names_only("view", Some("  "), Detail::Names).is_ok());
         assert!(names_only("view", Some("ord"), Detail::Names).is_err());
         assert!(names_only("view", None, Detail::Full).is_err());
     }

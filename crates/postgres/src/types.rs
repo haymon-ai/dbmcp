@@ -36,7 +36,7 @@ pub struct ObjectsRequest {
     pub kind: ObjectKind,
     /// Optional case-insensitive filter on object names. The input is used within an `ILIKE`
     /// clause: `%` matches any sequence of characters and `_` matches any single character.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub search: Option<String>,
     /// How much metadata to return per object. Defaults to `names`.
     #[serde(default)]
@@ -55,13 +55,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn objects_request_trims_database_and_treats_blank_as_unset() {
-        let parse = |database: &str| {
-            serde_json::from_value::<ObjectsRequest>(json!({"database": database}))
-                .expect("parses")
-                .database
+    fn objects_request_trims_strings_and_treats_blank_as_unset() {
+        let parse = |value: &str| {
+            serde_json::from_value::<ObjectsRequest>(json!({"database": value, "search": value})).expect("parses")
         };
-        assert_eq!(parse("  "), None);
-        assert_eq!(parse(" app "), Some("app".into()));
+        let blank = parse("  ");
+        assert_eq!((blank.database, blank.search), (None, None));
+        let padded = parse(" app ");
+        assert_eq!(
+            (padded.database, padded.search),
+            (Some("app".into()), Some("app".into()))
+        );
     }
 }
