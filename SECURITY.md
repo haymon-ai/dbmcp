@@ -56,7 +56,7 @@ Exploits via these vectors **are** valid security vulnerabilities:
 The following are expected behavior and **not** security issues:
 
 - Read-only mode blocking write operations (this is a security feature)
-- Unauthenticated access to an HTTP server bound to loopback without `DBMCP_HTTP_AUTH_TOKEN`, or with `http.allow_unauthenticated` / `DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED` set (explicit operator opt-outs)
+- Unauthenticated access to an HTTP server bound to loopback without `http.auth_token` / `DBMCP_HTTP_AUTH_TOKEN`, or with `http.allow_unauthenticated` / `DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED` set (explicit operator opt-outs)
 - Identifier validation rejecting special characters in database or table names
 - Connection failures due to incorrect credentials or unreachable databases
 

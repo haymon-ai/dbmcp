@@ -13,8 +13,8 @@ The config file is a YAML mapping. Top-level keys are `transport` and `log_level
 - **Null** (`key:`, `key: null`, `key: ~`) means unset, as does an empty section (`ssh:`). An empty string at an integer, boolean, or list key (`port: ""`, or an unset `${PORT}`) also means unset, just like an empty `DBMCP_*` variable.
 - **Lists** are YAML sequences, or a comma-separated string (useful with `${}`: `allowed_hosts: ${HOSTS}`), and replace the default wholesale. `http.allowed_origins: []` disables server-side `Origin` validation; this is only expressible in YAML. `http.allowed_hosts: []` and `privacy.categories: []` are rejected.
 - **Tags** other than the YAML core tags (`!!str`, `!!int`, …) are an error wherever they appear. Docker Compose's `!reset` and `!override` are not supported.
-- **Maps**: [`privacy.rules`](/privacy/rules) is a mapping of named rules and the only YAML-only setting: it has no `DBMCP_*` variable. `""` there is an error, not unset; `{}` sets no rules. YAML merge keys (`<<`) work as in any YAML file.
-- The `http` section is ignored unless `transport` is `http`; the other `privacy` keys are ignored per [mode](/privacy#modes): `categories` and `model` outside `full`, all of them under `none` (where `privacy.rules` is still validated). Ignored values must still be valid: every value in the file is checked, as is every `DBMCP_*` value in the environment and env files.
+- **Maps**: [`privacy.rules`](/privacy/rules) is a mapping of named rules and the only YAML-only setting: it has no `DBMCP_*` variable. `""` there is an error, not unset; `{}` sets no rules. `telemetry.headers` and `telemetry.resource_attributes` are mappings of strings (or `key=value,…` text); the source that wins supplies the whole map, and maps from different files are never merged. YAML merge keys (`<<`) work as in any YAML file.
+- The `http` section is ignored unless `transport` is `http`; the other `privacy` keys are ignored per [mode](/privacy#modes): `categories` and `model` outside `full`, all of them under `none` (where `privacy.rules` is still validated). `telemetry.headers`, `telemetry.ssl_ca`, and `telemetry.resource_attributes` are ignored without `telemetry.endpoint`. Ignored values must still be valid: every value in the file is checked, as is every `DBMCP_*` value in the environment and env files.
 
 A full annotated example:
 
@@ -70,6 +70,6 @@ ssh:
   # local_port: 15432
 
 telemetry:
-  mode: off              # off | otlp | log (default: off)
-  # endpoint: https://otel.example.com   # your own collector; unset = the default one
+  mode: "off"            # off | otlp | log (default: off); quoted, since Helm reads a bare off as false
+  # endpoint: https://otel.example.com   # your own collector (needs mode: otlp); unset = the default one
 ```
