@@ -72,7 +72,7 @@ This project follows the [Microsoft Pragmatic Rust Guidelines](https://microsoft
 - **M-MODULE-DOCS**: Every module MUST have `//!` documentation
 - **M-CANONICAL-DOCS**: Public items MUST have `///` docs with `# Errors`, `# Panics` sections when applicable
 - **M-FIRST-DOC-SENTENCE**: Summary sentence MUST be under 15 words
-- **Errors** (project rule, stricter than M-APP-ERROR): use `thiserror` for error type derivation, no `anyhow`
+- **Errors**: use `thiserror` for error type derivation, no `anyhow`
 - **M-MIMALLOC-APPS**: Use mimalloc as global allocator
 - Backend crates: every server-authored SQL statement lives in `src/queries/` (`const` beside the `pub(crate)` fn that runs it); operations, `policy.rs`, `connection.rs`, `handler.rs` call those fns. Test fixtures exempt.
 - Backend crates: `src/tools/<tool>.rs` holds only the tool shape (consts, marker, `ToolBase` with its annotations inline, `AsyncTool`); its `invoke` forwards to the handler method in `src/operations/<tool>.rs`. Descriptions live in `assets/tools/<tool>/default.md` (`default.pinned.md` for the pinned variant).
