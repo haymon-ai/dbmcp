@@ -18,6 +18,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
+use dbmcp_miniglob::{fold, matches};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -85,7 +86,7 @@ pub(crate) fn resolve(
     operator: privacy::Operator,
 ) -> Result<Vec<privacy::ColumnRule>, Vec<Diagnostic>> {
     let backend = database.backend;
-    let pinned = database.name.as_deref().map(privacy::ColumnRule::fold);
+    let pinned = database.name.as_deref().map(fold);
     let (catalog, schema) = match backend {
         database::Backend::Mysql | database::Backend::Mariadb => (Some("def".to_owned()), pinned),
         database::Backend::Sqlite => (Some("main".to_owned()), Some("main".to_owned())),
@@ -107,10 +108,7 @@ pub(crate) fn resolve(
             let full = match key {
                 Key::Full(key) => {
                     // A wildcard catalog rules every database it matches.
-                    if catalog
-                        .as_ref()
-                        .is_some_and(|catalog| !privacy::ColumnRule::segment_matches(&key[0], catalog))
-                    {
+                    if catalog.as_ref().is_some_and(|catalog| !matches(&key[0], catalog)) {
                         foreign.push(item);
                     }
                     Some(key.clone())
@@ -218,7 +216,7 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
 ///
 /// A `*` of `key` becomes a space, which no segment holds, so only a `*` of `pattern` matches it.
 fn covers(pattern: &str, key: &str) -> bool {
-    privacy::ColumnRule::segment_matches(pattern, &key.replace('*', " "))
+    matches(pattern, &key.replace('*', " "))
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -288,11 +286,9 @@ fn key(node: &Node) -> Result<Key, String> {
     };
     let segments: Vec<&str> = text.split('.').collect();
     let key = match segments.as_slice() {
-        [table, column] => Key::Table([*table, *column].map(privacy::ColumnRule::fold)),
-        [schema, table, column] => Key::Schema([*schema, *table, *column].map(privacy::ColumnRule::fold)),
-        [catalog, schema, table, column] => {
-            Key::Full([*catalog, *schema, *table, *column].map(privacy::ColumnRule::fold))
-        }
+        [table, column] => Key::Table([*table, *column].map(fold)),
+        [schema, table, column] => Key::Schema([*schema, *table, *column].map(fold)),
+        [catalog, schema, table, column] => Key::Full([*catalog, *schema, *table, *column].map(fold)),
         _ => {
             return Err(format!(
                 "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {}",

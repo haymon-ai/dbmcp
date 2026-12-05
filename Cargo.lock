@@ -986,6 +986,7 @@ name = "dbmcp-config"
 version = "0.23.0"
 dependencies = [
  "boon",
+ "dbmcp-miniglob",
  "dbmcp-types",
  "http",
  "indexmap",
@@ -998,6 +999,10 @@ dependencies = [
  "thiserror",
  "url",
 ]
+
+[[package]]
+name = "dbmcp-miniglob"
+version = "0.23.0"
 
 [[package]]
 name = "dbmcp-mysql"
@@ -1026,6 +1031,7 @@ dependencies = [
 name = "dbmcp-policy"
 version = "0.23.0"
 dependencies = [
+ "dbmcp-miniglob",
  "dbmcp-privacy",
  "dbmcp-sql",
  "dbmcp-sql-lineage",
@@ -1069,6 +1075,7 @@ dependencies = [
  "bech32",
  "bs58",
  "criterion",
+ "dbmcp-miniglob",
  "dbmcp-types",
  "fancy-regex 0.20.2",
  "getrandom 0.4.3",

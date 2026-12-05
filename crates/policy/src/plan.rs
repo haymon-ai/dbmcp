@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dbmcp_miniglob::{fold, matches};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
     Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
@@ -207,7 +208,7 @@ fn writes(
         let name = &rule.key[3];
         if rule.operator == privacy::Operator::Hash
             && hashed(name)
-            && !columns.iter().any(|column| ColumnRule::fold(&column.name) == *name)
+            && !columns.iter().any(|column| fold(&column.name) == *name)
         {
             columns.push(CatalogColumn {
                 name: name.clone(),
@@ -225,7 +226,7 @@ fn writes(
         }
         let mut folded = columns
             .iter()
-            .filter(|column| ColumnRule::fold(&column.name) == ColumnRule::fold(name))
+            .filter(|column| fold(&column.name) == fold(name))
             .peekable();
         folded.peek().is_none() || folded.any(|column| column.default)
     };
@@ -402,7 +403,7 @@ fn cascades_and_triggers(
             && let Some(other) = config.rules.iter().find(|rule| {
                 rule.operator == privacy::Operator::Hash
                     && rule_on(rule, &edge.child.relation)
-                    && rule.key[3] != ColumnRule::fold(&edge.child.column)
+                    && rule.key[3] != fold(&edge.child.column)
             })
         {
             return Err(Rejection::Computed {
@@ -456,7 +457,7 @@ fn fired<'a>(
     cascades: &'a [Cascade],
 ) -> Vec<&'a Cascade> {
     let Effects { updates, deletes, .. } = effects;
-    let same = |a: &str, b: &str| ColumnRule::fold(a) == ColumnRule::fold(b);
+    let same = |a: &str, b: &str| fold(a) == fold(b);
     let relation = |a: &RelationId, b: &RelationId| {
         same(&a.catalog, &b.catalog) && same(&a.schema, &b.schema) && same(&a.name, &b.name)
     };
@@ -560,16 +561,13 @@ fn known_name(column: &OutputColumn) -> Option<String> {
     let (Some(source), None) = (sources.next(), sources.next()) else {
         return None;
     };
-    let folded = ColumnRule::fold(&source.column);
-    (ColumnRule::fold(&column.name) == folded).then_some(folded)
+    let folded = fold(&source.column);
+    (fold(&column.name) == folded).then_some(folded)
 }
 
 /// Matches a folded rule key against a folded `catalog.schema.table.column`.
 fn key_matches(pattern: &[String; 4], key: &[String; 4]) -> bool {
-    pattern
-        .iter()
-        .zip(key)
-        .all(|(segment, name)| ColumnRule::segment_matches(segment, name))
+    pattern.iter().zip(key).all(|(segment, name)| matches(segment, name))
 }
 
 /// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
@@ -578,10 +576,10 @@ fn key_matches(pattern: &[String; 4], key: &[String; 4]) -> bool {
 #[must_use]
 pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, column: &str) -> Option<&'a ColumnRule> {
     let key = [
-        ColumnRule::fold(&relation.catalog),
-        ColumnRule::fold(&relation.schema),
-        ColumnRule::fold(&relation.name),
-        ColumnRule::fold(column),
+        fold(&relation.catalog),
+        fold(&relation.schema),
+        fold(&relation.name),
+        fold(column),
     ];
     config.rules.iter().find(|rule| key_matches(&rule.key, &key))
 }
@@ -634,12 +632,8 @@ pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool 
 fn rule_on(rule: &ColumnRule, relation: &RelationId) -> bool {
     rule.key[..3]
         .iter()
-        .zip([
-            ColumnRule::fold(&relation.catalog),
-            ColumnRule::fold(&relation.schema),
-            ColumnRule::fold(&relation.name),
-        ])
-        .all(|(segment, name)| ColumnRule::segment_matches(segment, &name))
+        .zip([fold(&relation.catalog), fold(&relation.schema), fold(&relation.name)])
+        .all(|(segment, name)| matches(segment, &name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

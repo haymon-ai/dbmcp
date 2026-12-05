@@ -24,6 +24,7 @@ repository = "https://github.com/haymon-ai/dbmcp"
 # Internal workspace crates
 dbmcp-cli = { path = "crates/cli", version = "0.23.0" }
 dbmcp-config = { path = "crates/config", version = "0.23.0" }
+dbmcp-miniglob = { path = "crates/miniglob", version = "0.23.0" }
 dbmcp-mysql = { path = "crates/mysql", version = "0.23.0" }
 dbmcp-policy = { path = "crates/policy", version = "0.23.0" }
 dbmcp-postgres = { path = "crates/postgres", version = "0.23.0" }
