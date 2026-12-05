@@ -26,6 +26,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+dbmcp-miniglob = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

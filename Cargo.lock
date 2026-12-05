@@ -934,6 +934,7 @@ version = "0.23.0"
 dependencies = [
  "dbmcp-cli",
  "dbmcp-config",
+ "dbmcp-miniglob",
  "dbmcp-mysql",
  "dbmcp-postgres",
  "dbmcp-server",
@@ -1003,11 +1004,15 @@ dependencies = [
 [[package]]
 name = "dbmcp-miniglob"
 version = "0.23.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "dbmcp-mysql"
 version = "0.23.0"
 dependencies = [
+ "dbmcp-miniglob",
  "dbmcp-policy",
  "dbmcp-privacy",
  "dbmcp-server",
@@ -1048,6 +1053,7 @@ dependencies = [
 name = "dbmcp-postgres"
 version = "0.23.0"
 dependencies = [
+ "dbmcp-miniglob",
  "dbmcp-policy",
  "dbmcp-privacy",
  "dbmcp-server",
@@ -1139,6 +1145,7 @@ dependencies = [
 name = "dbmcp-sqlite"
 version = "0.23.0"
 dependencies = [
+ "dbmcp-miniglob",
  "dbmcp-policy",
  "dbmcp-privacy",
  "dbmcp-server",
@@ -1180,6 +1187,7 @@ version = "0.23.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "dbmcp-miniglob",
  "dbmcp-types",
  "getrandom 0.4.3",
  "http",
@@ -1214,6 +1222,7 @@ dependencies = [
 name = "dbmcp-types"
 version = "0.23.0"
 dependencies = [
+ "dbmcp-miniglob",
  "http",
  "secrecy",
  "serde",

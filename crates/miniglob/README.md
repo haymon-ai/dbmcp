@@ -11,6 +11,8 @@ Case-folding glob matching for dotted name keys, part of [dbmcp](https://dbmcp.h
 
 - `fold`: lowercases a key segment or a name
 - `eq_folded`: compares two names as `fold` would, without allocating
-- `matches`: matches one folded segment against a folded name, each `*` standing for any run of characters
+- `parse`: splits a key into folded segments, each `Segment::Exact` or a `*` pattern (`Segment::Glob`), or a `GlobError`
+- `Segment::exact`: folds plain text into a `Segment::Exact`, `*` included
+- `Segment::matches`: matches a segment against a folded name, each `*` standing for any run of characters
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

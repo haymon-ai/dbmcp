@@ -183,6 +183,8 @@ impl ToolHandler for MysqlHandler {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_miniglob::Segment;
+
     use super::*;
 
     fn base_config() -> database::Config {
@@ -239,7 +241,7 @@ mod tests {
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
             item: 0,
-            key: ["def", "app", "users", "email"].map(String::from),
+            key: ["def", "app", "users", "email"].map(Segment::exact),
             entity: dbmcp_types::privacy::Entity::EmailAddress,
             operator: dbmcp_types::privacy::Operator::Mask,
         };

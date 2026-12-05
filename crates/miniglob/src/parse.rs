@@ -1,0 +1,92 @@
+//! Splits a key into folded segments.
+
+use crate::segment::{Glob, Segment, Token};
+
+/// Splits `key` on `separator` into checked, folded segments.
+///
+/// Segment count is the caller's concern.
+///
+/// # Errors
+///
+/// Returns the first segment fault, left to right.
+pub fn parse(key: &str, separator: char) -> Result<Vec<Segment>, GlobError> {
+    key.split(separator).map(segment).collect()
+}
+
+/// Lexes and folds one segment.
+fn segment(text: &str) -> Result<Segment, GlobError> {
+    if text.is_empty() {
+        return Err(GlobError::EmptySegment);
+    }
+    if text.contains("**") {
+        return Err(GlobError::ConsecutiveStars);
+    }
+    if text.chars().any(char::is_whitespace) {
+        return Err(GlobError::Whitespace);
+    }
+    if text.contains(['"', '`']) {
+        return Err(GlobError::Quote);
+    }
+    if !text.contains('*') {
+        return Ok(Segment::exact(text));
+    }
+    let tokens = crate::fold(text)
+        .chars()
+        .map(|c| if c == '*' { Token::Star } else { Token::Char(c) })
+        .collect();
+    Ok(Segment::Glob(Glob { tokens }))
+}
+
+/// A malformed key; texts are value-free.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GlobError {
+    /// A segment with no chars.
+    #[error("empty segment")]
+    EmptySegment,
+    /// Two `*` in a row.
+    #[error("consecutive * in a segment")]
+    ConsecutiveStars,
+    /// A whitespace char.
+    #[error("whitespace in a segment")]
+    Whitespace,
+    /// A `"` or `` ` ``.
+    #[error("quotes are not supported; write the name as the catalog stores it")]
+    Quote,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_folds_each_segment_and_keeps_plain_ones_exact() {
+        let segments = parse("Shop.*_ID.Ärzte", '.').expect("valid key");
+        let exact: Vec<_> = segments.iter().map(Segment::as_exact).collect();
+        assert_eq!(exact, [Some("shop"), None, Some("ärzte")]);
+        assert!(segments[1].matches("order_id"));
+        assert!(!segments[1].matches("order_ID"));
+    }
+
+    #[test]
+    fn parse_reports_the_first_segment_fault() {
+        let cases = [
+            ("a..b", "empty segment"),
+            (".a", "empty segment"),
+            ("a**b.c", "consecutive * in a segment"),
+            ("a.* b", "whitespace in a segment"),
+            ("a.b\tc", "whitespace in a segment"),
+            (
+                "a.\"b\"",
+                "quotes are not supported; write the name as the catalog stores it",
+            ),
+            (
+                "a.`b`",
+                "quotes are not supported; write the name as the catalog stores it",
+            ),
+            ("a b.c**", "whitespace in a segment"),
+        ];
+        for (key, text) in cases {
+            assert_eq!(parse(key, '.').expect_err(key).to_string(), text, "{key}");
+        }
+    }
+}

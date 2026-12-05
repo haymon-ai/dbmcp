@@ -1,7 +1,9 @@
 //! Case-folding glob matching for dotted name keys.
 
 mod fold;
-mod matches;
+mod parse;
+mod segment;
 
 pub use fold::{eq_folded, fold};
-pub use matches::matches;
+pub use parse::{GlobError, parse};
+pub use segment::{Glob, Literal, Segment, covers};

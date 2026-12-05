@@ -18,7 +18,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
-use dbmcp_miniglob::{fold, matches};
+use dbmcp_miniglob::{Segment, covers, fold, parse};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -39,11 +39,11 @@ pub(crate) struct Rule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Key {
     /// `table.column`.
-    Table([String; 2]),
+    Table([Segment; 2]),
     /// `schema.table.column`.
-    Schema([String; 3]),
+    Schema([Segment; 3]),
     /// `catalog.schema.table.column`.
-    Full([String; 4]),
+    Full([Segment; 4]),
 }
 
 /// The fields a rule may set.
@@ -108,18 +108,23 @@ pub(crate) fn resolve(
             let full = match key {
                 Key::Full(key) => {
                     // A wildcard catalog rules every database it matches.
-                    if catalog.as_ref().is_some_and(|catalog| !matches(&key[0], catalog)) {
+                    if catalog.as_ref().is_some_and(|catalog| !key[0].matches(catalog)) {
                         foreign.push(item);
                     }
                     Some(key.clone())
                 }
+                // Filled segments are names, never patterns: `database.name` may hold `*`.
                 Key::Schema([schema, table, column]) => catalog
                     .clone()
-                    .map(|catalog| [catalog, schema.clone(), table.clone(), column.clone()]),
-                Key::Table([table, column]) => catalog
-                    .clone()
-                    .zip(schema.clone())
-                    .map(|(catalog, schema)| [catalog, schema, table.clone(), column.clone()]),
+                    .map(|catalog| [Segment::exact(&catalog), schema.clone(), table.clone(), column.clone()]),
+                Key::Table([table, column]) => catalog.clone().zip(schema.clone()).map(|(catalog, schema)| {
+                    [
+                        Segment::exact(&catalog),
+                        Segment::exact(&schema),
+                        table.clone(),
+                        column.clone(),
+                    ]
+                }),
             };
             let Some(key) = full else {
                 incomplete.push(item);
@@ -170,7 +175,7 @@ pub(crate) fn resolve(
 /// Reports each column listed again, and each key an earlier wildcard rule covers.
 fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
-    let mut seen: HashMap<&[String; 4], &privacy::ColumnRule> = HashMap::new();
+    let mut seen: HashMap<&[Segment; 4], &privacy::ColumnRule> = HashMap::new();
     for (index, column) in columns.iter().enumerate() {
         if let Some(first) = seen.get(&column.key) {
             let error = if first.name == column.name {
@@ -210,13 +215,6 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
         seen.insert(&column.key, column);
     }
     errors
-}
-
-/// Returns whether `pattern` matches every name `key` matches.
-///
-/// A `*` of `key` becomes a space, which no segment holds, so only a `*` of `pattern` matches it.
-fn covers(pattern: &str, key: &str) -> bool {
-    matches(pattern, &key.replace('*', " "))
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -284,34 +282,18 @@ fn key(node: &Node) -> Result<Key, String> {
         Node::Unsupported(tag) => return Err(env::unsupported_tag(tag)),
         other => return Err(unexpected("string", other)),
     };
-    let segments: Vec<&str> = text.split('.').collect();
-    let key = match segments.as_slice() {
-        [table, column] => Key::Table([*table, *column].map(fold)),
-        [schema, table, column] => Key::Schema([*schema, *table, *column].map(fold)),
-        [catalog, schema, table, column] => Key::Full([*catalog, *schema, *table, *column].map(fold)),
-        _ => {
-            return Err(format!(
-                "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {}",
-                segments.len()
-            ));
-        }
-    };
-    for &segment in &segments {
-        if segment.is_empty() {
-            return Err("empty segment".into());
-        }
-        // A segment is exact, or has `*` runs: `*` any name, `tenant_*`, `*_id`.
-        if segment.contains("**") {
-            return Err("consecutive * in a segment".into());
-        }
-        if segment.chars().any(char::is_whitespace) {
-            return Err("whitespace in a segment".into());
-        }
-        if segment.contains(['"', '`']) {
-            return Err("quotes are not supported; write the name as the catalog stores it".into());
-        }
+    let count = text.split('.').count();
+    if !(2..=4).contains(&count) {
+        return Err(format!(
+            "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {count}"
+        ));
     }
-    Ok(key)
+    let segments = parse(text, '.').map_err(|error| error.to_string())?;
+    Ok(match count {
+        2 => Key::Table(segments.try_into().expect("two segments")),
+        3 => Key::Schema(segments.try_into().expect("three segments")),
+        _ => Key::Full(segments.try_into().expect("four segments")),
+    })
 }
 
 fn entity(node: &Node) -> Result<Entity, String> {
@@ -350,12 +332,17 @@ mod tests {
     use super::*;
     use crate::validate::database::tests::db_config;
 
+    /// Parses full keys as the resolver's expected output.
+    fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
+        texts.iter().map(|text| parse(text, '.').expect("valid key")).collect()
+    }
+
     /// Resolves `rules` of `(name, keys)` on `backend`; returns full keys or error messages.
     fn resolved(
         backend: database::Backend,
         name: Option<&str>,
         rules: &[(&str, &[&str])],
-    ) -> Result<Vec<String>, Vec<String>> {
+    ) -> Result<Vec<Vec<Segment>>, Vec<String>> {
         let rules: Vec<Rule> = rules
             .iter()
             .map(|(rule, keys)| Rule {
@@ -373,12 +360,12 @@ mod tests {
             ..db_config(backend)
         };
         resolve(&rules, &database, privacy::Operator::Hash)
-            .map(|columns| columns.iter().map(|column| column.key.join(".")).collect())
+            .map(|columns| columns.iter().map(|column| column.key.to_vec()).collect())
             .map_err(|errors| errors.iter().map(|error| error.error.to_string()).collect())
     }
 
     /// Resolves one `emails` rule over `keys`.
-    fn emails(backend: database::Backend, name: Option<&str>, keys: &[&str]) -> Result<Vec<String>, Vec<String>> {
+    fn emails(backend: database::Backend, name: Option<&str>, keys: &[&str]) -> Result<Vec<Vec<Segment>>, Vec<String>> {
         resolved(backend, name, &[("emails", keys)])
     }
 
@@ -397,11 +384,7 @@ mod tests {
             (Sqlite, Some("app.db"), "aux.users.email", "main.aux.users.email"),
         ];
         for (backend, name, key, expanded) in cases {
-            assert_eq!(
-                emails(backend, name, &[key]),
-                Ok(vec![expanded.to_owned()]),
-                "{backend} {key}"
-            );
+            assert_eq!(emails(backend, name, &[key]), Ok(keys(&[expanded])), "{backend} {key}");
         }
     }
 
@@ -466,7 +449,7 @@ mod tests {
                 Some("shop"),
                 &["*.users.email", "*.*.users.email"]
             ),
-            Ok(vec!["shop.*.users.email".to_owned(), "*.*.users.email".to_owned()])
+            Ok(keys(&["shop.*.users.email", "*.*.users.email"]))
         );
         assert_eq!(
             emails(
@@ -474,10 +457,7 @@ mod tests {
                 None,
                 &["*ef.shop.users.email", "def.tenant_*.users.email"]
             ),
-            Ok(vec![
-                "*ef.shop.users.email".to_owned(),
-                "def.tenant_*.users.email".to_owned()
-            ])
+            Ok(keys(&["*ef.shop.users.email", "def.tenant_*.users.email"]))
         );
     }
 
@@ -491,8 +471,21 @@ mod tests {
         );
         assert_eq!(
             emails(database::Backend::Postgres, Some("shop"), &["*hop.public.users.email"]),
-            Ok(vec!["*hop.public.users.email".to_owned()])
+            Ok(keys(&["*hop.public.users.email"]))
         );
+    }
+
+    #[test]
+    fn a_pinned_database_name_with_a_star_fills_a_name_not_a_pattern() {
+        use database::Backend::{Mysql, Postgres};
+        let cases = [
+            (Mysql, ["def", "tenant_*", "users", "email"]),
+            (Postgres, ["tenant_*", "public", "users", "email"]),
+        ];
+        for (backend, expanded) in cases {
+            let resolved = emails(backend, Some("Tenant_*"), &["users.email"]);
+            assert_eq!(resolved, Ok(vec![expanded.map(Segment::exact).to_vec()]), "{backend}");
+        }
     }
 
     #[test]
@@ -542,7 +535,7 @@ mod tests {
                 Some("shop"),
                 &[("ssn-mask", &["users.ssn"]), ("hash-all", &["*.*.*.ssn"])]
             ),
-            Ok(vec!["shop.public.users.ssn".to_owned(), "*.*.*.ssn".to_owned()])
+            Ok(keys(&["shop.public.users.ssn", "*.*.*.ssn"]))
         );
     }
 
@@ -566,7 +559,7 @@ mod tests {
                 Some("shop"),
                 &[("ids", &["*.*.*.*_id"]), ("users", &["*.*.*.user_*"])]
             ),
-            Ok(vec!["*.*.*.*_id".to_owned(), "*.*.*.user_*".to_owned()])
+            Ok(keys(&["*.*.*.*_id", "*.*.*.user_*"]))
         );
         // A star in the later key must meet a star in the earlier one: `a*` does not cover `*`.
         assert_eq!(
@@ -575,7 +568,7 @@ mod tests {
                 Some("shop"),
                 &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
             ),
-            Ok(vec!["*.*.*.a*".to_owned(), "*.*.*.*".to_owned()])
+            Ok(keys(&["*.*.*.a*", "*.*.*.*"]))
         );
     }
 

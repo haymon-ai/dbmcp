@@ -582,6 +582,7 @@ fn value_free(code: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_miniglob::Segment;
     use dbmcp_policy::NamePart;
 
     use super::*;
@@ -1185,7 +1186,7 @@ mod tests {
             let rule = |table: &str| dbmcp_types::privacy::ColumnRule {
                 name: table.into(),
                 item: 0,
-                key: ["app", "public", table, "email"].map(String::from),
+                key: ["app", "public", table, "email"].map(Segment::exact),
                 entity: dbmcp_types::privacy::Entity::EmailAddress,
                 operator: dbmcp_types::privacy::Operator::Hash,
             };

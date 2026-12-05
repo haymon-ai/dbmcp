@@ -13,6 +13,7 @@
 mod probe;
 mod rows;
 
+use dbmcp_miniglob::{Segment, parse};
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
 use dbmcp_sqlite::{SqliteHandler, ToolError};
 use dbmcp_types::{database, privacy};
@@ -3276,10 +3277,15 @@ fn column_rule(
     dbmcp_types::privacy::ColumnRule {
         name: format!("{table}_{column}"),
         item: 0,
-        key: ["main", "main", table, column].map(String::from),
+        key: ["main", "main", table, column].map(Segment::exact),
         entity: entity.parse().expect("known entity"),
         operator,
     }
+}
+
+/// Parses a `catalog.schema.table.column` key that may hold `*`.
+fn glob_key(text: &str) -> [Segment; 4] {
+    parse(text, '.').expect("valid key").try_into().expect("four segments")
 }
 
 /// A handler whose rules hash e-mails (`users`, `orders`, the `policy_hashed*`
@@ -3743,7 +3749,7 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
             rules: vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
-                key: ["*", "*", "*", "*_id"].map(String::from),
+                key: glob_key("*.*.*.*_id"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),
                 operator: privacy::Operator::Hash,
             }],

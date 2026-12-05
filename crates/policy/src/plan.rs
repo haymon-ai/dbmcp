@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dbmcp_miniglob::{eq_folded, fold, matches};
+use dbmcp_miniglob::{Segment, eq_folded, fold};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
     Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
@@ -174,6 +174,11 @@ fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result
     Err(Rejection::WildcardWrite)
 }
 
+/// Reads a rule's exact column name; a glob fails closed.
+fn column_of(rule: &ColumnRule) -> Result<&str, Rejection> {
+    rule.key[3].as_exact().ok_or(Rejection::WildcardWrite)
+}
+
 /// Gates written columns, server-filled `hash` columns, then cascades and triggers.
 ///
 /// A ruled value must land in a column every landing member reads back
@@ -205,13 +210,13 @@ fn writes(
         .map(|facts| facts.columns.clone())
         .unwrap_or_default();
     for rule in &config.rules {
-        let name = &rule.key[3];
+        let name = column_of(rule)?;
         if rule.operator == privacy::Operator::Hash
             && hashed(name)
             && !columns.iter().any(|column| eq_folded(&column.name, name))
         {
             columns.push(CatalogColumn {
-                name: name.clone(),
+                name: name.to_owned(),
                 star_visible: true,
                 default: true,
                 generated: true,
@@ -399,12 +404,16 @@ fn cascades_and_triggers(
         if edge.action != CascadeAction::Delete {
             let relation = fold_relation(&edge.child.relation);
             let column = fold(&edge.child.column);
-            if let Some(other) = config.rules.iter().find(|rule| {
-                rule.operator == privacy::Operator::Hash && rule_on(rule, &relation) && rule.key[3] != column
-            }) {
-                return Err(Rejection::Computed {
-                    column: column_name(&SourceRef::new(edge.child.relation.clone(), &other.key[3])),
-                });
+            for rule in &config.rules {
+                if rule.operator != privacy::Operator::Hash || !rule_on(rule, &relation) {
+                    continue;
+                }
+                let other = column_of(rule)?;
+                if other != column {
+                    return Err(Rejection::Computed {
+                        column: column_name(&SourceRef::new(edge.child.relation.clone(), other)),
+                    });
+                }
             }
         }
         let Some(child) = rule(config, &edge.child.relation, &edge.child.column)
@@ -518,19 +527,19 @@ fn row_movement(lineage: &Lineage, effects: Effects, config: &privacy::Config, n
             .collect::<Vec<_>>()
     };
     // A column no leaf reads under a rule yields empty, equal pair lists.
-    let uniform = config.rules.iter().all(|rule| {
-        let column = &rule.key[3];
+    for rule in &config.rules {
+        let column = column_of(rule)?;
         let mut sets = leaves.iter().map(|leaf| pairs(leaf, column));
-        sets.next().is_none_or(|first| {
+        let uniform = sets.next().is_none_or(|first| {
             sets.all(|set| set.iter().all(|pair| first.contains(pair)) && first.iter().all(|pair| set.contains(pair)))
-        })
-    });
-    if uniform {
-        return Ok(());
+        });
+        if !uniform {
+            return Err(Rejection::RowMovement {
+                relation: relation_name(target),
+            });
+        }
     }
-    Err(Rejection::RowMovement {
-        relation: relation_name(target),
-    })
+    Ok(())
 }
 
 /// Rejects a bare create target resolved outside the creation schema.
@@ -561,8 +570,8 @@ fn known_name(column: &OutputColumn) -> Option<String> {
 }
 
 /// Matches a folded rule key against a folded `catalog.schema.table.column`.
-fn key_matches(pattern: &[String; 4], key: &[String; 4]) -> bool {
-    pattern.iter().zip(key).all(|(segment, name)| matches(segment, name))
+fn key_matches(pattern: &[Segment; 4], key: &[String; 4]) -> bool {
+    pattern.iter().zip(key).all(|(segment, name)| segment.matches(name))
 }
 
 /// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
@@ -630,7 +639,7 @@ fn rule_on(rule: &ColumnRule, relation: &[String; 3]) -> bool {
     rule.key[..3]
         .iter()
         .zip(relation)
-        .all(|(segment, name)| matches(segment, name))
+        .all(|(segment, name)| segment.matches(name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

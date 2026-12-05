@@ -1600,12 +1600,17 @@ mod tests {
       operator: mask
 ";
 
+    /// Joins an exact rule key with dots.
+    fn dotted(key: &[dbmcp_miniglob::Segment; 4]) -> String {
+        key.each_ref().map(|s| s.as_exact().expect("exact segment")).join(".")
+    }
+
     /// Renders rules as `(name, item, key, entity, operator)`.
     fn rule_rows(privacy: &privacy::Config) -> Vec<(String, usize, String, &'static str, privacy::Operator)> {
         privacy
             .rules
             .iter()
-            .map(|r| (r.name.clone(), r.item, r.key.join("."), r.entity.as_str(), r.operator))
+            .map(|r| (r.name.clone(), r.item, dotted(&r.key), r.entity.as_str(), r.operator))
             .collect()
     }
 
@@ -1716,6 +1721,14 @@ mod tests {
             (
                 "    emails:\n      columns: ['a..c.d']\n      entity: URL\n".into(),
                 "emails: columns: item 0: empty segment",
+            ),
+            (
+                "    emails:\n      columns: ['']\n      entity: URL\n".into(),
+                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1",
+            ),
+            (
+                "    emails:\n      columns: ['a..b.c.d.e']\n      entity: URL\n".into(),
+                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 6",
             ),
             (
                 "    emails:\n      columns: ['a.b.c.d**e']\n      entity: URL\n".into(),
@@ -2027,11 +2040,7 @@ mod tests {
                     "dbmcp.yaml",
                     &format!("privacy:\n  mode: full\n  rules:\n    emails:\n      columns: [{key}]\n      entity: EMAIL_ADDRESS\n"),
                 );
-            let keys: Vec<String> = privacy_section(&fixture)
-                .rules
-                .iter()
-                .map(|r| r.key.join("."))
-                .collect();
+            let keys: Vec<String> = privacy_section(&fixture).rules.iter().map(|r| dotted(&r.key)).collect();
             assert_eq!(keys, [expanded], "{backend} {key}");
         }
     }
