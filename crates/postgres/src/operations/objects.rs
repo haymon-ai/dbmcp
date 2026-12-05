@@ -12,8 +12,6 @@ use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 impl PostgresHandler {
     /// Lists one page of database objects of the requested kind.
     ///
-    /// An unset `database` targets the active database.
-    ///
     /// # Errors
     ///
     /// Returns a [`ToolError::Mcp`] when `kind: database` is asked

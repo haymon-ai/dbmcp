@@ -146,10 +146,8 @@ pub async fn paginate<T, E>(
 
 /// Fetches one page of a brief/detailed `objects` tool response.
 ///
-/// Runs `brief` or `full` depending on `detail`. Both closures receive
-/// the [`Page`] and the search pattern; `brief` returns entity names, `full`
-/// returns name → metadata pairs in the SQL `ORDER BY` order. Paging
-/// follows [`paginate`].
+/// Runs `brief` (names) or `full` (name → metadata, in `ORDER BY` order)
+/// per `detail`; paging follows [`paginate`].
 ///
 /// # Errors
 ///
