@@ -9,8 +9,6 @@
 //! Reasons are value-free: they name the rule and the item index, never a
 //! column key.
 
-use std::collections::HashMap;
-
 use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
@@ -18,7 +16,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
-use dbmcp_miniglob::{Segment, covers, fold, parse};
+use dbmcp_miniglob::{Segment, fold, overlaps, parse, shadowed};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -168,53 +166,77 @@ pub(crate) fn resolve(
             );
         }
     }
-    errors.extend(repeats(&resolved));
-    into_result(errors).map(|()| resolved)
+    let (kept, shadows) = repeats(&resolved);
+    errors.extend(shadows);
+    into_result(errors).map(|()| kept)
 }
 
-/// Reports each column listed again, and each key an earlier wildcard rule covers.
-fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
+/// Drops alternatives their own item covers; reports repeated and shadowed items.
+///
+/// Within one item, an alternative its earlier kept alternatives cover is
+/// dropped silently. Across items, an equal key is a repeat, reported once
+/// per (item, earlier item) pair; else a key the union of every earlier
+/// kept key covers is shadowed, reported once per item.
+fn repeats(columns: &[privacy::ColumnRule]) -> (Vec<privacy::ColumnRule>, Vec<Diagnostic>) {
+    let mut kept: Vec<privacy::ColumnRule> = Vec::new();
     let mut errors = Vec::new();
-    let mut seen: HashMap<&[Segment; 4], &privacy::ColumnRule> = HashMap::new();
-    for (index, column) in columns.iter().enumerate() {
-        if let Some(first) = seen.get(&column.key) {
-            let error = if first.name == column.name {
-                ConfigError::PrivacyRuleRepeat {
-                    rule: column.name.clone(),
-                    item: column.item,
-                    first: first.item,
-                }
-            } else {
-                ConfigError::PrivacyRuleShared {
-                    rule: column.name.clone(),
-                    item: column.item,
-                    other: first.name.clone(),
-                }
-            };
-            errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
-            continue;
+    for alternatives in columns.chunk_by(|a, b| a.name == b.name && a.item == b.item) {
+        let mut own: Vec<&privacy::ColumnRule> = Vec::new();
+        for alternative in alternatives {
+            let earlier: Vec<&[Segment]> = own.iter().map(|column| column.key.as_slice()).collect();
+            if !shadowed(&alternative.key, &earlier) {
+                own.push(alternative);
+            }
         }
-        // First match wins, so a covered key never applies.
-        if let Some(other) = columns[..index].iter().find(|earlier| {
-            earlier.is_wildcard()
-                && earlier
-                    .key
+        let earlier: Vec<&[Segment]> = kept.iter().map(|column| column.key.as_slice()).collect();
+        let mut repeated: Vec<&privacy::ColumnRule> = Vec::new();
+        let mut dead: Vec<&privacy::ColumnRule> = Vec::new();
+        for column in &own {
+            if let Some(first) = kept.iter().find(|earlier| earlier.key == column.key) {
+                if !repeated
                     .iter()
-                    .zip(&column.key)
-                    .all(|(pattern, key)| covers(pattern, key))
-        }) {
+                    .any(|seen| seen.name == first.name && seen.item == first.item)
+                {
+                    repeated.push(first);
+                    let error = if first.name == column.name {
+                        ConfigError::PrivacyRuleRepeat {
+                            rule: column.name.clone(),
+                            item: column.item,
+                            first: first.item,
+                        }
+                    } else {
+                        ConfigError::PrivacyRuleShared {
+                            rule: column.name.clone(),
+                            item: column.item,
+                            other: first.name.clone(),
+                        }
+                    };
+                    errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
+                }
+            } else if shadowed(&column.key, &earlier) {
+                // First match wins, so a shadowed key never applies.
+                dead.push(column);
+            }
+        }
+        if let Some(column) = dead.first() {
+            let mut others: Vec<String> = Vec::new();
+            for earlier in &kept {
+                if !others.contains(&earlier.name) && dead.iter().any(|dead| overlaps(&earlier.key, &dead.key)) {
+                    others.push(earlier.name.clone());
+                }
+            }
             errors.push(
                 Diagnostic::new(ConfigError::PrivacyRuleShadowed {
                     rule: column.name.clone(),
                     item: column.item,
-                    other: other.name.clone(),
+                    others,
                 })
                 .involving(&[env::PRIVACY_RULES]),
             );
         }
-        seen.insert(&column.key, column);
+        kept.extend(own.into_iter().cloned());
     }
-    errors
+    (kept, errors)
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -524,8 +546,7 @@ mod tests {
                 &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
             ),
             Err(vec![
-                "privacy.rules: ssn-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
-                    .to_owned()
+                "privacy.rules: ssn-mask: columns: item 0 can never apply; rule hash-all matches it first".to_owned()
             ])
         );
         // An exact key before the wildcard narrows it and stays allowed.
@@ -548,7 +569,7 @@ mod tests {
                 &[("hash-all", &["*.*.*.ssn"]), ("tenant-mask", &["*.tenant_*.users.ssn"])]
             ),
             Err(vec![
-                "privacy.rules: tenant-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
+                "privacy.rules: tenant-mask: columns: item 0 can never apply; rule hash-all matches it first"
                     .to_owned()
             ])
         );
@@ -569,6 +590,37 @@ mod tests {
                 &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
             ),
             Ok(keys(&["*.*.*.a*", "*.*.*.*"]))
+        );
+    }
+
+    #[test]
+    fn a_key_several_earlier_rules_match_names_each_overlapping_rule_once() {
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[
+                    ("emails", &["*.*.*.email"]),
+                    ("ids", &["*.*.*.*_id", "*.*.*.user_*"]),
+                    ("all", &["*.*.*.*"]),
+                    ("users", &["users.user_id"]),
+                ]
+            ),
+            Err(vec![
+                "privacy.rules: users: columns: item 0 can never apply; rules ids, all collectively match it first"
+                    .to_owned()
+            ])
+        );
+        // An earlier item of the same rule counts too.
+        assert_eq!(
+            emails(
+                database::Backend::Postgres,
+                Some("shop"),
+                &["*.*.*.email", "users.email"]
+            ),
+            Err(vec![
+                "privacy.rules: emails: columns: item 1 can never apply; rule emails matches it first".to_owned()
+            ])
         );
     }
 

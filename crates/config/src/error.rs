@@ -119,15 +119,18 @@ pub enum ConfigError {
         other: String,
     },
 
-    /// A key whose every column an earlier wildcard rule already matches.
-    #[error("privacy.rules: {rule}: columns: item {item} can never apply; wildcard rule {other} matches it first")]
+    /// A key whose every column earlier rules already match.
+    #[error(
+        "privacy.rules: {rule}: columns: item {item} can never apply; {} first",
+        shadowing(others)
+    )]
     PrivacyRuleShadowed {
         /// The rule's name.
         rule: String,
         /// The shadowed item.
         item: usize,
-        /// The earlier wildcard rule's name.
-        other: String,
+        /// Every earlier rule matching some of its columns, in file order.
+        others: Vec<String>,
     },
 
     /// `telemetry.endpoint` is not an absolute `http` or `https` URL.
@@ -291,6 +294,14 @@ pub(crate) fn into_result(diagnostics: Vec<Diagnostic>) -> Result<(), Vec<Diagno
         Ok(())
     } else {
         Err(diagnostics)
+    }
+}
+
+/// Names the rules that shadow a key: one alone, several collectively.
+fn shadowing(others: &[String]) -> String {
+    match others {
+        [other] => format!("rule {other} matches it"),
+        others => format!("rules {} collectively match it", others.join(", ")),
     }
 }
 
