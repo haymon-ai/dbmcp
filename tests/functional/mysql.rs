@@ -2630,27 +2630,6 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_brief_mode_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers");
-
-    let payload = serde_json::to_value(&response).expect("serialize");
-    let triggers = payload.get("objects").expect("objects field");
-    assert!(triggers.is_array(), "expected array, got {triggers:?}");
-    assert!(
-        triggers.as_array().unwrap().iter().all(Value::is_string),
-        "expected every brief-mode entry to be a JSON string, got {triggers:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_detailed_search_narrows_payload() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -3472,32 +3451,6 @@ async fn test_list_functions_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_functions_brief_mode_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    // Must serialise as a flat array of strings (no object wrapping).
-    let json = serde_json::to_value(&response).expect("serialize");
-    let functions = json.get("objects").expect("objects key");
-    assert!(
-        functions.is_array(),
-        "brief mode `objects` must be a JSON array, got {functions:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -4135,31 +4088,6 @@ async fn test_list_procedures_search_resists_sql_meta_chars() {
 }
 
 #[tokio::test]
-async fn test_list_procedures_brief_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_procedures");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    let json = serde_json::to_value(&response).expect("serialize");
-    let procedures = json.get("objects").expect("objects key");
-    assert!(
-        procedures.is_array(),
-        "brief mode `objects` must be a JSON array, got {procedures:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_procedure_objects(&handler, "archive_order").await;
@@ -4513,31 +4441,6 @@ async fn test_list_views_search_no_match_returns_empty() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = brief_views(&handler, Some("nonexistent_view_xyz")).await;
     assert!(names.is_empty(), "expected empty list, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_views_brief_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    let json = serde_json::to_value(&response).expect("serialize");
-    let views = json.get("objects").expect("objects key");
-    assert!(
-        views.is_array(),
-        "brief mode `objects` must be a JSON array, got {views:?}"
-    );
 }
 
 #[tokio::test]

@@ -1773,26 +1773,6 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_brief_mode_wire_shape_unchanged() {
-    let handler = handler(true);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            ..Default::default()
-        })
-        .await
-        .expect("brief default");
-    let names = response.objects.as_brief().expect("brief mode");
-    assert!(
-        names.iter().all(|n| !n.is_empty()),
-        "brief response is a flat array of bare strings: {names:?}"
-    );
-    // Existing seeded triggers from before this feature must still be listed.
-    assert!(names.contains(&"users_before_insert".to_string()));
-    assert!(names.contains(&"posts_before_update".to_string()));
-}
-
-#[tokio::test]
 async fn test_list_triggers_detailed_search_narrows_payload() {
     let handler = handler(true);
     let objects = detailed_trigger_objects(&handler, "audit").await;

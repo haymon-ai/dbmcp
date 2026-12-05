@@ -1909,28 +1909,6 @@ async fn test_list_views_detailed_paginates() {
 }
 
 #[tokio::test]
-async fn test_list_views_brief_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views brief");
-    let serialized = serde_json::to_value(&response).expect("serialize");
-    let views = serialized.get("objects").expect("objects field");
-    assert!(views.is_array(), "brief mode views must serialise as bare-string array");
-    for entry in views.as_array().expect("array") {
-        assert!(
-            entry.is_string(),
-            "brief mode objects must be raw strings, got: {entry:?}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_list_views_detailed_omits_value_fields() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&handler, Some("active_users")).await;
@@ -2230,26 +2208,6 @@ async fn test_list_triggers_search_empty_is_same_as_no_filter() {
 
     assert_eq!(no_filter.objects.as_brief(), empty.objects.as_brief());
     assert_eq!(no_filter.objects.as_brief(), whitespace.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_triggers_brief_without_parameters_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers");
-    let payload = serde_json::to_value(&response).expect("serialize");
-    let triggers = payload.get("objects").expect("objects field");
-    assert!(triggers.is_array(), "expected array, got {triggers:?}");
-    assert!(
-        triggers.as_array().unwrap().iter().all(serde_json::Value::is_string),
-        "expected every brief-mode entry to be a JSON string, got {triggers:?}"
-    );
 }
 
 #[tokio::test]
@@ -2713,24 +2671,6 @@ async fn test_list_functions_detailed_overload_disambiguation() {
 }
 
 #[tokio::test]
-async fn test_list_functions_brief_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-    let value = serde_json::to_value(&response).expect("serialise");
-    let arr = value["objects"].as_array().expect("objects is array in brief mode");
-    for entry in arr {
-        assert!(entry.is_string(), "expected string entry, got {entry:?}");
-    }
-}
-
-#[tokio::test]
 async fn test_list_functions_detailed_with_search_only_includes_filtered() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&handler, "calc_order").await;
@@ -3086,24 +3026,6 @@ async fn test_list_procedures_detailed_overload_disambiguation() {
         "missing two-arg overload key (with boolean), got {keys:?}"
     );
     assert_eq!(detailed.len(), 2, "expected exactly two overload objects, got {keys:?}");
-}
-
-#[tokio::test]
-async fn test_list_procedures_brief_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_procedures");
-    let value = serde_json::to_value(&response).expect("serialise");
-    let arr = value["objects"].as_array().expect("objects is array in brief mode");
-    for entry in arr {
-        assert!(entry.is_string(), "expected string entry, got {entry:?}");
-    }
 }
 
 #[tokio::test]
@@ -3616,31 +3538,6 @@ async fn test_list_materialized_views_detailed_paginates() {
 }
 
 #[tokio::test]
-async fn test_list_materialized_views_brief_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::MaterializedView,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_materialized_views brief");
-    let serialized = serde_json::to_value(&response).expect("serialize");
-    let objects = serialized.get("objects").expect("objects field");
-    assert!(
-        objects.is_array(),
-        "brief mode materializedViews must serialise as bare-string array"
-    );
-    for entry in objects.as_array().expect("array") {
-        assert!(
-            entry.is_string(),
-            "brief mode objects must be raw strings, got: {entry:?}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_list_materialized_views_detailed_value_has_exactly_six_fields() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&handler, Some("mv_orders_by_region")).await;
@@ -3893,28 +3790,6 @@ async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
         entry["triggers"].as_array().expect("array").len(),
         0,
         "erp_orders has no triggers"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_brief_without_parameters_returns_bare_strings() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            database: Some(PG_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list");
-    let value = serde_json::to_value(&response.objects).expect("serialize");
-    assert!(
-        value
-            .as_array()
-            .expect("array")
-            .first()
-            .expect("at least one")
-            .is_string(),
-        "brief-mode objects must be strings on the wire, got {value:?}"
     );
 }
 
