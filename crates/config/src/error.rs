@@ -129,7 +129,7 @@ pub enum ConfigError {
         rule: String,
         /// The shadowed item.
         item: usize,
-        /// Every earlier rule matching some of its columns, in file order.
+        /// Every earlier rule that matches some of its columns first, in file order.
         others: Vec<String>,
     },
 

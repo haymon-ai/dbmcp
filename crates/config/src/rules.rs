@@ -16,7 +16,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
-use dbmcp_miniglob::{Segment, fold, overlaps, parse, shadowed};
+use dbmcp_miniglob::{Segment, first_match, fold, parse, shadowed};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -166,77 +166,69 @@ pub(crate) fn resolve(
             );
         }
     }
-    let (kept, shadows) = repeats(&resolved);
-    errors.extend(shadows);
-    into_result(errors).map(|()| kept)
+    errors.extend(repeats(&resolved, catalog.as_deref()));
+    into_result(errors).map(|()| resolved)
 }
 
-/// Drops alternatives their own item covers; reports repeated and shadowed items.
+/// Reports each column listed again, and each key earlier keys shadow.
 ///
-/// Within one item, an alternative its earlier kept alternatives cover is
-/// dropped silently. Across items, an equal key is a repeat, reported once
-/// per (item, earlier item) pair; else a key the union of every earlier
-/// kept key covers is shadowed, reported once per item.
-fn repeats(columns: &[privacy::ColumnRule]) -> (Vec<privacy::ColumnRule>, Vec<Diagnostic>) {
-    let mut kept: Vec<privacy::ColumnRule> = Vec::new();
+/// Keys compare with a wildcard catalog that matches `catalog`, the one the
+/// backend always fills, read as that catalog.
+fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagnostic> {
+    let keys: Vec<[Segment; 4]> = columns
+        .iter()
+        .map(|column| {
+            let mut key = column.key.clone();
+            if let Some(catalog) = catalog
+                && key[0].matches(catalog)
+            {
+                key[0] = Segment::exact(catalog);
+            }
+            key
+        })
+        .collect();
     let mut errors = Vec::new();
-    for alternatives in columns.chunk_by(|a, b| a.name == b.name && a.item == b.item) {
-        let mut own: Vec<&privacy::ColumnRule> = Vec::new();
-        for alternative in alternatives {
-            let earlier: Vec<&[Segment]> = own.iter().map(|column| column.key.as_slice()).collect();
-            if !shadowed(&alternative.key, &earlier) {
-                own.push(alternative);
-            }
-        }
-        let earlier: Vec<&[Segment]> = kept.iter().map(|column| column.key.as_slice()).collect();
-        let mut repeated: Vec<&privacy::ColumnRule> = Vec::new();
-        let mut dead: Vec<&privacy::ColumnRule> = Vec::new();
-        for column in &own {
-            if let Some(first) = kept.iter().find(|earlier| earlier.key == column.key) {
-                if !repeated
-                    .iter()
-                    .any(|seen| seen.name == first.name && seen.item == first.item)
-                {
-                    repeated.push(first);
-                    let error = if first.name == column.name {
-                        ConfigError::PrivacyRuleRepeat {
-                            rule: column.name.clone(),
-                            item: column.item,
-                            first: first.item,
-                        }
-                    } else {
-                        ConfigError::PrivacyRuleShared {
-                            rule: column.name.clone(),
-                            item: column.item,
-                            other: first.name.clone(),
-                        }
-                    };
-                    errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
-                }
-            } else if shadowed(&column.key, &earlier) {
-                // First match wins, so a shadowed key never applies.
-                dead.push(column);
-            }
-        }
-        if let Some(column) = dead.first() {
-            let mut others: Vec<String> = Vec::new();
-            for earlier in &kept {
-                if !others.contains(&earlier.name) && dead.iter().any(|dead| overlaps(&earlier.key, &dead.key)) {
-                    others.push(earlier.name.clone());
-                }
-            }
-            errors.push(
-                Diagnostic::new(ConfigError::PrivacyRuleShadowed {
+    for (index, (column, key)) in columns.iter().zip(&keys).enumerate() {
+        if let Some(first) = keys[..index].iter().position(|earlier| earlier == key) {
+            let first = &columns[first];
+            let error = if first.name == column.name {
+                ConfigError::PrivacyRuleRepeat {
                     rule: column.name.clone(),
                     item: column.item,
-                    others,
-                })
-                .involving(&[env::PRIVACY_RULES]),
-            );
+                    first: first.item,
+                }
+            } else {
+                ConfigError::PrivacyRuleShared {
+                    rule: column.name.clone(),
+                    item: column.item,
+                    other: first.name.clone(),
+                }
+            };
+            errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
+            continue;
         }
-        kept.extend(own.into_iter().cloned());
+        let earlier: Vec<&[Segment]> = keys[..index].iter().map(<[Segment; 4]>::as_slice).collect();
+        // First match wins, so a shadowed key never applies.
+        if !shadowed(key, &earlier) {
+            continue;
+        }
+        let mut others: Vec<String> = Vec::new();
+        for (at, candidate) in earlier.iter().enumerate() {
+            let name = &columns[at].name;
+            if !others.contains(name) && first_match(key, candidate, &earlier[..at]) {
+                others.push(name.clone());
+            }
+        }
+        errors.push(
+            Diagnostic::new(ConfigError::PrivacyRuleShadowed {
+                rule: column.name.clone(),
+                item: column.item,
+                others,
+            })
+            .involving(&[env::PRIVACY_RULES]),
+        );
     }
-    (kept, errors)
+    errors
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -469,9 +461,9 @@ mod tests {
             emails(
                 database::Backend::Postgres,
                 Some("shop"),
-                &["*.users.email", "*.*.users.email"]
+                &["*.users.email", "*.*.orders.email"]
             ),
-            Ok(keys(&["shop.*.users.email", "*.*.users.email"]))
+            Ok(keys(&["shop.*.users.email", "*.*.orders.email"]))
         );
         assert_eq!(
             emails(
@@ -594,7 +586,8 @@ mod tests {
     }
 
     #[test]
-    fn a_key_several_earlier_rules_match_names_each_overlapping_rule_once() {
+    fn a_shadowed_key_names_each_rule_that_matches_some_of_it_first() {
+        // ids wins users.user_id before all or its own second item can.
         assert_eq!(
             resolved(
                 database::Backend::Postgres,
@@ -607,7 +600,18 @@ mod tests {
                 ]
             ),
             Err(vec![
-                "privacy.rules: users: columns: item 0 can never apply; rules ids, all collectively match it first"
+                "privacy.rules: users: columns: item 0 can never apply; rule ids matches it first".to_owned()
+            ])
+        );
+        // ssn wins ssn, all every other s* column.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("ssn", &["*.*.*.ssn"]), ("all", &["*.*.*.*"]), ("s", &["*.*.*.s*"]),]
+            ),
+            Err(vec![
+                "privacy.rules: s: columns: item 0 can never apply; rules ssn, all collectively match it first"
                     .to_owned()
             ])
         );
@@ -620,6 +624,42 @@ mod tests {
             ),
             Err(vec![
                 "privacy.rules: emails: columns: item 1 can never apply; rule emails matches it first".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_key_that_matches_no_column_is_kept() {
+        // An empty database.name fills an empty catalog; the rule stays.
+        assert_eq!(
+            emails(database::Backend::Postgres, Some(""), &["users.email"]),
+            Ok(vec![vec![
+                Segment::exact(""),
+                Segment::exact("public"),
+                Segment::exact("users"),
+                Segment::exact("email"),
+            ]])
+        );
+    }
+
+    #[test]
+    fn a_wildcard_catalog_reads_as_the_catalog_the_backend_fills() {
+        assert_eq!(
+            resolved(
+                database::Backend::Mysql,
+                None,
+                &[("a", &["*.users.ssn"]), ("b", &["*.*.users.ssn"])]
+            ),
+            Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
+        );
+        assert_eq!(
+            resolved(
+                database::Backend::Mysql,
+                None,
+                &[("a", &["*.users.*"]), ("b", &["*.*.users.ssn"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: item 0 can never apply; rule a matches it first".to_owned()
             ])
         );
     }

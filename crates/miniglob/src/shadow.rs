@@ -1,4 +1,4 @@
-//! Exact shadow and overlap checks over whole keys.
+//! Exact shadow and first-match checks over whole keys.
 //!
 //! A key's segments are joined with a separator symbol that no char matches,
 //! and the alphabet is cut into minterms: every char a key mentions, one
@@ -8,56 +8,79 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use crate::segment::{Segment, Token};
 
-/// Explored states past which [`shadowed`] gives up and reports `false`.
+/// Explored states past which a search gives up and assumes a name escapes.
 const SEARCH_LIMIT: usize = 10_000;
 
-/// Whether every name tuple `key` matches is matched by some key in `earlier`.
+/// Whether `key` matches some name tuple and every one is matched by some key in `earlier`.
 ///
 /// Gives up and returns `false` past an internal search limit; earlier keys
 /// still win then, so a missed shadow only leaves a dead later key.
 #[must_use]
 pub fn shadowed(key: &[Segment], earlier: &[&[Segment]]) -> bool {
-    let later = steps(key);
+    let key = [steps(key)];
     let earlier: Vec<Vec<Step>> = earlier.iter().map(|key| steps(key)).collect();
-    let symbols = minterms(std::iter::once(&later).chain(&earlier));
+    escapes(&key, &[]) && !escapes(&key, &earlier)
+}
+
+/// Whether `candidate` is the first match for some name tuple `key` matches, after `earlier`.
+///
+/// Gives up and returns `true` past an internal search limit.
+#[must_use]
+pub fn first_match(key: &[Segment], candidate: &[Segment], earlier: &[&[Segment]]) -> bool {
+    let earlier: Vec<Vec<Step>> = earlier.iter().map(|key| steps(key)).collect();
+    escapes(&[steps(key), steps(candidate)], &earlier)
+}
+
+/// Whether some name tuple every key in `within` matches escapes every key in `earlier`.
+///
+/// Gives up and returns `true` past [`SEARCH_LIMIT`].
+fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> bool {
+    let symbols = minterms(within.iter().chain(earlier));
     let start = State {
-        later: 0,
-        earlier: closure(&earlier, (0..earlier.len()).map(|index| (index, 0))),
+        within: vec![0; within.len()],
+        earlier: closure(earlier, (0..earlier.len()).map(|index| (index, 0))),
         filled: false,
     };
     let mut seen = HashSet::from([start.clone()]);
     let mut queue = VecDeque::from([start]);
     while let Some(state) = queue.pop_front() {
         if seen.len() > SEARCH_LIMIT {
-            return false;
+            return true;
         }
-        if state.later == later.len()
-            && state.filled
+        if state.filled
+            && state.within.iter().zip(within).all(|(&at, key)| at == key.len())
             && !state.earlier.iter().any(|&(index, at)| at == earlier[index].len())
         {
-            return false;
+            return true;
         }
         let mut next = Vec::new();
-        if later.get(state.later) == Some(&Step::Token(Token::Star)) {
-            next.push(State {
-                later: state.later + 1,
-                ..state.clone()
-            });
+        for (index, &at) in state.within.iter().enumerate() {
+            if within[index].get(at) == Some(&Step::Token(Token::Star)) {
+                let mut skipped = state.clone();
+                skipped.within[index] = at + 1;
+                next.push(skipped);
+            }
         }
         for symbol in &symbols {
             let Some(filled) = fill(state.filled, *symbol) else {
                 continue;
             };
-            let Some(at) = advance(&later, state.later, *symbol) else {
+            let Some(moved) = state
+                .within
+                .iter()
+                .zip(within)
+                .map(|(&at, key)| advance(key, at, *symbol))
+                .collect::<Option<Vec<usize>>>()
+            else {
                 continue;
             };
-            let moved = state
+            let earlier_moved = state
                 .earlier
                 .iter()
                 .filter_map(|&(index, at)| advance(&earlier[index], at, *symbol).map(|at| (index, at)));
             next.push(State {
-                later: at,
-                earlier: closure(&earlier, moved),
+                within: moved,
+                earlier: closure(earlier, earlier_moved),
                 filled,
             });
         }
@@ -67,50 +90,14 @@ pub fn shadowed(key: &[Segment], earlier: &[&[Segment]]) -> bool {
             }
         }
     }
-    true
-}
-
-/// Whether some name tuple matches both keys.
-#[must_use]
-pub fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
-    let (a, b) = (steps(a), steps(b));
-    let symbols = minterms([&a, &b]);
-    let mut seen = HashSet::from([(0, 0, false)]);
-    let mut queue = VecDeque::from([(0, 0, false)]);
-    while let Some((at_a, at_b, filled)) = queue.pop_front() {
-        if at_a == a.len() && at_b == b.len() && filled {
-            return true;
-        }
-        let mut next = Vec::new();
-        if a.get(at_a) == Some(&Step::Token(Token::Star)) {
-            next.push((at_a + 1, at_b, filled));
-        }
-        if b.get(at_b) == Some(&Step::Token(Token::Star)) {
-            next.push((at_a, at_b + 1, filled));
-        }
-        for symbol in &symbols {
-            if let (Some(filled), Some(at_a), Some(at_b)) = (
-                fill(filled, *symbol),
-                advance(&a, at_a, *symbol),
-                advance(&b, at_b, *symbol),
-            ) {
-                next.push((at_a, at_b, filled));
-            }
-        }
-        for state in next {
-            if seen.insert(state) {
-                queue.push_back(state);
-            }
-        }
-    }
     false
 }
 
-/// One search state of [`shadowed`].
+/// One search state of [`escapes`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct State {
-    /// The later key's position.
-    later: usize,
+    /// Every `within` key's position.
+    within: Vec<usize>,
     /// Every earlier key's reachable positions, as `(key, position)`.
     earlier: BTreeSet<(usize, usize)>,
     /// Whether the current segment's name holds a char yet.
@@ -260,23 +247,40 @@ mod tests {
     }
 
     #[test]
-    fn overlaps_finds_a_name_tuple_both_keys_match() {
-        let cases = [
-            ("a.b.c.d", "a.b.c.d", true),
-            ("A.b.c.d", "a.B.c.d", true),
-            ("a.b.c.d", "a.b.c.e", false),
-            ("*.*.*.ssn", "a.b.c.ssn", true),
-            ("*.*.*.*_id", "*.*.*.user_*", true),
-            ("*.*.*.a*", "*.*.*.b*", false),
-            ("*.*.*.*a", "*.*.*.a*", true),
-            ("*.*.*.x*y", "*.*.*.x", false),
+    fn shadowed_needs_the_later_key_to_match_some_name() {
+        // An empty segment matches no name, so nothing shadows the key.
+        let empty = vec![Segment::exact(""), Segment::exact("b")];
+        assert!(!shadowed(&empty, &[]));
+        assert!(!shadowed(&empty, &[&key("*.*")]));
+    }
+
+    #[test]
+    fn first_match_finds_a_name_the_candidate_wins() {
+        let cases: &[(&str, &str, &[&str], bool)] = &[
+            ("a.b.c.d", "a.b.c.d", &[], true),
+            ("A.b.c.d", "a.B.c.d", &[], true),
+            ("a.b.c.d", "a.b.c.e", &[], false),
+            ("a.b.c.ssn", "*.*.*.ssn", &[], true),
+            ("*.*.*.*_id", "*.*.*.user_*", &[], true),
+            ("*.*.*.a*", "*.*.*.b*", &[], false),
+            ("*.*.*.*a", "*.*.*.a*", &[], true),
+            ("*.*.*.x*y", "*.*.*.x", &[], false),
             // A star never spans a separator.
-            ("a.b.*", "a.*.c.d", false),
-            ("*.c.d.*", "a.b.c.d", false),
+            ("a.b.*", "a.*.c.d", &[], false),
+            ("*.c.d.*", "a.b.c.d", &[], false),
+            // An earlier key wins what it matches first.
+            ("a.b.c.user_id", "*.*.*.*", &["*.*.*.*_id"], false),
+            ("*.*.*.s*", "*.*.*.*", &["*.*.*.ssn"], true),
+            ("*.*.*.s*", "*.*.*.*", &["*.*.*.ssn", "*.*.*.s*"], false),
         ];
-        for (a, b, expected) in cases {
-            assert_eq!(overlaps(&key(a), &key(b)), expected, "{a} {b}");
-            assert_eq!(overlaps(&key(b), &key(a)), expected, "{b} {a}");
+        for (key_text, candidate, earlier, expected) in cases {
+            let earlier: Vec<Vec<Segment>> = earlier.iter().map(|text| key(text)).collect();
+            let earlier: Vec<&[Segment]> = earlier.iter().map(Vec::as_slice).collect();
+            assert_eq!(
+                first_match(&key(key_text), &key(candidate), &earlier),
+                *expected,
+                "{key_text} {candidate} after {earlier:?}"
+            );
         }
     }
 
