@@ -62,27 +62,19 @@ pub trait ToolHandler: Sized + Send + Sync + 'static {
 /// Supplies extra context appended to selected tool error messages.
 ///
 /// [`crate::Server`] places it in each request's extensions. The callback
-/// sees each tool error; when it returns `Some(context)`, the message becomes
-/// `<message> (<context>)` before [`ToolHandler::redact_error`] runs, so the
+/// sees the [`Outcome`] of each error a tool returns; when it returns
+/// `Some(context)`, the message becomes `<message> (<context>)` before [`ToolHandler::redact_error`] runs, so the
 /// context is redacted too.
 #[derive(Clone)]
 pub struct ErrorContext(Arc<ContextFn>);
 
 /// Callback behind [`ErrorContext`]: returns context for a tool error, if any.
-type ContextFn = dyn Fn(&ErrorData) -> Option<String> + Send + Sync;
+type ContextFn = dyn Fn(Outcome) -> Option<String> + Send + Sync;
 
 impl ErrorContext {
-    /// Creates a context from a callback evaluated on every tool error.
-    pub fn new(context: impl Fn(&ErrorData) -> Option<String> + Send + Sync + 'static) -> Self {
+    /// Creates a context from a callback evaluated on each error a tool returns.
+    pub fn new(context: impl Fn(Outcome) -> Option<String> + Send + Sync + 'static) -> Self {
         Self(Arc::new(context))
-    }
-
-    /// Returns `error`'s message, with ` (<context>)` appended when available.
-    fn annotate(&self, error: ErrorData) -> String {
-        match (self.0)(&error) {
-            Some(context) => format!("{} ({context})", error.message),
-            None => error.message.into_owned(),
-        }
     }
 }
 
@@ -263,9 +255,9 @@ fn invoke_without_params<H: ToolHandler, T: AsyncTool<H>>(handler: &H, part: Cal
 
 /// Runs tool `T`, marks its result untrusted, and records the call.
 ///
-/// The call is timed from `started`; a rejected `params` is returned as is. A tool error becomes an `isError`
-/// result carrying only the message; only a failure to serialize the output is
-/// a protocol error. A cancelled call (client cancellation or the session
+/// The call is timed from `started`; a rejected `params` is returned as is. Any
+/// tool error, including an output serialization failure, becomes an `isError`
+/// result carrying only the message. A cancelled call (client cancellation or the session
 /// ending, as at shutdown) drops the tool's future at once, releasing its
 /// connection, and becomes an `isError` result too.
 fn run<H: ToolHandler, T: AsyncTool<H>>(
@@ -275,24 +267,23 @@ fn run<H: ToolHandler, T: AsyncTool<H>>(
     started: Instant,
 ) -> ToolFuture<'_> {
     Box::pin(async move {
-        let (outcome, mut result) = match params {
-            Ok(params) => tokio::select! {
-                called = call::<H, T>(handler, params, part.context.as_ref()) => called,
-                () = part.cancel.cancelled() => (
-                    Outcome::Cancelled,
-                    Ok(CallToolResult::error(vec![ContentBlock::text(CANCELLED)])),
-                ),
-            },
+        let (outcome, result) = match params {
+            Ok(params) => {
+                let (outcome, mut result) = tokio::select! {
+                    called = call::<H, T>(handler, params, part.context.as_ref()) => called,
+                    () = part.cancel.cancelled() => (
+                        Outcome::Cancelled,
+                        CallToolResult::error(vec![ContentBlock::text(CANCELLED)]),
+                    ),
+                };
+                if outcome == Outcome::Ok {
+                    record_output(T::name(), &result);
+                }
+                mark_untrusted(&mut result);
+                (outcome, Ok(result))
+            }
             Err(error) => (outcome(&error), Err(error)),
         };
-        if outcome == Outcome::Ok
-            && let Ok(result) = &result
-        {
-            record_output(T::name(), result);
-        }
-        if let Ok(result) = &mut result {
-            mark_untrusted(result);
-        }
         dbmcp_telemetry::tool_call(
             T::name(),
             outcome,
@@ -325,32 +316,26 @@ async fn call<H: ToolHandler, T: AsyncTool<H>>(
     handler: &H,
     params: T::Parameter,
     context: Option<&ErrorContext>,
-) -> (Outcome, Result<CallToolResult, ErrorData>) {
-    match T::invoke(handler, params).await {
+) -> (Outcome, CallToolResult) {
+    let error = match T::invoke(handler, params).await {
         Ok(output) => match serde_json::to_value(output) {
-            Ok(value) => (Outcome::Ok, Ok(CallToolResult::structured(value))),
-            Err(error) => (
-                Outcome::ToolError,
-                Err(ErrorData::internal_error(
-                    format!("Failed to serialize structured content: {error}"),
-                    None,
-                )),
-            ),
+            Ok(value) => return (Outcome::Ok, CallToolResult::structured(value)),
+            Err(error) => ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None),
         },
-        Err(error) => {
-            let error = error.into();
-            let outcome = outcome(&error);
-            if let Some(gate) = gate(&error, outcome) {
-                dbmcp_telemetry::record_refusal(T::name(), gate);
-            }
-            let message = match context {
-                Some(context) => context.annotate(error),
-                None => error.message.into_owned(),
-            };
-            let result = CallToolResult::error(vec![ContentBlock::text(handler.redact_error(&message))]);
-            (outcome, Ok(result))
-        }
+        Err(error) => error.into(),
+    };
+    let outcome = outcome(&error);
+    if let Some(gate) = gate(&error, outcome) {
+        dbmcp_telemetry::record_refusal(T::name(), gate);
     }
+    let message = match context.and_then(|context| (context.0)(outcome)) {
+        Some(context) => format!("{} ({context})", error.message),
+        None => error.message.into_owned(),
+    };
+    (
+        outcome,
+        CallToolResult::error(vec![ContentBlock::text(handler.redact_error(&message))]),
+    )
 }
 
 fn outcome(error: &ErrorData) -> Outcome {
@@ -646,20 +631,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn error_context_callback_sees_the_error() {
+    async fn error_context_callback_sees_the_outcome() {
         let handler = Handler::new(false);
-        let context = ErrorContext::new(|error| error.message.contains("Duplicate").then(|| "seen".into()));
-        let output = invoke::<Handler, FailingTool>(
-            &handler,
-            JsonObject::new(),
-            CallPart {
-                context: Some(context),
-                ..CallPart::default()
-            },
-        )
-        .await;
+        let context = ErrorContext::new(|outcome| (outcome == Outcome::Connection).then(|| "seen".into()));
 
-        assert_eq!(error_text(&output), format!("{ERROR} (seen)"));
+        let part = || CallPart {
+            context: Some(context.clone()),
+            ..CallPart::default()
+        };
+
+        let offline = invoke::<Handler, OfflineTool>(&handler, JsonObject::new(), part()).await;
+        let failing = invoke::<Handler, FailingTool>(&handler, JsonObject::new(), part()).await;
+
+        assert_eq!(error_text(&offline), "Database error: reset (seen)");
+        assert_eq!(error_text(&failing), ERROR);
     }
 
     #[tokio::test]
@@ -676,6 +661,44 @@ mod tests {
         .await;
 
         assert_eq!(error_text(&output), format!("{ERROR} (SSH tunnel: down)"));
+    }
+
+    #[derive(JsonSchema)]
+    struct Unserializable;
+
+    impl Serialize for Unserializable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom(ERROR))
+        }
+    }
+
+    struct UnserializableTool;
+
+    impl ToolBase for UnserializableTool {
+        type Parameter = Request;
+        type Output = Unserializable;
+        type Error = ErrorData;
+
+        fn name() -> Cow<'static, str> {
+            "unserializable".into()
+        }
+    }
+
+    impl AsyncTool<Handler> for UnserializableTool {
+        async fn invoke(_: &Handler, _: Request) -> Result<Unserializable, ErrorData> {
+            Ok(Unserializable)
+        }
+    }
+
+    #[tokio::test]
+    async fn unserializable_output_becomes_redacted_tool_error() {
+        let handler = Handler::new(true);
+        let output = invoke::<Handler, UnserializableTool>(&handler, JsonObject::new(), CallPart::default()).await;
+
+        assert_eq!(
+            error_text(&output),
+            format!("Failed to serialize structured content: {REDACTED}")
+        );
     }
 
     #[tokio::test]

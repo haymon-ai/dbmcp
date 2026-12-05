@@ -12,10 +12,10 @@ use std::time::Duration;
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server, ToolHandler};
-use dbmcp_sql::{error_kind, support};
+use dbmcp_sql::support;
 use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_telemetry::{ExitReason, Telemetry};
+use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
 use dbmcp_types::database::Backend;
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
@@ -132,8 +132,8 @@ async fn run<H: ToolHandler>(
     let mut server = Server::new(handler);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
-        server = server.with_error_context(ErrorContext::new(move |error| {
-            (error_kind(error) == Some(dbmcp_sql::ErrorKind::Connection))
+        server = server.with_error_context(ErrorContext::new(move |outcome| {
+            (outcome == Outcome::Connection)
                 .then(|| last_error.get())
                 .flatten()
                 .map(|cause| format!("SSH tunnel: {cause}"))
