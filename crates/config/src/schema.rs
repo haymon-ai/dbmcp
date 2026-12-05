@@ -472,6 +472,10 @@ pub(crate) mod tests {
             serde_json::json!(["shop.users.email"]),
             serde_json::json!(["a.b.*.d"]),
             serde_json::json!(["*.*.users.*_id"]),
+            // The loader alone checks key shape: classes may hold `.` and spaces.
+            serde_json::json!(["t.first[ ]name"]),
+            serde_json::json!(["shop.public.my[.]table.col"]),
+            serde_json::json!(["t.{a,b}"]),
         ] {
             assert!(
                 valid(serde_json::json!({ "emails": rule(columns.clone()) })),
@@ -482,12 +486,7 @@ pub(crate) mod tests {
             serde_json::json!({ "Bad": rule(serde_json::json!(["a.b.c.d"])) })
         ));
         assert!(!valid(serde_json::json!({ "emails": { "columns": ["a.b.c.d"] } })));
-        for columns in [
-            serde_json::json!(["a"]),
-            serde_json::json!(["a.b.c.d.e"]),
-            serde_json::json!(["a.b.c."]),
-            serde_json::json!([]),
-        ] {
+        for columns in [serde_json::json!([""]), serde_json::json!([])] {
             assert!(
                 !valid(serde_json::json!({ "emails": rule(columns.clone()) })),
                 "{columns}"
@@ -496,9 +495,6 @@ pub(crate) mod tests {
         assert!(!valid(serde_json::json!({
             "emails": { "columns": ["a.b.c.d"], "entity": "URL", "allow": ["join"] },
         })));
-        assert!(!valid(
-            serde_json::json!({ "emails": rule(serde_json::json!(["a.b. c.d"])) })
-        ));
         assert!(!valid(serde_json::json!({
             "emails": { "columns": ["a.b.c.d"], "entity": "URL", "operator": "scramble" },
         })));

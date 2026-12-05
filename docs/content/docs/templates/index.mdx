@@ -94,7 +94,7 @@ Rule names are generic, so a template's rules clash with your own rules of the s
 
 ### Table prefixes
 
-Templates use the table names of an unprefixed installation. If your installation prefixes its tables (WordPress `wp_`, Moodle `mdl_`, PrestaShop `ps_`), prepend the prefix to every table: `users.user_email` becomes `wp_users.user_email`. Write the prefix out rather than a [wildcard](/privacy/rules#column-keys): `*config.value` also matches `repository_instance_config.value`, so a later key for that table can never apply and stops startup, and a wildcard refuses every write while it exists. Each page says whether and where the application sets one.
+Templates use the table names of an unprefixed installation. If your installation prefixes its tables (WordPress `wp_`, Moodle `mdl_`, PrestaShop `ps_`), prepend the prefix to every table: `users.user_email` becomes `wp_users.user_email`. Write the prefix out rather than a [wildcard](/privacy/rules#patterns): `*config.value` also matches `repository_instance_config.value`, so a later key for that table never applies, and a wildcard refuses every write while it exists. Each page says whether and where the application sets one.
 
 ### Schemas and names
 

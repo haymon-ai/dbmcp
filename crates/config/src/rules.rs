@@ -9,14 +9,16 @@
 //! Reasons are value-free: they name the rule and the item index, never a
 //! column key.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
 use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
-use crate::node::Node;
-use dbmcp_miniglob::{Segment, first_match, fold, parse, shadowed};
+use crate::node::{self, Node};
+use dbmcp_miniglob::{Segment, fold, parse};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -25,15 +27,15 @@ use dbmcp_types::{database, privacy};
 pub(crate) struct Rule {
     /// The rule's name.
     pub name: String,
-    /// Each listed column's key, as written.
-    pub columns: Vec<Key>,
+    /// Each listed column's keys, one per brace alternative, in bash order.
+    pub columns: Vec<Vec<Key>>,
     /// The entity the columns hold.
     pub entity: Entity,
     /// The rule's operator; `None` inherits `privacy.operator`.
     pub operator: Option<privacy::Operator>,
 }
 
-/// A column key as written, its segments folded.
+/// One alternative of a column key as written, its segments folded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Key {
     /// `table.column`.
@@ -66,7 +68,9 @@ pub(crate) fn cast(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Res
     Ok(rules)
 }
 
-/// Resolves rules into one [`privacy::ColumnRule`] per listed column, keys filled.
+/// Resolves rules into one [`privacy::ColumnRule`] per kept brace alternative, keys filled.
+///
+/// Alternatives of one item share its rule name and item index.
 ///
 /// Segments drop from the left, as in the engine's own qualified names:
 /// `MySQL`/`MariaDB` fill catalog `def` and schema `database.name`;
@@ -102,39 +106,45 @@ pub(crate) fn resolve(
     for rule in rules {
         let mut incomplete = Vec::new();
         let mut foreign = Vec::new();
-        for (item, key) in rule.columns.iter().enumerate() {
-            let full = match key {
-                Key::Full(key) => {
-                    // A wildcard catalog rules every database it matches.
-                    if catalog.as_ref().is_some_and(|catalog| !key[0].matches(catalog)) {
-                        foreign.push(item);
+        for (item, alternatives) in rule.columns.iter().enumerate() {
+            for key in alternatives {
+                let full = match key {
+                    Key::Full(key) => {
+                        // A wildcard catalog rules every database it matches.
+                        if catalog.as_ref().is_some_and(|catalog| !key[0].matches(catalog))
+                            && foreign.last() != Some(&item)
+                        {
+                            foreign.push(item);
+                        }
+                        Some(key.clone())
                     }
-                    Some(key.clone())
-                }
-                // Filled segments are names, never patterns: `database.name` may hold `*`.
-                Key::Schema([schema, table, column]) => catalog
-                    .clone()
-                    .map(|catalog| [Segment::exact(&catalog), schema.clone(), table.clone(), column.clone()]),
-                Key::Table([table, column]) => catalog.clone().zip(schema.clone()).map(|(catalog, schema)| {
-                    [
-                        Segment::exact(&catalog),
-                        Segment::exact(&schema),
-                        table.clone(),
-                        column.clone(),
-                    ]
-                }),
-            };
-            let Some(key) = full else {
-                incomplete.push(item);
-                continue;
-            };
-            resolved.push(privacy::ColumnRule {
-                name: rule.name.clone(),
-                item,
-                key,
-                entity: rule.entity,
-                operator: rule.operator.unwrap_or(operator),
-            });
+                    // Filled segments are names, never patterns: `database.name` may hold `*`.
+                    Key::Schema([schema, table, column]) => catalog
+                        .clone()
+                        .map(|catalog| [Segment::exact(&catalog), schema.clone(), table.clone(), column.clone()]),
+                    Key::Table([table, column]) => catalog.clone().zip(schema.clone()).map(|(catalog, schema)| {
+                        [
+                            Segment::exact(&catalog),
+                            Segment::exact(&schema),
+                            table.clone(),
+                            column.clone(),
+                        ]
+                    }),
+                };
+                let Some(key) = full else {
+                    if incomplete.last() != Some(&item) {
+                        incomplete.push(item);
+                    }
+                    continue;
+                };
+                resolved.push(privacy::ColumnRule {
+                    name: rule.name.clone(),
+                    item,
+                    key,
+                    entity: rule.entity,
+                    operator: rule.operator.unwrap_or(operator),
+                });
+            }
         }
         if !incomplete.is_empty() {
             errors.push(
@@ -166,15 +176,18 @@ pub(crate) fn resolve(
             );
         }
     }
-    errors.extend(repeats(&resolved, catalog.as_deref()));
-    into_result(errors).map(|()| resolved)
+    let (kept, repeated) = repeats(resolved, catalog.as_deref());
+    errors.extend(repeated);
+    into_result(errors).map(|()| kept)
 }
 
-/// Reports each column listed again, and each key earlier keys shadow.
+/// Drops alternatives their own item repeats; reports items listed again.
 ///
+/// Across items, an equal key names the first earlier item holding it, once
+/// per such item; the whole item only when every kept alternative is meant.
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
-fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagnostic> {
+fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<privacy::ColumnRule>, Vec<Diagnostic>) {
     let catalog = catalog.filter(|catalog| !catalog.is_empty());
     let keys: Vec<[Segment; 4]> = columns
         .iter()
@@ -188,46 +201,63 @@ fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagno
             key
         })
         .collect();
+    // Kept alternatives, as indices into `columns`, one list per item.
+    let mut items: Vec<Vec<usize>> = Vec::new();
+    for (index, column) in columns.iter().enumerate() {
+        let same_item = index > 0 && columns[index - 1].name == column.name && columns[index - 1].item == column.item;
+        if !same_item {
+            items.push(Vec::new());
+        }
+        let own = items.last_mut().expect("an item per column");
+        // As written: dropping a wildcard alternative would allow writes.
+        if !own.iter().any(|&at| columns[at].key == column.key) {
+            own.push(index);
+        }
+    }
+    // The first item holding each key.
+    let mut holding: HashMap<&[Segment; 4], usize> = HashMap::new();
     let mut errors = Vec::new();
-    for (index, (column, key)) in columns.iter().zip(&keys).enumerate() {
-        if let Some(first) = keys[..index].iter().position(|earlier| earlier == key) {
-            let first = &columns[first];
+    for (at, item) in items.iter().enumerate() {
+        let column = &columns[item[0]];
+        // Each repeated alternative names the first earlier item holding its key.
+        let holders: Vec<Option<usize>> = item.iter().map(|&own| holding.get(&keys[own]).copied()).collect();
+        let mut firsts: Vec<usize> = holders.iter().flatten().copied().collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        for &first in &firsts {
+            let whole = holders.iter().all(|holder| *holder == Some(first));
+            let first = &columns[items[first][0]];
             let error = if first.name == column.name {
                 ConfigError::PrivacyRuleRepeat {
                     rule: column.name.clone(),
                     item: column.item,
+                    whole,
                     first: first.item,
                 }
             } else {
                 ConfigError::PrivacyRuleShared {
                     rule: column.name.clone(),
                     item: column.item,
+                    whole,
                     other: first.name.clone(),
                 }
             };
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
-            continue;
         }
-        if !shadowed(key, &keys[..index]) {
-            continue;
+        for &own in item {
+            holding.entry(&keys[own]).or_insert(at);
         }
-        let mut others = Vec::new();
-        for (at, candidate) in keys[..index].iter().enumerate() {
-            let name = &columns[at].name;
-            if !others.contains(name) && first_match(key, candidate, &keys[..at]) {
-                others.push(name.clone());
-            }
-        }
-        errors.push(
-            Diagnostic::new(ConfigError::PrivacyRuleShadowed {
-                rule: column.name.clone(),
-                item: column.item,
-                others,
-            })
-            .involving(&[env::PRIVACY_RULES]),
-        );
     }
-    errors
+    let mut kept = vec![false; columns.len()];
+    for &index in items.iter().flatten() {
+        kept[index] = true;
+    }
+    let kept = columns
+        .into_iter()
+        .zip(kept)
+        .filter_map(|(column, kept)| kept.then_some(column))
+        .collect();
+    (kept, errors)
 }
 
 /// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
@@ -271,8 +301,8 @@ fn rule(name: &str, node: &Node) -> Result<Rule, String> {
     })
 }
 
-/// Casts a rule's `columns` list into folded keys.
-fn columns(node: &Node) -> Result<Vec<Key>, String> {
+/// Casts a rule's `columns` list into each item's folded alternatives.
+fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
     let items = match node {
         Node::Seq(items) => items,
         Node::Unsupported(tag) => return Err(env::unsupported_tag(tag)),
@@ -288,25 +318,33 @@ fn columns(node: &Node) -> Result<Vec<Key>, String> {
         .collect()
 }
 
-/// Splits one column key into its two to four folded segments.
-fn key(node: &Node) -> Result<Key, String> {
+/// Splits one column key into its alternatives, each of two to four folded segments.
+fn key(node: &Node) -> Result<Vec<Key>, String> {
     let text = match node {
         Node::Str(text) => text,
-        Node::Unsupported(tag) => return Err(env::unsupported_tag(tag)),
+        // An unquoted `!`, `[`, `{` or `?` key is YAML syntax; a local tag may be the key itself.
+        Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(env::unsupported_tag(tag)),
+        Node::Unsupported(_) => return Err("YAML tag; quote keys that start with !".into()),
+        Node::Seq(_) | Node::Map(_) => {
+            return Err(format!(
+                "{}; quote keys that start with [, {{, ! or ?",
+                unexpected("string", node)
+            ));
+        }
         other => return Err(unexpected("string", other)),
     };
-    let count = text.split('.').count();
-    if !(2..=4).contains(&count) {
-        return Err(format!(
-            "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {count}"
-        ));
-    }
-    let segments = parse(text, '.').map_err(|error| error.to_string())?;
-    Ok(match count {
-        2 => Key::Table(segments.try_into().expect("two segments")),
-        3 => Key::Schema(segments.try_into().expect("three segments")),
-        _ => Key::Full(segments.try_into().expect("four segments")),
-    })
+    let alternatives = parse(text, '.').map_err(|error| error.to_string())?;
+    alternatives
+        .into_iter()
+        .map(|segments| match segments.len() {
+            2 => Ok(Key::Table(segments.try_into().expect("two segments"))),
+            3 => Ok(Key::Schema(segments.try_into().expect("three segments"))),
+            4 => Ok(Key::Full(segments.try_into().expect("four segments"))),
+            count => Err(format!(
+                "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {count}"
+            )),
+        })
+        .collect()
 }
 
 fn entity(node: &Node) -> Result<Entity, String> {
@@ -345,9 +383,21 @@ mod tests {
     use super::*;
     use crate::validate::database::tests::db_config;
 
-    /// Parses full keys as the resolver's expected output.
+    /// Parses one-alternative full keys as the resolver's expected output.
     fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
-        texts.iter().map(|text| parse(text, '.').expect("valid key")).collect()
+        texts
+            .iter()
+            .map(|text| parse(text, '.').expect("valid key").remove(0))
+            .collect()
+    }
+
+    /// Casts a `columns` list of `items`; the reason for the first bad one.
+    fn columns_error(items: Vec<Node>) -> String {
+        let items = items
+            .into_iter()
+            .map(|node| Spanned::new(node, Location::UNKNOWN, Location::UNKNOWN))
+            .collect();
+        columns(&Node::Seq(items)).expect_err("a bad item")
     }
 
     /// Resolves `rules` of `(name, keys)` on `backend`; returns full keys or error messages.
@@ -514,116 +564,239 @@ mod tests {
         ] {
             assert!(super::key(&node(key)).is_ok(), "{key}");
         }
+    }
+
+    #[test]
+    fn each_key_fault_names_its_item_and_never_the_key() {
+        let cases = [
+            (
+                "a.[bc",
+                "unclosed character class; missing ], or write [[] for a literal [",
+            ),
+            ("a.[!b]", "negated character classes ([!…], [^…]) are not supported yet"),
+            ("a.[^b]", "negated character classes ([!…], [^…]) are not supported yet"),
+            (
+                "a.[z-a]",
+                "invalid range in a character class; a range joins two ASCII letters or two digits, low to high",
+            ),
+            (
+                "a.[İ]",
+                "character class member lowercases to several characters; write it outside the class",
+            ),
+            ("a.b]", "stray ]; write []] for a literal ]"),
+            ("a.{b,c", "unclosed braces; missing }, or write [{] for a literal {"),
+            ("a.b}", "stray }; write [}] for a literal }"),
+            ("a.b,c", "stray , outside braces; write [,] for a literal ,"),
+            ("a.{b,{c,d}}", "nested braces are not supported"),
+            ("a.{b,}", "empty alternative in braces"),
+            ("a.{b}", "braces need at least two alternatives"),
+            (
+                "a.{b.c,d}",
+                ". inside braces; braces stay within one segment, or write [.] for a literal .",
+            ),
+            ("a.b**", "consecutive * in a segment"),
+            ("a.*{*,b}", "consecutive * in a segment"),
+            // The cap counts the raw product, repeats included.
+            (
+                "a.{b,b,b,b,b,b,b,b}{b,b,b,b,b,b,b,b}{b,b}",
+                "braces expand to more than 64 alternatives",
+            ),
+            ("a..b", "empty segment"),
+            ("a.* b", "whitespace in a segment; write [ ] for a literal space"),
+            (
+                "a.`b`",
+                "quotes are not supported; write the name as the catalog stores it, with [\"] or [`] for a literal quote",
+            ),
+            (
+                "a",
+                "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1",
+            ),
+            (
+                "a.b.c.d.{e,f}",
+                "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 5",
+            ),
+        ];
+        for (key, text) in cases {
+            let items = vec![Node::Str("t.c".into()), Node::Str(key.into())];
+            assert_eq!(columns_error(items), format!("item 1: {text}"), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_class_holding_a_dot_counts_as_one_segment() {
+        assert!(super::key(&Node::Str("a[.]b.c".into())).is_ok());
         assert_eq!(
-            super::key(&node("a**b.users.email")).unwrap_err(),
-            "consecutive * in a segment"
-        );
-        assert_eq!(
-            super::key(&node("* .users.email")).unwrap_err(),
-            "whitespace in a segment"
-        );
-        assert_eq!(
-            super::key(&node("a.\"b\".c.d")).unwrap_err(),
-            "quotes are not supported; write the name as the catalog stores it"
+            columns_error(vec![Node::Str("a[.]b".into())]),
+            "item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1"
         );
     }
 
     #[test]
-    fn an_exact_key_an_earlier_wildcard_matches_is_shadowed() {
+    fn unquoted_pattern_keys_get_a_yaml_hint() {
+        let hint = "; quote keys that start with [, {, ! or ?";
         assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
-            ),
-            Err(vec![
-                "privacy.rules: ssn-mask: columns: item 0 can never apply; rule hash-all matches it first".to_owned()
-            ])
+            columns_error(vec![Node::Seq(Vec::new())]),
+            format!("item 0: expected string, found sequence{hint}")
         );
-        // An exact key before the wildcard narrows it and stays allowed.
         assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("ssn-mask", &["users.ssn"]), ("hash-all", &["*.*.*.ssn"])]
-            ),
-            Ok(keys(&["shop.public.users.ssn", "*.*.*.ssn"]))
+            columns_error(vec![Node::Map(IndexMap::new())]),
+            format!("item 0: expected string, found mapping{hint}")
         );
-    }
-
-    #[test]
-    fn a_wildcard_key_an_earlier_wildcard_covers_is_shadowed() {
         assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("hash-all", &["*.*.*.ssn"]), ("tenant-mask", &["*.tenant_*.users.ssn"])]
-            ),
-            Err(vec![
-                "privacy.rules: tenant-mask: columns: item 0 can never apply; rule hash-all matches it first"
-                    .to_owned()
-            ])
+            columns_error(vec![Node::Unsupported("!secret".into())]),
+            "item 0: YAML tag; quote keys that start with !"
         );
-        // Overlap without cover stays allowed: `*_id` and `user_*` share only some names.
+        // A YAML type tag is no key, so it is named.
         assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("ids", &["*.*.*.*_id"]), ("users", &["*.*.*.user_*"])]
-            ),
-            Ok(keys(&["*.*.*.*_id", "*.*.*.user_*"]))
+            columns_error(vec![Node::Unsupported("tag:yaml.org,2002:binary".into())]),
+            "item 0: YAML tag tag:yaml.org,2002:binary is not supported"
         );
-        // A star in the later key must meet a star in the earlier one: `a*` does not cover `*`.
         assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
-            ),
-            Ok(keys(&["*.*.*.a*", "*.*.*.*"]))
+            columns_error(vec![Node::Unsupported("tag:yaml.org,2002:t.c".into())]),
+            "item 0: YAML tag; quote keys that start with !"
+        );
+        assert_eq!(
+            columns_error(vec![Node::Int(1)]),
+            "item 0: expected string, found integer"
+        );
+        // Outside the items, the generic texts stay.
+        assert_eq!(
+            columns(&Node::Unsupported("!x".into())).expect_err("tagged list"),
+            "YAML tag !x is not supported"
         );
     }
 
     #[test]
-    fn a_shadowed_key_names_each_rule_that_matches_some_of_it_first() {
-        // ids wins users.user_id before all or its own second item can.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[
-                    ("emails", &["*.*.*.email"]),
-                    ("ids", &["*.*.*.*_id", "*.*.*.user_*"]),
-                    ("all", &["*.*.*.*"]),
-                    ("users", &["users.user_id"]),
-                ]
-            ),
-            Err(vec![
-                "privacy.rules: users: columns: item 0 can never apply; rule ids matches it first".to_owned()
-            ])
-        );
-        // ssn wins ssn, all every other s* column.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("ssn", &["*.*.*.ssn"]), ("all", &["*.*.*.*"]), ("s", &["*.*.*.s*"]),]
-            ),
-            Err(vec![
-                "privacy.rules: s: columns: item 0 can never apply; rules ssn, all collectively match it first"
-                    .to_owned()
-            ])
-        );
-        // An earlier item of the same rule counts too.
+    fn brace_alternatives_take_their_keys_place_in_bash_order() {
         assert_eq!(
             emails(
                 database::Backend::Postgres,
                 Some("shop"),
-                &["*.*.*.email", "users.email"]
+                &["a.b", "{u,v}.{x,y}", "c.d"]
+            ),
+            Ok(keys(&[
+                "shop.public.a.b",
+                "shop.public.u.x",
+                "shop.public.u.y",
+                "shop.public.v.x",
+                "shop.public.v.y",
+                "shop.public.c.d",
+            ]))
+        );
+    }
+
+    #[test]
+    fn an_alternative_its_own_item_repeats_is_dropped_silently() {
+        // A wildcard catalog stays beside the filled one, in either order.
+        for key in ["{def,*}.s.t.c", "{*,def}.s.t.c"] {
+            let resolved = emails(database::Backend::Mysql, None, &[key]).expect("valid rule");
+            assert_eq!(resolved.len(), 2, "{key}");
+        }
+        let backend = database::Backend::Postgres;
+        assert_eq!(
+            emails(backend, Some("shop"), &["t.{a,A}"]),
+            Ok(keys(&["shop.public.t.a"]))
+        );
+        // Alternatives that only overlap all stay.
+        assert_eq!(
+            emails(backend, Some("shop"), &["t.{*,a}"]),
+            Ok(keys(&["shop.public.t.*", "shop.public.t.a"]))
+        );
+    }
+
+    #[test]
+    fn each_repeated_alternative_names_the_first_item_holding_its_key() {
+        let backend = database::Backend::Postgres;
+        assert_eq!(
+            emails(backend, Some("shop"), &["t.a", "t.{b,a}", "t.{a,b}"]),
+            Err(vec![
+                "privacy.rules: emails: columns: an alternative of item 1 repeats item 0".to_owned(),
+                "privacy.rules: emails: columns: an alternative of item 2 repeats item 0".to_owned(),
+                "privacy.rules: emails: columns: an alternative of item 2 repeats item 1".to_owned(),
+            ])
+        );
+        assert_eq!(
+            resolved(
+                backend,
+                Some("shop"),
+                &[("a", &["t.{x,y}"]), ("b", &["t.{y,x}", "t.{z,x}"])]
             ),
             Err(vec![
-                "privacy.rules: emails: columns: item 1 can never apply; rule emails matches it first".to_owned()
+                "privacy.rules: b: columns: item 0 is also in rule a".to_owned(),
+                "privacy.rules: b: columns: an alternative of item 1 is also in rule a".to_owned(),
             ])
+        );
+        // A key held by several earlier items names only the first.
+        assert_eq!(
+            resolved(
+                backend,
+                Some("shop"),
+                &[("a", &["t.x"]), ("b", &["t.{x,y}"]), ("c", &["t.{y,x}"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: an alternative of item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: an alternative of item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: an alternative of item 0 is also in rule b".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn each_alternative_catalog_must_fit_the_backend() {
+        assert_eq!(
+            emails(database::Backend::Mysql, None, &["{def,main}.s.t.c", "def.s.t.{a,b}"]),
+            Err(vec![
+                "privacy.rules: emails: columns: item 0: catalog segment must be def on mysql".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn question_marks_and_classes_refuse_writes_and_braces_alone_do_not() {
+        let rules = [Rule {
+            name: "r".into(),
+            columns: ["t.a?", "t.[bc]", "t.[.]", "t.{d,e}", "t.{f*,g}"]
+                .iter()
+                .map(|text| key(&Node::Str((*text).to_owned())).expect("valid key"))
+                .collect(),
+            entity: Entity::Url,
+            operator: None,
+        }];
+        let database = database::Config {
+            name: Some("shop".into()),
+            ..db_config(database::Backend::Postgres)
+        };
+        let wildcard: Vec<bool> = resolve(&rules, &database, privacy::Operator::Hash)
+            .expect("valid rules")
+            .iter()
+            .map(privacy::ColumnRule::is_wildcard)
+            .collect();
+        assert_eq!(wildcard, [true, true, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn keys_earlier_keys_cover_are_kept() {
+        let backend = database::Backend::Postgres;
+        assert_eq!(
+            resolved(
+                backend,
+                Some("shop"),
+                &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
+            ),
+            Ok(keys(&["*.*.*.ssn", "shop.public.users.ssn"]))
+        );
+        assert_eq!(
+            resolved(
+                backend,
+                Some("shop"),
+                &[("x", &["t.x*"]), ("y", &["t.y*"]), ("b", &["t.{x?,y?}"])]
+            ),
+            Ok(keys(&[
+                "shop.public.t.x*",
+                "shop.public.t.y*",
+                "shop.public.t.x?",
+                "shop.public.t.y?"
+            ]))
         );
     }
 
@@ -637,7 +810,7 @@ mod tests {
                 &[("all", &["*.*.*.*"]), ("emails", &["users.email"])]
             ),
             Ok(vec![
-                parse("*.*.*.*", '.').expect("valid key"),
+                parse("*.*.*.*", '.').expect("valid key").remove(0),
                 vec![
                     Segment::exact(""),
                     Segment::exact("public"),
@@ -660,7 +833,7 @@ mod tests {
                     Segment::exact("users"),
                     Segment::exact("ssn"),
                 ],
-                parse("*.public.users.ssn", '.').expect("valid key"),
+                parse("*.public.users.ssn", '.').expect("valid key").remove(0),
             ])
         );
     }
@@ -674,16 +847,6 @@ mod tests {
                 &[("a", &["*.users.ssn"]), ("b", &["*.*.users.ssn"])]
             ),
             Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
-        );
-        assert_eq!(
-            resolved(
-                database::Backend::Mysql,
-                None,
-                &[("a", &["*.users.*"]), ("b", &["*.*.users.ssn"])]
-            ),
-            Err(vec![
-                "privacy.rules: b: columns: item 0 can never apply; rule a matches it first".to_owned()
-            ])
         );
     }
 

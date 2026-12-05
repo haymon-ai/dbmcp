@@ -358,7 +358,7 @@ impl Resolver<'_> {
             mode,
             operator,
             key: hashing.then(|| self.string(env::PRIVACY_KEY).map(Into::into)).flatten(),
-            rules,
+            rules: privacy::Rules::new(rules),
             categories,
             model: self.path(env::PRIVACY_MODEL),
         }
@@ -1647,10 +1647,16 @@ mod tests {
             ]
         );
         let privacy = privacy_section(&Fixture::new().config("dbmcp.yaml", &format!("{RULES}  operator: redact\n")));
-        assert_eq!(privacy.rules[0].operator, privacy::Operator::Redact);
+        assert_eq!(
+            privacy.rules.iter().next().expect("a rule").operator,
+            privacy::Operator::Redact
+        );
         let inherit = RULES.replace("      operator: mask\n", "      operator: ~\n");
         let privacy = privacy_section(&Fixture::new().config("dbmcp.yaml", &inherit));
-        assert_eq!(privacy.rules[2].operator, privacy::Operator::Hash);
+        assert_eq!(
+            privacy.rules.iter().nth(2).expect("a third rule").operator,
+            privacy::Operator::Hash
+        );
     }
 
     #[test]
@@ -1727,10 +1733,10 @@ mod tests {
             ),
             (
                 "    emails:\n      columns: ['']\n      entity: URL\n".into(),
-                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1",
+                "emails: columns: item 0: empty segment",
             ),
             (
-                "    emails:\n      columns: ['a..b.c.d.e']\n      entity: URL\n".into(),
+                "    emails:\n      columns: ['a.b.c.d.e.f']\n      entity: URL\n".into(),
                 "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 6",
             ),
             (
@@ -1739,11 +1745,11 @@ mod tests {
             ),
             (
                 "    emails:\n      columns: ['a.b. c.d']\n      entity: URL\n".into(),
-                "emails: columns: item 0: whitespace in a segment",
+                "emails: columns: item 0: whitespace in a segment; write [ ] for a literal space",
             ),
             (
                 "    emails:\n      columns: ['a.`b`.c.d']\n      entity: URL\n".into(),
-                "emails: columns: item 0: quotes are not supported; write the name as the catalog stores it",
+                "emails: columns: item 0: quotes are not supported; write the name as the catalog stores it, with [\"] or [`] for a literal quote",
             ),
             (
                 format!("    emails:\n{rule}      operator: 1\n"),
@@ -1813,7 +1819,7 @@ mod tests {
             "b.yaml",
             "privacy:\n  rules:\n    phones:\n      columns: [def.shop.users.phone]\n      entity: PHONE_NUMBER\n",
         );
-        let names: Vec<String> = privacy_section(&fixture).rules.into_iter().map(|r| r.name).collect();
+        let names: Vec<String> = privacy_section(&fixture).rules.iter().map(|r| r.name.clone()).collect();
         assert_eq!(names, ["phones"]);
     }
 
@@ -1821,7 +1827,7 @@ mod tests {
     fn null_rules_keep_earlier_ones_and_empty_clears() {
         for null in ["privacy:\n  rules:\n", "privacy:\n  rules: ~\n"] {
             let fixture = Fixture::new().config("a.yaml", RULES).config("b.yaml", null);
-            assert_eq!(privacy_section(&fixture).rules.len(), 3, "{null:?}");
+            assert_eq!(privacy_section(&fixture).rules.iter().count(), 3, "{null:?}");
         }
         let fixture = Fixture::new()
             .config("a.yaml", RULES)

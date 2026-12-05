@@ -4796,7 +4796,11 @@ fn column_rule(table: &str, column: &str, entity: &'static str, operator: privac
 
 /// Parses a `catalog.schema.table.column` key that may hold `*`.
 fn glob_key(text: &str) -> [Segment; 4] {
-    parse(text, '.').expect("valid key").try_into().expect("four segments")
+    parse(text, '.')
+        .expect("valid key")
+        .remove(0)
+        .try_into()
+        .expect("four segments")
 }
 
 fn standard_rules() -> Vec<privacy::ColumnRule> {
@@ -4856,7 +4860,7 @@ fn ruled_handler(user: Option<&str>, page_size: u16) -> MysqlHandler {
         &database,
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: standard_rules(),
+            rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
         }),
     )
@@ -4884,13 +4888,13 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
         &base_db_config(false),
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: vec![privacy::ColumnRule {
+            rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
                 key: glob_key("*.*.*.*_id"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),
                 operator: privacy::Operator::Hash,
-            }],
+            }]),
             ..privacy::Config::default()
         }),
     )
@@ -5341,7 +5345,7 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
         },
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: standard_rules(),
+            rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
         }),
     )

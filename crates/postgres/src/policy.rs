@@ -1191,7 +1191,7 @@ mod tests {
                 operator: dbmcp_types::privacy::Operator::Hash,
             };
             let config = privacy::Config {
-                rules: vec![rule("drift_p2"), rule("drift_kid")],
+                rules: privacy::Rules::new(vec![rule("drift_p2"), rule("drift_kid")]),
                 ..privacy::Config::default()
             };
             let read = "SELECT id, email FROM drift_p";

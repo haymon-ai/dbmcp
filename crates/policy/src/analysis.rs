@@ -298,18 +298,28 @@ mod tests {
         analyzed_on(database::Backend::Postgres, sql)
     }
 
-    /// A config ruling `shop.public.t.a` with `mask` as `US_SSN`.
-    fn ruled() -> privacy::Config {
+    /// A rule on `shop.public.t.a` with `mask` as `US_SSN`.
+    fn rule() -> privacy::ColumnRule {
+        privacy::ColumnRule {
+            name: "r".into(),
+            item: 0,
+            key: ["shop", "public", "t", "a"].map(Segment::exact),
+            entity: dbmcp_types::privacy::Entity::UsSsn,
+            operator: privacy::Operator::Mask,
+        }
+    }
+
+    /// A config holding `rule` alone.
+    fn ruled_by(rule: privacy::ColumnRule) -> privacy::Config {
         privacy::Config {
-            rules: vec![privacy::ColumnRule {
-                name: "r".into(),
-                item: 0,
-                key: ["shop", "public", "t", "a"].map(Segment::exact),
-                entity: dbmcp_types::privacy::Entity::UsSsn,
-                operator: privacy::Operator::Mask,
-            }],
+            rules: privacy::Rules::new(vec![rule]),
             ..privacy::Config::default()
         }
+    }
+
+    /// A config ruling `shop.public.t.a` with `mask` as `US_SSN`.
+    fn ruled() -> privacy::Config {
+        ruled_by(rule())
     }
 
     #[test]
@@ -629,9 +639,9 @@ mod tests {
 
     /// A config ruling `shop.public.t_1.a` with `mask` as `US_SSN`.
     fn child_ruled() -> privacy::Config {
-        let mut config = ruled();
-        config.rules[0].key[2] = Segment::exact("t_1");
-        config
+        let mut rule = rule();
+        rule.key[2] = Segment::exact("t_1");
+        ruled_by(rule)
     }
 
     #[test]
@@ -660,11 +670,11 @@ mod tests {
 
     /// A config hashing `shop.public.<table>.a` as `EMAIL_ADDRESS`.
     fn hashed(table: &str) -> privacy::Config {
-        let mut config = ruled();
-        config.rules[0].key[2] = Segment::exact(table);
-        config.rules[0].operator = privacy::Operator::Hash;
-        config.rules[0].entity = privacy::Entity::EmailAddress;
-        config
+        let mut rule = rule();
+        rule.key[2] = Segment::exact(table);
+        rule.operator = privacy::Operator::Hash;
+        rule.entity = privacy::Entity::EmailAddress;
+        ruled_by(rule)
     }
 
     /// Answers every name like [`table`], with fact-free columns and `relation` applied.

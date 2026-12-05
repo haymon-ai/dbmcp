@@ -4121,7 +4121,11 @@ fn column_rule(
 
 /// Parses a `catalog.schema.table.column` key that may hold `*`.
 fn glob_key(text: &str) -> [Segment; 4] {
-    parse(text, '.').expect("valid key").try_into().expect("four segments")
+    parse(text, '.')
+        .expect("valid key")
+        .remove(0)
+        .try_into()
+        .expect("four segments")
 }
 
 /// The rules [`handler_with_rules`] uses: hash e-mails (`users`, `invoices`,
@@ -4239,7 +4243,7 @@ fn ruled_handler(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnR
         },
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules,
+            rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
         }),
     )
@@ -5106,7 +5110,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
             },
             Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
-                rules: vec![rule],
+                rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
             }),
         )

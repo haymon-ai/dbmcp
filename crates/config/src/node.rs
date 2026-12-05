@@ -85,6 +85,12 @@ const CORE_TAGS: [&str; 7] = [
     "tag:yaml.org,2002:map",
 ];
 
+/// Reports whether `tag` is a YAML type tag such as `!!binary`, never a user's text.
+pub(crate) fn is_type_tag(tag: &str) -> bool {
+    tag.strip_prefix("tag:yaml.org,2002:")
+        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 /// Returns `tag` when it lies outside the core schema.
 fn unsupported(tag: Option<String>) -> Option<String> {
     tag.filter(|tag| !CORE_TAGS.contains(&tag.as_str()))
