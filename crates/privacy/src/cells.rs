@@ -18,6 +18,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use dbmcp_miniglob::fold;
 use dbmcp_types::privacy;
 use serde_json::Value;
 
@@ -114,7 +115,7 @@ pub fn check_columns(plan: &Plan, names: &[String]) -> Result<(), ShapeError> {
 fn check_names(plan: &Plan, names: &[String]) -> Result<(), ShapeError> {
     for (position, (name, column)) in names.iter().zip(&plan.columns).enumerate() {
         if let Some(expected) = &column.name
-            && privacy::ColumnRule::fold(name) != *expected
+            && fold(name) != *expected
         {
             return Err(ShapeError::NameMismatch { position });
         }

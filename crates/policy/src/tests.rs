@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use dbmcp_miniglob::fold;
 use dbmcp_sql_lineage as lineage;
 use dbmcp_sql_lineage::{
     Catalog, Dialect, Entry, ExplainForm, Flow, FunctionUse, Lineage, LineageError, NamePart, Origin, OutputColumn,
@@ -31,7 +32,7 @@ fn col(table_name: &str, column: &str) -> SourceRef {
 
 /// Builds a rule `r` for one `catalog.schema.table.column` key, folded like the loader.
 fn rule(key: &str, operator: privacy::Operator, entity: &'static str) -> privacy::ColumnRule {
-    let segments: Vec<String> = key.split('.').map(privacy::ColumnRule::fold).collect();
+    let segments: Vec<String> = key.split('.').map(fold).collect();
     privacy::ColumnRule {
         name: "r".into(),
         item: 0,

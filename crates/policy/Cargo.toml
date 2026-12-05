@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dbmcp-miniglob = { workspace = true }
 dbmcp-privacy = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sql-lineage = { workspace = true }
