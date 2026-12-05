@@ -36,7 +36,8 @@
 //!                 // A real caller resolves `name` on its database connection.
 //!                 let columns = vec![CatalogColumn::new("id"), CatalogColumn::new("email")];
 //!                 let id = RelationId::new("app", "public", "users");
-//!                 catalog.insert(name, Entry::Resolved(Relation::new(id, RelationKind::Table, columns)));
+//!                 let relation = Relation { id, kind: RelationKind::Table, columns, view_sql: None };
+//!                 catalog.insert(name, Entry::Resolved(relation));
 //!             }
 //!         }
 //!         other => break other?,

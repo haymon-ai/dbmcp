@@ -1009,7 +1009,12 @@ fn tables(tables: &[(&str, &[&str])]) -> Catalog {
         let columns = columns.iter().map(|c| lineage::CatalogColumn::new(*c)).collect();
         catalog.insert(
             WrittenName::query(vec![NamePart::bare(*name)]),
-            Entry::Resolved(Relation::new(table(name), RelationKind::Table, columns)),
+            Entry::Resolved(Relation {
+                id: table(name),
+                kind: RelationKind::Table,
+                columns,
+                view_sql: None,
+            }),
         );
     }
     catalog
