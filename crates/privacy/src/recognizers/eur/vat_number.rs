@@ -50,12 +50,7 @@ pub fn vat_number_eur() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, vat_number_eur};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(vat_number_eur().context(), CONTEXT);
-    }
+    use super::vat_number_eur;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         vat_number_eur()

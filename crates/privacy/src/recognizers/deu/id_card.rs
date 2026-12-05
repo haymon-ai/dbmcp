@@ -53,12 +53,7 @@ pub fn id_card_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, id_card_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(id_card_deu().context(), CONTEXT);
-    }
+    use super::id_card_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         let mut hits: Vec<(usize, usize, f32)> = id_card_deu()

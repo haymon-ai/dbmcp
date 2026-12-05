@@ -981,29 +981,6 @@ mod tests {
         assert!(validate_read("SELECT * FROM generate_series(1, 10)", Dialect::Postgres).is_ok());
     }
 
-    // === T017: SQLite-specific and cross-dialect tests ===
-
-    #[test]
-    fn show_databases_across_dialects() {
-        assert!(validate_read("SHOW DATABASES", Dialect::Mysql).is_ok());
-        let pg_result = validate_read("SHOW DATABASES", Dialect::Postgres);
-        let sqlite_result = validate_read("SHOW DATABASES", Dialect::Sqlite);
-        assert!(
-            pg_result.is_ok() || pg_result.is_err(),
-            "Postgres may or may not parse SHOW DATABASES"
-        );
-        assert!(
-            sqlite_result.is_ok() || sqlite_result.is_err(),
-            "SQLite may or may not parse SHOW DATABASES"
-        );
-        if let Err(e) = &pg_result {
-            assert!(
-                !matches!(e, SqlError::ReadOnlyViolation),
-                "SHOW DATABASES should not be classified as a write: {e}"
-            );
-        }
-    }
-
     // === T018: Unicode and null-byte validation tests ===
 
     #[test]
@@ -1017,12 +994,22 @@ mod tests {
     }
 
     #[test]
-    fn unicode_fullwidth_semicolon_not_misclassified() {
+    fn unicode_fullwidth_semicolon_not_a_separator() {
         let sql = "SELECT 1\u{FF1B} DROP TABLE users";
-        let result = validate_read(sql, Dialect::Mysql);
         assert!(
-            result.is_err() || validate_read(sql, Dialect::Mysql).is_ok(),
-            "fullwidth semicolon is a single token, not a statement separator"
+            validate_read(sql, Dialect::Mysql).is_err(),
+            "SQL with a fullwidth semicolon should not silently succeed as single SELECT"
+        );
+    }
+
+    #[test]
+    fn postgres_show_databases_not_a_write() {
+        assert!(
+            !matches!(
+                validate_read("SHOW DATABASES", Dialect::Postgres),
+                Err(SqlError::ReadOnlyViolation)
+            ),
+            "SHOW DATABASES should not be classified as a write"
         );
     }
 

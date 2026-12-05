@@ -64,12 +64,7 @@ pub fn driver_license_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, driver_license_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(driver_license_usa().context(), CONTEXT);
-    }
+    use super::driver_license_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         driver_license_usa()

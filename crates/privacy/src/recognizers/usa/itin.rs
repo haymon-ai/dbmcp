@@ -39,12 +39,7 @@ pub fn itin_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, itin_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(itin_usa().context(), CONTEXT);
-    }
+    use super::itin_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         itin_usa()

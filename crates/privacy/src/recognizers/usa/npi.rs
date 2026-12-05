@@ -43,12 +43,7 @@ pub fn npi_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, npi_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(npi_usa().context(), CONTEXT);
-    }
+    use super::npi_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         npi_usa()

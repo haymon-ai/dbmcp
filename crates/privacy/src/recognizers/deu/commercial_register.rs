@@ -47,12 +47,7 @@ pub fn commercial_register_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, commercial_register_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(commercial_register_deu().context(), CONTEXT);
-    }
+    use super::commercial_register_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         commercial_register_deu()

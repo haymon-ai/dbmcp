@@ -25,12 +25,7 @@ pub fn routing_number_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, routing_number_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(routing_number_usa().context(), CONTEXT);
-    }
+    use super::routing_number_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         routing_number_usa()

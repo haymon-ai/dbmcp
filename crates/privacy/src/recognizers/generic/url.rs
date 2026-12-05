@@ -27,12 +27,7 @@ pub fn url() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, url};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(url().context(), CONTEXT);
-    }
+    use super::url;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         url()

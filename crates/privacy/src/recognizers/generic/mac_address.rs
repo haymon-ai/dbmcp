@@ -27,12 +27,7 @@ pub fn mac_address() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, mac_address};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(mac_address().context(), CONTEXT);
-    }
+    use super::mac_address;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         mac_address()

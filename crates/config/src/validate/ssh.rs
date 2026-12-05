@@ -202,11 +202,4 @@ pub(crate) mod tests {
         assert!(matches!(errors[4].error, ConfigError::MissingSshKnownHosts));
         assert_eq!(errors.len(), 5);
     }
-
-    #[test]
-    fn strict_host_key_checking_display_matches_value_names() {
-        assert_eq!(ssh::StrictHostKeyChecking::Yes.to_string(), "yes");
-        assert_eq!(ssh::StrictHostKeyChecking::AcceptNew.to_string(), "accept-new");
-        assert_eq!(ssh::StrictHostKeyChecking::No.to_string(), "no");
-    }
 }

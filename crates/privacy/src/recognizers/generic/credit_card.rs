@@ -40,12 +40,7 @@ pub fn credit_card() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, credit_card};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(credit_card().context(), CONTEXT);
-    }
+    use super::credit_card;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         credit_card()

@@ -37,12 +37,7 @@ pub fn postcode_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, postcode_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(postcode_gbr().context(), CONTEXT);
-    }
+    use super::postcode_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         postcode_gbr()

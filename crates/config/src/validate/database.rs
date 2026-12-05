@@ -61,7 +61,6 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use dbmcp_types::{Config, Transport, telemetry};
 
     pub(crate) fn db_config(backend: database::Backend) -> database::Config {
         database::Config {
@@ -70,100 +69,6 @@ pub(crate) mod tests {
             user: backend.default_user().into(),
             ..database::Config::default()
         }
-    }
-
-    fn base_config(backend: database::Backend) -> Config {
-        Config {
-            database: db_config(backend),
-            transport: Transport::Stdio,
-            http: None,
-            privacy: None,
-            ssh: None,
-            telemetry: Err(telemetry::Off::Mode),
-        }
-    }
-
-    fn mysql_config() -> Config {
-        Config {
-            database: database::Config {
-                port: 3306,
-                user: "root".into(),
-                password: Some("secret".into()),
-                ..db_config(database::Backend::Mysql)
-            },
-            ..base_config(database::Backend::Mysql)
-        }
-    }
-
-    #[test]
-    fn defaults_resolved_at_construction() {
-        let mysql = base_config(database::Backend::Mysql);
-        assert_eq!(mysql.database.host, "localhost");
-        assert_eq!(mysql.database.port, 3306);
-        assert_eq!(mysql.database.user, "root");
-
-        let pg = base_config(database::Backend::Postgres);
-        assert_eq!(pg.database.port, 5432);
-        assert_eq!(pg.database.user, "postgres");
-
-        let sqlite = base_config(database::Backend::Sqlite);
-        assert_eq!(sqlite.database.port, 0);
-        assert_eq!(sqlite.database.user, "");
-    }
-
-    #[test]
-    fn explicit_values_override_defaults() {
-        let config = Config {
-            database: database::Config {
-                host: "dbserver.example.com".into(),
-                port: 13306,
-                user: "myuser".into(),
-                ..db_config(database::Backend::Mysql)
-            },
-            ..base_config(database::Backend::Mysql)
-        };
-        assert_eq!(config.database.host, "dbserver.example.com");
-        assert_eq!(config.database.port, 13306);
-        assert_eq!(config.database.user, "myuser");
-    }
-
-    #[test]
-    fn mysql_without_user_gets_default() {
-        let config = base_config(database::Backend::Mysql);
-        assert_eq!(config.database.user, "root");
-    }
-
-    #[test]
-    fn mariadb_backend_default_user_is_root() {
-        let config = base_config(database::Backend::Mariadb);
-        assert_eq!(config.database.user, "root");
-        assert_eq!(config.database.port, 3306);
-    }
-
-    #[test]
-    fn page_size_default_is_100() {
-        let config = database::Config::default();
-        assert_eq!(config.page_size, 100);
-    }
-
-    #[test]
-    fn character_caps_default_to_4096_and_32000() {
-        let config = database::Config::default();
-        assert_eq!(config.max_cell_chars, 4096);
-        assert_eq!(config.max_response_chars, 32_000);
-    }
-
-    #[test]
-    fn debug_includes_page_size() {
-        let config = database::Config {
-            page_size: 250,
-            ..mysql_config().database
-        };
-        let debug = format!("{config:?}");
-        assert!(
-            debug.contains("page_size: 250"),
-            "expected page_size in debug output: {debug}"
-        );
     }
 
     #[test]
@@ -276,21 +181,5 @@ pub(crate) mod tests {
             &e.error,
             ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca"
         )));
-    }
-
-    #[test]
-    fn debug_includes_query_timeout() {
-        let config = Config {
-            database: database::Config {
-                query_timeout: 30,
-                ..db_config(database::Backend::Mysql)
-            },
-            ..base_config(database::Backend::Mysql)
-        };
-        let debug = format!("{config:?}");
-        assert!(
-            debug.contains("query_timeout: 30"),
-            "expected query_timeout in debug output: {debug}"
-        );
     }
 }

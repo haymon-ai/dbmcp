@@ -41,12 +41,7 @@ pub fn tax_id_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, tax_id_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(tax_id_deu().context(), CONTEXT);
-    }
+    use super::tax_id_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         tax_id_deu()

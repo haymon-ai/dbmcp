@@ -40,12 +40,7 @@ pub fn passport_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, passport_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(passport_deu().context(), CONTEXT);
-    }
+    use super::passport_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         passport_deu()

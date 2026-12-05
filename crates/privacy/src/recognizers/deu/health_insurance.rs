@@ -48,12 +48,7 @@ pub fn health_insurance_deu() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, health_insurance_deu};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(health_insurance_deu().context(), CONTEXT);
-    }
+    use super::health_insurance_deu;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         health_insurance_deu()

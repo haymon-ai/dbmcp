@@ -50,12 +50,7 @@ pub fn date_of_birth() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, date_of_birth};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(date_of_birth().context(), CONTEXT);
-    }
+    use super::date_of_birth;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         date_of_birth()

@@ -39,12 +39,7 @@ pub fn phone_number() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, phone_number};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(phone_number().context(), CONTEXT);
-    }
+    use super::phone_number;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         phone_number()

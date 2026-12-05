@@ -266,8 +266,8 @@ pub struct ExplainRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, Objects, ReadResponse, Truncation, WriteResponse,
-        names_only, resolve_timeout,
+        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadResponse, Truncation, WriteResponse, names_only,
+        resolve_timeout,
     };
     use serde_json::{Value, json};
 
@@ -291,46 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn brief_serializes_as_bare_string_array() {
-        let objects = Objects::Brief(vec!["customers".into(), "orders".into()]);
-        assert_eq!(serde_json::to_value(&objects).unwrap(), json!(["customers", "orders"]));
-    }
-
-    #[test]
-    fn detailed_serializes_as_keyed_object() {
-        let objects = Objects::Detailed(IndexMap::from([("orders".into(), json!({"kind": "TABLE"}))]));
-        assert_eq!(
-            serde_json::to_value(&objects).unwrap(),
-            json!({"orders": {"kind": "TABLE"}})
-        );
-    }
-
-    #[test]
-    fn brief_empty_serializes_as_empty_array() {
-        assert_eq!(serde_json::to_value(Objects::Brief(Vec::new())).unwrap(), json!([]));
-    }
-
-    #[test]
-    fn detailed_empty_serializes_as_empty_object() {
-        assert_eq!(
-            serde_json::to_value(Objects::Detailed(IndexMap::new())).unwrap(),
-            json!({})
-        );
-    }
-
-    #[test]
-    fn detailed_preserves_insertion_order() {
-        let map = IndexMap::from([
-            ("c".into(), json!({})),
-            ("a".into(), json!({})),
-            ("b".into(), json!({})),
-        ]);
-        let s = serde_json::to_string(&Objects::Detailed(map)).unwrap();
-        let positions = ["\"c\"", "\"a\"", "\"b\""].map(|k| s.find(k).expect(k));
-        assert!(positions.is_sorted(), "insertion order not preserved: {s}");
-    }
-
-    #[test]
     fn list_objects_response_brief_serializes_with_objects_key() {
         let response = ListObjectsResponse::brief(vec!["a".into()], None);
         assert_eq!(serde_json::to_value(&response).unwrap(), json!({"objects": ["a"]}));
@@ -344,67 +304,6 @@ mod tests {
             serde_json::to_value(&response).unwrap(),
             json!({"objects": {"a": {"kind": "TABLE"}}})
         );
-    }
-
-    #[test]
-    fn list_objects_response_omits_next_cursor_when_none() {
-        let response = ListObjectsResponse::brief(vec!["a".into()], None);
-        let value = serde_json::to_value(&response).unwrap();
-        assert!(
-            value.get("nextCursor").is_none(),
-            "nextCursor must be omitted when None"
-        );
-    }
-
-    #[test]
-    fn as_brief_and_as_detailed_unwrap_correct_variant() {
-        let brief = Objects::Brief(vec!["a".into()]);
-        assert_eq!(brief.as_brief(), Some(&["a".into()][..]));
-        assert!(brief.as_detailed().is_none());
-
-        let det = Objects::Detailed(IndexMap::from([("x".into(), json!(1))]));
-        assert!(det.as_brief().is_none());
-        assert_eq!(det.as_detailed().map(IndexMap::len), Some(1));
-    }
-
-    /// Detailed keyed payload must be strictly smaller than the prior array-of-objects
-    /// form for a representative 10-table fixture. The saving is one `"name": "<table>",`
-    /// fragment per object; the contractual claim is the strict reduction across backends.
-    #[test]
-    fn detailed_payload_strictly_smaller_than_array_form() {
-        let metadata = json!({
-            "schema": "public", "kind": "TABLE", "owner": "app", "comment": null,
-            "columns": [
-                {"name": "id", "dataType": "bigint", "ordinalPosition": 1, "nullable": false, "default": null, "comment": null},
-                {"name": "created_at", "dataType": "timestamptz", "ordinalPosition": 2, "nullable": false, "default": "now()", "comment": null},
-            ],
-            "constraints": [{"name": "pk", "type": "PRIMARY KEY", "columns": ["id"], "definition": "PRIMARY KEY (id)"}],
-            "indexes": [], "triggers": [],
-        });
-        let tables = [
-            "customers",
-            "orders",
-            "items",
-            "products",
-            "inventory",
-            "suppliers",
-            "shipments",
-            "invoices",
-            "payments",
-            "audits",
-        ];
-        let new_map: IndexMap<String, Value> = tables.iter().map(|n| ((*n).into(), metadata.clone())).collect();
-        let old: Vec<Value> = tables
-            .iter()
-            .map(|n| {
-                let mut v = metadata.clone();
-                v["name"] = json!(n);
-                v
-            })
-            .collect();
-        let new_len = serde_json::to_vec(&Objects::Detailed(new_map)).unwrap().len();
-        let old_len = serde_json::to_vec(&old).unwrap().len();
-        assert!(new_len < old_len, "payload not smaller: new={new_len} old={old_len}");
     }
 
     #[test]

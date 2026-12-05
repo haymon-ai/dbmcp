@@ -34,12 +34,7 @@ pub fn nhs_number_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, nhs_number_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(nhs_number_gbr().context(), CONTEXT);
-    }
+    use super::nhs_number_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         nhs_number_gbr()

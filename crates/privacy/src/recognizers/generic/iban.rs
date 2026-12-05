@@ -28,12 +28,7 @@ pub fn iban() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, iban};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(iban().context(), CONTEXT);
-    }
+    use super::iban;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         iban()

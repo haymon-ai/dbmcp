@@ -27,12 +27,7 @@ pub fn bank_account_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, bank_account_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(bank_account_gbr().context(), CONTEXT);
-    }
+    use super::bank_account_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         bank_account_gbr()

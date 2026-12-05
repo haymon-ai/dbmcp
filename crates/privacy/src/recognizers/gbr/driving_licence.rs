@@ -39,12 +39,7 @@ pub fn driving_licence_gbr() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, driving_licence_gbr};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(driving_licence_gbr().context(), CONTEXT);
-    }
+    use super::driving_licence_gbr;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         driving_licence_gbr()

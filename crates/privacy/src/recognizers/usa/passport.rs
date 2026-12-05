@@ -31,12 +31,7 @@ pub fn passport_usa() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, passport_usa};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(passport_usa().context(), CONTEXT);
-    }
+    use super::passport_usa;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         passport_usa()

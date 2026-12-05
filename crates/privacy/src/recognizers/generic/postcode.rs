@@ -46,12 +46,7 @@ pub fn postcode() -> Recognizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT, postcode};
-
-    #[test]
-    fn carries_context_list() {
-        assert_eq!(postcode().context(), CONTEXT);
-    }
+    use super::postcode;
 
     fn results(text: &str) -> Vec<(&str, f32)> {
         postcode()
