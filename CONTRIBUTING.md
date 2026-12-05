@@ -61,6 +61,12 @@ This project follows the [Microsoft Pragmatic Rust Guidelines](https://microsoft
 - **First sentence**: Keep the summary sentence under 15 words.
 - **Error/Panic sections**: Include `# Errors` and `# Panics` sections in doc comments when applicable.
 
+CI builds the docs with broken links as errors:
+
+```bash
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
 ### Adding a Setting
 
 Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/env.rs`, where its `Kind` checks and casts the value; `settings::read` (`crates/config/src/settings/reader.rs`) reads it from every source, and `crates/config/src/loader.rs` applies defaults and activation rules.
@@ -68,6 +74,7 @@ Settings have no CLI flag. Each one has a YAML key path and an env var, both dec
 - **YAML key**: the Rust field name in its section (`database.read_only`, `privacy.model`).
 - **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`, `TELEMETRY_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
 - **YAML only**: a setting whose value has no sensible env form (a nested structure, such as `privacy.rules`) is declared with `yaml_only` and has no env var; its table row shows "— (YAML only)".
+- Add its property to the config schema `crates/config/assets/dbmcp.schema.json` (tests tie the schema to `SETTINGS` and the Rust defaults).
 - Add the new row to the all-settings table in `docs/content/docs/configuration/index.mdx`, and document it on the page that explains its feature.
 
 ### Dependencies
@@ -224,7 +231,7 @@ Migrate to individual DB_* environment variables.
 
 1. Create a new branch from `master` for your changes.
 2. Keep your PR focused on a single change. Don't mix unrelated fixes or features.
-3. Run all checks locally before pushing.
+3. Run all checks locally before pushing: [Formatting](#formatting), [Linting](#linting), [Documentation](#documentation), and [Running Tests](#running-tests), including `./tests/run.sh --all-versions`. Integration tests also need `openssl` and `curl` for the telemetry collector.
 4. Write or update tests for your changes.
 5. Renaming or removing a setting, env name, or tool: grep `plugins/dbmcp/` (skills and wiring) and update every hit.
 

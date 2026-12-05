@@ -9,26 +9,15 @@ DBMCP_DB_BACKEND=mysql DBMCP_DB_USER=root cargo run          # stdio transport
 DBMCP_TRANSPORT=http DBMCP_DB_BACKEND=mysql cargo run         # HTTP on 127.0.0.1:9001
 cargo run -- --config-file dbmcp.yaml --env-file .env         # YAML config + env file
 cargo nextest run <name>                                      # single test
-./tests/run.sh --filter mysql                                 # integration tests for one backend
 ```
 
 Everything else (Docker setup, version matrix, CI): [CONTRIBUTING.md#testing](CONTRIBUTING.md#testing).
 
 ## Before You're Done
 
-ALWAYS run before considering any task complete:
+ALWAYS run every check in [CONTRIBUTING.md#before-submitting](CONTRIBUTING.md#before-submitting) before considering any task complete: formatting, Clippy, docs, unit and doc tests, and integration tests at the newest and at every Supported version.
 
-```bash
-cargo fmt
-cargo clippy --workspace --tests -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo nextest run --workspace
-cargo test --doc --workspace      # nextest cannot run doc tests
-./tests/run.sh                    # newest version per backend (Docker + cargo-nextest; openssl + curl for telemetry)
-./tests/run.sh --all-versions     # every Supported version
-```
-
-ALWAYS verify for new/modified code: every module has a `//!` doc; every public item has a `///` doc with `# Errors`/`# Panics` where applicable; the first doc sentence is under 15 words.
+ALWAYS verify new or modified code against [CONTRIBUTING.md#documentation](CONTRIBUTING.md#documentation).
 
 ## Architecture
 
@@ -56,7 +45,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 ## Configuration
 
 - **Precedence**: process env (`DBMCP_*`) > env files (`--env-file` / `DBMCP_ENV_FILE`; later wins, a later empty value clears) > YAML files (`--config-file` / `DBMCP_CONFIG_FILE`; later wins per setting, lists replace, null is a no-op) > defaults. Empty `DBMCP_*` counts as unset. No file is auto-discovered.
-- Every setting is listed in `crates/config/src/env.rs`, the schema `crates/config/assets/dbmcp.schema.json`, and the table in `docs/content/docs/configuration/index.mdx`; each is explained on its feature page under `docs/content/docs/`. Adding one: [CONTRIBUTING.md#adding-a-setting](CONTRIBUTING.md#adding-a-setting).
+- Every setting is listed in `crates/config/src/env.rs`, the schema `crates/config/assets/dbmcp.schema.json`, and the table in `docs/content/docs/configuration/index.mdx`; each is explained on its feature page under `docs/content/docs/`. Adding one, schema included: [CONTRIBUTING.md#adding-a-setting](CONTRIBUTING.md#adding-a-setting).
 - `DBMCP_DB_READ_ONLY` defaults to `true`. Pinning `database.name` hides `objects` `kind: database` and the `database` parameter on MySQL/PostgreSQL.
 - `Config.privacy` is `None` exactly when `privacy.mode` is `none`; `Config.http` is `Some` only for the `http` transport. Privacy mode defaults to `full` (`rules` = ruled columns only, no `Analyzer`), operator to `hash`. `privacy.key` (≥ 32 bytes) unset = random per-process key. Settings ignored in a mode are still checked by the loader. A set, removed `DBMCP_PII_*` name stops startup.
 - `privacy.rules` (YAML only): the last file that sets it wins whole; resolved in every mode, so bad keys stop startup even under `none`; any wildcard rule refuses every non-read. Enforced by every backend's `policy.rs`.
@@ -64,7 +53,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 
 ## Code Style
 
-Follow the [Microsoft Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/agents/all.txt): every module MUST have `//!` docs (M-MODULE-DOCS); public items MUST have `///` docs with `# Errors`/`# Panics` when applicable (M-CANONICAL-DOCS); summary sentence MUST be under 15 words (M-FIRST-DOC-SENTENCE). Errors: `thiserror`, no `anyhow`. Global allocator: mimalloc (M-MIMALLOC-APPS).
+Formatting, linting, error handling and docs: [CONTRIBUTING.md#coding-standards](CONTRIBUTING.md#coding-standards). Also: no `anyhow`; mimalloc is the global allocator (M-MIMALLOC-APPS).
 
 Backend crates:
 - Every server-authored SQL statement lives in `src/queries/` (`const` beside the `pub(crate)` fn that runs it); operations, `policy.rs`, `connection.rs`, `handler.rs` call those fns. Test fixtures exempt.
@@ -77,10 +66,10 @@ Commits, PRs, versioning: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Read-only mode**: ONLY allow SQL prefixed with SELECT, SHOW, DESC, DESCRIBE, EXPLAIN, and the wrapped statement must itself be read-only. Never `USE` (`write` rejects it too: it leaks to pooled connections). Never `SHOW WARNINGS` / `SHOW ERRORS` (they replay the previous query's warnings, which quote values). **ALWAYS** block `LOAD_FILE()`, `SELECT INTO OUTFILE/DUMPFILE`.
 - **MySQL/MariaDB tokenizer gaps**: `read`/`explain` **MUST** reject executable comments (`/*! … */`, `/*M! … */`) and characters the tokenizer cannot read; `write` rejects these too. sqlparser drops `/*M!` and expands every `/*!` regardless of version; the server starts a `--` comment only at an ASCII space or control character (sqlparser at any Unicode space such as U+00A0) and ends a `--`/`#` comment at a NUL byte (sqlparser does not). Otherwise validation checks other SQL than the server runs.
-- **MULTI_STATEMENTS**: **NEVER** opt in to multi-statement execution for user SQL. sqlx 0.9 always requests the MySQL `MULTI_STATEMENTS` flag and cannot clear it, and PostgreSQL's simple-query protocol accepts several statements, so `read`/`explain` **MUST** keep their parse-level single-statement checks (`validate_read`, `validate_single_statement`). `write` has no such check (#307).
+- **MULTI_STATEMENTS**: **NEVER** enable `MULTI_STATEMENTS` on any database connection, and never opt in to multi-statement execution for user SQL. sqlx 0.9 always requests the MySQL `MULTI_STATEMENTS` flag and cannot clear it, and PostgreSQL's simple-query protocol accepts several statements, so `read`/`explain` **MUST** keep their parse-level single-statement checks (`validate_read`, `validate_single_statement`). `write` has no such check (#307).
 - **Parameterized queries**: **NEVER** interpolate user values into SQL strings; bind them.
 - **Identifiers**: user-supplied database/table names are **NEVER** interpolated raw. Quote them with `dbmcp_sql::sanitize::quote_ident`, or pass them as a connection option or bound parameter.
-- **PII redaction**: on by default (`privacy.mode: full`), applied to rows the query tools return (`read`, `write`, `explain`) and to tool error messages (regex only, no NER; `full` only). **MUST NOT** be removed or bypassed without an explicit user request. Global detection walks every string leaf inside `json`/`jsonb` columns and renames PII-shaped keys. A ruled column is rewritten whole by its rule's operator (`NULL` stays `null`). While rules exist, every statement the planner cannot prove safe is refused before it runs (fail closed), and database errors from statements touching a ruled relation (and from every PostgreSQL `CREATE INDEX`) are withheld unless their code is value-free. User docs: `docs/content/docs/privacy/`.
+- **PII redaction**: on by default (`privacy.mode: full`), applied to rows the query tools return (`read`, `write`, `explain`) and to tool error messages (regex only, no NER; `full` only). **MUST NOT** be removed or bypassed without an explicit user request. Global detection walks every string leaf inside `json`/`jsonb` columns and renames PII-shaped keys (JSON types only; MariaDB/SQLite JSON is text). A ruled column is rewritten whole by its rule's operator, `json`/`jsonb` included (keys too); `NULL` stays `null`. While rules exist, every statement the planner cannot prove safe is refused before it runs (fail closed), and database errors from statements touching a ruled relation (and from every PostgreSQL `CREATE INDEX`) are withheld unless their code is value-free. User docs: `docs/content/docs/privacy/`.
 - **Untrusted-data envelope**: every tool registered via `ToolSpec` has its text content, error messages included, wrapped in random per-call `<untrusted-data-{uuid}>` boundaries (`structuredContent` unchanged). **MUST NOT** be removed or bypassed without an explicit user request.
 - **Plugin**: the wiring (`plugins/dbmcp/.mcp.json`, `mcp.codex.json`) **MUST NOT** set `DBMCP_DB_READ_ONLY`, any `DBMCP_PRIVACY_*` env, or any `DBMCP_TELEMETRY_*` env but `DBMCP_TELEMETRY_MODE` (from the blank-default `telemetry` user field); `DBMCP_INSTALL_CHANNEL` only as the constant `plugin`. Skills under `plugins/dbmcp/skills/` **MUST NOT** loosen a protection setting (`database.read_only`, `privacy.*`, `database.ssl*`, `ssh.strict_host_key_checking`, `ssh.known_hosts`, `http.*` exposure/auth) **nor turn telemetry on or redirect it** (`telemetry.mode: otlp`, any other `telemetry.*`) without the user's own explicit request for that setting (the `setup` skill's one-time telemetry question, answered yes, counts for `telemetry.mode: otlp` only). Setting `telemetry.mode: off` or `log` is tightening and always allowed; removing a user-written `off` counts as turning on. Skills **MUST NOT** ask for, read, or write secrets, and **MUST** treat redacted values, `privacy.rules` refusals, and the untrusted-data envelope as final.
 

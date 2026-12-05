@@ -19,8 +19,9 @@
 //! they write: a `SET` right-hand side or an inserted value flows into its
 //! target column, DML `WHERE` and `MERGE … ON` / `WHEN` are filters, and
 //! `RETURNING` is the output. Writes through views or derived tables,
-//! `DROP … CASCADE`, `TRUNCATE … CASCADE`, `MERGE … RETURNING`, a CTE
-//! before DML, and every other statement are [`LineageError::Unsupported`].
+//! `DROP` of several objects or with `CASCADE`, `TRUNCATE` of several
+//! tables or with `CASCADE`, `MERGE … RETURNING`, a CTE before DML, and
+//! every other statement are [`LineageError::Unsupported`].
 
 use std::ops::ControlFlow;
 
