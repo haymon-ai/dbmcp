@@ -20,7 +20,7 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 - Value-free attributes only: closed value lists and a guarded client name; never SQL, data, error text, or identifiers
 - An HTTP client that rebuilds each request from the body alone, so no `OTEL_*` header or endpoint reaches the wire; 512 KiB request cap, no redirects, rustls, Happy Eyeballs connects (`ureq-eyeballs`)
 - `log` mode prints each request's length and SHA-256 and a decoded JSON view to stderr (a hex dump of the body at `debug`) and sends nothing
-- `Telemetry::shutdown` counts the exit under its `ExitReason`, then flushes within three seconds, so a hung collector never delays exit for long
+- `Telemetry::shutdown` waits up to 2.5 seconds for an export already running, counts the exit under its `ExitReason`, then sends the last export within 3 seconds (5.5 seconds in all), so a hung collector never delays exit for long
 
 What is sent, and how to turn it off: [Telemetry](https://dbmcp.haymon.ai/configuration/telemetry).
 

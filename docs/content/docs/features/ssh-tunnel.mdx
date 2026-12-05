@@ -102,7 +102,7 @@ Compare the fingerprint with one obtained out-of-band (e.g. from the server's co
 
 **Unsupported key types** — DSA, FIDO (`sk-ecdsa-…`, `sk-ssh-ed25519-…`) keys, and certificates cannot be loaded. Use an Ed25519, ECDSA, or RSA key.
 
-**`DBMCP_SSH_HOST is not supported with the sqlite backend`** — SQLite is a local file; remove the `DBMCP_SSH_*` settings.
+**`ssh.host: not supported with the sqlite backend`** — SQLite is a local file; remove the `ssh.*` keys or `DBMCP_SSH_*` settings, wherever they come from.
 
 **Tool errors ending in `(SSH tunnel: …)`** — when the database cannot be reached and the tunnel has an unresolved failure (connect timeout, authentication, host key, channel open, or a lost session), the cause is appended to the tool error, e.g. `… (SSH tunnel: SSH authentication failed for deploy@bastion.example.com:22)`. Other errors (SQL errors, read-only rejections) never get the suffix. It disappears once a connection through the tunnel succeeds. Failed connects are also logged with their full error chain at `error` level; a lost session is logged at `warn`.
 

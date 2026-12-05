@@ -23,7 +23,7 @@ body:
     attributes:
       label: Affected Page or Section
       description: URL or path to the documentation page, or the section name
-      placeholder: "e.g., https://haymon-ai.github.io/dbmcp/... or README.md"
+      placeholder: "e.g., https://dbmcp.haymon.ai/... or README.md"
     validations:
       required: true
 

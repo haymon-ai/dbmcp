@@ -63,11 +63,11 @@ This project follows the [Microsoft Pragmatic Rust Guidelines](https://microsoft
 
 ### Adding a Setting
 
-Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/env.rs`; the loader in `crates/config/src/loader.rs` reads and casts it.
+Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/env.rs`, where its `Kind` checks and casts the value; `settings::read` (`crates/config/src/settings/reader.rs`) reads it from every source, and `crates/config/src/loader.rs` applies defaults and activation rules.
 
 - **YAML key**: the Rust field name in its section (`database.read_only`, `privacy.model`).
-- **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
-- **YAML only**: a setting whose value has no sensible env form (a map, such as `privacy.rules`) is declared with `yaml_only` and has no env var; its table row shows "— (YAML only)".
+- **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`, `TELEMETRY_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
+- **YAML only**: a setting whose value has no sensible env form (a nested structure, such as `privacy.rules`) is declared with `yaml_only` and has no env var; its table row shows "— (YAML only)".
 - Add the new row to the all-settings table in `docs/content/docs/configuration/index.mdx`, and document it on the page that explains its feature.
 
 ### Dependencies
@@ -193,7 +193,7 @@ feat(db): add connection pool timeout configuration
 
 fix: resolve panic when SSL cert path is missing
 
-docs(cli): update --help text for http subcommand
+docs(config): document telemetry.ssl_ca
 
 refactor(config): flatten nested SSL configuration struct
 

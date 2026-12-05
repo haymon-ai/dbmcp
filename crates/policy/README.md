@@ -10,7 +10,7 @@ Column-rules (`privacy.rules`) policy planner powering [dbmcp](https://dbmcp.hay
 ## What you get
 
 - `Analysis`: drives catalog-aware SQL lineage for one statement; the caller looks up each missing relation on its own connection, for a bounded number of rounds
-- `Analyzed::plan`: one redaction position per output column (`Action(operator, entity)` or `Global`), or a value-free `Rejection` before the statement runs
+- `Analyzed::plan`: one redaction position per output column (`Action(operator, entity)`, `Placeholder(entity)`, or `Global`), or a value-free `Rejection` before the statement runs
 - `Planned`: checks the first row against the plan, decides error withholding, redacts rows by position
 - Fail-closed gates: unknown functions, denied relations and statements, `EXPLAIN` / `CREATE INDEX` on ruled relations, ruled columns used outside the output (view bodies included), conflicting rules, and writes that launder ruled values
 - Rejection messages name only catalog identifiers, never a rule, entity, operator, or value
