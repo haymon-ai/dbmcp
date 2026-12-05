@@ -172,14 +172,14 @@ pub(crate) fn resolve(
 
 /// Reports each column listed again, and each key earlier keys shadow.
 ///
-/// Keys compare with a wildcard catalog that matches `catalog`, the one the
-/// backend always fills, read as that catalog.
+/// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
+/// the backend never fills an empty one.
 fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagnostic> {
     let keys: Vec<[Segment; 4]> = columns
         .iter()
         .map(|column| {
             let mut key = column.key.clone();
-            if let Some(catalog) = catalog
+            if let Some(catalog) = catalog.filter(|catalog| !catalog.is_empty())
                 && key[0].matches(catalog)
             {
                 key[0] = Segment::exact(catalog);
@@ -207,15 +207,14 @@ fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagno
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
         }
-        let earlier: Vec<&[Segment]> = keys[..index].iter().map(<[Segment; 4]>::as_slice).collect();
         // First match wins, so a shadowed key never applies.
-        if !shadowed(key, &earlier) {
+        if !shadowed(key, &keys[..index]) {
             continue;
         }
-        let mut others: Vec<String> = Vec::new();
-        for (at, candidate) in earlier.iter().enumerate() {
+        let mut others = Vec::new();
+        for (at, candidate) in keys[..index].iter().enumerate() {
             let name = &columns[at].name;
-            if !others.contains(name) && first_match(key, candidate, &earlier[..at]) {
+            if !others.contains(name) && first_match(key, candidate, &keys[..at]) {
                 others.push(name.clone());
             }
         }
@@ -632,13 +631,37 @@ mod tests {
     fn a_key_that_matches_no_column_is_kept() {
         // An empty database.name fills an empty catalog; the rule stays.
         assert_eq!(
-            emails(database::Backend::Postgres, Some(""), &["users.email"]),
-            Ok(vec![vec![
-                Segment::exact(""),
-                Segment::exact("public"),
-                Segment::exact("users"),
-                Segment::exact("email"),
-            ]])
+            resolved(
+                database::Backend::Postgres,
+                Some(""),
+                &[("all", &["*.*.*.*"]), ("emails", &["users.email"])]
+            ),
+            Ok(vec![
+                parse("*.*.*.*", '.').expect("valid key"),
+                vec![
+                    Segment::exact(""),
+                    Segment::exact("public"),
+                    Segment::exact("users"),
+                    Segment::exact("email"),
+                ]
+            ])
+        );
+        // Nor does a wildcard catalog read as the empty one.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some(""),
+                &[("a", &["public.users.ssn"]), ("b", &["*.public.users.ssn"])]
+            ),
+            Ok(vec![
+                vec![
+                    Segment::exact(""),
+                    Segment::exact("public"),
+                    Segment::exact("users"),
+                    Segment::exact("ssn"),
+                ],
+                parse("*.public.users.ssn", '.').expect("valid key"),
+            ])
         );
     }
 

@@ -21,7 +21,7 @@ impl Segment {
     pub fn matches(&self, name: &str) -> bool {
         match self {
             Self::Exact(literal) => literal.0 == name,
-            Self::Glob(glob) => run(&glob.tokens, name.chars().map(Token::Char)),
+            Self::Glob(glob) => run(&glob.tokens, name.chars()),
         }
     }
 
@@ -37,7 +37,7 @@ impl Segment {
 
 /// Folded literal text; built only by [`Segment::exact`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Literal(String);
+pub struct Literal(pub(crate) String);
 
 /// A folded segment holding at least one `*`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -55,10 +55,10 @@ pub(crate) enum Token {
 }
 
 /// Matches `pattern` against `subject`, backtracking to the last `*` on a mismatch.
-fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> bool {
+fn run(pattern: &[Token], mut subject: std::str::Chars<'_>) -> bool {
     let mut token = 0;
     // The last `*` seen and the subject it resumes from.
-    let mut star: Option<(usize, I)> = None;
+    let mut star: Option<(usize, std::str::Chars<'_>)> = None;
     loop {
         let rest = subject.clone();
         let Some(next) = subject.next() else {
@@ -71,7 +71,7 @@ fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> 
                 subject = rest;
                 continue;
             }
-            Some(Token::Char(c)) if next == Token::Char(*c) => {
+            Some(Token::Char(c)) if next == *c => {
                 token += 1;
                 continue;
             }

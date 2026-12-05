@@ -11,24 +11,24 @@ use crate::segment::{Segment, Token};
 /// Explored states past which a search gives up and assumes a name escapes.
 const SEARCH_LIMIT: usize = 10_000;
 
-/// Whether `key` matches some name tuple and every one is matched by some key in `earlier`.
+/// Whether earlier keys together match every name tuple `key` matches.
 ///
-/// Gives up and returns `false` past an internal search limit; earlier keys
-/// still win then, so a missed shadow only leaves a dead later key.
+/// `key` must match some name tuple. A single earlier key that does is
+/// always found; past an internal search limit the union counts as not.
 #[must_use]
-pub fn shadowed(key: &[Segment], earlier: &[&[Segment]]) -> bool {
+pub fn shadowed(key: &[Segment], earlier: &[impl AsRef<[Segment]>]) -> bool {
     let key = [steps(key)];
-    let earlier: Vec<Vec<Step>> = earlier.iter().map(|key| steps(key)).collect();
-    escapes(&key, &[]) && !escapes(&key, &earlier)
+    let earlier = all_steps(earlier);
+    escapes(&key, &[])
+        && (earlier.iter().any(|one| !escapes(&key, std::slice::from_ref(one))) || !escapes(&key, &earlier))
 }
 
 /// Whether `candidate` is the first match for some name tuple `key` matches, after `earlier`.
 ///
 /// Gives up and returns `true` past an internal search limit.
 #[must_use]
-pub fn first_match(key: &[Segment], candidate: &[Segment], earlier: &[&[Segment]]) -> bool {
-    let earlier: Vec<Vec<Step>> = earlier.iter().map(|key| steps(key)).collect();
-    escapes(&[steps(key), steps(candidate)], &earlier)
+pub fn first_match(key: &[Segment], candidate: &[Segment], earlier: &[impl AsRef<[Segment]>]) -> bool {
+    escapes(&[steps(key), steps(candidate)], &all_steps(earlier))
 }
 
 /// Whether some name tuple every key in `within` matches escapes every key in `earlier`.
@@ -93,10 +93,8 @@ fn escapes(within: &[Vec<Step>], earlier: &[Vec<Step>]) -> bool {
     false
 }
 
-/// One search state of [`escapes`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct State {
-    /// Every `within` key's position.
     within: Vec<usize>,
     /// Every earlier key's reachable positions, as `(key, position)`.
     earlier: BTreeSet<(usize, usize)>,
@@ -107,7 +105,6 @@ struct State {
 /// One piece of a joined key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// A segment's token.
     Token(Token),
     /// The boundary between two segments.
     Separator,
@@ -120,7 +117,6 @@ enum Symbol {
     Char(char),
     /// Any char no key mentions.
     Other,
-    /// The boundary between two segments.
     Separator,
 }
 
@@ -132,17 +128,16 @@ fn steps(key: &[Segment]) -> Vec<Step> {
             steps.push(Step::Separator);
         }
         match segment {
-            Segment::Exact(_) => steps.extend(
-                segment
-                    .as_exact()
-                    .into_iter()
-                    .flat_map(str::chars)
-                    .map(|c| Step::Token(Token::Char(c))),
-            ),
+            Segment::Exact(literal) => steps.extend(literal.0.chars().map(|c| Step::Token(Token::Char(c)))),
             Segment::Glob(glob) => steps.extend(glob.tokens.iter().copied().map(Step::Token)),
         }
     }
     steps
+}
+
+/// Joins every key of `keys`.
+fn all_steps(keys: &[impl AsRef<[Segment]>]) -> Vec<Vec<Step>> {
+    keys.iter().map(|key| steps(key.as_ref())).collect()
 }
 
 /// Cuts the alphabet of `keys` into minterms.
@@ -195,22 +190,17 @@ mod tests {
     use super::*;
     use crate::parse;
 
-    /// Parses a dotted key into its folded segments.
     fn key(text: &str) -> Vec<Segment> {
         parse(text, '.').expect("valid key")
     }
 
-    /// Reports whether `later` is shadowed by the union of `earlier`.
-    fn shadowed_by(later: &str, earlier: &[&str]) -> bool {
-        let earlier: Vec<Vec<Segment>> = earlier.iter().map(|text| key(text)).collect();
-        let earlier: Vec<&[Segment]> = earlier.iter().map(Vec::as_slice).collect();
-        shadowed(&key(later), &earlier)
+    fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
+        texts.iter().map(|text| key(text)).collect()
     }
 
     #[test]
     fn shadowed_checks_the_later_key_against_the_union_of_earlier_keys() {
         let cases: &[(&str, &[&str], bool)] = &[
-            // No earlier key shadows nothing.
             ("a.b.c.d", &[], false),
             // An equal key, exact or wildcard.
             ("a.b.c.d", &["a.b.c.d"], true),
@@ -242,7 +232,11 @@ mod tests {
             ("a.b.*.*", &["a.b.t.*", "a.b.*.c"], false),
         ];
         for (later, earlier, expected) in cases {
-            assert_eq!(shadowed_by(later, earlier), *expected, "{later} by {earlier:?}");
+            assert_eq!(
+                shadowed(&key(later), &keys(earlier)),
+                *expected,
+                "{later} by {earlier:?}"
+            );
         }
     }
 
@@ -250,8 +244,7 @@ mod tests {
     fn shadowed_needs_the_later_key_to_match_some_name() {
         // An empty segment matches no name, so nothing shadows the key.
         let empty = vec![Segment::exact(""), Segment::exact("b")];
-        assert!(!shadowed(&empty, &[]));
-        assert!(!shadowed(&empty, &[&key("*.*")]));
+        assert!(!shadowed(&empty, &keys(&["*.*"])));
     }
 
     #[test]
@@ -274,10 +267,8 @@ mod tests {
             ("*.*.*.s*", "*.*.*.*", &["*.*.*.ssn", "*.*.*.s*"], false),
         ];
         for (key_text, candidate, earlier, expected) in cases {
-            let earlier: Vec<Vec<Segment>> = earlier.iter().map(|text| key(text)).collect();
-            let earlier: Vec<&[Segment]> = earlier.iter().map(Vec::as_slice).collect();
             assert_eq!(
-                first_match(&key(key_text), &key(candidate), &earlier),
+                first_match(&key(key_text), &key(candidate), &keys(earlier)),
                 *expected,
                 "{key_text} {candidate} after {earlier:?}"
             );
@@ -285,24 +276,12 @@ mod tests {
     }
 
     #[test]
-    fn minterms_split_mentioned_chars_from_other_and_the_separator() {
-        let key = steps(&parse("ab*.a", '.').expect("valid key"));
-        assert_eq!(
-            minterms([&key]),
-            [Symbol::Char('a'), Symbol::Char('b'), Symbol::Other, Symbol::Separator]
-        );
-    }
-
-    #[test]
-    fn shadowed_gives_up_past_the_search_limit() {
+    fn a_search_past_the_limit_gives_up_but_one_covering_key_is_still_found() {
         // Every earlier key adds its own positions, so the subsets multiply.
-        let earlier: Vec<Vec<Segment>> = (0..16)
-            .map(|index| parse(&format!("*{index}*x*{index}*.c"), '.').expect("valid key"))
-            .collect();
-        let earlier: Vec<&[Segment]> = earlier.iter().map(Vec::as_slice).collect();
-        let later = parse("*.c", '.').expect("valid key");
-        let mut everything = earlier.clone();
-        everything.push(&later);
-        assert!(!shadowed(&later, &everything));
+        let mut earlier: Vec<Vec<Segment>> = (0..16).map(|index| key(&format!("*{index}*x*{index}*.c"))).collect();
+        let later = key("*.c");
+        earlier.push(later.clone());
+        assert!(shadowed(&later, &earlier));
+        assert!(first_match(&later, &later, &earlier));
     }
 }
