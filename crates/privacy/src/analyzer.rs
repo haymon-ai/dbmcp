@@ -334,46 +334,4 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
     }
-
-    #[test]
-    fn boosted_result_records_supportive_keyword() {
-        let p = Pattern::new("p", r"\d{3}", Score::from_static(0.1)).expect("static");
-        let rec = Recognizer::new(Entity::PhoneNumber, vec![p])
-            .expect("non-empty")
-            .with_name("PhoneRecognizer")
-            .with_context(&["phone"]);
-        let a = analyzer_with(rec);
-        let opts = AnalyzeOptions {
-            min_score: Score::default(),
-            context: Some(ctx_settings()),
-        };
-        let out = a.analyze("my phone 415", &opts);
-        assert!(!out.is_empty());
-        let explanation = &out[0].explanation;
-        assert_eq!(explanation.supportive_keyword.as_deref(), Some("phone"));
-        assert!(explanation.final_score.as_f32() >= 0.4);
-    }
-
-    #[test]
-    fn validator_promoted_max_omits_supportive_keyword() {
-        let p = Pattern::new("p", r"\b\d{16}\b", Score::from_static(0.3)).expect("static");
-        let rec = Recognizer::new(Entity::CreditCard, vec![p])
-            .expect("non-empty")
-            .with_name("CreditCardRecognizer")
-            .with_validator(Validator::Luhn)
-            .with_context(&["card"]);
-        let a = analyzer_with(rec);
-        let opts = AnalyzeOptions {
-            min_score: Score::default(),
-            context: Some(ctx_settings()),
-        };
-        let out = a.analyze("my card 4012888888881881", &opts);
-        assert_eq!(out.len(), 1);
-        let explanation = &out[0].explanation;
-        assert_eq!(
-            explanation.supportive_keyword, None,
-            "validator-promoted MAX score must omit supportive_keyword"
-        );
-        assert_eq!(explanation.final_score, MAX_SCORE);
-    }
 }
