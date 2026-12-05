@@ -16,9 +16,7 @@
 //!    [`validate::config`] on it.
 //!
 //! `DO_NOT_TRACK` and the install channel come from [`LoadOptions`]'s
-//! environment alone, never from env files. Telemetry never reads
-//! `OTEL_*` and detects no CI (CI sets `DO_NOT_TRACK`). `DO_NOT_TRACK`
-//! counts when it is `1` or `true`, trimmed, in any case.
+//! environment alone, never from env files; no CI is detected.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

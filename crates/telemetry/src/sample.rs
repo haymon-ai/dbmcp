@@ -2,7 +2,6 @@
 //!
 //! Each start sends one [`Key`] and its effective state, never a value the
 //! user typed; across many processes the shares estimate every setting's.
-//! A start without a random number sends no sample rather than a biased one.
 
 use dbmcp_types::Config;
 use dbmcp_types::database::Backend;

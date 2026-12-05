@@ -61,7 +61,7 @@ This project follows the [Microsoft Pragmatic Rust Guidelines](https://microsoft
 - **First sentence**: Keep the summary sentence under 15 words.
 - **Error/Panic sections**: Include `# Errors` and `# Panics` sections in doc comments when applicable.
 
-CI builds the docs with broken links as errors:
+CI builds the docs with warnings treated as errors:
 
 ```bash
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
@@ -231,7 +231,7 @@ Migrate to individual DB_* environment variables.
 
 1. Create a new branch from `master` for your changes.
 2. Keep your PR focused on a single change. Don't mix unrelated fixes or features.
-3. Run all checks locally before pushing: [Formatting](#formatting), [Linting](#linting), [Documentation](#documentation), and [Running Tests](#running-tests), including `./tests/run.sh --all-versions`. Integration tests also need `openssl` and `curl` for the telemetry collector.
+3. Run all checks locally before pushing: [Formatting](#formatting), [Linting](#linting), [Documentation](#documentation), and [Running Tests](#running-tests), with `./tests/run.sh --all-versions` in place of the plain run (it covers the newest too). Integration tests also need `openssl` and `curl` for the telemetry collector.
 4. Write or update tests for your changes.
 5. Renaming or removing a setting, env name, or tool: grep `plugins/dbmcp/` (skills and wiring) and update every hit.
 

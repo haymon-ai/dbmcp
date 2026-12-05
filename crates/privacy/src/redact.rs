@@ -15,9 +15,6 @@
 //! pipeline misbehaves. One `tracing::info!` event with target
 //! `dbmcp::pii` is emitted per [`Redactor::apply`] call when at least
 //! one span was rewritten.
-//!
-//! Without `privacy.key` the `hash` key is random per process, so tokens
-//! change on restart and differ across replicas.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -138,8 +135,8 @@ impl Redactor {
     ///
     /// The `hash` operator is keyed from `cfg.key`, or, when unset, from
     /// [`privacy::Config::MIN_KEY_BYTES`]
-    /// bytes drawn from the OS random source (a per-process key), logging a
-    /// warning when `cfg.operator` or any column rule hashes. Column rules
+    /// bytes drawn from the OS random source (a per-process key, so tokens
+    /// change on restart and differ across replicas), logging a warning when `cfg.operator` or any column rule hashes. Column rules
     /// hash under a key derived from it for rules only, so their tokens never
     /// equal global detection's.
     ///

@@ -1,8 +1,4 @@
 //! Cap fields and limits for query tool rows.
-//!
-//! On a paged `SELECT`, a page the budget cuts short counts as cut and its
-//! leftover rows resume at a cursor; elsewhere every dropped row counts as
-//! omitted.
 
 use dbmcp_truncate::{Caps, Window, fit};
 use schemars::JsonSchema;
@@ -79,8 +75,8 @@ pub struct Finished {
 
 /// Caps the redacted rows `window` kept and settles cursor and cap fields.
 ///
-/// `page` is `(start, page_size)` for a paged `SELECT`: leftover rows resume
-/// at a cursor. Without it, every dropped row counts as omitted.
+/// `page` is `(start, page_size)` for a paged `SELECT`: a page the budget
+/// cuts short counts as cut, and leftover rows resume at a cursor. Without it, every dropped row counts as omitted.
 #[must_use]
 pub fn finish(rows: Vec<Value>, window: &Window, caps: Caps, page: Option<(u64, u16)>) -> Finished {
     let fitted = fit(rows, caps);

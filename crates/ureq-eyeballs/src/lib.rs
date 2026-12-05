@@ -25,8 +25,7 @@
 //! (`SocksConnector`) before it, as in ureq's `DefaultConnector`. A SOCKS
 //! connection passes through [`Eyeballs`] untouched.
 //!
-//! Built on `ureq::unversioned`, which may break in minor releases; the
-//! workspace therefore pins `ureq` with `~`.
+//! Built on `ureq::unversioned`, which may break in minor releases.
 
 mod connector;
 mod race;

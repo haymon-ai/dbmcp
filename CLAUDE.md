@@ -15,7 +15,7 @@ Everything else (Docker setup, version matrix, CI): [CONTRIBUTING.md#testing](CO
 
 ## Before You're Done
 
-ALWAYS run every check in [CONTRIBUTING.md#before-submitting](CONTRIBUTING.md#before-submitting) before considering any task complete: formatting, Clippy, docs, unit and doc tests, and integration tests at the newest and at every Supported version.
+ALWAYS run every check in [CONTRIBUTING.md#before-submitting](CONTRIBUTING.md#before-submitting) before considering any task complete.
 
 ALWAYS verify new or modified code against [CONTRIBUTING.md#documentation](CONTRIBUTING.md#documentation).
 
@@ -24,7 +24,7 @@ ALWAYS verify new or modified code against [CONTRIBUTING.md#documentation](CONTR
 Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each crate's `lib.rs` and module `//!` docs describe its internals; read them before changing a crate.
 
 - **`src/main.rs`** — binary shim: mimalloc, Tokio runtime, `dbmcp_cli::run`, then `shutdown_background()` (a blocking stdin read cannot be cancelled). **`build.rs`** — `-fapple-link-rtlib` on macOS for ort's CoreML objects; delete once rust-lang/rust#164915 is fixed.
-- **`cli`** — `run` (parse → `dbmcp_config::load` → tracing → `server::serve`), transports (`stdio.rs`, `http.rs` + `probe.rs` for `/healthz` `/readyz`), signals and shutdown budgets (`server.rs`), and the failed-start answer on stderr and to the waiting stdio client (`answer/`). The only flags are `--config-file` and `--env-file`; no setting has a flag, no subcommands.
+- **`cli`** — `run` (parse → `dbmcp_config::load` → tracing → `server::serve`), transports (`stdio.rs`, `http.rs` + `probe.rs` for `/healthz` `/readyz`), signals and shutdown budgets (`server.rs`), and the failed-start answer on stderr and to the waiting stdio client (`answer/`). Only flags: `--config-file`, `--env-file`; no subcommands.
 - **`config`** — layered loader building `dbmcp_types::Config`: env files and YAML files read in `settings/`, structure checked against `assets/dbmcp.schema.json`, every set value checked by `Kind::check`, then defaults, activation and `validate::config` in the loader. Public: `load`, `LoadOptions`, `Loaded`, `LoadError`, `home_dir`; every module private.
 - **`types`** — plain config types and privacy vocabulary, no loader. One public module per section (`database`, `http`, `ssh`, `privacy`, `telemetry`); callers qualify by module, no prelude. Enum values are spelled once in `const fn as_str`.
 - **`sql`** — `SqlError` (plain data, no rmcp; value-free `kind()`), read-only validation, `dialect`, `quote_ident`, `LIMIT`/`OFFSET` rewriting, timeouts, the `Connection` trait, and version tiers in `support.rs` (`supported(backend)` lines, hand-edited with the CI matrix).
@@ -34,8 +34,8 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 - **`privacy`** — regex PII detection, the four operators, `Analyzer::builder()`, and positional cell redaction (`cells`). No SQL dependency; backends reach it only through `dbmcp-policy`'s `Planned`. Entity list: `crates/types/src/privacy/entity.rs`; registration order: `crates/privacy/src/recognizers/mod.rs` (`all()`).
 - **`policy`** — `privacy.rules` planner and the backends' only route to `dbmcp-sql-lineage`: the catalog loop (`Analysis::step`), `Analyzed::plan` → `Planned` or a value-free `Rejection`, the fail-closed execution envelope (`enforce`), and the catalog facts backends report (`catalog`).
 - **`mysql`**, **`postgres`**, **`sqlite`** — backends: pools, `handler.rs` (`objects`, `read`, `write`, `explain`), `error.rs`, version tier check in `after_connect`, and `policy.rs` enforcing `privacy.rules` on top of `dbmcp-policy`.
-- **`sql-lineage`** — catalog-aware column lineage: `analyze(sql, Dialect, &Catalog)`; missing names come back as `LineageError::Missing` (caller fetches, retries). Per-dialect built-in function and cast type tables in `functions/` and `types`; value-exposing built-ins deliberately absent. Unsupported statements → `Unsupported`.
-- **`telemetry`** — opt-in OTLP usage metrics. Deps limited to `dbmcp-types`, `opentelemetry*`, `ureq`, `ureq-eyeballs`: no rmcp, no `dbmcp-sql`, no `reqwest`. Never sets `opentelemetry::global`; tests never `set_var` (env-dependent ones re-run the test binary as a child).
+- **`sql-lineage`** — catalog-aware column lineage: `analyze(sql, Dialect, &Catalog)`; missing names come back as `LineageError::Missing` (caller fetches, retries). Per-dialect built-in function and cast type tables in `functions/` and `types`; value-exposing built-ins deliberately absent.
+- **`telemetry`** — opt-in OTLP usage metrics. Deps limited to `dbmcp-types`, `opentelemetry*`, `ureq`, `ureq-eyeballs`. Never sets `opentelemetry::global`; tests never `set_var` (env-dependent ones re-run the test binary as a child).
 - **`ssh`** — embedded SSH client tunnelling database connections through a bastion (`Tunnel::start`).
 - **`sqlx-json`** — `RowExt`: row-to-JSON per backend row type.
 - **`ureq-eyeballs`** — Happy Eyeballs (RFC 8305) TCP step for ureq; built on `ureq::unversioned`, hence the workspace `ureq ~3.5` pin.
@@ -45,7 +45,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 ## Configuration
 
 - **Precedence**: process env (`DBMCP_*`) > env files (`--env-file` / `DBMCP_ENV_FILE`; later wins, a later empty value clears) > YAML files (`--config-file` / `DBMCP_CONFIG_FILE`; later wins per setting, lists replace, null is a no-op) > defaults. Empty `DBMCP_*` counts as unset. No file is auto-discovered.
-- Every setting is listed in `crates/config/src/env.rs`, the schema `crates/config/assets/dbmcp.schema.json`, and the table in `docs/content/docs/configuration/index.mdx`; each is explained on its feature page under `docs/content/docs/`. Adding one, schema included: [CONTRIBUTING.md#adding-a-setting](CONTRIBUTING.md#adding-a-setting).
+- Adding or changing a setting: [CONTRIBUTING.md#adding-a-setting](CONTRIBUTING.md#adding-a-setting).
 - `DBMCP_DB_READ_ONLY` defaults to `true`. Pinning `database.name` hides `objects` `kind: database` and the `database` parameter on MySQL/PostgreSQL.
 - `Config.privacy` is `None` exactly when `privacy.mode` is `none`; `Config.http` is `Some` only for the `http` transport. Privacy mode defaults to `full` (`rules` = ruled columns only, no `Analyzer`), operator to `hash`. `privacy.key` (≥ 32 bytes) unset = random per-process key. Settings ignored in a mode are still checked by the loader. A set, removed `DBMCP_PII_*` name stops startup.
 - `privacy.rules` (YAML only): the last file that sets it wins whole; resolved in every mode, so bad keys stop startup even under `none`; any wildcard rule refuses every non-read. Enforced by every backend's `policy.rs`.
@@ -65,7 +65,7 @@ Commits, PRs, versioning: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Security Constraints
 
 - **Read-only mode**: ONLY allow SQL prefixed with SELECT, SHOW, DESC, DESCRIBE, EXPLAIN, and the wrapped statement must itself be read-only. Never `USE` (`write` rejects it too: it leaks to pooled connections). Never `SHOW WARNINGS` / `SHOW ERRORS` (they replay the previous query's warnings, which quote values). **ALWAYS** block `LOAD_FILE()`, `SELECT INTO OUTFILE/DUMPFILE`.
-- **MySQL/MariaDB tokenizer gaps**: `read`/`explain` **MUST** reject executable comments (`/*! … */`, `/*M! … */`) and characters the tokenizer cannot read; `write` rejects these too. sqlparser drops `/*M!` and expands every `/*!` regardless of version; the server starts a `--` comment only at an ASCII space or control character (sqlparser at any Unicode space such as U+00A0) and ends a `--`/`#` comment at a NUL byte (sqlparser does not). Otherwise validation checks other SQL than the server runs.
+- **MySQL/MariaDB tokenizer gaps**: `read`/`explain` **MUST** reject executable comments (`/*! … */`, `/*M! … */`) and characters the tokenizer cannot read (`write` too), or validation checks other SQL than the server runs: sqlparser drops `/*M!` and expands every `/*!` regardless of version; the server starts a `--` comment only at an ASCII space or control character (sqlparser at any Unicode space such as U+00A0) and ends a `--`/`#` comment at a NUL byte (sqlparser does not).
 - **MULTI_STATEMENTS**: **NEVER** enable `MULTI_STATEMENTS` on any database connection, and never opt in to multi-statement execution for user SQL. sqlx 0.9 always requests the MySQL `MULTI_STATEMENTS` flag and cannot clear it, and PostgreSQL's simple-query protocol accepts several statements, so `read`/`explain` **MUST** keep their parse-level single-statement checks (`validate_read`, `validate_single_statement`). `write` has no such check (#307).
 - **Parameterized queries**: **NEVER** interpolate user values into SQL strings; bind them.
 - **Identifiers**: user-supplied database/table names are **NEVER** interpolated raw. Quote them with `dbmcp_sql::sanitize::quote_ident`, or pass them as a connection option or bound parameter.
