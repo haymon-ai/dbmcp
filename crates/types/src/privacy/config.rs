@@ -95,7 +95,7 @@ impl ColumnRule {
     /// and a caller must fold catalog names the same way before comparing.
     #[must_use]
     pub fn fold(segment: &str) -> String {
-        segment.to_lowercase()
+        segment.chars().flat_map(char::to_lowercase).collect()
     }
 
     /// Reports whether any segment of the key holds a `*`.
