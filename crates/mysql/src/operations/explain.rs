@@ -65,7 +65,6 @@ impl MysqlHandler {
         }
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
         let explain_sql = queries::explain::statement(&query, analyze, self.config.backend);
 
@@ -73,7 +72,7 @@ impl MysqlHandler {
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let rows = self
-            .execute(&explain_sql, Access::Read, timeout, database, &mut window)
+            .execute(&explain_sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
         let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);

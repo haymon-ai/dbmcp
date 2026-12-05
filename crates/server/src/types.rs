@@ -5,7 +5,7 @@
 
 use indexmap::IndexMap;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::listing::Cursor;
@@ -111,13 +111,11 @@ pub fn unavailable_kind(kind: &str, reason: &str) -> rmcp::ErrorData {
 
 /// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
 ///
-/// A blank `search` counts as unset, as in [`list_objects`](crate::listing::list_objects).
-///
 /// # Errors
 ///
 /// Returns an invalid-params error when either option is set.
 pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<(), rmcp::ErrorData> {
-    if search.is_some_and(|s| !s.trim().is_empty()) || detail == Detail::Full {
+    if search.is_some() || detail == Detail::Full {
         Err(rmcp::ErrorData::invalid_params(
             format!("kind `{kind}` lists names only: omit `search` and `detail`"),
             None,
@@ -127,13 +125,23 @@ pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<()
     }
 }
 
+/// Deserializes an optional string, trimmed; a blank one counts as unset.
+///
+/// # Errors
+///
+/// Returns the deserializer's error when the value is neither a string nor `null`.
+pub fn non_blank<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
 /// Request for the `write` tool.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct WriteRequest {
     /// The SQL query to execute.
     pub query: String,
     /// Database to run the query against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
 }
 
@@ -146,7 +154,7 @@ pub struct ReadRequest {
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Database to run the query against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
@@ -255,7 +263,7 @@ pub struct ExplainRequest {
     #[serde(default)]
     pub analyze: bool,
     /// Database to explain against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
@@ -266,8 +274,8 @@ pub struct ExplainRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadResponse, Truncation, WriteResponse, names_only,
-        resolve_timeout,
+        Detail, ExplainRequest, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadRequest, ReadResponse, Truncation,
+        WriteRequest, WriteResponse, names_only, resolve_timeout,
     };
     use serde_json::{Value, json};
 
@@ -282,12 +290,34 @@ mod tests {
     }
 
     #[test]
-    fn names_only_treats_blank_search_as_unset() {
+    fn names_only_rejects_search_and_full_detail() {
         assert!(names_only("view", None, Detail::Names).is_ok());
-        assert!(names_only("view", Some(""), Detail::Names).is_ok());
-        assert!(names_only("view", Some("  "), Detail::Names).is_ok());
         assert!(names_only("view", Some("ord"), Detail::Names).is_err());
         assert!(names_only("view", None, Detail::Full).is_err());
+    }
+
+    #[test]
+    fn requests_trim_database_and_treat_blank_as_unset() {
+        let parse = |database: Value| {
+            serde_json::from_value::<ReadRequest>(json!({"query": "SELECT 1", "database": database}))
+                .expect("parses")
+                .database
+        };
+        assert_eq!(parse(json!("  ")), None);
+        assert_eq!(parse(json!(null)), None);
+        assert_eq!(parse(json!(" app ")), Some("app".into()));
+        assert!(serde_json::from_value::<ReadRequest>(json!({"query": "SELECT 1", "database": 42})).is_err());
+        let body = json!({"query": "SELECT 1", "database": " "});
+        assert_eq!(
+            serde_json::from_value::<WriteRequest>(body.clone())
+                .expect("parses")
+                .database,
+            None
+        );
+        assert_eq!(
+            serde_json::from_value::<ExplainRequest>(body).expect("parses").database,
+            None
+        );
     }
 
     #[test]

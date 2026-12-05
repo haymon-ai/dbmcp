@@ -12,8 +12,6 @@ use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 impl PostgresHandler {
     /// Lists one page of database objects of the requested kind.
     ///
-    /// A blank `database` targets the active database.
-    ///
     /// # Errors
     ///
     /// Returns a [`ToolError::Mcp`] when `kind: database` is asked
@@ -30,7 +28,7 @@ impl PostgresHandler {
             database,
         }: ObjectsRequest,
     ) -> Result<ListObjectsResponse, ToolError> {
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let database = database.as_deref();
         let page_size = self.config.page_size;
         let search = search.as_deref();
         match kind {
