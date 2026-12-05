@@ -55,7 +55,7 @@ It continues with every problem, any load warnings, and a reminder to fix the co
 
 The client's copy differs from stderr in three ways: paths under your home directory start with `~`, a `${VAR:?message}` shows only the variable name, and errors from the SSH key parser or the NER model loader are replaced with a fixed reason that points to the server log. stderr keeps the full text, and the exit code is unchanged (1, or 2 for a command-line error).
 
-dbmcp answers only when stdin is not a terminal and the transport is stdio. When `transport` is `http`, in the process environment, an env file, or a config file, it exits at once as before. A config file dbmcp cannot read, parse, or match to the config schema hides its `transport` and that of the config files after it; `DBMCP_TRANSPORT` in the process environment or an env file still counts. An env file dbmcp cannot read leaves only the process environment. When no source dbmcp could read selects `http`, it waits at most 10 seconds for a request on an open stdin.
+dbmcp answers only when stdin is not a terminal and the transport is stdio. When `transport` is `http`, in the process environment, an env file, or a config file, it exits at once. A config file dbmcp cannot read, parse, or match to the config schema hides the `transport` of every config file; `DBMCP_TRANSPORT` in the process environment or an env file still counts. An env file dbmcp cannot read leaves only the process environment. When no source dbmcp could read selects `http`, it waits at most 10 seconds for a request on an open stdin.
 
 In Claude Code:
 

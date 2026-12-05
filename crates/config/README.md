@@ -10,7 +10,7 @@ Configuration loading for [dbmcp](https://dbmcp.haymon.ai) — the privacy first
 ## What you get
 
 - Layered loading: process env > env files > YAML config files > defaults
-- Backend-aware defaults for port, user, host
+- Backend-aware defaults for port and user
 - Multi-error validation that surfaces every misconfiguration at once
 - Kebab-case setting values for every enum setting (`mysql`, `mariadb`, `postgres`, `sqlite`, …)
 - `thiserror`-based error types

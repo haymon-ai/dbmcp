@@ -295,8 +295,10 @@ This is a Cargo workspace with the following crates:
 | `dbmcp-postgres` | `crates/postgres/` | PostgreSQL backend handler and operations |
 | `dbmcp-sqlite` | `crates/sqlite/` | SQLite backend handler and operations |
 | `dbmcp-privacy` | `crates/privacy/` | Sensitive-data detection and anonymisation of query output |
+| `dbmcp-policy` | `crates/policy/` | Column-rule planning and fail-closed enforcement for `privacy.rules` |
 | `dbmcp-sql-lineage` | `crates/sql-lineage/` | Column-level SQL lineage extraction |
 | `dbmcp-ssh` | `crates/ssh/` | SSH tunnel for database connections |
+| `dbmcp-telemetry` | `crates/telemetry/` | Opt-in OTLP usage metrics |
 | `sqlx-json` | `crates/sqlx-json/` | Type-safe row-to-JSON conversion for sqlx (`RowExt` trait) |
 | `ureq-eyeballs` | `crates/ureq-eyeballs/` | Happy Eyeballs (RFC 8305) TCP connector for ureq (`Eyeballs`) |
 

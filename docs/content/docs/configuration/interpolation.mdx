@@ -33,7 +33,7 @@ The resulting empty string is a real value for string settings; at integer, bool
 Plaintext secrets in the config file work, but keeping them out of it is safer, especially when the file is committed:
 
 - Reference them with `${}` and supply the value from the MCP client's `env` block, the shell, or an env file: `password: ${DB_PASSWORD:?}`. The `:?` form stops startup when the variable is missing instead of silently using an empty password.
-- Or set the `DBMCP_*` variable directly (`DBMCP_DB_PASSWORD`, `DBMCP_HTTP_AUTH_TOKEN`, `DBMCP_SSH_PASSWORD`, `DBMCP_SSH_KEY_PASSPHRASE`) and leave the key out of the YAML.
+- Or set the `DBMCP_*` variable directly (`DBMCP_DB_PASSWORD`, `DBMCP_HTTP_AUTH_TOKEN`, `DBMCP_SSH_PASSWORD`, `DBMCP_SSH_KEY_PASSPHRASE`, `DBMCP_PRIVACY_KEY`, `DBMCP_TELEMETRY_HEADERS`) and leave the key out of the YAML.
 - Restrict the env file's permissions (`chmod 600`).
 
 Type errors never include the offending value, so a mistyped secret is not printed in error output.

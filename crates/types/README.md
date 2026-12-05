@@ -9,7 +9,7 @@ Plain configuration types and privacy vocabulary shared across the crates of [db
 
 ## What you get
 
-- `Config`, `Transport`, `LogLevel`, and one module per config section: `database`, `http`, `ssh`, `privacy`
+- `Config`, `Transport`, `LogLevel`, and one module per config section: `database`, `http`, `ssh`, `privacy`, `telemetry`
 - The PII vocabulary: `privacy::Entity` and `privacy::Category`
 - Secret-safe `Debug` — credentials held in `secrecy::SecretString`
 - No loader, so crates that only need the types skip `dbmcp-config`'s dependencies

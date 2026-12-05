@@ -11,8 +11,10 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 
 ## What you get
 
-- clap-based argument parsing with environment variable fallbacks
-- `stdio` and `http` (Streamable HTTP) transport subcommands
+- Two flags only, `--config-file` and `--env-file`; every setting comes from env vars, env files, or YAML config files
+- The `transport` setting picks `stdio` or `http` (Streamable HTTP)
+- A failed start is reported on stderr and answered on the stdio handshake, so the client shows why
+- `GET /healthz` and `GET /readyz` probes under the HTTP transport
 - Tracing setup and server bootstrap for every supported backend
 - `run()` entry point used by the `dbmcp` binary
 
