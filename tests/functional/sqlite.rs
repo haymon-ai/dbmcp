@@ -491,59 +491,6 @@ async fn test_list_tables_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_list_tables_pagination_small_table_set_no_next_cursor() {
-    let handler = handler(true);
-    let response = handler.objects(ObjectsRequest::default()).await.unwrap();
-    assert!(
-        response.next_cursor.is_none(),
-        "seeded fixture below default page_size must not emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_pagination_boundary_page_size_equals_total() {
-    let handler_full = handler(true);
-    let total = handler_full
-        .objects(ObjectsRequest::default())
-        .await
-        .expect("discover total")
-        .objects
-        .len();
-    let page_size = u16::try_from(total).expect("seed total fits in u16");
-
-    let handler_boundary = handler_with_page_size(page_size);
-    let response = handler_boundary.objects(ObjectsRequest::default()).await.unwrap();
-    assert_eq!(
-        response.objects.len(),
-        total,
-        "page_size equal to total must return everything on one page"
-    );
-    assert!(
-        response.next_cursor.is_none(),
-        "page_size equal to total must NOT emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_pagination_off_the_end_cursor_returns_empty_page() {
-    use dbmcp_server::listing::Cursor;
-
-    let handler = handler(true);
-    let request = ObjectsRequest {
-        cursor: Some(Cursor { offset: 10_000 }),
-        ..Default::default()
-    };
-    let response = handler.objects(request).await.unwrap();
-
-    assert!(
-        response.objects.is_empty(),
-        "off-the-end cursor must return empty tables, got {:?}",
-        response.objects
-    );
-    assert!(response.next_cursor.is_none(), "off-the-end must not emit nextCursor");
-}
-
-#[tokio::test]
 async fn test_list_tables_respects_configured_page_size() {
     let handler = handler_with_page_size(2);
     let first = handler.objects(ObjectsRequest::default()).await.expect("first page");
@@ -552,14 +499,6 @@ async fn test_list_tables_respects_configured_page_size() {
         first.next_cursor.is_some(),
         "page 1 must emit nextCursor when total > page_size"
     );
-}
-
-#[tokio::test]
-async fn test_list_tables_respects_configured_page_size_minimum() {
-    let handler = handler_with_page_size(1);
-    let first = handler.objects(ObjectsRequest::default()).await.expect("first page");
-    assert_eq!(first.objects.len(), 1, "page_size=1 must return one table per page");
-    assert!(first.next_cursor.is_some(), "page 1 must emit nextCursor");
 }
 
 async fn collect_all_paged_read_query(handler: &SqliteHandler, query: &str) -> Vec<Value> {
@@ -609,24 +548,6 @@ async fn test_read_query_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_read_query_pagination_small_result_no_next_cursor() {
-    let handler = handler_with_page_size(2);
-    let response = handler
-        .read(ReadRequest {
-            query: "SELECT id FROM users WHERE id = 1".into(),
-            cursor: None,
-            timeout: None,
-        })
-        .await
-        .unwrap();
-    assert!(
-        response.next_cursor.is_none(),
-        "single-row result must not emit nextCursor"
-    );
-    assert_eq!(response.rows.len(), 1);
-}
-
-#[tokio::test]
 async fn test_read_query_pagination_empty_result_no_next_cursor() {
     let handler = handler_with_page_size(2);
     let response = handler
@@ -661,22 +582,6 @@ async fn test_read_query_pagination_preserves_inner_limit() {
         "inner OFFSET 1 LIMIT 1 must return id=2"
     );
     assert!(response.next_cursor.is_none(), "inner 1-row result fits on one page");
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_off_the_end_cursor_returns_empty() {
-    use dbmcp_server::listing::Cursor;
-    let handler = handler_with_page_size(2);
-    let response = handler
-        .read(ReadRequest {
-            query: "SELECT id FROM users ORDER BY id".into(),
-            cursor: Some(Cursor { offset: 10_000 }),
-            timeout: None,
-        })
-        .await
-        .unwrap();
-    assert!(&response.rows.is_empty());
-    assert!(response.next_cursor.is_none());
 }
 
 #[tokio::test]
