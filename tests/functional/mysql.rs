@@ -794,40 +794,22 @@ async fn test_read_query_explain_select_allowed() {
 }
 
 #[tokio::test]
-async fn test_read_query_show_tables() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SHOW TABLES".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "SHOW TABLES should return results");
-}
-
-#[tokio::test]
-async fn test_read_query_show_charset_and_processlist() {
+async fn test_read_query_show_and_describe_return_rows() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    for sql in ["SHOW CHARSET", "SHOW PROCESSLIST"] {
+    for sql in [
+        "SHOW TABLES",
+        "DESCRIBE users",
+        "SHOW DATABASES",
+        "SHOW CHARSET",
+        "SHOW PROCESSLIST",
+    ] {
         let response = handler
             .read(sql.into(), Some("app".into()), None, None)
             .await
             .unwrap_or_else(|error| panic!("{sql} should pass readQuery: {error:?}"));
         assert!(!response.rows.is_empty(), "{sql} should return rows");
     }
-}
-
-#[tokio::test]
-async fn test_read_query_describe_table() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("DESCRIBE users".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "DESCRIBE should return column info");
 }
 
 #[tokio::test]
@@ -1024,18 +1006,6 @@ async fn test_write_query_use_statement_rejected() {
         .await
         .expect("SELECT DATABASE() runs");
     assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
-}
-
-#[tokio::test]
-async fn test_read_query_show_databases() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SHOW DATABASES".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "SHOW DATABASES should return results");
 }
 
 #[tokio::test]

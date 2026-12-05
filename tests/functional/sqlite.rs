@@ -785,37 +785,22 @@ async fn test_list_triggers_returns_seeded_triggers() {
 #[tokio::test]
 async fn test_list_tables_search_filter_returns_only_matches() {
     let handler = handler(true);
-    let response = handler
-        .objects(ObjectsRequest {
-            search: Some("post".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("brief + search");
-    let names = response.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(
-        names,
-        vec!["post_tags", "posts", "posts_fts"],
-        "search 'post' must match exactly these three tables"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_search_is_case_insensitive() {
-    let handler = handler(true);
-    let response = handler
-        .objects(ObjectsRequest {
-            search: Some("PoSt".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("brief + search");
-    let names = response.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(
-        names,
-        vec!["post_tags", "posts", "posts_fts"],
-        "mixed-case 'PoSt' must yield the same set as 'post'"
-    );
+    // Matching is case-insensitive.
+    for search in ["post", "PoSt"] {
+        let response = handler
+            .objects(ObjectsRequest {
+                search: Some(search.into()),
+                ..Default::default()
+            })
+            .await
+            .expect("brief + search");
+        let names = response.objects.as_brief().expect("brief").to_vec();
+        assert_eq!(
+            names,
+            vec!["post_tags", "posts", "posts_fts"],
+            "search {search:?} must match exactly these three tables"
+        );
+    }
 }
 
 #[tokio::test]
