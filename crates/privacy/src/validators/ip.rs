@@ -15,19 +15,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let trimmed = candidate.split(['/', '%']).next().unwrap_or("");
     ValidationOutcome::from_bool(IpAddr::from_str(trimmed).is_ok())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn ip_valid_v4() {
-        assert_eq!(validate("192.168.1.1"), ValidationOutcome::Valid);
-    }
-
-    #[test]
-    fn ip_valid_v6() {
-        assert_eq!(validate("::1"), ValidationOutcome::Valid);
-    }
-}

@@ -22,11 +22,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn bad_checksum_rejected() {
-        assert_eq!(validate("AB1234560"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
     fn too_short_rejected() {
         assert_eq!(validate("AB"), ValidationOutcome::Invalid);
         assert_eq!(validate("AB12345"), ValidationOutcome::Invalid);

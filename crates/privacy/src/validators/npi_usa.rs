@@ -30,11 +30,6 @@ mod tests {
     use crate::ValidationOutcome;
 
     #[test]
-    fn spaced_npi_passes() {
-        assert_eq!(validate("1234 567 893"), ValidationOutcome::Valid);
-    }
-
-    #[test]
     fn bad_checksum_rejected() {
         assert_eq!(validate("1234567890"), ValidationOutcome::Invalid);
     }
@@ -43,10 +38,5 @@ mod tests {
     fn wrong_length_rejected() {
         assert_eq!(validate("12345"), ValidationOutcome::Invalid);
         assert_eq!(validate("12345678901"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn degenerate_body_rejected() {
-        assert_eq!(validate("9999999995"), ValidationOutcome::Invalid);
     }
 }

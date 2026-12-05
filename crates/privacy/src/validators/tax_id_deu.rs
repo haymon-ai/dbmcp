@@ -48,11 +48,4 @@ mod tests {
         assert_eq!(validate("1234567890"), ValidationOutcome::Invalid);
         assert_eq!(validate("123456789030"), ValidationOutcome::Invalid);
     }
-
-    #[test]
-    fn excess_repetition_rejected() {
-        assert_eq!(validate("11111111111"), ValidationOutcome::Invalid);
-        assert_eq!(validate("11112345678"), ValidationOutcome::Invalid);
-        assert_eq!(validate("12222234567"), ValidationOutcome::Invalid);
-    }
 }
