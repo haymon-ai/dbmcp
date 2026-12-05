@@ -19,8 +19,8 @@ use boon::{Compiler, ErrorKind, InstanceToken, SchemaIndex, Schemas, Type, Types
 use serde_json::{Map, Value};
 
 use crate::env::{SETTINGS, unsupported_tag};
+use crate::error::InputError;
 use crate::node::{Node, SpannedNode};
-use crate::settings::InputError;
 use crate::source::Source;
 
 /// The schema's `$id`, also where editors fetch it from.

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexSet;
 
 use crate::env;
-use crate::loader::LoadErrorKind;
+use crate::error::LoadErrorKind;
 
 /// The kind of file a pick names.
 #[derive(Debug, Clone, Copy)]

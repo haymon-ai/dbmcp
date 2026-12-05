@@ -15,10 +15,9 @@ use std::path::{Path, PathBuf};
 
 use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 
-use super::InputError;
 use crate::env::Raw;
+use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
-use crate::loader::LoadErrorKind;
 use crate::node::{self, Node, SpannedNode};
 use crate::schema;
 use crate::source::Source;

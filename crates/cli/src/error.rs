@@ -1,13 +1,12 @@
 //! Application-level error types.
 //!
 //! Defines the opaque public [`Error`] returned by [`crate::run`] and the
-//! internal [`ErrorKind`] used for server startup and transport failures.
+//! internal [`ErrorKind`] used for server startup and transport failures,
+//! and [`EnvironmentError`].
 
 use std::process::ExitCode;
 
 use dbmcp_config::LoadError;
-
-use crate::args::EnvironmentError;
 
 /// Error returned when the CLI fails to start or run the server.
 ///
@@ -28,6 +27,16 @@ impl Error {
             _ => ExitCode::FAILURE,
         }
     }
+}
+
+/// Why the process environment could not be read before loading.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum EnvironmentError {
+    #[error("{0} is not valid UTF-8")]
+    NotUtf8(String),
+
+    #[error(transparent)]
+    WorkingDir(std::io::Error),
 }
 
 /// Internal causes of an [`Error`].

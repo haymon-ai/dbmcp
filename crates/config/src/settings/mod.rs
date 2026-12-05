@@ -33,26 +33,13 @@ use dbmcp_types::Transport;
 
 use crate::choices;
 use crate::env::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
-use crate::loader::{LoadErrorKind, choose};
+use crate::error::{InputError, LoadErrorKind};
+use crate::loader::choose;
 use crate::options::LoadOptions;
 use crate::source::Source;
 use files::ConfigFiles;
 use layers::EnvLayers;
 use pick::FileKind;
-
-/// One invalid input: a malformed config file or a value that fails its setting's checks.
-///
-/// Renders value-free as `<source>: <path>: <reason>`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{from}: {path}: {reason}")]
-pub(crate) struct InputError {
-    /// Where the value or key is.
-    pub(crate) from: Source,
-    /// Dotted YAML key path, or `<root>`.
-    pub(crate) path: String,
-    /// Value-free reason, e.g. `must be at least 1`.
-    pub(crate) reason: String,
-}
 
 impl InputError {
     /// Orders errors by config file, then env file, then process env.

@@ -1,18 +1,21 @@
-//! Configuration problems: what went wrong and which settings it involves.
+//! Loading and validation errors, and the settings they involve.
 //!
 //! [`ConfigError`] says what is wrong. [`Diagnostic`] wraps one with the
 //! settings its producer knows are involved: the ones whose values caused
 //! it and the required ones that are unset. Activation rules in the loader
 //! and every section's `validate()` share this one type; the loader attaches
-//! each involved value's [`Source`] before rendering. Invalid values never
-//! get this far: they fail earlier, in the settings check.
+//! each involved value's [`Source`] before rendering.
+//!
+//! [`LoadError`] is what `load` returns; an [`InputError`] is one invalid
+//! input found earlier, by the settings check.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 
 use crate::env::Setting;
 use crate::source::Source;
-use dbmcp_types::database;
+use dbmcp_types::{Transport, database};
 
 /// What is wrong with the configuration.
 ///
@@ -302,6 +305,116 @@ pub(crate) fn duplicates<T: PartialEq + fmt::Display>(
         .map(move |(_, entry)| {
             Diagnostic::new(ConfigError::DuplicateListEntry(setting.path, entry.to_string())).involving(&[setting])
         })
+}
+
+/// Loading failed; carries the warnings collected before the failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{kind}")]
+pub struct LoadError {
+    /// Warnings collected before the failing stage.
+    pub warnings: Vec<String>,
+    /// The transport a valid `transport` value selects, as far as loading got.
+    ///
+    /// The process env always counts and the env files once read; a config
+    /// file's value only when every config file was read and was well
+    /// formed. `None` when no source known by then sets it.
+    pub transport: Option<Transport>,
+    pub(crate) kind: LoadErrorKind,
+}
+
+impl LoadError {
+    /// Returns the failure's class, e.g. `invalid settings`.
+    ///
+    /// The class is the message's header without the file path, so a
+    /// caller can show it before the first problem.
+    #[must_use]
+    pub fn class(&self) -> String {
+        match &self.kind {
+            LoadErrorKind::List { .. } => "invalid file list".into(),
+            LoadErrorKind::Read { what, .. } => format!("failed to read {what}"),
+            LoadErrorKind::EnvFile { .. } => "failed to load env file".into(),
+            LoadErrorKind::Parse { .. } => "failed to parse config file".into(),
+            LoadErrorKind::Interpolate { .. } => "failed to interpolate config file".into(),
+            LoadErrorKind::Settings(_) => "invalid settings".into(),
+            LoadErrorKind::Invalid(_) => "configuration validation failed".into(),
+        }
+    }
+
+    /// Returns each problem as one line, as the message's bullets.
+    ///
+    /// An env file's bullets gain its path, which the message shows only in
+    /// its header.
+    #[must_use]
+    pub fn problems(&self) -> Vec<String> {
+        match &self.kind {
+            LoadErrorKind::List { origin, problem } => vec![format!("{origin}: {problem}")],
+            LoadErrorKind::Read {
+                path, origin, source, ..
+            } => vec![format!("{} (from {origin}): {source}", path.display())],
+            LoadErrorKind::EnvFile { path, errors } => errors
+                .iter()
+                .map(|error| format!("{}: {error}", path.display()))
+                .collect(),
+            LoadErrorKind::Parse { errors, .. } | LoadErrorKind::Interpolate { errors, .. } => errors.clone(),
+            LoadErrorKind::Settings(errors) => errors.iter().map(ToString::to_string).collect(),
+            LoadErrorKind::Invalid(diagnostics) => diagnostics.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+/// Why loading failed; each variant renders one user-facing message.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoadErrorKind {
+    #[error("{origin}: {problem}")]
+    List { origin: String, problem: &'static str },
+
+    #[error("failed to read {what} {} (from {origin}): {source}", path.display())]
+    Read {
+        what: &'static str,
+        path: PathBuf,
+        origin: String,
+        source: std::io::Error,
+    },
+
+    #[error("failed to load env file {}:{}", path.display(), Bullets(errors))]
+    EnvFile { path: PathBuf, errors: Vec<String> },
+
+    #[error("failed to parse config file {}:{}", path.display(), Bullets(errors))]
+    Parse { path: PathBuf, errors: Vec<String> },
+
+    #[error("failed to interpolate config file {}:{}", path.display(), Bullets(errors))]
+    Interpolate { path: PathBuf, errors: Vec<String> },
+
+    #[error("invalid settings:{}", Bullets(.0))]
+    Settings(Vec<InputError>),
+
+    #[error("configuration validation failed:{}", Bullets(.0))]
+    Invalid(Vec<Diagnostic>),
+}
+
+struct Bullets<'a, T>(&'a [T]);
+
+impl<T: fmt::Display> fmt::Display for Bullets<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for error in self.0 {
+            write!(f, "\n  - {error}")?;
+        }
+        Ok(())
+    }
+}
+
+/// One invalid input: a malformed config file or a failing value.
+///
+/// Renders value-free as `<source>: <path>: <reason>`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{from}: {path}: {reason}")]
+pub(crate) struct InputError {
+    /// Where the value or key is.
+    pub(crate) from: Source,
+    /// Dotted YAML key path, or `<root>`.
+    pub(crate) path: String,
+    /// Value-free reason, e.g. `must be at least 1`.
+    pub(crate) reason: String,
 }
 
 #[cfg(test)]
