@@ -288,7 +288,6 @@ fn key(node: &Node) -> Result<Key, String> {
             "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {count}"
         ));
     }
-    // A segment is exact, or has `*` runs: `*` any name, `tenant_*`, `*_id`.
     let segments = parse(text, '.').map_err(|error| error.to_string())?;
     Ok(match count {
         2 => Key::Table(segments.try_into().expect("two segments")),

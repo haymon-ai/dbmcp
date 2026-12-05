@@ -93,7 +93,7 @@ impl ColumnRule {
     /// Reports whether any segment of the key is a pattern.
     #[must_use]
     pub fn is_wildcard(&self) -> bool {
-        self.key.iter().any(|segment| matches!(segment, Segment::Glob(_)))
+        self.key.iter().any(|segment| segment.as_exact().is_none())
     }
 }
 

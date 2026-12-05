@@ -1600,20 +1600,17 @@ mod tests {
       operator: mask
 ";
 
+    /// Joins an exact rule key with dots.
+    fn dotted(key: &[dbmcp_miniglob::Segment; 4]) -> String {
+        key.each_ref().map(|s| s.as_exact().expect("exact segment")).join(".")
+    }
+
     /// Renders rules as `(name, item, key, entity, operator)`.
     fn rule_rows(privacy: &privacy::Config) -> Vec<(String, usize, String, &'static str, privacy::Operator)> {
         privacy
             .rules
             .iter()
-            .map(|r| {
-                (
-                    r.name.clone(),
-                    r.item,
-                    r.key.each_ref().map(|s| s.as_exact().expect("exact segment")).join("."),
-                    r.entity.as_str(),
-                    r.operator,
-                )
-            })
+            .map(|r| (r.name.clone(), r.item, dotted(&r.key), r.entity.as_str(), r.operator))
             .collect()
     }
 
@@ -2043,11 +2040,7 @@ mod tests {
                     "dbmcp.yaml",
                     &format!("privacy:\n  mode: full\n  rules:\n    emails:\n      columns: [{key}]\n      entity: EMAIL_ADDRESS\n"),
                 );
-            let keys: Vec<String> = privacy_section(&fixture)
-                .rules
-                .iter()
-                .map(|r| r.key.each_ref().map(|s| s.as_exact().expect("exact segment")).join("."))
-                .collect();
+            let keys: Vec<String> = privacy_section(&fixture).rules.iter().map(|r| dotted(&r.key)).collect();
             assert_eq!(keys, [expanded], "{backend} {key}");
         }
     }

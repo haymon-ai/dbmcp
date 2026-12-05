@@ -2,9 +2,9 @@
 
 use crate::segment::{Glob, Segment, Token};
 
-/// Splits `key` on `separator` and checks each segment.
+/// Splits `key` on `separator` into checked, folded segments.
 ///
-/// Returns the key's segments, folded. Segment count is the caller's concern.
+/// Segment count is the caller's concern.
 ///
 /// # Errors
 ///
@@ -30,14 +30,11 @@ fn segment(text: &str) -> Result<Segment, GlobError> {
     if !text.contains('*') {
         return Ok(Segment::exact(text));
     }
-    let tokens = text
+    let tokens = crate::fold(text)
         .chars()
-        .flat_map(|c| match c {
-            '*' => vec![Token::Star],
-            c => c.to_lowercase().map(Token::Char).collect(),
-        })
+        .map(|c| if c == '*' { Token::Star } else { Token::Char(c) })
         .collect();
-    Ok(Segment::Glob(Glob::new(tokens)))
+    Ok(Segment::Glob(Glob { tokens }))
 }
 
 /// A malformed key; texts are value-free.

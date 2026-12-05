@@ -4866,6 +4866,11 @@ fn column_rule(
     }
 }
 
+/// Parses a `catalog.schema.table.column` key that may hold `*`.
+fn glob_key(text: &str) -> [Segment; 4] {
+    parse(text, '.').expect("valid key").try_into().expect("four segments")
+}
+
 /// The rules [`handler_with_rules`] uses: hash e-mails (`users`, `invoices`,
 /// the `policy_hashed*` tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs, and replace card numbers.
 fn standard_rules() -> Vec<privacy::ColumnRule> {
@@ -5401,10 +5406,7 @@ async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
         vec![privacy::ColumnRule {
             name: "ids".into(),
             item: 0,
-            key: parse("*.*.*.*_id", '.')
-                .expect("valid key")
-                .try_into()
-                .expect("four segments"),
+            key: glob_key("*.*.*.*_id"),
             entity: "EMAIL_ADDRESS".parse().expect("known entity"),
             operator: privacy::Operator::Hash,
         }],
@@ -5432,10 +5434,7 @@ async fn column_rules_wildcard_keys_rule_tables_without_a_matching_column() {
         vec![privacy::ColumnRule {
             name: "ssn".into(),
             item: 0,
-            key: parse("*.*.audit.*_ssn", '.')
-                .expect("valid key")
-                .try_into()
-                .expect("four segments"),
+            key: glob_key("*.*.audit.*_ssn"),
             entity: "US_SSN".parse().expect("known entity"),
             operator: privacy::Operator::Mask,
         }],

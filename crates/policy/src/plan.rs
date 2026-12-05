@@ -174,7 +174,7 @@ fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result
     Err(Rejection::WildcardWrite)
 }
 
-/// Reads a rule's column as a name; a glob refuses the write, as [`wildcard_write`] does.
+/// Reads a rule's exact column name; a glob fails closed.
 fn column_of(rule: &ColumnRule) -> Result<&str, Rejection> {
     rule.key[3].as_exact().ok_or(Rejection::WildcardWrite)
 }

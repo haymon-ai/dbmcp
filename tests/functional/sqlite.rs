@@ -3283,6 +3283,11 @@ fn column_rule(
     }
 }
 
+/// Parses a `catalog.schema.table.column` key that may hold `*`.
+fn glob_key(text: &str) -> [Segment; 4] {
+    parse(text, '.').expect("valid key").try_into().expect("four segments")
+}
+
 /// A handler whose rules hash e-mails (`users`, `orders`, the `policy_hashed*`
 /// tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs, and replace card numbers.
 fn handler_with_rules(page_size: u16) -> SqliteHandler {
@@ -3744,10 +3749,7 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
             rules: vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
-                key: parse("*.*.*.*_id", '.')
-                    .expect("valid key")
-                    .try_into()
-                    .expect("four segments"),
+                key: glob_key("*.*.*.*_id"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),
                 operator: privacy::Operator::Hash,
             }],
