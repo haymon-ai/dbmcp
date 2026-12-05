@@ -4850,7 +4850,11 @@ fn column_rule(table: &str, column: &str, entity: &'static str, operator: privac
 
 /// Parses a `catalog.schema.table.column` key that may hold `*`.
 fn glob_key(text: &str) -> [Segment; 4] {
-    parse(text, '.').expect("valid key").try_into().expect("four segments")
+    parse(text, '.')
+        .expect("valid key")
+        .remove(0)
+        .try_into()
+        .expect("four segments")
 }
 
 fn standard_rules() -> Vec<privacy::ColumnRule> {

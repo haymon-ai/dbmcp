@@ -98,30 +98,35 @@ pub enum ConfigError {
     },
 
     /// A rule lists the same column twice.
-    #[error("privacy.rules: {rule}: columns: item {item} repeats item {first}")]
+    #[error("privacy.rules: {rule}: columns: {} repeats item {first}", subject(*item, *whole))]
     PrivacyRuleRepeat {
         /// The rule's name.
         rule: String,
         /// The repeated item.
         item: usize,
+        /// Whether every alternative of the item repeats `first`, not only some.
+        whole: bool,
         /// The item it repeats.
         first: usize,
     },
 
     /// A rule lists a column an earlier rule lists too.
-    #[error("privacy.rules: {rule}: columns: item {item} is also in rule {other}")]
+    #[error("privacy.rules: {rule}: columns: {} is also in rule {other}", subject(*item, *whole))]
     PrivacyRuleShared {
         /// The rule's name.
         rule: String,
         /// The shared item.
         item: usize,
+        /// Whether every alternative of the item is in `other`, not only some.
+        whole: bool,
         /// The earlier rule's name.
         other: String,
     },
 
     /// A key whose every column earlier rules already match.
     #[error(
-        "privacy.rules: {rule}: columns: item {item} can never apply; {} first",
+        "privacy.rules: {rule}: columns: {} can never apply; {} first",
+        subject(*item, *whole),
         shadowing(others)
     )]
     PrivacyRuleShadowed {
@@ -129,6 +134,8 @@ pub enum ConfigError {
         rule: String,
         /// The shadowed item.
         item: usize,
+        /// Whether every alternative of the item is shadowed, not only some.
+        whole: bool,
         /// Every earlier rule that matches some of its columns first, in file order.
         others: Vec<String>,
     },
@@ -294,6 +301,15 @@ pub(crate) fn into_result(diagnostics: Vec<Diagnostic>) -> Result<(), Vec<Diagno
         Ok(())
     } else {
         Err(diagnostics)
+    }
+}
+
+/// Names an item, or one of its brace alternatives when only some are meant.
+fn subject(item: usize, whole: bool) -> String {
+    if whole {
+        format!("item {item}")
+    } else {
+        format!("an alternative of item {item}")
     }
 }
 

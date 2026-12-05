@@ -4139,7 +4139,11 @@ fn column_rule(
 
 /// Parses a `catalog.schema.table.column` key that may hold `*`.
 fn glob_key(text: &str) -> [Segment; 4] {
-    parse(text, '.').expect("valid key").try_into().expect("four segments")
+    parse(text, '.')
+        .expect("valid key")
+        .remove(0)
+        .try_into()
+        .expect("four segments")
 }
 
 /// The rules [`handler_with_rules`] uses: hash e-mails (`users`, `invoices`,

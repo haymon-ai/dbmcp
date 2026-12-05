@@ -1727,10 +1727,10 @@ mod tests {
             ),
             (
                 "    emails:\n      columns: ['']\n      entity: URL\n".into(),
-                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1",
+                "emails: columns: item 0: empty segment",
             ),
             (
-                "    emails:\n      columns: ['a..b.c.d.e']\n      entity: URL\n".into(),
+                "    emails:\n      columns: ['a.b.c.d.e.f']\n      entity: URL\n".into(),
                 "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 6",
             ),
             (
@@ -1739,11 +1739,11 @@ mod tests {
             ),
             (
                 "    emails:\n      columns: ['a.b. c.d']\n      entity: URL\n".into(),
-                "emails: columns: item 0: whitespace in a segment",
+                "emails: columns: item 0: whitespace in a segment; write [ ] for a literal space",
             ),
             (
                 "    emails:\n      columns: ['a.`b`.c.d']\n      entity: URL\n".into(),
-                "emails: columns: item 0: quotes are not supported; write the name as the catalog stores it",
+                "emails: columns: item 0: quotes are not supported; write the name as the catalog stores it, with [\"] or [`] for a literal quote",
             ),
             (
                 format!("    emails:\n{rule}      operator: 1\n"),
