@@ -2791,7 +2791,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
         },
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: vec![
+            rules: privacy::Rules::new(vec![
                 column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash),
                 column_rule("orders", "customer_email", "EMAIL_ADDRESS", privacy::Operator::Hash),
                 column_rule("users", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
@@ -2823,7 +2823,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
                 column_rule("policy_masked", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked", "note", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked_copy", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
-            ],
+            ]),
             ..privacy::Config::default()
         }),
     )
@@ -3239,13 +3239,13 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
         &base_db_config(false),
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: vec![privacy::ColumnRule {
+            rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
                 key: glob_key("*.*.*.*_id"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),
                 operator: privacy::Operator::Hash,
-            }],
+            }]),
             ..privacy::Config::default()
         }),
     )
@@ -3520,7 +3520,12 @@ async fn column_rules_replace_and_drop_views() {
         },
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules: vec![column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash)],
+            rules: privacy::Rules::new(vec![column_rule(
+                "users",
+                "email",
+                "EMAIL_ADDRESS",
+                privacy::Operator::Hash,
+            )]),
             ..privacy::Config::default()
         }),
     )

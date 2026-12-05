@@ -155,7 +155,7 @@ mod tests {
         privacy::Config {
             mode,
             model: model.then(|| PathBuf::from("/models/ner")),
-            rules: if rules {
+            rules: privacy::Rules::new(if rules {
                 vec![ColumnRule {
                     name: "emails".to_owned(),
                     item: 0,
@@ -165,7 +165,7 @@ mod tests {
                 }]
             } else {
                 Vec::new()
-            },
+            }),
             ..privacy::Config::default()
         }
     }

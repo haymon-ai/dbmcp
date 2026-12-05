@@ -123,23 +123,6 @@ pub enum ConfigError {
         other: String,
     },
 
-    /// A key whose every column earlier rules already match.
-    #[error(
-        "privacy.rules: {rule}: columns: {} can never apply; {} first",
-        subject(*item, *whole),
-        shadowing(others)
-    )]
-    PrivacyRuleShadowed {
-        /// The rule's name.
-        rule: String,
-        /// The shadowed item.
-        item: usize,
-        /// Whether every alternative of the item is shadowed, not only some.
-        whole: bool,
-        /// Every earlier rule that matches some of its columns first, in file order.
-        others: Vec<String>,
-    },
-
     /// `telemetry.endpoint` is not an absolute `http` or `https` URL.
     #[error("telemetry.endpoint: must be a valid absolute http or https URL")]
     TelemetryEndpointNotHttp,
@@ -310,13 +293,6 @@ fn subject(item: usize, whole: bool) -> String {
         format!("item {item}")
     } else {
         format!("an alternative of item {item}")
-    }
-}
-
-fn shadowing(others: &[String]) -> String {
-    match others {
-        [other] => format!("rule {other} matches it"),
-        others => format!("rules {} collectively match it", others.join(", ")),
     }
 }
 

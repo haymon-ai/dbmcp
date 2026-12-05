@@ -50,7 +50,7 @@ fn ssn(key: &str) -> privacy::ColumnRule {
 /// Builds a config holding `rules`, with global defaults.
 fn config(rules: Vec<privacy::ColumnRule>) -> privacy::Config {
     privacy::Config {
-        rules,
+        rules: privacy::Rules::new(rules),
         ..privacy::Config::default()
     }
 }

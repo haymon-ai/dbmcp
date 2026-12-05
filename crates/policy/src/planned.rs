@@ -156,13 +156,13 @@ mod tests {
     /// A config ruling `shop.public.t.a`.
     fn ruled() -> privacy::Config {
         privacy::Config {
-            rules: vec![privacy::ColumnRule {
+            rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "r".into(),
                 item: 0,
                 key: ["shop", "public", "t", "a"].map(Segment::exact),
                 entity: dbmcp_types::privacy::Entity::UsSsn,
                 operator: privacy::Operator::Mask,
-            }],
+            }]),
             ..privacy::Config::default()
         }
     }

@@ -9,6 +9,8 @@
 //! Reasons are value-free: they name the rule and the item index, never a
 //! column key.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
@@ -16,7 +18,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
-use dbmcp_miniglob::{Segment, first_match, fold, parse, shadowed};
+use dbmcp_miniglob::{Segment, fold, parse};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -179,13 +181,13 @@ pub(crate) fn resolve(
     into_result(errors).map(|()| kept)
 }
 
-/// Drops alternatives their own item covers; reports items listed again or shadowed.
+/// Drops alternatives their own item repeats; reports items listed again.
 ///
-/// Within one item, an alternative equal to or shadowed by the item's earlier
-/// kept alternatives is dropped silently. Across items, an equal key names
-/// the first earlier item holding it, once per such item; otherwise an item
-/// with an alternative all earlier items together shadow is reported once.
-/// A report names the whole item only when every kept alternative is meant.
+/// Within one item, an alternative equal to an earlier one is dropped
+/// silently. Across items, an equal key names the first earlier item
+/// holding it, once per such item; a report names the whole item only when
+/// every kept alternative is meant. Keys that only match some of the same
+/// columns are not compared: rules match in file order and the first wins.
 ///
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
@@ -211,23 +213,17 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
             items.push(Vec::new());
         }
         let own = items.last_mut().expect("an item per column");
-        let earlier: Vec<&[Segment; 4]> = own.iter().map(|&at| &keys[at]).collect();
-        if !earlier.contains(&&keys[index]) && !shadowed(&keys[index], &earlier) {
+        if !own.iter().any(|&at| keys[at] == keys[index]) {
             own.push(index);
         }
     }
+    // The first item holding each key.
+    let mut holding: HashMap<&[Segment; 4], usize> = HashMap::new();
     let mut errors = Vec::new();
     for (at, item) in items.iter().enumerate() {
         let column = &columns[item[0]];
         // Each repeated alternative names the first earlier item holding its key.
-        let holders: Vec<Option<usize>> = item
-            .iter()
-            .map(|&own| {
-                items[..at]
-                    .iter()
-                    .position(|earlier| earlier.iter().any(|&other| keys[own] == keys[other]))
-            })
-            .collect();
+        let holders: Vec<Option<usize>> = item.iter().map(|&own| holding.get(&keys[own]).copied()).collect();
         let mut firsts: Vec<usize> = holders.iter().flatten().copied().collect();
         firsts.sort_unstable();
         firsts.dedup();
@@ -251,45 +247,18 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
             };
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
         }
-        if !firsts.is_empty() {
-            continue;
+        for &own in item {
+            holding.entry(&keys[own]).or_insert(at);
         }
-        let earlier: Vec<usize> = items[..at].iter().flatten().copied().collect();
-        let earlier_keys: Vec<&[Segment; 4]> = earlier.iter().map(|&other| &keys[other]).collect();
-        let dead: Vec<usize> = item
-            .iter()
-            .copied()
-            .filter(|&own| shadowed(&keys[own], &earlier_keys))
-            .collect();
-        if dead.is_empty() {
-            continue;
-        }
-        let mut others = Vec::new();
-        for (position, &other) in earlier.iter().enumerate() {
-            let name = &columns[other].name;
-            if !others.contains(name)
-                && dead
-                    .iter()
-                    .any(|&own| first_match(&keys[own], &keys[other], &earlier_keys[..position]))
-            {
-                others.push(name.clone());
-            }
-        }
-        errors.push(
-            Diagnostic::new(ConfigError::PrivacyRuleShadowed {
-                rule: column.name.clone(),
-                item: column.item,
-                whole: dead.len() == item.len(),
-                others,
-            })
-            .involving(&[env::PRIVACY_RULES]),
-        );
     }
-    let kept: Vec<usize> = items.into_iter().flatten().collect();
+    let mut kept = vec![false; columns.len()];
+    for &index in items.iter().flatten() {
+        kept[index] = true;
+    }
     let kept = columns
         .into_iter()
-        .enumerate()
-        .filter_map(|(index, column)| kept.contains(&index).then_some(column))
+        .zip(kept)
+        .filter_map(|(column, kept)| kept.then_some(column))
         .collect();
     (kept, errors)
 }
@@ -710,24 +679,16 @@ mod tests {
     }
 
     #[test]
-    fn an_alternative_its_own_item_already_covers_is_dropped_silently() {
+    fn an_alternative_its_own_item_repeats_is_dropped_silently() {
         let backend = database::Backend::Postgres;
         assert_eq!(
             emails(backend, Some("shop"), &["t.{a,A}"]),
             Ok(keys(&["shop.public.t.a"]))
         );
+        // Alternatives that only overlap all stay.
         assert_eq!(
             emails(backend, Some("shop"), &["t.{*,a}"]),
-            Ok(keys(&["shop.public.t.*"]))
-        );
-        assert_eq!(
-            emails(backend, Some("shop"), &["t.{a*,b*,[ab]x}"]),
-            Ok(keys(&["shop.public.t.a*", "shop.public.t.b*"]))
-        );
-        // A narrower alternative first stays.
-        assert_eq!(
-            emails(backend, Some("shop"), &["t.{a,*}"]),
-            Ok(keys(&["shop.public.t.a", "shop.public.t.*"]))
+            Ok(keys(&["shop.public.t.*", "shop.public.t.a"]))
         );
     }
 
@@ -769,42 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn alternatives_shadowed_by_earlier_items_report_their_item_once() {
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("all", &["t.*"]), ("b", &["t.{x,y}"])]
-            ),
-            Err(vec![
-                "privacy.rules: b: columns: item 0 can never apply; rule all matches it first".to_owned()
-            ])
-        );
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("x", &["t.x*"]), ("y", &["t.y*"]), ("b", &["t.{x?,y?}"])]
-            ),
-            Err(vec![
-                "privacy.rules: b: columns: item 0 can never apply; rules x, y collectively match it first".to_owned()
-            ])
-        );
-        // An item with an alternative still to apply names only the alternative.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("a", &["t.*_id"]), ("b", &["t.{user_id,email}"])]
-            ),
-            Err(vec![
-                "privacy.rules: b: columns: an alternative of item 0 can never apply; rule a matches it first"
-                    .to_owned()
-            ])
-        );
-    }
-
-    #[test]
     fn each_alternative_catalog_must_fit_the_backend() {
         assert_eq!(
             emails(database::Backend::Mysql, None, &["{def,main}.s.t.c", "def.s.t.{a,b}"]),
@@ -838,101 +763,28 @@ mod tests {
     }
 
     #[test]
-    fn an_exact_key_an_earlier_wildcard_matches_is_shadowed() {
+    fn keys_earlier_keys_cover_are_kept() {
+        let backend = database::Backend::Postgres;
         assert_eq!(
             resolved(
-                database::Backend::Postgres,
+                backend,
                 Some("shop"),
                 &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
             ),
-            Err(vec![
-                "privacy.rules: ssn-mask: columns: item 0 can never apply; rule hash-all matches it first".to_owned()
-            ])
+            Ok(keys(&["*.*.*.ssn", "shop.public.users.ssn"]))
         );
-        // An exact key before the wildcard narrows it and stays allowed.
         assert_eq!(
             resolved(
-                database::Backend::Postgres,
+                backend,
                 Some("shop"),
-                &[("ssn-mask", &["users.ssn"]), ("hash-all", &["*.*.*.ssn"])]
+                &[("x", &["t.x*"]), ("y", &["t.y*"]), ("b", &["t.{x?,y?}"])]
             ),
-            Ok(keys(&["shop.public.users.ssn", "*.*.*.ssn"]))
-        );
-    }
-
-    #[test]
-    fn a_wildcard_key_an_earlier_wildcard_covers_is_shadowed() {
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("hash-all", &["*.*.*.ssn"]), ("tenant-mask", &["*.tenant_*.users.ssn"])]
-            ),
-            Err(vec![
-                "privacy.rules: tenant-mask: columns: item 0 can never apply; rule hash-all matches it first"
-                    .to_owned()
-            ])
-        );
-        // Overlap without cover stays allowed: `*_id` and `user_*` share only some names.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("ids", &["*.*.*.*_id"]), ("users", &["*.*.*.user_*"])]
-            ),
-            Ok(keys(&["*.*.*.*_id", "*.*.*.user_*"]))
-        );
-        // A star in the later key must meet a star in the earlier one: `a*` does not cover `*`.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
-            ),
-            Ok(keys(&["*.*.*.a*", "*.*.*.*"]))
-        );
-    }
-
-    #[test]
-    fn a_shadowed_key_names_each_rule_that_matches_some_of_it_first() {
-        // ids wins users.user_id before all or its own second item can.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[
-                    ("emails", &["*.*.*.email"]),
-                    ("ids", &["*.*.*.*_id", "*.*.*.user_*"]),
-                    ("all", &["*.*.*.*"]),
-                    ("users", &["users.user_id"]),
-                ]
-            ),
-            Err(vec![
-                "privacy.rules: users: columns: item 0 can never apply; rule ids matches it first".to_owned()
-            ])
-        );
-        // ssn wins ssn, all every other s* column.
-        assert_eq!(
-            resolved(
-                database::Backend::Postgres,
-                Some("shop"),
-                &[("ssn", &["*.*.*.ssn"]), ("all", &["*.*.*.*"]), ("s", &["*.*.*.s*"]),]
-            ),
-            Err(vec![
-                "privacy.rules: s: columns: item 0 can never apply; rules ssn, all collectively match it first"
-                    .to_owned()
-            ])
-        );
-        // An earlier item of the same rule counts too.
-        assert_eq!(
-            emails(
-                database::Backend::Postgres,
-                Some("shop"),
-                &["*.*.*.email", "users.email"]
-            ),
-            Err(vec![
-                "privacy.rules: emails: columns: item 1 can never apply; rule emails matches it first".to_owned()
-            ])
+            Ok(keys(&[
+                "shop.public.t.x*",
+                "shop.public.t.y*",
+                "shop.public.t.x?",
+                "shop.public.t.y?"
+            ]))
         );
     }
 
@@ -983,16 +835,6 @@ mod tests {
                 &[("a", &["*.users.ssn"]), ("b", &["*.*.users.ssn"])]
             ),
             Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
-        );
-        assert_eq!(
-            resolved(
-                database::Backend::Mysql,
-                None,
-                &[("a", &["*.users.*"]), ("b", &["*.*.users.ssn"])]
-            ),
-            Err(vec![
-                "privacy.rules: b: columns: item 0 can never apply; rule a matches it first".to_owned()
-            ])
         );
     }
 

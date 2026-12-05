@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dbmcp_miniglob::{Segment, eq_folded, fold};
+use dbmcp_miniglob::{eq_folded, fold};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
     Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
@@ -569,11 +569,6 @@ fn known_name(column: &OutputColumn) -> Option<String> {
     eq_folded(&column.name, &source.column).then(|| fold(&source.column))
 }
 
-/// Matches a folded rule key against a folded `catalog.schema.table.column`.
-fn key_matches(pattern: &[Segment; 4], key: &[String; 4]) -> bool {
-    pattern.iter().zip(key).all(|(segment, name)| segment.matches(name))
-}
-
 /// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
 ///
 /// Rules match in file order, so an exact rule can narrow a wildcard one.
@@ -581,7 +576,7 @@ fn key_matches(pattern: &[Segment; 4], key: &[String; 4]) -> bool {
 pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, column: &str) -> Option<&'a ColumnRule> {
     let [catalog, schema, name] = fold_relation(relation);
     let key = [catalog, schema, name, fold(column)];
-    config.rules.iter().find(|rule| key_matches(&rule.key, &key))
+    config.rules.first(&key)
 }
 
 /// Each resolved relation's inheritance tree, by identity.
@@ -626,7 +621,7 @@ fn direct<'a>(
 /// read would otherwise pass unruled (fail closed).
 pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool {
     let relation = fold_relation(relation);
-    config.rules.iter().any(|rule| rule_on(rule, &relation))
+    config.rules.names(&relation)
 }
 
 /// Folds `relation`'s catalog, schema, and name.

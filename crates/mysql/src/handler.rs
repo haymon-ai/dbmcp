@@ -230,7 +230,7 @@ mod tests {
                 &base_config(),
                 Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
-                    rules,
+                    rules: privacy::Rules::new(rules),
                     ..privacy::Config::default()
                 }),
             )

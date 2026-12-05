@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use dbmcp_miniglob::Segment;
 use secrecy::SecretString;
 
-use super::{Category, Entity};
+use super::{Category, Entity, Rules};
 
 /// What privacy protection the query tools apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +119,7 @@ pub struct Config {
     /// Ignored under [`Mode::Rules`].
     pub model: Option<PathBuf>,
     /// Column rules, in file order, one per listed column (YAML-only `privacy.rules`).
-    pub rules: Vec<ColumnRule>,
+    pub rules: Rules,
 }
 
 impl Default for Config {
@@ -131,7 +131,7 @@ impl Default for Config {
             key: None,
             categories: None,
             model: None,
-            rules: Vec::new(),
+            rules: Rules::default(),
         }
     }
 }

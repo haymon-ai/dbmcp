@@ -444,10 +444,10 @@ mod tests {
     fn rules_config() -> privacy::Config {
         privacy::Config {
             key: Some(KEY.into()),
-            rules: vec![
+            rules: privacy::Rules::new(vec![
                 column_rule(["main", "main", "users", "email"], "EMAIL_ADDRESS"),
                 column_rule(["main", "main", "users", "ssn"], "US_SSN"),
-            ],
+            ]),
             ..privacy::Config::default()
         }
     }

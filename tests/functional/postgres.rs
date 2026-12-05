@@ -4261,7 +4261,7 @@ fn ruled_handler(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnR
         },
         Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
-            rules,
+            rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
         }),
     )
@@ -5128,7 +5128,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
             },
             Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
-                rules: vec![rule],
+                rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
             }),
         )
