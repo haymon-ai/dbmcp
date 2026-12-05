@@ -1,8 +1,8 @@
 //! Shared MCP server wrapper and metadata.
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
-//! stdio and HTTP transports, plus [`server_info`] used by per-backend
-//! [`ToolHandler::get_info`] implementations.
+//! stdio and HTTP transports. It advertises the shared server info and the
+//! backend's [`ToolHandler::instructions`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -28,6 +28,8 @@ const TITLE: &str = "dbmcp";
 
 /// Website URL, derived from the workspace `Cargo.toml` at compile time.
 const HOMEPAGE: &str = env!("CARGO_PKG_HOMEPAGE");
+
+const DESCRIPTION: &str = "The privacy first MCP server for SQL databases.";
 
 /// Cloneable MCP server over one backend handler `H`.
 ///
@@ -81,7 +83,14 @@ impl<H: ToolHandler> Server<H> {
 
 impl<H: ToolHandler> ServerHandler for Server<H> {
     fn get_info(&self) -> ServerConfig {
-        self.handler.get_info()
+        let capabilities = ServerCapabilities::builder().enable_tools().build();
+        let server_info = Implementation::new(NAME, VERSION)
+            .with_title(TITLE)
+            .with_description(DESCRIPTION)
+            .with_website_url(HOMEPAGE);
+        ServerConfig::new(capabilities)
+            .with_server_info(server_info)
+            .with_instructions(self.handler.instructions())
     }
 
     async fn call_tool(
@@ -119,20 +128,4 @@ impl<H: ToolHandler> ServerHandler for Server<H> {
         tracing::info!("client initialized");
         dbmcp_telemetry::connected();
     }
-}
-
-/// Returns the shared [`ServerConfig`] for all server implementations.
-///
-/// Builds base [`Implementation`] metadata (name, version, title, URL).
-/// Backend handlers extend this with a backend-specific description
-/// and instructions via the public fields on [`ServerConfig`].
-#[must_use]
-pub fn server_info() -> ServerConfig {
-    let capabilities = ServerCapabilities::builder().enable_tools().build();
-
-    let server_info = Implementation::new(NAME, VERSION)
-        .with_title(TITLE)
-        .with_website_url(HOMEPAGE);
-
-    ServerConfig::new(capabilities).with_server_info(server_info)
 }

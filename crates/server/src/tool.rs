@@ -34,15 +34,15 @@ use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart, schema_for_empty_input};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
-use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, ServerConfig, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Backend handler hooks [`crate::Server`] serves.
 pub trait ToolHandler: Sized + Send + Sync + 'static {
-    /// Returns the server info advertised to clients.
-    fn get_info(&self) -> ServerConfig;
+    /// Returns the instructions advertised to clients.
+    fn instructions(&self) -> &'static str;
 
     /// Returns the router holding this handler's tools.
     fn tool_router(&self) -> &ToolRouter<Self>;
@@ -421,8 +421,8 @@ mod tests {
     }
 
     impl ToolHandler for Handler {
-        fn get_info(&self) -> ServerConfig {
-            ServerConfig::default()
+        fn instructions(&self) -> &'static str {
+            ""
         }
 
         fn tool_router(&self) -> &ToolRouter<Self> {

@@ -5,19 +5,15 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec, server_info};
+use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::ServerConfig;
 
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-
-/// Backend-specific description for MySQL/MariaDB.
-const DESCRIPTION: &str = "The privacy first MCP server for SQL databases.";
 
 /// Backend-specific instructions for MySQL/MariaDB in read-write mode.
 const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
@@ -149,19 +145,13 @@ impl MysqlHandler {
 }
 
 impl ToolHandler for MysqlHandler {
-    fn get_info(&self) -> ServerConfig {
-        let mut info = server_info();
-        info.server_info.description = Some(DESCRIPTION.into());
-        info.instructions = Some(
-            match (self.config.read_only, self.config.name.is_some()) {
-                (false, false) => INSTRUCTIONS,
-                (true, false) => INSTRUCTIONS_READ_ONLY,
-                (false, true) => INSTRUCTIONS_PINNED,
-                (true, true) => INSTRUCTIONS_READ_ONLY_PINNED,
-            }
-            .into(),
-        );
-        info
+    fn instructions(&self) -> &'static str {
+        match (self.config.read_only, self.config.name.is_some()) {
+            (false, false) => INSTRUCTIONS,
+            (true, false) => INSTRUCTIONS_READ_ONLY,
+            (false, true) => INSTRUCTIONS_PINNED,
+            (true, true) => INSTRUCTIONS_READ_ONLY_PINNED,
+        }
     }
 
     fn tool_router(&self) -> &ToolRouter<Self> {
@@ -286,12 +276,11 @@ mod tests {
     #[tokio::test]
     async fn instructions_name_only_registered_tools() {
         for (read_only, instructions) in [
-            (false, handler(false).get_info().instructions),
-            (true, handler(true).get_info().instructions),
-            (false, pinned_handler(false).get_info().instructions),
-            (true, pinned_handler(true).get_info().instructions),
+            (false, handler(false).instructions()),
+            (true, handler(true).instructions()),
+            (false, pinned_handler(false).instructions()),
+            (true, pinned_handler(true).instructions()),
         ] {
-            let instructions = instructions.expect("instructions present");
             assert!(instructions.contains("`objects`"));
             assert_eq!(instructions.contains("`write`"), !read_only);
         }
