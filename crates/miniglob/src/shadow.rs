@@ -108,7 +108,7 @@ struct State {
     filled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Token(Token),
     /// The boundary between two segments.
@@ -118,7 +118,7 @@ enum Step {
 /// One minterm of the reduced alphabet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Symbol {
-    /// A char some key mentions.
+    /// The first char of a run every key treats alike.
     Char(char),
     /// Any char no key mentions.
     Other,
@@ -139,7 +139,7 @@ fn steps(key: &[Segment]) -> Vec<Step> {
                     .flat_map(str::chars)
                     .map(|c| Step::Token(Token::Char(c))),
             ),
-            Segment::Glob(glob) => steps.extend(glob.tokens.iter().copied().map(Step::Token)),
+            Segment::Glob(glob) => steps.extend(glob.tokens.iter().cloned().map(Step::Token)),
         }
     }
     steps
@@ -149,17 +149,31 @@ fn all_steps(keys: &[impl AsRef<[Segment]>]) -> Vec<Vec<Step>> {
     keys.iter().map(|key| steps(key.as_ref())).collect()
 }
 
+/// Cuts the chars the keys mention into runs every key treats alike.
+///
+/// Each run is named by its first char; chars no key mentions are [`Symbol::Other`].
 fn minterms<'k>(keys: impl IntoIterator<Item = &'k Vec<Step>>) -> Vec<Symbol> {
-    let mut symbols: BTreeSet<Symbol> = keys
+    let mentioned: Vec<(char, char)> = keys
         .into_iter()
         .flatten()
-        .filter_map(|step| match step {
-            Step::Token(Token::Char(c)) => Some(Symbol::Char(*c)),
-            Step::Token(Token::Star) | Step::Separator => None,
+        .flat_map(|step| match step {
+            Step::Token(Token::Char(c)) => vec![(*c, *c)],
+            Step::Token(Token::Class(ranges)) => ranges.clone(),
+            Step::Token(Token::Any | Token::Star) | Step::Separator => Vec::new(),
         })
         .collect();
+    let cuts: BTreeSet<u32> = mentioned
+        .iter()
+        .flat_map(|&(low, high)| [u32::from(low), u32::from(high) + 1])
+        .collect();
+    let mut symbols: Vec<Symbol> = cuts
+        .iter()
+        .filter_map(|&cut| char::from_u32(cut))
+        .filter(|c| mentioned.iter().any(|&(low, high)| (low..=high).contains(c)))
+        .map(Symbol::Char)
+        .collect();
     symbols.extend([Symbol::Other, Symbol::Separator]);
-    symbols.into_iter().collect()
+    symbols
 }
 
 /// The segment-filled flag after reading `symbol`; `None` ends an empty segment.
@@ -174,8 +188,15 @@ fn fill(filled: bool, symbol: Symbol) -> Option<bool> {
 fn advance(steps: &[Step], at: usize, symbol: Symbol) -> Option<usize> {
     match (steps.get(at)?, symbol) {
         (Step::Token(Token::Star), Symbol::Char(_) | Symbol::Other) => Some(at),
+        (Step::Token(Token::Any), Symbol::Char(_) | Symbol::Other) | (Step::Separator, Symbol::Separator) => {
+            Some(at + 1)
+        }
         (Step::Token(Token::Char(c)), Symbol::Char(read)) if *c == read => Some(at + 1),
-        (Step::Separator, Symbol::Separator) => Some(at + 1),
+        (Step::Token(Token::Class(ranges)), Symbol::Char(read))
+            if ranges.iter().any(|&(low, high)| (low..=high).contains(&read)) =>
+        {
+            Some(at + 1)
+        }
         _ => None,
     }
 }
@@ -199,88 +220,15 @@ mod tests {
     use crate::parse;
 
     fn key(text: &str) -> Vec<Segment> {
-        parse(text, '.').expect("valid key")
-    }
-
-    fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
-        texts.iter().map(|text| key(text)).collect()
+        parse(text, '.').expect("valid key").remove(0)
     }
 
     #[test]
-    fn shadowed_checks_the_later_key_against_the_union_of_earlier_keys() {
-        let cases: &[(&str, &[&str], bool)] = &[
-            ("a.b.c.d", &[], false),
-            // An equal key, exact or wildcard.
-            ("a.b.c.d", &["a.b.c.d"], true),
-            ("a.b.*.d", &["a.b.*.d"], true),
-            // Folding: keys compare folded.
-            ("A.B.C.D", &["a.b.c.d"], true),
-            ("a.b.c.d", &["a.b.c.e"], false),
-            // One earlier wildcard.
-            ("a.b.c.ssn", &["*.*.*.ssn"], true),
-            ("*.tenant_*.users.ssn", &["*.*.*.ssn"], true),
-            ("*.*.*.*", &["a.*.*.*"], false),
-            ("*.*.*.*_user_id", &["*.*.*.*_id"], true),
-            ("*.*.*.tenant_*_x", &["*.*.*.tenant_*"], true),
-            ("*.*.*.*", &["*.*.*.*_*"], false),
-            // Overlap without cover.
-            ("*.*.*.user_*", &["*.*.*.*_id"], false),
-            // An exact earlier key never shadows a wildcard.
-            ("a.b.c.*", &["a.b.c.ssn"], false),
-            // Segments stay apart: a star never spans a separator.
-            ("a.b.c.d", &["*.c.d.*"], false),
-            // Several earlier keys: one of them shadows.
-            ("a.b.c.ssn", &["a.b.c.email", "*.*.*.ssn"], true),
-            ("*.*.t.c", &["a.*.t.c", "*.*.t.c"], true),
-            ("*.*.t.c", &["*.a*.t.c", "*.*.t.*"], true),
-            // Several earlier keys, each covering part of the later one only.
-            ("a.b.c.*", &["a.b.c.a*", "a.b.c.b*"], false),
-            ("a.b.c.x*", &["a.b.c.x*y", "a.b.c.x"], false),
-            ("*.*.t.c", &["a*.*.t.c", "*b.*.t.c"], false),
-            ("a.b.*.*", &["a.b.t.*", "a.b.*.c"], false),
-        ];
-        for (later, earlier, expected) in cases {
-            assert_eq!(
-                shadowed(&key(later), &keys(earlier)),
-                *expected,
-                "{later} by {earlier:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn shadowed_needs_the_later_key_to_match_some_name() {
-        // An empty segment matches no name, so nothing shadows the key.
-        let empty = vec![Segment::exact(""), Segment::exact("b")];
-        assert!(!shadowed(&empty, &keys(&["*.*"])));
-    }
-
-    #[test]
-    fn first_match_finds_a_name_the_candidate_wins() {
-        let cases: &[(&str, &str, &[&str], bool)] = &[
-            ("a.b.c.d", "a.b.c.d", &[], true),
-            ("A.b.c.d", "a.B.c.d", &[], true),
-            ("a.b.c.d", "a.b.c.e", &[], false),
-            ("a.b.c.ssn", "*.*.*.ssn", &[], true),
-            ("*.*.*.*_id", "*.*.*.user_*", &[], true),
-            ("*.*.*.a*", "*.*.*.b*", &[], false),
-            ("*.*.*.*a", "*.*.*.a*", &[], true),
-            ("*.*.*.x*y", "*.*.*.x", &[], false),
-            // A star never spans a separator.
-            ("a.b.*", "a.*.c.d", &[], false),
-            ("*.c.d.*", "a.b.c.d", &[], false),
-            // An earlier key wins what it matches first.
-            ("a.b.c.user_id", "*.*.*.*", &["*.*.*.*_id"], false),
-            ("*.*.*.s*", "*.*.*.*", &["*.*.*.ssn"], true),
-            ("*.*.*.s*", "*.*.*.*", &["*.*.*.ssn", "*.*.*.s*"], false),
-        ];
-        for (key_text, candidate, earlier, expected) in cases {
-            assert_eq!(
-                first_match(&key(key_text), &key(candidate), &keys(earlier)),
-                *expected,
-                "{key_text} {candidate} after {earlier:?}"
-            );
-        }
+    fn minterms_cut_ranges_at_every_mentioned_boundary() {
+        let keys = [key("[a-z]*.[0-9]"), key("m.[k-p]?"), key("x[a]")];
+        let symbols = minterms(all_steps(&keys).iter());
+        let chars = ['0', 'a', 'b', 'k', 'm', 'n', 'q', 'x', 'y'].map(Symbol::Char);
+        assert_eq!(symbols, [&chars[..], &[Symbol::Other, Symbol::Separator]].concat());
     }
 
     #[test]

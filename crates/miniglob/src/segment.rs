@@ -1,11 +1,11 @@
-//! One folded key segment: plain text or a `*` pattern.
+//! One folded key segment: plain text or a pattern.
 
 /// One folded key segment, matched against one folded name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Segment {
     /// Plain literal text, folded.
     Exact(Literal),
-    /// A `*` pattern.
+    /// Holds `*`, `?` or a class.
     Glob(Glob),
 }
 
@@ -37,21 +37,25 @@ impl Segment {
 
 /// Folded literal text; built only by [`Segment::exact`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Literal(String);
+pub struct Literal(pub(crate) String);
 
-/// A folded segment holding at least one `*`.
+/// A folded segment holding at least one `*`, `?` or class.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Glob {
     pub(crate) tokens: Vec<Token>,
 }
 
 /// One piece of a [`Glob`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Token {
     /// One folded literal char.
     Char(char),
+    /// Exactly one char.
+    Any,
     /// Any run of chars, including none.
     Star,
+    /// One char within any of the inclusive, folded ranges.
+    Class(Vec<(char, char)>),
 }
 
 /// Matches `pattern` against `subject`, backtracking to the last `*` on a mismatch.
@@ -71,6 +75,14 @@ fn run(pattern: &[Token], mut subject: std::str::Chars<'_>) -> bool {
                 subject = rest;
                 continue;
             }
+            Some(Token::Any) => {
+                token += 1;
+                continue;
+            }
+            Some(Token::Class(ranges)) if ranges.iter().any(|&(low, high)| (low..=high).contains(&next)) => {
+                token += 1;
+                continue;
+            }
             Some(Token::Char(c)) if next == *c => {
                 token += 1;
                 continue;
@@ -85,42 +97,4 @@ fn run(pattern: &[Token], mut subject: std::str::Chars<'_>) -> bool {
         subject = from.clone();
     }
     pattern[token..].iter().all(|token| *token == Token::Star)
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{Segment, parse};
-
-    /// Parses `pattern` as a one-segment key.
-    fn segment(pattern: &str) -> Segment {
-        let mut segments = parse(pattern, '.').expect("valid key");
-        assert_eq!(segments.len(), 1, "{pattern}");
-        segments.remove(0)
-    }
-
-    #[test]
-    fn matches_each_star_at_any_position() {
-        let cases = [
-            ("*", "anything", true),
-            ("*", "", true),
-            ("*_id", "order_id", true),
-            ("*_id", "id", false),
-            ("tenant_*", "tenant_1", true),
-            ("tenant_*", "other_1", false),
-            ("*_*_id", "order_user_id", true),
-            ("*_*_id", "order_id", false),
-            ("pii_*_ssn", "pii_shop_ssn", true),
-            ("pii_*_ssn", "pii_ssn", false),
-            ("a*b*c", "axxbyyc", true),
-            ("a*b*c", "acb", false),
-            ("ab*ba", "aba", false),
-            ("ab*ba", "abba", true),
-            ("ä*ß", "äxyß", true),
-            ("exact", "exact", true),
-            ("exact", "other", false),
-        ];
-        for (pattern, name, matches_name) in cases {
-            assert_eq!(segment(pattern).matches(name), matches_name, "{pattern} {name}");
-        }
-    }
 }

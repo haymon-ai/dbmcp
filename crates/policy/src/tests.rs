@@ -32,7 +32,7 @@ fn col(table_name: &str, column: &str) -> SourceRef {
 
 /// Builds a rule `r` for one `catalog.schema.table.column` key, parsed like the loader.
 fn rule(key: &str, operator: privacy::Operator, entity: &'static str) -> privacy::ColumnRule {
-    let segments = parse(key, '.').expect("valid key");
+    let segments = parse(key, '.').expect("valid key").remove(0);
     privacy::ColumnRule {
         name: "r".into(),
         item: 0,
