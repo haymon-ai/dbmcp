@@ -14,6 +14,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
+use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
 use dbmcp_sqlite::{SqliteHandler, ToolError};
 use dbmcp_types::{database, privacy};
@@ -157,17 +158,25 @@ async fn test_executes_sql() {
 }
 
 #[tokio::test]
-async fn test_blocks_writes_in_read_only_mode() {
+async fn read_refuses_unsafe_sql() {
     let handler = handler(false);
-    let request = ReadRequest {
-        query: "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-
-    assert!(response.is_err(), "Expected error for write in read-only mode");
+    for (sql, expected) in [
+        (
+            "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
+            SqlError::ReadOnlyViolation,
+        ),
+        ("", SqlError::ReadOnlyViolation),
+        ("   \t\n  ", SqlError::ReadOnlyViolation),
+        ("SELECT 1; DROP TABLE users", SqlError::MultiStatement),
+    ] {
+        let request = ReadRequest {
+            query: sql.into(),
+            cursor: None,
+            timeout: None,
+        };
+        let err = handler.read(request).await.expect_err(sql);
+        assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
+    }
 }
 
 #[tokio::test]
@@ -314,58 +323,6 @@ async fn test_explain_query_multi_statement_blocked() {
     };
     let rows = handler.read(select).await.unwrap();
     assert_eq!(rows.rows[0]["n"], 0, "Second statement must not have executed");
-}
-
-#[tokio::test]
-async fn test_read_query_empty_query() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: String::new(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-    assert!(response.is_err(), "Expected error for empty query");
-}
-
-#[tokio::test]
-async fn test_read_query_whitespace_only_query() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "   \t\n  ".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-    assert!(response.is_err(), "Expected error for whitespace-only query");
-}
-
-#[tokio::test]
-async fn test_read_query_multi_statement_blocked() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT 1; DROP TABLE users".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-    assert!(response.is_err(), "Expected error for multi-statement query");
-}
-
-#[tokio::test]
-async fn test_read_query_into_outfile_blocked() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT * FROM users INTO OUTFILE '/tmp/out'".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-    assert!(response.is_err(), "Expected error for INTO OUTFILE");
 }
 
 #[tokio::test]

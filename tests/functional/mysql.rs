@@ -14,6 +14,7 @@ mod rows;
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
 use dbmcp_mysql::{MysqlHandler, ToolError};
+use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
@@ -309,19 +310,40 @@ async fn test_executes_sql() {
 }
 
 #[tokio::test]
-async fn test_blocks_writes_in_read_only_mode() {
+async fn read_refuses_unsafe_sql() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-
-    assert!(response.is_err(), "Expected error for write in read-only mode");
+    for (sql, db, expected) in [
+        (
+            "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
+            "app",
+            SqlError::ReadOnlyViolation,
+        ),
+        (
+            "INSERT INTO events (name) VALUES ('hack')",
+            "analytics",
+            SqlError::ReadOnlyViolation,
+        ),
+        ("", "app", SqlError::ReadOnlyViolation),
+        ("   \t\n  ", "app", SqlError::ReadOnlyViolation),
+        ("SELECT 1; DROP TABLE users", "app", SqlError::MultiStatement),
+        ("SELECT LOAD_FILE('/etc/passwd')", "app", SqlError::LoadFileBlocked),
+        (
+            "SELECT * FROM users INTO OUTFILE '/tmp/out'",
+            "app",
+            SqlError::IntoOutfileBlocked,
+        ),
+        (
+            "SELECT * FROM users INTO DUMPFILE '/tmp/out'",
+            "app",
+            SqlError::IntoOutfileBlocked,
+        ),
+    ] {
+        let err = handler
+            .read(sql.into(), Some(db.into()), None, None)
+            .await
+            .expect_err(sql);
+        assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
+    }
 }
 
 #[tokio::test]
@@ -381,25 +403,6 @@ async fn test_lists_databases_includes_cross_db() {
     assert!(
         dbs.iter().any(|db| db == "analytics"),
         "Expected 'analytics' in databases: {dbs:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_blocks_writes_cross_database_in_read_only_mode() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "INSERT INTO events (name) VALUES ('hack')".into(),
-            Some("analytics".into()),
-            None,
-            None,
-        )
-        .await;
-
-    assert!(
-        response.is_err(),
-        "Expected error for write in read-only mode on cross-database"
     );
 }
 
@@ -761,42 +764,6 @@ async fn test_explain_query_invalid_query() {
 }
 
 #[tokio::test]
-async fn test_read_query_empty_query() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler.read(String::new(), Some("app".into()), None, None).await;
-    assert!(response.is_err(), "Expected error for empty query");
-}
-
-#[tokio::test]
-async fn test_read_query_whitespace_only_query() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler.read("   \t\n  ".into(), Some("app".into()), None, None).await;
-    assert!(response.is_err(), "Expected error for whitespace-only query");
-}
-
-#[tokio::test]
-async fn test_read_query_multi_statement_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SELECT 1; DROP TABLE users".into(), Some("app".into()), None, None)
-        .await;
-    assert!(response.is_err(), "Expected error for multi-statement query");
-}
-
-#[tokio::test]
-async fn test_read_query_load_file_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SELECT LOAD_FILE('/etc/passwd')".into(), Some("app".into()), None, None)
-        .await;
-    assert!(response.is_err(), "Expected error for LOAD_FILE");
-}
-
-#[tokio::test]
 async fn test_read_query_explain_analyze_write_blocked() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for sql in [
@@ -824,21 +791,6 @@ async fn test_read_query_explain_select_allowed() {
         .await
         .unwrap();
     assert!(!response.rows.is_empty(), "Expected a query plan");
-}
-
-#[tokio::test]
-async fn test_read_query_into_outfile_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users INTO OUTFILE '/tmp/out'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-    assert!(response.is_err(), "Expected error for INTO OUTFILE");
 }
 
 #[tokio::test]
@@ -1252,21 +1204,6 @@ async fn test_read_query_with_line_comment() {
         .unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
-}
-
-#[tokio::test]
-async fn test_read_query_into_dumpfile_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users INTO DUMPFILE '/tmp/out'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-    assert!(response.is_err(), "Expected error for INTO DUMPFILE");
 }
 
 const MY_DB: &str = "app";
