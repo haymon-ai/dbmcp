@@ -9,9 +9,9 @@ use serde_json::{Map, Value, json};
 
 mod common;
 
-use common::pii_pool;
+use common::{CREDIT_CARD, EMAIL, IBAN, IP, pii_pool};
 
-const POOL_STEMS: &[&str] = &["email", "ip", "credit_card", "iban"];
+const POOL: &[&[&str]] = &[EMAIL, IP, CREDIT_CARD, IBAN];
 
 fn flat_rows(pool: &[String]) -> Vec<Value> {
     const ROWS: usize = 1000;
@@ -86,7 +86,7 @@ fn bench_redact_shapes(c: &mut Criterion) {
     let redactor = Redactor::from_config(Some(&config))
         .expect("replace needs no key or model")
         .expect("pii is enabled");
-    let pool = pii_pool(POOL_STEMS);
+    let pool = pii_pool(POOL);
 
     let shapes: [(&str, Vec<Value>); 3] = [
         ("flat_rows", flat_rows(&pool)),
