@@ -304,7 +304,7 @@ mod tests {
             rules: vec![privacy::ColumnRule {
                 name: "r".into(),
                 item: 0,
-                key: ["shop", "public", "t", "a"].map(|segment| Segment::Exact(segment.into())),
+                key: ["shop", "public", "t", "a"].map(Segment::exact),
                 entity: dbmcp_types::privacy::Entity::UsSsn,
                 operator: privacy::Operator::Mask,
             }],
@@ -630,7 +630,7 @@ mod tests {
     /// A config ruling `shop.public.t_1.a` with `mask` as `US_SSN`.
     fn child_ruled() -> privacy::Config {
         let mut config = ruled();
-        config.rules[0].key[2] = Segment::Exact("t_1".into());
+        config.rules[0].key[2] = Segment::exact("t_1");
         config
     }
 
@@ -661,7 +661,7 @@ mod tests {
     /// A config hashing `shop.public.<table>.a` as `EMAIL_ADDRESS`.
     fn hashed(table: &str) -> privacy::Config {
         let mut config = ruled();
-        config.rules[0].key[2] = Segment::Exact(table.into());
+        config.rules[0].key[2] = Segment::exact(table);
         config.rules[0].operator = privacy::Operator::Hash;
         config.rules[0].entity = privacy::Entity::EmailAddress;
         config

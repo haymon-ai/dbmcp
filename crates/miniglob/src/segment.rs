@@ -4,17 +4,23 @@
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Segment {
     /// Plain literal text, folded.
-    Exact(String),
+    Exact(Literal),
     /// Holds `*`; tokens private.
     Glob(Glob),
 }
 
 impl Segment {
+    /// Folds `text` into an `Exact` segment; `*` stays plain text.
+    #[must_use]
+    pub fn exact(text: &str) -> Self {
+        Self::Exact(Literal(crate::fold(text)))
+    }
+
     /// Matches a folded name.
     #[must_use]
     pub fn matches(&self, name: &str) -> bool {
         match self {
-            Self::Exact(text) => text == name,
+            Self::Exact(literal) => literal.0 == name,
             Self::Glob(glob) => glob.matches(name),
         }
     }
@@ -23,11 +29,15 @@ impl Segment {
     #[must_use]
     pub fn as_exact(&self) -> Option<&str> {
         match self {
-            Self::Exact(text) => Some(text),
+            Self::Exact(literal) => Some(&literal.0),
             Self::Glob(_) => None,
         }
     }
 }
+
+/// Folded literal text; built only by [`Segment::exact`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Literal(String);
 
 /// A folded segment holding at least one `*`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -52,8 +62,7 @@ impl Glob {
 
     /// Matches a folded name.
     fn matches(&self, name: &str) -> bool {
-        let name: Vec<Token> = name.chars().map(Token::Char).collect();
-        run(&self.tokens, &name)
+        run(&self.tokens, name.chars().map(Token::Char))
     }
 }
 
@@ -62,44 +71,45 @@ impl Glob {
 /// A `*` of `key` is met only by a `*` of `pattern`, which absorbs any run of chars and stars.
 #[must_use]
 pub fn covers(pattern: &Segment, key: &Segment) -> bool {
-    run(&tokens(pattern), &tokens(key))
-}
-
-/// Lists a segment's tokens; an `Exact` segment is all chars.
-fn tokens(segment: &Segment) -> Vec<Token> {
-    match segment {
-        Segment::Exact(text) => text.chars().map(Token::Char).collect(),
-        Segment::Glob(glob) => glob.tokens.clone(),
+    match (pattern, key) {
+        (Segment::Exact(pattern), key) => key.as_exact() == Some(&pattern.0),
+        (Segment::Glob(pattern), Segment::Exact(key)) => run(&pattern.tokens, key.0.chars().map(Token::Char)),
+        (Segment::Glob(pattern), Segment::Glob(key)) => run(&pattern.tokens, key.tokens.iter().copied()),
     }
 }
 
 /// Matches `pattern` against `subject`, backtracking to the last `*` on a mismatch.
 ///
 /// A `*` of `pattern` matches any run of `subject`; a char matches the same char only.
-fn run(pattern: &[Token], subject: &[Token]) -> bool {
-    let (mut token, mut at) = (0, 0);
-    // The last `*` seen and the subject position it resumes from.
-    let mut star = None;
-    while at < subject.len() {
+fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> bool {
+    let mut token = 0;
+    // The last `*` seen and the subject it resumes from.
+    let mut star: Option<(usize, I)> = None;
+    loop {
+        let rest = subject.clone();
+        let Some(next) = subject.next() else {
+            break;
+        };
         match pattern.get(token) {
             Some(Token::Star) => {
-                star = Some((token, at));
+                star = Some((token, rest.clone()));
                 token += 1;
+                subject = rest;
                 continue;
             }
-            Some(Token::Char(c)) if subject[at] == Token::Char(*c) => {
+            Some(Token::Char(c)) if next == Token::Char(*c) => {
                 token += 1;
-                at += 1;
                 continue;
             }
             _ => {}
         }
-        let Some((star_at, from)) = star else {
+        let Some((star_at, mut from)) = star.take() else {
             return false;
         };
-        star = Some((star_at, from + 1));
+        from.next();
         token = star_at + 1;
-        at = from + 1;
+        subject = from.clone();
+        star = Some((star_at, from));
     }
     pattern[token..].iter().all(|token| *token == Token::Star)
 }
@@ -110,9 +120,7 @@ mod tests {
 
     /// Parses `pattern` as a one-segment key.
     fn segment(pattern: &str) -> crate::Segment {
-        let mut alternatives = parse(pattern, '.').expect("valid key");
-        assert_eq!(alternatives.len(), 1, "{pattern}");
-        let mut segments = alternatives.remove(0);
+        let mut segments = parse(pattern, '.').expect("valid key");
         assert_eq!(segments.len(), 1, "{pattern}");
         segments.remove(0)
     }

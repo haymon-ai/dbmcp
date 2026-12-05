@@ -159,7 +159,7 @@ mod tests {
                 vec![ColumnRule {
                     name: "emails".to_owned(),
                     item: 0,
-                    key: ["main", "main", "users", "email"].map(|segment| Segment::Exact(segment.into())),
+                    key: ["main", "main", "users", "email"].map(Segment::exact),
                     entity: Entity::EmailAddress,
                     operator: Operator::Hash,
                 }]

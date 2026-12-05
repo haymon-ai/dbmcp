@@ -4,15 +4,13 @@ use crate::segment::{Glob, Segment, Token};
 
 /// Splits `key` on `separator` and checks each segment.
 ///
-/// Returns the key's alternatives, each one segment list, segments folded;
-/// a key has one alternative. Segment count is the caller's concern.
+/// Returns the key's segments, folded. Segment count is the caller's concern.
 ///
 /// # Errors
 ///
 /// Returns the first segment fault, left to right.
-pub fn parse(key: &str, separator: char) -> Result<Vec<Vec<Segment>>, GlobError> {
-    let segments = key.split(separator).map(segment).collect::<Result<_, _>>()?;
-    Ok(vec![segments])
+pub fn parse(key: &str, separator: char) -> Result<Vec<Segment>, GlobError> {
+    key.split(separator).map(segment).collect()
 }
 
 /// Lexes and folds one segment.
@@ -30,7 +28,7 @@ fn segment(text: &str) -> Result<Segment, GlobError> {
         return Err(GlobError::Quote);
     }
     if !text.contains('*') {
-        return Ok(Segment::Exact(crate::fold(text)));
+        return Ok(Segment::exact(text));
     }
     let tokens = text
         .chars()
@@ -65,10 +63,7 @@ mod tests {
 
     #[test]
     fn parse_folds_each_segment_and_keeps_plain_ones_exact() {
-        let [segments] = parse("Shop.*_ID.Ärzte", '.')
-            .expect("valid key")
-            .try_into()
-            .expect("one alternative");
+        let segments = parse("Shop.*_ID.Ärzte", '.').expect("valid key");
         let exact: Vec<_> = segments.iter().map(Segment::as_exact).collect();
         assert_eq!(exact, [Some("shop"), None, Some("ärzte")]);
         assert!(segments[1].matches("order_id"));

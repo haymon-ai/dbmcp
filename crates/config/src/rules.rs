@@ -116,11 +116,11 @@ pub(crate) fn resolve(
                 // Filled segments are names, never patterns: `database.name` may hold `*`.
                 Key::Schema([schema, table, column]) => catalog
                     .clone()
-                    .map(|catalog| [Segment::Exact(catalog), schema.clone(), table.clone(), column.clone()]),
+                    .map(|catalog| [Segment::exact(&catalog), schema.clone(), table.clone(), column.clone()]),
                 Key::Table([table, column]) => catalog.clone().zip(schema.clone()).map(|(catalog, schema)| {
                     [
-                        Segment::Exact(catalog),
-                        Segment::Exact(schema),
+                        Segment::exact(&catalog),
+                        Segment::exact(&schema),
                         table.clone(),
                         column.clone(),
                     ]
@@ -282,17 +282,19 @@ fn key(node: &Node) -> Result<Key, String> {
         Node::Unsupported(tag) => return Err(env::unsupported_tag(tag)),
         other => return Err(unexpected("string", other)),
     };
-    // A segment is exact, or has `*` runs: `*` any name, `tenant_*`, `*_id`.
-    let [segments] = <[_; 1]>::try_from(parse(text, '.').map_err(|error| error.to_string())?)
-        .expect("a key without braces has one alternative");
-    match segments.len() {
-        2 => Ok(Key::Table(segments.try_into().expect("two to four segments"))),
-        3 => Ok(Key::Schema(segments.try_into().expect("two to four segments"))),
-        4 => Ok(Key::Full(segments.try_into().expect("two to four segments"))),
-        count => Err(format!(
+    let count = text.split('.').count();
+    if !(2..=4).contains(&count) {
+        return Err(format!(
             "expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found {count}"
-        )),
+        ));
     }
+    // A segment is exact, or has `*` runs: `*` any name, `tenant_*`, `*_id`.
+    let segments = parse(text, '.').map_err(|error| error.to_string())?;
+    Ok(match count {
+        2 => Key::Table(segments.try_into().expect("two segments")),
+        3 => Key::Schema(segments.try_into().expect("three segments")),
+        _ => Key::Full(segments.try_into().expect("four segments")),
+    })
 }
 
 fn entity(node: &Node) -> Result<Entity, String> {
@@ -333,10 +335,7 @@ mod tests {
 
     /// Parses full keys as the resolver's expected output.
     fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
-        texts
-            .iter()
-            .map(|text| parse(text, '.').expect("valid key").remove(0))
-            .collect()
+        texts.iter().map(|text| parse(text, '.').expect("valid key")).collect()
     }
 
     /// Resolves `rules` of `(name, keys)` on `backend`; returns full keys or error messages.
@@ -475,6 +474,19 @@ mod tests {
             emails(database::Backend::Postgres, Some("shop"), &["*hop.public.users.email"]),
             Ok(keys(&["*hop.public.users.email"]))
         );
+    }
+
+    #[test]
+    fn a_pinned_database_name_with_a_star_fills_a_name_not_a_pattern() {
+        use database::Backend::{Mysql, Postgres};
+        let cases = [
+            (Mysql, ["def", "tenant_*", "users", "email"]),
+            (Postgres, ["tenant_*", "public", "users", "email"]),
+        ];
+        for (backend, expanded) in cases {
+            let resolved = emails(backend, Some("Tenant_*"), &["users.email"]);
+            assert_eq!(resolved, Ok(vec![expanded.map(Segment::exact).to_vec()]), "{backend}");
+        }
     }
 
     #[test]

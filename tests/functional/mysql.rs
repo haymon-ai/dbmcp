@@ -5470,7 +5470,7 @@ fn column_rule(table: &str, column: &str, entity: &'static str, operator: privac
     privacy::ColumnRule {
         name: format!("{table}_{column}"),
         item: 0,
-        key: ["def", "app", table, column].map(|segment| Segment::Exact(segment.into())),
+        key: ["def", "app", table, column].map(Segment::exact),
         entity: entity.parse().expect("known entity"),
         operator,
     }
@@ -5566,7 +5566,6 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
                 item: 0,
                 key: parse("*.*.*.*_id", '.')
                     .expect("valid key")
-                    .remove(0)
                     .try_into()
                     .expect("four segments"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),

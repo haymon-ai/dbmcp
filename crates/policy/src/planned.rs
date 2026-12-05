@@ -159,7 +159,7 @@ mod tests {
             rules: vec![privacy::ColumnRule {
                 name: "r".into(),
                 item: 0,
-                key: ["shop", "public", "t", "a"].map(|segment| Segment::Exact(segment.into())),
+                key: ["shop", "public", "t", "a"].map(Segment::exact),
                 entity: dbmcp_types::privacy::Entity::UsSsn,
                 operator: privacy::Operator::Mask,
             }],

@@ -241,7 +241,7 @@ mod tests {
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
             item: 0,
-            key: ["def", "app", "users", "email"].map(|segment| Segment::Exact(segment.into())),
+            key: ["def", "app", "users", "email"].map(Segment::exact),
             entity: dbmcp_types::privacy::Entity::EmailAddress,
             operator: dbmcp_types::privacy::Operator::Mask,
         };

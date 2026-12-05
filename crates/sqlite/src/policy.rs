@@ -435,7 +435,7 @@ mod tests {
         privacy::ColumnRule {
             name: "rule".into(),
             item: 0,
-            key: key.map(|segment| Segment::Exact(segment.into())),
+            key: key.map(Segment::exact),
             entity: entity.parse().expect("known entity"),
             operator: privacy::Operator::Hash,
         }

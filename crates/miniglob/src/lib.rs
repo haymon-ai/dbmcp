@@ -6,4 +6,4 @@ mod segment;
 
 pub use fold::{eq_folded, fold};
 pub use parse::{GlobError, parse};
-pub use segment::{Glob, Segment, covers};
+pub use segment::{Glob, Literal, Segment, covers};

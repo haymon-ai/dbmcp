@@ -4860,7 +4860,7 @@ fn column_rule(
     privacy::ColumnRule {
         name: format!("{schema}_{table}_{column}"),
         item: 0,
-        key: ["app", schema, table, column].map(|segment| Segment::Exact(segment.into())),
+        key: ["app", schema, table, column].map(Segment::exact),
         entity: entity.parse().expect("known entity"),
         operator,
     }
@@ -5403,7 +5403,6 @@ async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
             item: 0,
             key: parse("*.*.*.*_id", '.')
                 .expect("valid key")
-                .remove(0)
                 .try_into()
                 .expect("four segments"),
             entity: "EMAIL_ADDRESS".parse().expect("known entity"),
@@ -5435,7 +5434,6 @@ async fn column_rules_wildcard_keys_rule_tables_without_a_matching_column() {
             item: 0,
             key: parse("*.*.audit.*_ssn", '.')
                 .expect("valid key")
-                .remove(0)
                 .try_into()
                 .expect("four segments"),
             entity: "US_SSN".parse().expect("known entity"),
@@ -5848,7 +5846,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     // Without a pinned database, a rule applies only in the database its key names.
     let events_name_ruled_in = |catalog: &str| {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
-        rule.key[0] = Segment::Exact(catalog.into());
+        rule.key[0] = Segment::exact(catalog);
         PostgresHandler::new(
             &database::Config {
                 name: None,

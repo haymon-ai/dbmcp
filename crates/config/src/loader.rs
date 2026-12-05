@@ -1726,6 +1726,14 @@ mod tests {
                 "emails: columns: item 0: empty segment",
             ),
             (
+                "    emails:\n      columns: ['']\n      entity: URL\n".into(),
+                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 1",
+            ),
+            (
+                "    emails:\n      columns: ['a..b.c.d.e']\n      entity: URL\n".into(),
+                "emails: columns: item 0: expected 2 to 4 dot-separated segments ([[catalog.]schema.]table.column), found 6",
+            ),
+            (
                 "    emails:\n      columns: ['a.b.c.d**e']\n      entity: URL\n".into(),
                 "emails: columns: item 0: consecutive * in a segment",
             ),

@@ -159,9 +159,6 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     Ok(Plan { columns })
 }
 
-/// Why the write gates may read every rule's column as a name.
-const EXACT: &str = "wildcard_write refuses writes while a glob rule exists";
-
 /// Refuses every statement but a read while any wildcard rule exists.
 ///
 /// A wildcard rule cannot name the columns a write may fill, so the write
@@ -175,6 +172,11 @@ fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result
         return Ok(());
     }
     Err(Rejection::WildcardWrite)
+}
+
+/// Reads a rule's column as a name; a glob refuses the write, as [`wildcard_write`] does.
+fn column_of(rule: &ColumnRule) -> Result<&str, Rejection> {
+    rule.key[3].as_exact().ok_or(Rejection::WildcardWrite)
 }
 
 /// Gates written columns, server-filled `hash` columns, then cascades and triggers.
@@ -208,7 +210,7 @@ fn writes(
         .map(|facts| facts.columns.clone())
         .unwrap_or_default();
     for rule in &config.rules {
-        let name = rule.key[3].as_exact().expect(EXACT);
+        let name = column_of(rule)?;
         if rule.operator == privacy::Operator::Hash
             && hashed(name)
             && !columns.iter().any(|column| eq_folded(&column.name, name))
@@ -402,17 +404,16 @@ fn cascades_and_triggers(
         if edge.action != CascadeAction::Delete {
             let relation = fold_relation(&edge.child.relation);
             let column = fold(&edge.child.column);
-            if let Some(other) = config.rules.iter().find(|rule| {
-                rule.operator == privacy::Operator::Hash
-                    && rule_on(rule, &relation)
-                    && rule.key[3].as_exact().expect(EXACT) != column
-            }) {
-                return Err(Rejection::Computed {
-                    column: column_name(&SourceRef::new(
-                        edge.child.relation.clone(),
-                        other.key[3].as_exact().expect(EXACT),
-                    )),
-                });
+            for rule in &config.rules {
+                if rule.operator != privacy::Operator::Hash || !rule_on(rule, &relation) {
+                    continue;
+                }
+                let other = column_of(rule)?;
+                if other != column {
+                    return Err(Rejection::Computed {
+                        column: column_name(&SourceRef::new(edge.child.relation.clone(), other)),
+                    });
+                }
             }
         }
         let Some(child) = rule(config, &edge.child.relation, &edge.child.column)
@@ -526,19 +527,19 @@ fn row_movement(lineage: &Lineage, effects: Effects, config: &privacy::Config, n
             .collect::<Vec<_>>()
     };
     // A column no leaf reads under a rule yields empty, equal pair lists.
-    let uniform = config.rules.iter().all(|rule| {
-        let column = rule.key[3].as_exact().expect(EXACT);
+    for rule in &config.rules {
+        let column = column_of(rule)?;
         let mut sets = leaves.iter().map(|leaf| pairs(leaf, column));
-        sets.next().is_none_or(|first| {
+        let uniform = sets.next().is_none_or(|first| {
             sets.all(|set| set.iter().all(|pair| first.contains(pair)) && first.iter().all(|pair| set.contains(pair)))
-        })
-    });
-    if uniform {
-        return Ok(());
+        });
+        if !uniform {
+            return Err(Rejection::RowMovement {
+                relation: relation_name(target),
+            });
+        }
     }
-    Err(Rejection::RowMovement {
-        relation: relation_name(target),
-    })
+    Ok(())
 }
 
 /// Rejects a bare create target resolved outside the creation schema.

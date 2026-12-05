@@ -1186,7 +1186,7 @@ mod tests {
             let rule = |table: &str| dbmcp_types::privacy::ColumnRule {
                 name: table.into(),
                 item: 0,
-                key: ["app", "public", table, "email"].map(|segment| Segment::Exact(segment.into())),
+                key: ["app", "public", table, "email"].map(Segment::exact),
                 entity: dbmcp_types::privacy::Entity::EmailAddress,
                 operator: dbmcp_types::privacy::Operator::Hash,
             };
