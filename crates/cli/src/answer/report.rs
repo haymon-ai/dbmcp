@@ -14,8 +14,7 @@ use dbmcp_sqlite::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
-use crate::args::EnvironmentError;
-use crate::error::ErrorKind;
+use crate::error::{EnvironmentError, ErrorKind};
 
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;

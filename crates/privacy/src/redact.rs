@@ -26,34 +26,10 @@ use secrecy::ExposeSecret;
 use serde_json::{Map, Value};
 
 use crate::Entity;
+use crate::error::{RedactionError, RedactorInitError};
 use crate::result::RecognizerResult;
 use crate::words::push_key_words;
 use crate::{AnalyzeOptions, Analyzer, Operator, anonymize};
-
-/// Errors produced by [`Redactor::apply`].
-#[derive(Debug, thiserror::Error)]
-pub enum RedactionError {
-    /// Caught panic from the analyzer or anonymizer pipeline.
-    #[error("PII redaction internal failure: {0}")]
-    Internal(String),
-    /// Result columns do not fit the column plan.
-    #[error(transparent)]
-    Shape(#[from] crate::cells::ShapeError),
-}
-
-/// Error returned by [`Redactor::from_config`] when initialisation fails.
-///
-/// Surfacing this aborts server startup — the redactor is fail-closed: it
-/// never starts in a degraded state.
-#[derive(Debug, thiserror::Error)]
-pub enum RedactorInitError {
-    /// The optional NER engine failed to load; the server must not start.
-    #[error("NER engine initialisation failed: {0}")]
-    Ner(String),
-    /// The OS random source failed while drawing the fallback `hash` key.
-    #[error("failed to generate a random privacy key: {0}")]
-    Rng(getrandom::Error),
-}
 
 /// Per-request redaction summary returned by [`Redactor::apply`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

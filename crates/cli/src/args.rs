@@ -11,22 +11,14 @@ use std::path::PathBuf;
 use clap::Parser;
 use dbmcp_config::LoadOptions;
 
+use crate::error::EnvironmentError;
+
 /// Points users at the settings reference, since no setting has a flag.
 const AFTER_HELP: &str = "\
 Settings come from DBMCP_* environment variables, the env files (--env-file),
 or the YAML config files (--config-file), ranked process env > env files >
 config files > defaults.
 Every setting is listed at https://dbmcp.haymon.ai/configuration";
-
-/// Why the process environment could not be read before loading.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum EnvironmentError {
-    #[error("{0} is not valid UTF-8")]
-    NotUtf8(String),
-
-    #[error(transparent)]
-    WorkingDir(std::io::Error),
-}
 
 /// Top-level CLI arguments parsed by clap.
 #[derive(Debug, Parser)]

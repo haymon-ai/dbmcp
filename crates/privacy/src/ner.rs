@@ -20,6 +20,7 @@ use ort::value::Tensor;
 use tokenizers::{Tokenizer, TruncationParams};
 
 use crate::Entity;
+use crate::error::NerError;
 use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::Score;
 use crate::validation::ValidationOutcome;
@@ -39,20 +40,6 @@ const STRIDE: usize = 128;
 /// (≈ 1.2 MB at 16 × 512 × ~37 labels); inputs add three `× 8 B` tensors. Larger
 /// batches mean fewer `session.run` calls (and `Mutex` acquisitions) per request.
 const NER_BATCH_SIZE: usize = 16;
-
-/// Errors raised while loading or running the NER engine.
-///
-/// All variants are returned, never panicked — the release profile uses
-/// `panic = "abort"`, so callers rely on `Result` for fail-closed behaviour.
-#[derive(Debug, thiserror::Error)]
-pub enum NerError {
-    /// The model directory, tokenizer, or weights could not be opened.
-    #[error("NER model load failed: {0}")]
-    Load(String),
-    /// A tokenization or model forward-pass step failed.
-    #[error("NER inference failed: {0}")]
-    Inference(String),
-}
 
 /// Returns the process-wide ONNX Runtime environment, creating it on first use.
 ///

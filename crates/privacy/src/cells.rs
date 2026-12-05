@@ -22,6 +22,7 @@ use dbmcp_types::privacy;
 use serde_json::Value;
 
 use crate::canonical;
+use crate::error::ShapeError;
 use crate::redact::{Frame, log_redactions};
 use crate::{Entity, Operator, RedactionError, RedactionStats, Redactor};
 
@@ -57,28 +58,6 @@ pub enum Position {
     Placeholder(Entity),
     /// Run global detection, as without column rules.
     Global,
-}
-
-/// Why result cells do not fit a column plan.
-///
-/// Messages never name an output column: an unaliased name is expression
-/// text and may hold literals.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ShapeError {
-    /// The result has a different number of columns than the plan.
-    #[error("column policy: result has {actual} columns but the statement plans {expected}")]
-    ColumnCount {
-        /// Positions in the plan.
-        expected: usize,
-        /// Columns in the result.
-        actual: usize,
-    },
-    /// A result column came back under another name than the plan expects.
-    #[error("column policy: result column {position} does not match the planned column")]
-    NameMismatch {
-        /// 0-based position in the result set.
-        position: usize,
-    },
 }
 
 /// One statement's result: column names once, then value rows.

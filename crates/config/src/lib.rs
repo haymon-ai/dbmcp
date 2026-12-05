@@ -25,5 +25,6 @@ mod source;
 mod template;
 mod validate;
 
-pub use loader::{LoadError, Loaded, load};
+pub use error::LoadError;
+pub use loader::{Loaded, load};
 pub use options::{LoadOptions, home_dir};

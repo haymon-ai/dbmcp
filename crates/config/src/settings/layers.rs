@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::dotenv::{self, EnvFile};
-use crate::loader::LoadErrorKind;
+use crate::error::LoadErrorKind;
 use crate::source::Source;
 
 /// The process env stacked above the env files, in list order.
