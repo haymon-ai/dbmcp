@@ -5,7 +5,6 @@
 //! `"EMAIL_ADDRESS"` ↔ `"<EMAIL_ADDRESS>"`). [`Entity::ALL`] lists every variant;
 //! [`std::fmt::Display`] and [`std::str::FromStr`] round-trip via [`Entity::as_str`].
 
-use std::borrow::Cow;
 use std::str::FromStr;
 
 /// Built-in PII entity types.
@@ -403,19 +402,6 @@ impl FromStr for Entity {
 impl std::fmt::Display for Entity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
-    }
-}
-
-impl serde::Serialize for Entity {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Entity {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = <Cow<'de, str>>::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
     }
 }
 

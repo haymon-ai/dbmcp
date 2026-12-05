@@ -5,7 +5,7 @@ use crate::overlap;
 use crate::result::{OperatorResult, RecognizerResult};
 
 /// Output of [`anonymize`].
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnonymizedText {
     /// Rewritten text.
     pub text: String,

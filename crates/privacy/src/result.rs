@@ -6,7 +6,7 @@ use crate::score::Score;
 use crate::{Entity, ValidationOutcome};
 
 /// One detected PII span with audit trail.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RecognizerResult {
     /// Entity type emitted by the recognizer.
     pub entity_type: Entity,
@@ -23,7 +23,7 @@ pub struct RecognizerResult {
 }
 
 /// Which detector produced a span.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
     /// Regex/checksum pattern recognizer.
     Pattern,
@@ -32,7 +32,7 @@ pub enum Detector {
 }
 
 /// Audit metadata for a single [`RecognizerResult`].
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnalysisExplanation {
     /// Recognizer that emitted the result.
     pub recognizer_name: Cow<'static, str>,
@@ -48,15 +48,13 @@ pub struct AnalysisExplanation {
     ///
     /// `None` when no boost was applied (feature disabled, no nearby keyword,
     /// already at [`crate::MAX_SCORE`], or recognizer carries no context list).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supportive_keyword: Option<Cow<'static, str>>,
     /// Whether the pattern drops matches no context keyword supports.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requires_context: bool,
 }
 
 /// Audit entry emitted by the anonymizer for one applied operator.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperatorResult {
     /// Entity type from the source [`RecognizerResult`].
     pub entity_type: Entity,
@@ -70,72 +68,4 @@ pub struct OperatorResult {
     pub new_start: usize,
     /// Exclusive end byte offset in the *anonymized* text.
     pub new_end: usize,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AnalysisExplanation;
-    use crate::Entity;
-    use crate::score::{MAX_SCORE, Score};
-    use crate::validation::ValidationOutcome;
-    use std::borrow::Cow;
-
-    fn sample_explanation() -> AnalysisExplanation {
-        AnalysisExplanation {
-            recognizer_name: Cow::Borrowed("FooRecognizer"),
-            pattern_name: Some(Cow::Borrowed("foo")),
-            original_score: Score::from_static(0.3),
-            validation: ValidationOutcome::Unknown,
-            final_score: Score::from_static(0.3),
-            supportive_keyword: None,
-            requires_context: false,
-        }
-    }
-
-    #[test]
-    fn default_explanation_has_no_supportive_keyword() {
-        let exp = sample_explanation();
-        let json = serde_json::to_string(&exp).expect("serialise");
-        assert!(
-            !json.contains("supportive_keyword"),
-            "absent field must not appear in JSON: {json}"
-        );
-    }
-
-    #[test]
-    fn boosted_explanation_serialises_keyword() {
-        let mut exp = sample_explanation();
-        exp.supportive_keyword = Some(Cow::Borrowed("card"));
-        exp.final_score = MAX_SCORE;
-        let _ = Entity::CreditCard;
-        let json = serde_json::to_string(&exp).expect("serialise");
-        assert!(json.contains("\"supportive_keyword\":\"card\""), "got: {json}");
-    }
-
-    #[test]
-    fn deserialise_without_field_yields_none() {
-        let json = r#"{
-            "recognizer_name": "X",
-            "pattern_name": null,
-            "original_score": 0.3,
-            "validation": "Unknown",
-            "final_score": 0.3
-        }"#;
-        let exp: AnalysisExplanation = serde_json::from_str(json).expect("deserialise");
-        assert!(exp.supportive_keyword.is_none());
-    }
-
-    #[test]
-    fn deserialise_with_field_yields_some() {
-        let json = r#"{
-            "recognizer_name": "X",
-            "pattern_name": null,
-            "original_score": 0.3,
-            "validation": "Unknown",
-            "final_score": 0.5,
-            "supportive_keyword": "phone"
-        }"#;
-        let exp: AnalysisExplanation = serde_json::from_str(json).expect("deserialise");
-        assert_eq!(exp.supportive_keyword.as_deref(), Some("phone"));
-    }
 }

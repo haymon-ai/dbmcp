@@ -13,7 +13,7 @@ use super::{hash, mask};
 const RULE_KEY_LABEL: &[u8] = b"dbmcp privacy.rules hash key v1";
 
 /// Mask coverage parameter for [`Operator::Mask`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkCount {
     /// Mask the entire span, length-preserving.
     All,
@@ -47,7 +47,7 @@ pub enum Operator {
 }
 
 /// Tag-only kind enum for audit-trail use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatorKind {
     /// [`Operator::Replace`].
     Replace,

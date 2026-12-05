@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn boosted_result_serialises_supportive_keyword() {
+    fn boosted_result_records_supportive_keyword() {
         let p = Pattern::new("p", r"\d{3}", Score::from_static(0.1)).expect("static");
         let rec = Recognizer::new(Entity::PhoneNumber, vec![p])
             .expect("non-empty")
@@ -349,10 +349,9 @@ mod tests {
         };
         let out = a.analyze("my phone 415", &opts);
         assert!(!out.is_empty());
-        let json = serde_json::to_value(&out[0]).expect("serialise");
-        assert_eq!(json["explanation"]["supportive_keyword"], "phone");
-        let final_score = json["explanation"]["final_score"].as_f64().expect("score is number");
-        assert!(final_score >= 0.4);
+        let explanation = &out[0].explanation;
+        assert_eq!(explanation.supportive_keyword.as_deref(), Some("phone"));
+        assert!(explanation.final_score.as_f32() >= 0.4);
     }
 
     #[test]
@@ -370,11 +369,11 @@ mod tests {
         };
         let out = a.analyze("my card 4012888888881881", &opts);
         assert_eq!(out.len(), 1);
-        let json = serde_json::to_value(&out[0]).expect("serialise");
-        assert!(
-            json["explanation"].get("supportive_keyword").is_none(),
-            "validator-promoted MAX score must omit supportive_keyword: {json}"
+        let explanation = &out[0].explanation;
+        assert_eq!(
+            explanation.supportive_keyword, None,
+            "validator-promoted MAX score must omit supportive_keyword"
         );
-        assert!((json["explanation"]["final_score"].as_f64().expect("number") - 1.0).abs() < 1e-6);
+        assert_eq!(explanation.final_score, MAX_SCORE);
     }
 }
