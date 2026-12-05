@@ -3421,43 +3421,24 @@ async fn read_query_suffixes_colliding_email_keys_in_json_and_jsonb() {
 }
 
 #[tokio::test]
-async fn read_query_mask_operator_replaces_with_asterisks() {
-    let handler = handler_with_operator(privacy::Operator::Mask);
-    let rows = handler
-        .read("SELECT 'jane.doe@example.com' AS msg".into(), None, None, None)
-        .await
-        .unwrap();
-    let out = rows.rows[0]["msg"].as_str().unwrap();
-    assert_eq!(out.len(), "jane.doe@example.com".len(), "mask preserves length");
-    assert!(out.chars().all(|c| c == '*'), "mask must use '*': {out}");
-}
-
-#[tokio::test]
-async fn read_query_redact_operator_returns_empty_span() {
-    let handler = handler_with_operator(privacy::Operator::Redact);
-    let rows = handler
-        .read("SELECT 'jane.doe@example.com' AS msg".into(), None, None, None)
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["msg"], "");
-}
-
-#[tokio::test]
-async fn read_query_hash_operator_emits_keyed_token() {
-    let handler = handler_with_operator(privacy::Operator::Hash);
-    let rows = handler
-        .read(
-            "SELECT 'jane.doe@example.com' AS a, 'jane.doe@example.com' AS b".into(),
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let a = rows.rows[0]["a"].as_str().unwrap();
-    let b = rows.rows[0]["b"].as_str().unwrap();
-    assert_eq!(a, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>");
-    assert_eq!(b, a, "same text must give the same token");
+async fn read_query_applies_each_operator() {
+    const EMAIL: &str = "jane.doe@example.com";
+    for (operator, expected) in [
+        (privacy::Operator::Mask, "*".repeat(EMAIL.len())),
+        (privacy::Operator::Redact, String::new()),
+        (privacy::Operator::Hash, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>".into()),
+    ] {
+        let handler = handler_with_operator(operator);
+        let rows = handler
+            .read(format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"), None, None, None)
+            .await
+            .expect("read");
+        assert_eq!(rows.rows[0]["a"], expected.as_str(), "{operator:?}");
+        assert_eq!(
+            rows.rows[0]["b"], rows.rows[0]["a"],
+            "{operator:?}: same text, same output"
+        );
+    }
 }
 
 #[tokio::test]
