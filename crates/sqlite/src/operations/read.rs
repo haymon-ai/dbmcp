@@ -30,6 +30,7 @@ impl SqliteHandler {
     ///
     /// # Errors
     ///
+    /// Returns an invalid-params error if [`resolve_timeout`] rejects `timeout`.
     /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`, or

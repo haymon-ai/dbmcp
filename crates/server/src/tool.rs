@@ -338,6 +338,19 @@ async fn call<H: ToolHandler, T: AsyncTool<H>>(
     )
 }
 
+/// Builds an internal error marked with a value-free `kind` and refusal `gate`.
+///
+/// [`ToolSpec`] routing reads the marker back for telemetry. Without a
+/// `kind` the error carries no `data`.
+#[must_use]
+pub fn marked_error(message: String, kind: Option<&str>, gate: Option<&str>) -> ErrorData {
+    let data = kind.map(|kind| match gate {
+        Some(gate) => serde_json::json!({ "kind": kind, "gate": gate }),
+        None => serde_json::json!({ "kind": kind }),
+    });
+    ErrorData::internal_error(message, data)
+}
+
 fn outcome(error: &ErrorData) -> Outcome {
     if error.code == ErrorCode::INVALID_PARAMS {
         return Outcome::Invalid;
@@ -796,7 +809,7 @@ mod tests {
     }
 
     fn kinded(message: &str, kind: &str) -> ErrorData {
-        ErrorData::internal_error(message.to_owned(), Some(serde_json::json!({ "kind": kind })))
+        marked_error(message.to_owned(), Some(kind), None)
     }
 
     struct OfflineTool;
@@ -906,6 +919,17 @@ mod tests {
         for (error, expected) in rows {
             assert_eq!(gate(&error, outcome(&error)), expected, "{:?}", error.data);
         }
+    }
+
+    #[test]
+    fn marked_errors_carry_kind_and_gate() {
+        let gated = marked_error("denied".into(), Some("refused"), Some("wildcard"));
+        assert_eq!(gated.code, ErrorCode::INTERNAL_ERROR);
+        assert_eq!(gated.message, "denied");
+        assert_eq!(gate(&gated, outcome(&gated)), Some("wildcard"));
+
+        let unmarked = marked_error("unexpected shape".into(), None, None);
+        assert_eq!(unmarked.data, None);
     }
 
     /// Server with rmcp's default handlers, to own a test peer.

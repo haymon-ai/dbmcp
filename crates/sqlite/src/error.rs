@@ -1,32 +1,31 @@
 //! The error a tool call returns, and its MCP wire form.
 
-use dbmcp_sql::SqlError;
+use dbmcp_server::marked_error;
+use dbmcp_sql::{ErrorKind, SqlError};
+use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
-use serde_json::json;
 
-/// Error a tool call returns: a failed statement or a rejected parameter.
+/// Error a tool call returns: a failed statement or an MCP-level error.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     /// The statement failed or was refused.
     #[error(transparent)]
     Sql(#[from] SqlError),
-    /// A parameter was rejected before any SQL ran.
+    /// An error already in wire form, such as a rejected parameter.
     #[error("{}", .0.message)]
-    Params(#[from] ErrorData),
+    Mcp(#[from] ErrorData),
 }
 
 impl From<ToolError> for ErrorData {
     /// Converts to the wire error, marking a statement's value-free `kind` and `gate`.
     fn from(error: ToolError) -> Self {
         match error {
-            ToolError::Params(error) => error,
-            ToolError::Sql(error) => {
-                let data = error.kind().map(|kind| match error.gate() {
-                    Some(gate) => json!({ "kind": kind.as_str(), "gate": gate.as_str() }),
-                    None => json!({ "kind": kind.as_str() }),
-                });
-                Self::internal_error(error.to_string(), data)
-            }
+            ToolError::Mcp(error) => error,
+            ToolError::Sql(error) => marked_error(
+                error.to_string(),
+                error.kind().map(ErrorKind::as_str),
+                error.gate().map(Gate::as_str),
+            ),
         }
     }
 }

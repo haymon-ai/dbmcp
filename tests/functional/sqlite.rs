@@ -13,8 +13,8 @@
 mod probe;
 mod rows;
 
-use dbmcp_sqlite::SqliteHandler;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
+use dbmcp_sqlite::{SqliteHandler, ToolError};
 use dbmcp_types::{database, privacy};
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
@@ -297,7 +297,7 @@ async fn test_explain_query_multi_statement_blocked() {
 
     let response = handler.explain(request).await;
     let err_msg = format!(
-        "{:?}",
+        "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
     );
     assert!(
@@ -380,7 +380,7 @@ async fn test_read_query_explain_write_blocked() {
             timeout: None,
         };
         let err_msg = format!(
-            "{:?}",
+            "{}",
             handler
                 .read(request)
                 .await
@@ -413,7 +413,7 @@ async fn test_read_query_dangerous_functions_blocked() {
             timeout: None,
         };
         let err_msg = format!(
-            "{:?}",
+            "{}",
             handler
                 .read(request)
                 .await
@@ -3331,7 +3331,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
     .expect("handler builds")
 }
 
-async fn ruled_read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, dbmcp_sqlite::ToolError> {
+async fn ruled_read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
     handler
         .read(ReadRequest {
             query: query.into(),
@@ -3727,7 +3727,7 @@ async fn column_rules_redact_returning_rows() {
     assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
 }
 
-async fn ruled_write(handler: &SqliteHandler, query: &str) -> Result<u64, dbmcp_sqlite::ToolError> {
+async fn ruled_write(handler: &SqliteHandler, query: &str) -> Result<u64, ToolError> {
     handler
         .write(WriteRequest { query: query.into() })
         .await

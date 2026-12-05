@@ -11,10 +11,11 @@
 mod probe;
 mod rows;
 
-use dbmcp_mysql::MysqlHandler;
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
+use dbmcp_mysql::{MysqlHandler, ToolError};
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
+use rmcp::model::ErrorData;
 use serde_json::Value;
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -129,7 +130,7 @@ fn single_connection_handler(query_timeout: u64) -> MysqlHandler {
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
-async fn assert_timed_out<T>(handler: &MysqlHandler, result: Result<T, dbmcp_mysql::ToolError>, marker: &str) {
+async fn assert_timed_out<T>(handler: &MysqlHandler, result: Result<T, ToolError>, marker: &str) {
     let err = result.map(|_| ()).expect_err("statement times out");
     assert!(
         err.to_string().contains("timed out"),
@@ -726,7 +727,7 @@ async fn test_explain_query_multi_statement_blocked_read_only() {
         )
         .await;
     let err_msg = format!(
-        "{:?}",
+        "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
     );
     assert!(
@@ -803,7 +804,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
     ] {
         let response = handler.read(sql.into(), Some("app".into()), None, None).await;
         let err_msg = format!(
-            "{:?}",
+            "{}",
             response.expect_err("Expected EXPLAIN ANALYZE write to be blocked")
         );
         assert!(
@@ -5538,7 +5539,7 @@ fn ruled_handler(user: Option<&str>, page_size: u16) -> MysqlHandler {
     .expect("handler builds")
 }
 
-async fn ruled_read(handler: &MysqlHandler, query: &str) -> Result<Vec<Value>, dbmcp_mysql::ToolError> {
+async fn ruled_read(handler: &MysqlHandler, query: &str) -> Result<Vec<Value>, ToolError> {
     handler
         .read(query.into(), None, None, None)
         .await
@@ -5955,7 +5956,7 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
     };
     assert!(error.to_string().contains(expected), "{error}");
     assert_eq!(
-        rmcp::model::ErrorData::from(error).data,
+        ErrorData::from(error).data,
         Some(serde_json::json!({ "kind": "refused", "gate": "explain-analyze" })),
         "a counted column-rule refusal"
     );

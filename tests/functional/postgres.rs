@@ -10,8 +10,8 @@
 mod probe;
 mod rows;
 
-use dbmcp_postgres::PostgresHandler;
 use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
+use dbmcp_postgres::{PostgresHandler, ToolError};
 use dbmcp_types::{database, privacy};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -121,7 +121,7 @@ fn single_connection_handler(query_timeout: u64) -> PostgresHandler {
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
-async fn assert_timed_out<T>(handler: &PostgresHandler, result: Result<T, dbmcp_postgres::ToolError>, marker: &str) {
+async fn assert_timed_out<T>(handler: &PostgresHandler, result: Result<T, ToolError>, marker: &str) {
     let err = result.map(|_| ()).expect_err("statement times out");
     assert!(
         err.to_string().contains("timed out"),
@@ -622,7 +622,7 @@ async fn test_explain_query_multi_statement_blocked_read_only() {
         )
         .await;
     let err_msg = format!(
-        "{:?}",
+        "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
     );
     assert!(
@@ -737,7 +737,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
     ] {
         let response = handler.read(sql.into(), Some("app".into()), None, None).await;
         let err_msg = format!(
-            "{:?}",
+            "{}",
             response.expect_err("Expected EXPLAIN ANALYZE write to be blocked")
         );
         assert!(
@@ -767,7 +767,7 @@ async fn test_read_query_dangerous_functions_blocked() {
         "SELECT lo_import('/etc/passwd')",
     ] {
         let response = handler.read(sql.into(), Some("app".into()), None, None).await;
-        let err_msg = format!("{:?}", response.expect_err("Expected dangerous function to be blocked"));
+        let err_msg = format!("{}", response.expect_err("Expected dangerous function to be blocked"));
         assert!(
             err_msg.contains("is not allowed"),
             "Unexpected error for {sql:?}: {err_msg}"
@@ -4991,7 +4991,7 @@ fn handler_with_rules(page_size: u16) -> PostgresHandler {
     ruled_handler(None, page_size, standard_rules())
 }
 
-async fn ruled_read(handler: &PostgresHandler, query: &str) -> Result<Vec<Value>, dbmcp_postgres::ToolError> {
+async fn ruled_read(handler: &PostgresHandler, query: &str) -> Result<Vec<Value>, ToolError> {
     handler
         .read(query.into(), None, None, None)
         .await
@@ -5385,7 +5385,7 @@ async fn column_rules_redact_returning_rows() {
     assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
 }
 
-async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, dbmcp_postgres::ToolError> {
+async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, ToolError> {
     handler
         .write(query.into(), None)
         .await

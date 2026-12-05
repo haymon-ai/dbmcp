@@ -16,7 +16,7 @@ impl MysqlHandler {
     ///
     /// # Errors
     ///
-    /// Returns a [`ToolError::Params`] when `kind: database` is asked
+    /// Returns a [`ToolError::Mcp`] when `kind: database` is asked
     /// for with a pinned database or gets `search`, `detail: full`, or
     /// `database`, and [`ToolError::Sql`] if
     /// `database` is invalid or the underlying query fails.

@@ -13,7 +13,7 @@ impl SqliteHandler {
     ///
     /// # Errors
     ///
-    /// Returns a [`ToolError::Params`] when `kind: view` gets `search`
+    /// Returns a [`ToolError::Mcp`] when `kind: view` gets `search`
     /// or `detail: full`, and [`ToolError::Sql`] if the
     /// underlying query fails.
     pub async fn objects(
