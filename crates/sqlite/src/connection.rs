@@ -340,7 +340,7 @@ mod tests {
             "unexpected error: {error}"
         );
         connection
-            .execute_json("INSERT INTO t (a) VALUES (1)", None, 0, |_| {})
+            .execute_json("INSERT INTO t (a) VALUES (1)", None, connection.query_timeout(), |_| {})
             .await
             .expect("query_only is switched off after the timed-out read");
     }
@@ -356,7 +356,7 @@ mod tests {
         .await;
         tokio::time::timeout(
             Duration::from_secs(10),
-            connection.execute_json("INSERT INTO t (a) VALUES (1)", None, 0, |_| {}),
+            connection.execute_json("INSERT INTO t (a) VALUES (1)", None, connection.query_timeout(), |_| {}),
         )
         .await
         .expect("connection must come back")
