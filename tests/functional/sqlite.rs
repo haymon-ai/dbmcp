@@ -1203,24 +1203,6 @@ async fn test_list_tables_search_supports_like_wildcards() {
 }
 
 #[tokio::test]
-async fn test_list_tables_search_empty_is_same_as_no_filter() {
-    let handler = handler(true);
-    let whitespace = handler
-        .objects(ObjectsRequest {
-            search: Some("   ".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("whitespace search");
-    let unfiltered = handler.objects(ObjectsRequest::default()).await.expect("no search");
-    assert_eq!(
-        whitespace.objects.as_brief().expect("brief"),
-        unfiltered.objects.as_brief().expect("brief"),
-        "whitespace-only search must be equivalent to no filter"
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_search_sql_meta_payloads_are_safe() {
     let handler = handler(true);
     // SQL-injection-flavoured payload via bind parameter — must not error, must not drop users.

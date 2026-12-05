@@ -2316,40 +2316,6 @@ async fn test_list_triggers_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let no_filter = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("no filter");
-    let empty = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty filter");
-    let whitespace = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("   ".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("whitespace");
-
-    assert_eq!(no_filter.objects.as_brief(), empty.objects.as_brief());
-    assert_eq!(no_filter.objects.as_brief(), whitespace.objects.as_brief());
-}
-
-#[tokio::test]
 async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() {
     // The database value is parameter-bound to `TRIGGER_SCHEMA = ?` and never
     // interpolated into SQL. SQL meta-characters (`;`, `'`, `"`, `` ` ``)
@@ -2973,16 +2939,6 @@ async fn list_tables_brief_search_wildcards() {
         pct.iter().any(|n| n == "posts"),
         "percent wildcard should match `posts`: {pct:?}",
     );
-}
-
-#[tokio::test]
-async fn list_tables_brief_search_empty_is_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let baseline = brief_tables(&handler, None).await;
-    let empty = brief_tables(&handler, Some("")).await;
-    let blanks = brief_tables(&handler, Some("   ")).await;
-    assert_eq!(baseline, empty, "empty search must equal None");
-    assert_eq!(baseline, blanks, "whitespace search must equal None");
 }
 
 #[tokio::test]

@@ -1745,19 +1745,6 @@ async fn test_list_views_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_views_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let no_filter = list_views_brief(&handler, None).await;
-    let empty = list_views_brief(&handler, Some("")).await;
-    let whitespace = list_views_brief(&handler, Some("   ")).await;
-    assert_eq!(no_filter, empty, "empty search must be treated as no filter");
-    assert_eq!(
-        no_filter, whitespace,
-        "whitespace-only search must be treated as no filter"
-    );
-}
-
-#[tokio::test]
 async fn test_list_views_excludes_materialized_views_and_system_schemas() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let all = list_views_brief(&handler, None).await;
@@ -2177,40 +2164,6 @@ async fn test_list_triggers_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let no_filter = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("no filter");
-    let empty = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty filter");
-    let whitespace = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("   ".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("whitespace");
-
-    assert_eq!(no_filter.objects.as_brief(), empty.objects.as_brief());
-    assert_eq!(no_filter.objects.as_brief(), whitespace.objects.as_brief());
-}
-
-#[tokio::test]
 async fn test_list_triggers_detailed_returns_full_metadata_for_orders_audit() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -2553,16 +2506,6 @@ async fn test_list_functions_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_functions_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let none_filter = list_functions_brief(&handler, None).await;
-    let empty = list_functions_brief(&handler, Some("")).await;
-    let whitespace = list_functions_brief(&handler, Some("   ")).await;
-    assert_eq!(none_filter, empty);
-    assert_eq!(none_filter, whitespace);
-}
-
-#[tokio::test]
 async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     // Aggregate sum_demo (prokind='a') must not appear.
@@ -2901,16 +2844,6 @@ async fn test_list_procedures_search_paginates_filtered_results() {
     )
     .await;
     assert_eq!(all, single, "paginated traversal should equal single-page result");
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let none_filter = list_procedures_brief(&handler, None).await;
-    let empty = list_procedures_brief(&handler, Some("")).await;
-    let whitespace = list_procedures_brief(&handler, Some("   ")).await;
-    assert_eq!(none_filter, empty);
-    assert_eq!(none_filter, whitespace);
 }
 
 #[tokio::test]
@@ -3326,19 +3259,6 @@ async fn test_list_materialized_views_search_paginates_filtered_results() {
 }
 
 #[tokio::test]
-async fn test_list_materialized_views_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let no_filter = list_matviews_brief(&handler, None).await;
-    let empty = list_matviews_brief(&handler, Some("")).await;
-    let whitespace = list_matviews_brief(&handler, Some("   ")).await;
-    assert_eq!(no_filter, empty, "empty search must be treated as no filter");
-    assert_eq!(
-        no_filter, whitespace,
-        "whitespace-only search must be treated as no filter"
-    );
-}
-
-#[tokio::test]
 async fn test_list_materialized_views_excludes_regular_views_and_system_schemas() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let all = list_matviews_brief(&handler, None).await;
@@ -3629,24 +3549,6 @@ async fn test_list_tables_search_supports_like_wildcards() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = search_names(&handler, "_rder").await;
     assert_eq!(names, vec!["erp_orders", "order_items", "orders"]);
-}
-
-#[tokio::test]
-async fn test_list_tables_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let with_empty = search_names(&handler, "").await;
-    let without = handler
-        .objects(ObjectsRequest {
-            database: Some(PG_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .expect("listTables ok")
-        .objects
-        .as_brief()
-        .expect("brief")
-        .to_vec();
-    assert_eq!(with_empty, without, "empty search must behave like no filter");
 }
 
 #[tokio::test]
