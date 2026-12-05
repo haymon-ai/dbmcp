@@ -5,7 +5,7 @@
 //! against the variable view of the env layers, and check against the
 //! config schema alone. A read, parse, or interpolation failure aborts the load. The first
 //! file with structure errors is the last file read: its errors are kept
-//! for [`check`](super::check) to report beside every
+//! for `check` to report beside every
 //! value error, so one load reports every problem at once.
 //!
 //! [`ConfigFiles::candidates`] then yields a setting's value from each file,

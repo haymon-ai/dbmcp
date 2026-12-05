@@ -9,9 +9,9 @@ use dbmcp_types::{database, privacy};
 
 use crate::catalog::Entry;
 use crate::deny;
+use crate::error::{CATALOG_PASSES, Rejection, reject_lineage};
 use crate::plan::{Facts, Names, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
-use crate::rejection::{CATALOG_PASSES, Rejection, reject_lineage};
 use crate::relation::RelationRef;
 
 /// One statement's lineage analysis, driven by the backend's catalog reads.

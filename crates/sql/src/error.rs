@@ -29,6 +29,10 @@ impl ErrorKind {
 }
 
 /// Errors produced by SQL validation, identifier checking, and query execution.
+///
+/// A public enum, not M-ERRORS-CANONICAL-STRUCTS's opaque struct: backends
+/// and tests match its variants, and [`SqlError::kind`] and [`SqlError::gate`]
+/// give the value-free class.
 #[derive(Debug, thiserror::Error)]
 pub enum SqlError {
     /// Query blocked by read-only mode.

@@ -70,10 +70,10 @@ mod analysis;
 mod catalog;
 mod deny;
 mod enforce;
+mod error;
 mod explain;
 mod plan;
 mod planned;
-mod rejection;
 mod relation;
 #[cfg(test)]
 mod tests;
@@ -83,6 +83,6 @@ pub use dbmcp_sql_lineage::{NamePart, Origin, RelationId, RelationKind, SourceRe
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
 pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
-pub use self::planned::{Planned, Unfit};
-pub use self::rejection::{CATALOG_PASSES, LineageClass, Rejection};
+pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit};
+pub use self::planned::Planned;
 pub use self::relation::RelationRef;
