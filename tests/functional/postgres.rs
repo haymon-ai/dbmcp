@@ -312,6 +312,11 @@ async fn read_refuses_unsafe_sql() {
         ("", "app", SqlError::ReadOnlyViolation),
         ("   \t\n  ", "app", SqlError::ReadOnlyViolation),
         ("SELECT 1; DROP TABLE users", "app", SqlError::MultiStatement),
+        (
+            "SELECT * FROM users INTO OUTFILE '/tmp/out'",
+            "app",
+            SqlError::IntoOutfileBlocked,
+        ),
     ] {
         let err = handler
             .read(sql.into(), Some(db.into()), None, None)
@@ -2087,10 +2092,7 @@ async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
     // Aggregate sum_demo (prokind='a') and the procedures (prokind='p') must not appear.
     for name in ["sum_demo", "noop_proc", "archive_user", "touch_post"] {
         let hits = list_functions_brief(&handler, Some(name)).await;
-        assert!(
-            !hits.contains(&name.to_string()),
-            "`{name}` leaked into listFunctions: {hits:?}"
-        );
+        assert!(hits.is_empty(), "`{name}` search leaked into listFunctions: {hits:?}");
     }
 }
 
@@ -2406,10 +2408,7 @@ async fn test_list_procedures_excludes_functions_aggregates_and_window() {
     // The functions (prokind='f') and aggregate sum_demo (prokind='a') must not appear.
     for name in ["calc_total", "double_it", "sum_demo"] {
         let hits = list_procedures_brief(&handler, Some(name)).await;
-        assert!(
-            !hits.contains(&name.to_string()),
-            "`{name}` leaked into listProcedures: {hits:?}"
-        );
+        assert!(hits.is_empty(), "`{name}` search leaked into listProcedures: {hits:?}");
     }
 }
 

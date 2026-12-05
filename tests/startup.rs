@@ -1,7 +1,8 @@
-//! Spawns `dbmcp` with a broken config and checks its handshake answer.
+//! Spawns `dbmcp` before any connection and checks what it prints.
 //!
-//! No database is needed: every case fails before a connection is made, so
-//! this target runs in the default `cargo nextest run`.
+//! Most cases start with a broken config and check the handshake answer; the
+//! rest check `--help` and `--version` output. No database is needed: no case
+//! connects, so this target runs in the default `cargo nextest run`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
