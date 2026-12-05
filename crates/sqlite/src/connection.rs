@@ -305,7 +305,7 @@ mod tests {
             false,
         );
         let error = connection
-            .execute("CREATE TABLE t (id INTEGER)", None)
+            .execute_json("CREATE TABLE t (id INTEGER)", None, 0, |_| {})
             .await
             .expect_err("read-only connection must reject writes");
         assert!(
@@ -323,7 +323,7 @@ mod tests {
             .expect_err("read_json must reject writes");
         assert!(error.to_string().contains("readonly"), "unexpected error: {error}");
         connection
-            .execute("INSERT INTO t (a) VALUES (2)", None)
+            .execute_json("INSERT INTO t (a) VALUES (2)", None, 0, |_| {})
             .await
             .expect("query_only is switched off after the read");
     }
@@ -340,7 +340,7 @@ mod tests {
             "unexpected error: {error}"
         );
         connection
-            .execute("INSERT INTO t (a) VALUES (1)", None)
+            .execute_json("INSERT INTO t (a) VALUES (1)", None, 0, |_| {})
             .await
             .expect("query_only is switched off after the timed-out read");
     }
@@ -356,11 +356,25 @@ mod tests {
         .await;
         tokio::time::timeout(
             Duration::from_secs(10),
-            connection.execute("INSERT INTO t (a) VALUES (1)", None),
+            connection.execute_json("INSERT INTO t (a) VALUES (1)", None, 0, |_| {}),
         )
         .await
         .expect("connection must come back")
         .expect("before_acquire switches query_only off");
+    }
+
+    #[tokio::test]
+    async fn fetch_scalar_returns_first_column_of_every_row() {
+        let connection = memory_with_table().await;
+        connection
+            .execute_json("INSERT INTO t (id, a) VALUES (10, 1), (20, 2)", None, 0, |_| {})
+            .await
+            .expect("insert rows");
+        let values: Vec<i64> = connection
+            .fetch_scalar(sqlx::query("SELECT a, id FROM t WHERE a <= ? ORDER BY a").bind(2), None)
+            .await
+            .expect("fetch_scalar runs");
+        assert_eq!(values, vec![1, 2]);
     }
 
     #[tokio::test]
@@ -461,7 +475,7 @@ mod tests {
             false,
         );
         connection
-            .execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER)", None)
+            .execute_json("CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER)", None, 0, |_| {})
             .await
             .expect("create table");
         connection

@@ -96,8 +96,7 @@ where
 
     /// Returns whether this connection runs in read-only mode.
     ///
-    /// In read-only mode [`execute`](Connection::execute) and
-    /// [`execute_json`](Connection::execute_json) refuse to run.
+    /// In read-only mode [`execute_json`](Connection::execute_json) refuses to run.
     /// [`read_json`](Connection::read_json) refuses writes in every mode.
     fn read_only(&self) -> bool;
 
@@ -178,28 +177,8 @@ where
         if pool.size() > 0 && pool.num_idle() == 0 {
             return Ok(());
         }
-        // Not `execute`: a ping is no write, and read-only mode refuses `execute`.
         execute_with_timeout(self, None, self.query_timeout(), "SELECT 1", async |conn, query| {
             conn.execute(query).await.map(|_| ())
-        })
-        .await
-    }
-
-    /// Runs a statement that returns no meaningful rows.
-    ///
-    /// # Errors
-    ///
-    /// See trait-level documentation. [`SqlError::ReadOnlyViolation`] in
-    /// read-only mode.
-    async fn execute<Q>(&self, query: Q, database: Option<&str>) -> Result<u64, SqlError>
-    where
-        Q: IntoSafeQuery<Self::DB>,
-    {
-        if self.read_only() {
-            return Err(SqlError::ReadOnlyViolation);
-        }
-        execute_with_timeout(self, database, self.query_timeout(), query, async |conn, query| {
-            Ok(conn.execute(query).await?.rows_affected())
         })
         .await
     }
@@ -352,26 +331,6 @@ where
     {
         execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
             self.fetch_read_only(conn, query, sink).await
-        })
-        .await
-    }
-
-    /// Runs a query and extracts column 0 from the first row, if any.
-    ///
-    /// Returns `None` for both "no row returned" and "row where column 0
-    /// is NULL" (decode errors are caught, not propagated).
-    ///
-    /// # Errors
-    ///
-    /// See trait-level documentation.
-    async fn fetch_optional<Q, T>(&self, query: Q, database: Option<&str>) -> Result<Option<T>, SqlError>
-    where
-        Q: IntoSafeQuery<Self::DB>,
-        T: for<'r> Decode<'r, Self::DB> + Type<Self::DB> + Send + Unpin,
-    {
-        execute_with_timeout(self, database, self.query_timeout(), query, async |conn, query| {
-            let row = conn.fetch_optional(query).await?;
-            Ok(row.and_then(|r| r.try_get(0usize).ok()))
         })
         .await
     }
