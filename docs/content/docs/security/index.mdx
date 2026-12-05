@@ -24,9 +24,9 @@ description: How dbmcp protects your data
 
 User-provided values are never interpolated into SQL strings. All values are passed through parameterized queries, which ensures the database treats them as data rather than executable SQL.
 
-### Identifier Validation
+### Identifier Quoting
 
-Database and table names are validated to contain only alphanumeric characters and underscores. Names are then properly quoted using each database backend's native quoting mechanism, preventing injection through crafted identifiers.
+Database and table names are never interpolated raw. Each name is quoted with the backend's native identifier quoting, with any quote character inside the name doubled, or passed as a connection option or bound parameter. A crafted name stays a name and cannot inject SQL.
 
 ## Untrusted Database Content
 
