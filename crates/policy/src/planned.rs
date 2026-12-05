@@ -1,11 +1,12 @@
 //! A planned statement: its result checks, error withholding, and redaction.
 
 use dbmcp_privacy::cells::{Cells, Plan, Position, check_columns};
-use dbmcp_privacy::{RedactionError, Redactor, ShapeError};
+use dbmcp_privacy::{RedactionError, Redactor};
 use dbmcp_sql_lineage::{Dialect, RelationId};
 use dbmcp_types::privacy;
 use serde_json::Value;
 
+use crate::error::Unfit;
 use crate::explain;
 use crate::plan::{Families, covering, covers_ruled, is_ruled};
 
@@ -32,17 +33,6 @@ pub(crate) enum Mode {
     Global,
     /// An `EXPLAIN` plan of a ruled relation: pruned to the dialect's value-free keys, then redacted globally.
     Pruned(Dialect),
-}
-
-/// Why a result does not fit its plan; names only a position.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Unfit {
-    /// A ruled column came back where the plan does not rewrite it.
-    #[error("column policy: result column {0} carries a ruled column the plan does not rewrite")]
-    Unplanned(usize),
-    /// The result columns differ from the plan in count or name.
-    #[error(transparent)]
-    Shape(#[from] ShapeError),
 }
 
 impl<'c> Planned<'c> {
@@ -155,6 +145,7 @@ impl<'c> Planned<'c> {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_privacy::ShapeError;
     use dbmcp_privacy::cells::PlannedColumn;
     use serde_json::json;
 

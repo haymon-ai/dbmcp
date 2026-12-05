@@ -10,12 +10,12 @@ use dbmcp_types::privacy::{self, ColumnRule};
 
 use crate::catalog::{Cascade, CascadeAction, CatalogColumn, Family, Member};
 use crate::deny;
-use crate::rejection::Rejection;
+use crate::error::Rejection;
 
 /// Plans a statement's output columns under `config`'s column rules.
 ///
 /// `lineage` must come from a successful analysis; map a failed one with
-/// [`reject_lineage`](crate::rejection::reject_lineage). Each rejection is
+/// [`reject_lineage`](crate::error::reject_lineage). Each rejection is
 /// logged under the `dbmcp::policy` target.
 ///
 /// # Errors

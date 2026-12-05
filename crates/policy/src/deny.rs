@@ -8,8 +8,8 @@
 
 use dbmcp_sql_lineage::{Dialect, Lineage, RelationKind, Show, StatementKind, WrittenName};
 
+use crate::error::Rejection;
 use crate::plan::relation_name;
-use crate::rejection::Rejection;
 use crate::relation::RelationRef;
 
 /// How a deny entry matches a relation name.

@@ -12,8 +12,8 @@ use dbmcp_types::privacy;
 
 use dbmcp_privacy::cells::{Plan, Position};
 
+use crate::error::reject_lineage;
 use crate::plan::{Effects, Facts, Names, effects, is_ruled, plan, touches_ruled};
-use crate::rejection::reject_lineage;
 use crate::{Cascade, CascadeAction, CatalogColumn, Family, LineageClass, Member, Rejection};
 
 const DB: &str = "shop";

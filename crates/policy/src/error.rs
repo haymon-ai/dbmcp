@@ -1,5 +1,6 @@
-//! Why the planner refused a statement.
+//! Why the planner refused a statement, or a result did not fit its plan.
 
+use dbmcp_privacy::ShapeError;
 use dbmcp_sql_lineage::LineageError;
 use dbmcp_types::privacy::Gate;
 use thiserror::Error;
@@ -314,4 +315,15 @@ pub(crate) fn reject_lineage(error: &LineageError) -> Rejection {
         LineageError::DepthLimit | LineageError::CircularReference { .. } => LineageClass::Recursion,
     };
     Rejection::Lineage(class).logged()
+}
+
+/// Why a result does not fit its plan; names only a position.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum Unfit {
+    /// A ruled column came back where the plan does not rewrite it.
+    #[error("column policy: result column {0} carries a ruled column the plan does not rewrite")]
+    Unplanned(usize),
+    /// The result columns differ from the plan in count or name.
+    #[error(transparent)]
+    Shape(#[from] ShapeError),
 }
