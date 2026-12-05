@@ -404,7 +404,12 @@ mod tests {
 
     #[tokio::test]
     async fn list_objects_trims_search_and_drops_blank() {
-        for (search, expected) in [(None, None), (Some("   "), None), (Some("  ord "), Some("ord"))] {
+        for (search, expected) in [
+            (None, None),
+            (Some(""), None),
+            (Some("   "), None),
+            (Some("  ord "), Some("ord")),
+        ] {
             let mut seen = None;
             let _ = list_objects(
                 None,

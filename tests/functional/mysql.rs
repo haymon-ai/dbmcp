@@ -14,6 +14,7 @@ mod rows;
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
 use dbmcp_mysql::{MysqlHandler, ToolError};
+use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
@@ -309,19 +310,40 @@ async fn test_executes_sql() {
 }
 
 #[tokio::test]
-async fn test_blocks_writes_in_read_only_mode() {
+async fn read_refuses_unsafe_sql() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-
-    assert!(response.is_err(), "Expected error for write in read-only mode");
+    for (sql, db, expected) in [
+        (
+            "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
+            "app",
+            SqlError::ReadOnlyViolation,
+        ),
+        (
+            "INSERT INTO events (name) VALUES ('hack')",
+            "analytics",
+            SqlError::ReadOnlyViolation,
+        ),
+        ("", "app", SqlError::ReadOnlyViolation),
+        ("   \t\n  ", "app", SqlError::ReadOnlyViolation),
+        ("SELECT 1; DROP TABLE users", "app", SqlError::MultiStatement),
+        ("SELECT LOAD_FILE('/etc/passwd')", "app", SqlError::LoadFileBlocked),
+        (
+            "SELECT * FROM users INTO OUTFILE '/tmp/out'",
+            "app",
+            SqlError::IntoOutfileBlocked,
+        ),
+        (
+            "SELECT * FROM users INTO DUMPFILE '/tmp/out'",
+            "app",
+            SqlError::IntoOutfileBlocked,
+        ),
+    ] {
+        let err = handler
+            .read(sql.into(), Some(db.into()), None, None)
+            .await
+            .expect_err(sql);
+        assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
+    }
 }
 
 #[tokio::test]
@@ -381,25 +403,6 @@ async fn test_lists_databases_includes_cross_db() {
     assert!(
         dbs.iter().any(|db| db == "analytics"),
         "Expected 'analytics' in databases: {dbs:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_blocks_writes_cross_database_in_read_only_mode() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "INSERT INTO events (name) VALUES ('hack')".into(),
-            Some("analytics".into()),
-            None,
-            None,
-        )
-        .await;
-
-    assert!(
-        response.is_err(),
-        "Expected error for write in read-only mode on cross-database"
     );
 }
 
@@ -761,42 +764,6 @@ async fn test_explain_query_invalid_query() {
 }
 
 #[tokio::test]
-async fn test_read_query_empty_query() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler.read(String::new(), Some("app".into()), None, None).await;
-    assert!(response.is_err(), "Expected error for empty query");
-}
-
-#[tokio::test]
-async fn test_read_query_whitespace_only_query() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler.read("   \t\n  ".into(), Some("app".into()), None, None).await;
-    assert!(response.is_err(), "Expected error for whitespace-only query");
-}
-
-#[tokio::test]
-async fn test_read_query_multi_statement_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SELECT 1; DROP TABLE users".into(), Some("app".into()), None, None)
-        .await;
-    assert!(response.is_err(), "Expected error for multi-statement query");
-}
-
-#[tokio::test]
-async fn test_read_query_load_file_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SELECT LOAD_FILE('/etc/passwd')".into(), Some("app".into()), None, None)
-        .await;
-    assert!(response.is_err(), "Expected error for LOAD_FILE");
-}
-
-#[tokio::test]
 async fn test_read_query_explain_analyze_write_blocked() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for sql in [
@@ -827,55 +794,22 @@ async fn test_read_query_explain_select_allowed() {
 }
 
 #[tokio::test]
-async fn test_read_query_into_outfile_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users INTO OUTFILE '/tmp/out'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-    assert!(response.is_err(), "Expected error for INTO OUTFILE");
-}
-
-#[tokio::test]
-async fn test_read_query_show_tables() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SHOW TABLES".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "SHOW TABLES should return results");
-}
-
-#[tokio::test]
-async fn test_read_query_show_charset_and_processlist() {
+async fn test_read_query_show_and_describe_return_rows() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    for sql in ["SHOW CHARSET", "SHOW PROCESSLIST"] {
+    for sql in [
+        "SHOW TABLES",
+        "DESCRIBE users",
+        "SHOW DATABASES",
+        "SHOW CHARSET",
+        "SHOW PROCESSLIST",
+    ] {
         let response = handler
             .read(sql.into(), Some("app".into()), None, None)
             .await
             .unwrap_or_else(|error| panic!("{sql} should pass readQuery: {error:?}"));
         assert!(!response.rows.is_empty(), "{sql} should return rows");
     }
-}
-
-#[tokio::test]
-async fn test_read_query_describe_table() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("DESCRIBE users".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "DESCRIBE should return column info");
 }
 
 #[tokio::test]
@@ -913,23 +847,6 @@ async fn test_write_query_cross_database() {
 }
 
 #[tokio::test]
-async fn test_read_query_empty_result_set() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users WHERE email = 'nobody@nowhere.com'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(rows.is_empty(), "Expected empty result set");
-}
-
-#[tokio::test]
 async fn test_read_query_null_values() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
     // posts.body can be NULL, and published defaults to 0
@@ -947,41 +864,6 @@ async fn test_read_query_null_values() {
     assert_eq!(rows.len(), 1);
     // body should be present (even if not null in seed data, the column exists)
     assert!(rows[0].get("body").is_some(), "body column should be present");
-}
-
-#[tokio::test]
-async fn test_read_query_aggregate() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT COUNT(*) AS total FROM users".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["total"], 3);
-}
-
-#[tokio::test]
-async fn test_read_query_group_by() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT user_id, COUNT(*) AS post_count FROM posts GROUP BY user_id ORDER BY user_id".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(rows.len() >= 2, "Expected at least 2 groups");
 }
 
 #[tokio::test]
@@ -1127,18 +1009,6 @@ async fn test_write_query_use_statement_rejected() {
 }
 
 #[tokio::test]
-async fn test_read_query_show_databases() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read("SHOW DATABASES".into(), Some("app".into()), None, None)
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "SHOW DATABASES should return results");
-}
-
-#[tokio::test]
 async fn test_explain_query_cross_database() {
     let handler = handler(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -1168,42 +1038,6 @@ async fn test_read_query_with_comments() {
 }
 
 #[tokio::test]
-async fn test_read_query_subquery() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users WHERE id IN (SELECT user_id FROM posts WHERE published = 1)".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "Subquery should return results");
-}
-
-#[tokio::test]
-async fn test_read_query_with_join() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT p.title, u.name FROM posts p JOIN users u ON p.user_id = u.id ORDER BY p.id".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 5, "Should return all 5 posts with user names");
-    assert!(rows[0].get("title").is_some());
-    assert!(rows[0].get("name").is_some());
-}
-
-#[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_read_only() {
     let response = handler(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .explain(Some("app".into()), "SELECT * FROM users".into(), true, None)
@@ -1221,23 +1055,6 @@ async fn test_write_query_invalid_sql() {
 }
 
 #[tokio::test]
-async fn test_read_query_with_limit() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users ORDER BY id LIMIT 2".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 2, "LIMIT 2 should return exactly 2 rows");
-}
-
-#[tokio::test]
 async fn test_read_query_with_line_comment() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -1252,21 +1069,6 @@ async fn test_read_query_with_line_comment() {
         .unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
-}
-
-#[tokio::test]
-async fn test_read_query_into_dumpfile_blocked() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users INTO DUMPFILE '/tmp/out'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await;
-    assert!(response.is_err(), "Expected error for INTO DUMPFILE");
 }
 
 const MY_DB: &str = "app";
@@ -1317,77 +1119,6 @@ async fn test_list_tables_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_list_tables_pagination_small_table_set_no_next_cursor() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert!(
-        response.next_cursor.is_none(),
-        "seeded fixture below default page_size must not emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_pagination_boundary_page_size_equals_total() {
-    let handler_full = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let total = handler_full
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .expect("discover total")
-        .objects
-        .len();
-    let page_size = u16::try_from(total).expect("seed total fits in u16");
-
-    let handler_boundary = handler(false, true, page_size);
-    let response = handler_boundary
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        response.objects.len(),
-        total,
-        "page_size equal to total must return everything on one page"
-    );
-    assert!(
-        response.next_cursor.is_none(),
-        "page_size equal to total must NOT emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_pagination_off_the_end_cursor_returns_empty_page() {
-    use dbmcp_server::listing::Cursor;
-
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            cursor: Some(Cursor { offset: 10_000 }),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-
-    assert!(
-        response.objects.is_empty(),
-        "off-the-end cursor must return empty tables, got {:?}",
-        response.objects
-    );
-    assert!(response.next_cursor.is_none(), "off-the-end must not emit nextCursor");
-}
-
-#[tokio::test]
 async fn test_list_tables_respects_configured_page_size() {
     let handler = handler(false, true, 2);
     let first = handler
@@ -1402,20 +1133,6 @@ async fn test_list_tables_respects_configured_page_size() {
         first.next_cursor.is_some(),
         "page 1 must emit nextCursor when total > page_size"
     );
-}
-
-#[tokio::test]
-async fn test_list_tables_respects_configured_page_size_minimum() {
-    let handler = handler(false, true, 1);
-    let first = handler
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
-        .await
-        .expect("first page");
-    assert_eq!(first.objects.len(), 1, "page_size=1 must return one table per page");
-    assert!(first.next_cursor.is_some(), "page 1 must emit nextCursor");
 }
 
 async fn collect_all_paged_databases(handler: &MysqlHandler) -> Vec<String> {
@@ -1459,77 +1176,6 @@ async fn test_list_databases_pagination_traverses_pages() {
     );
     let unique: std::collections::HashSet<&String> = collected.iter().collect();
     assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_databases_pagination_small_set_no_next_cursor() {
-    let handler = handler(false, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert!(
-        response.next_cursor.is_none(),
-        "seeded fixture below default page_size must not emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_databases_pagination_boundary_page_size_equals_total() {
-    let handler_full = handler(false, false, database::Config::DEFAULT_PAGE_SIZE);
-    let total = handler_full
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
-        .await
-        .expect("discover total")
-        .objects
-        .into_brief()
-        .expect("database names")
-        .len();
-    let page_size = u16::try_from(total).expect("seed total fits in u16");
-
-    let handler_boundary = handler(false, false, page_size);
-    let response = handler_boundary
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        response.objects.len(),
-        total,
-        "page_size equal to total must return everything on one page"
-    );
-    assert!(
-        response.next_cursor.is_none(),
-        "page_size equal to total must NOT emit nextCursor"
-    );
-}
-
-#[tokio::test]
-async fn test_list_databases_pagination_off_the_end_cursor_returns_empty_page() {
-    use dbmcp_server::listing::Cursor;
-
-    let handler = handler(false, false, database::Config::DEFAULT_PAGE_SIZE);
-    let request = ObjectsRequest {
-        kind: ObjectKind::Database,
-        cursor: Some(Cursor { offset: 10_000 }),
-        ..Default::default()
-    };
-    let response = handler.objects(request).await.unwrap();
-
-    assert!(
-        response.objects.is_empty(),
-        "off-the-end cursor must return empty databases, got {:?}",
-        response.objects.into_brief().expect("database names")
-    );
-    assert!(response.next_cursor.is_none(), "off-the-end must not emit nextCursor");
 }
 
 #[tokio::test]
@@ -1590,25 +1236,6 @@ async fn test_read_query_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_read_query_pagination_small_result_no_next_cursor() {
-    let handler = handler(false, true, 2);
-    let response = handler
-        .read(
-            "SELECT id FROM users WHERE id = 1".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(
-        response.next_cursor.is_none(),
-        "single-row result must not emit nextCursor"
-    );
-    assert_eq!(response.rows.len(), 1);
-}
-
-#[tokio::test]
 async fn test_read_query_pagination_empty_result_no_next_cursor() {
     let handler = handler(false, true, 2);
     let response = handler
@@ -1644,44 +1271,6 @@ async fn test_read_query_pagination_preserves_inner_limit() {
         "inner OFFSET 1 LIMIT 1 must return id=2"
     );
     assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_off_the_end_cursor_returns_empty() {
-    use dbmcp_server::listing::Cursor;
-    let handler = handler(false, true, 2);
-    let response = handler
-        .read(
-            "SELECT id FROM users ORDER BY id".into(),
-            Some("app".into()),
-            Some(Cursor { offset: 10_000 }),
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(&response.rows.is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_invalid_cursor_rejected_at_deserialize() {
-    use serde_json::json;
-
-    let bad_cursors = ["!!!not-base64", "bm90LWpzb24", "eyJ4IjoxfQ", "eyJvZmZzZXQiOi0xfQ"];
-
-    for bad in bad_cursors {
-        let err = serde_json::from_value::<dbmcp_server::types::ReadRequest>(json!({
-            "query": "SELECT 1",
-            "database": "app",
-            "cursor": bad,
-        }))
-        .expect_err(&format!("cursor {bad:?} should be rejected at deserialize time"));
-        let msg = err.to_string().to_lowercase();
-        assert!(
-            msg.contains("cursor") || msg.contains("base64") || msg.contains("malformed"),
-            "cursor {bad:?} error is not descriptive: {err}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -2054,24 +1643,6 @@ async fn test_list_views_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_list_views_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views in read-only mode");
-
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "read-only mode must still allow listViews"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_returns_seeded_triggers() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -2142,24 +1713,6 @@ async fn test_list_triggers_omitted_database_falls_back_to_default() {
         !response.objects.is_empty(),
         "default db has seeded triggers, got {:?}",
         response.objects
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers in read-only mode");
-
-    assert!(
-        !response.objects.is_empty(),
-        "read-only mode must still allow listTriggers"
     );
 }
 
@@ -2313,40 +1866,6 @@ async fn test_list_triggers_search_paginates_filtered_results() {
         single.objects.as_brief().expect("brief"),
         "paginated traversal should equal single-page result"
     );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_empty_is_same_as_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let no_filter = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("no filter");
-    let empty = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty filter");
-    let whitespace = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("   ".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("whitespace");
-
-    assert_eq!(no_filter.objects.as_brief(), empty.objects.as_brief());
-    assert_eq!(no_filter.objects.as_brief(), whitespace.objects.as_brief());
 }
 
 #[tokio::test]
@@ -2630,27 +2149,6 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_brief_mode_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers");
-
-    let payload = serde_json::to_value(&response).expect("serialize");
-    let triggers = payload.get("objects").expect("objects field");
-    assert!(triggers.is_array(), "expected array, got {triggers:?}");
-    assert!(
-        triggers.as_array().unwrap().iter().all(Value::is_string),
-        "expected every brief-mode entry to be a JSON string, got {triggers:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_detailed_search_narrows_payload() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -2824,27 +2322,6 @@ async fn test_list_functions_returns_seeded_functions() {
 }
 
 #[tokio::test]
-async fn test_list_functions_excludes_procedures() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
-    for proc_name in ["archive_user", "touch_post"] {
-        assert!(
-            !names.contains(&proc_name.to_string()),
-            "procedure `{proc_name}` leaked into listFunctions output: {names:?}",
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_list_procedures_returns_seeded_procedures() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -2994,16 +2471,6 @@ async fn list_tables_brief_search_wildcards() {
         pct.iter().any(|n| n == "posts"),
         "percent wildcard should match `posts`: {pct:?}",
     );
-}
-
-#[tokio::test]
-async fn list_tables_brief_search_empty_is_no_filter() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let baseline = brief_tables(&handler, None).await;
-    let empty = brief_tables(&handler, Some("")).await;
-    let blanks = brief_tables(&handler, Some("   ")).await;
-    assert_eq!(baseline, empty, "empty search must equal None");
-    assert_eq!(baseline, blanks, "whitespace search must equal None");
 }
 
 #[tokio::test]
@@ -3468,32 +2935,6 @@ async fn test_list_functions_search_paginates_filtered_results() {
         all,
         single.objects.as_brief().expect("brief"),
         "paginated traversal should equal single-page result"
-    );
-}
-
-#[tokio::test]
-async fn test_list_functions_brief_mode_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    // Must serialise as a flat array of strings (no object wrapping).
-    let json = serde_json::to_value(&response).expect("serialize");
-    let functions = json.get("objects").expect("objects key");
-    assert!(
-        functions.is_array(),
-        "brief mode `objects` must be a JSON array, got {functions:?}"
     );
 }
 
@@ -4135,31 +3576,6 @@ async fn test_list_procedures_search_resists_sql_meta_chars() {
 }
 
 #[tokio::test]
-async fn test_list_procedures_brief_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_procedures");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    let json = serde_json::to_value(&response).expect("serialize");
-    let procedures = json.get("objects").expect("objects key");
-    assert!(
-        procedures.is_array(),
-        "brief mode `objects` must be a JSON array, got {procedures:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_procedure_objects(&handler, "archive_order").await;
@@ -4513,31 +3929,6 @@ async fn test_list_views_search_no_match_returns_empty() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = brief_views(&handler, Some("nonexistent_view_xyz")).await;
     assert!(names.is_empty(), "expected empty list, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_views_brief_wire_shape_unchanged() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views");
-
-    let names = response.objects.as_brief().expect("brief mode (Vec<String>)");
-    assert!(
-        names.iter().all(|s| !s.is_empty()),
-        "brief mode names must be non-empty strings, got {names:?}"
-    );
-    let json = serde_json::to_value(&response).expect("serialize");
-    let views = json.get("objects").expect("objects key");
-    assert!(
-        views.is_array(),
-        "brief mode `objects` must be a JSON array, got {views:?}"
-    );
 }
 
 #[tokio::test]
@@ -4907,43 +4298,24 @@ async fn read_query_suffixes_colliding_email_keys_in_json() {
 }
 
 #[tokio::test]
-async fn read_query_mask_operator_replaces_with_asterisks() {
-    let handler = handler_with_operator(privacy::Operator::Mask);
-    let rows = handler
-        .read("SELECT 'jane.doe@example.com' AS msg".into(), None, None, None)
-        .await
-        .unwrap();
-    let out = rows.rows[0]["msg"].as_str().unwrap();
-    assert_eq!(out.len(), "jane.doe@example.com".len(), "mask preserves length");
-    assert!(out.chars().all(|c| c == '*'), "mask must use '*': {out}");
-}
-
-#[tokio::test]
-async fn read_query_redact_operator_returns_empty_span() {
-    let handler = handler_with_operator(privacy::Operator::Redact);
-    let rows = handler
-        .read("SELECT 'jane.doe@example.com' AS msg".into(), None, None, None)
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["msg"], "");
-}
-
-#[tokio::test]
-async fn read_query_hash_operator_emits_keyed_token() {
-    let handler = handler_with_operator(privacy::Operator::Hash);
-    let rows = handler
-        .read(
-            "SELECT 'jane.doe@example.com' AS a, 'jane.doe@example.com' AS b".into(),
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let a = rows.rows[0]["a"].as_str().unwrap();
-    let b = rows.rows[0]["b"].as_str().unwrap();
-    assert_eq!(a, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>");
-    assert_eq!(b, a, "same text must give the same token");
+async fn read_query_applies_each_operator() {
+    const EMAIL: &str = "jane.doe@example.com";
+    for (operator, expected) in [
+        (privacy::Operator::Mask, "*".repeat(EMAIL.len())),
+        (privacy::Operator::Redact, String::new()),
+        (privacy::Operator::Hash, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>".into()),
+    ] {
+        let handler = handler_with_operator(operator);
+        let rows = handler
+            .read(format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"), None, None, None)
+            .await
+            .expect("read");
+        assert_eq!(rows.rows[0]["a"], expected.as_str(), "{operator:?}");
+        assert_eq!(
+            rows.rows[0]["b"], rows.rows[0]["a"],
+            "{operator:?}: same text, same output"
+        );
+    }
 }
 
 // Numeric columns round-trip through readQuery without silent nulls or

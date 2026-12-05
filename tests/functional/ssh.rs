@@ -117,23 +117,12 @@ async fn read_query(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>
 }
 
 #[tokio::test]
-async fn read_query_succeeds_through_ssh_tunnel() {
-    let client = client().await;
-
-    let result = read_query(&client, "SELECT name FROM users WHERE id = 1").await;
-    assert_eq!(result["rows"], json!([{ "name": "Alice Johnson" }]), "{result}");
-
-    client.cancel().await.expect("shutdown");
-}
-
-#[tokio::test]
 async fn sequential_queries_reuse_ssh_tunnel() {
     let client = client().await;
 
     for _ in 0..3 {
-        let result = read_query(&client, "SELECT COUNT(*) AS n FROM post_tags").await;
-        let rows = result["rows"].as_array().expect("rows");
-        assert_eq!(rows.len(), 1, "{result}");
+        let result = read_query(&client, "SELECT name FROM users WHERE id = 1").await;
+        assert_eq!(result["rows"], json!([{ "name": "Alice Johnson" }]), "{result}");
     }
 
     client.cancel().await.expect("shutdown");
