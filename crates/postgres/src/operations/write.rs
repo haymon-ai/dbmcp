@@ -23,7 +23,6 @@ impl PostgresHandler {
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
-        let database = database.as_deref();
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let Enforced {
@@ -31,7 +30,13 @@ impl PostgresHandler {
             rows_affected,
             last_insert_id,
         } = self
-            .execute(&query, Access::Write, self.config.query_timeout, database, &mut window)
+            .execute(
+                &query,
+                Access::Write,
+                self.config.query_timeout,
+                database.as_deref(),
+                &mut window,
+            )
             .await?;
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;

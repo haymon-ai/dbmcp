@@ -1,7 +1,7 @@
 //! `MySQL`/`MariaDB`-specific MCP tool request types.
 
 use dbmcp_server::listing::Cursor;
-use dbmcp_server::serde::non_blank;
+use dbmcp_server::types::non_blank;
 use schemars::JsonSchema;
 use serde::Deserialize;
 

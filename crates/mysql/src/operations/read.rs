@@ -54,7 +54,6 @@ impl MysqlHandler {
         let kind = validate_read(&query, self.dialect())?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
-        let database = database.as_deref();
 
         let start = cursor.map_or(0, |c| c.offset);
         let page_size = Some(usize::from(self.config.page_size));
@@ -71,7 +70,7 @@ impl MysqlHandler {
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(offset, size, caps);
         let rows = self
-            .execute(&sql, Access::Read, timeout, database, &mut window)
+            .execute(&sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
         let page = matches!(kind, StatementKind::Select).then_some((start, self.config.page_size));
