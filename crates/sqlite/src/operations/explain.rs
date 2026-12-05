@@ -6,9 +6,9 @@ use dbmcp_server::types::ExplainResponse;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
+use crate::error::ToolError;
 use crate::queries;
 use crate::types::ExplainRequest;
 
@@ -27,7 +27,7 @@ impl SqliteHandler {
     ///
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
-    pub async fn explain(&self, ExplainRequest { query }: ExplainRequest) -> Result<ExplainResponse, ErrorData> {
+    pub async fn explain(&self, ExplainRequest { query }: ExplainRequest) -> Result<ExplainResponse, ToolError> {
         validate_single_statement(&query, Dialect::Sqlite)?;
 
         let explain_sql = queries::explain::statement(&query);

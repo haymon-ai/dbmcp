@@ -30,7 +30,6 @@ use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::model::ErrorData;
 use serde_json::Value;
 use sqlparser::ast::Statement;
 use sqlparser::parser::Parser;
@@ -39,6 +38,7 @@ use sqlx::{Column as _, ColumnOrigin, Row as _};
 
 use crate::SqliteHandler;
 use crate::connection::SqliteConnection;
+use crate::error::ToolError;
 use crate::queries;
 
 /// Catalog segment of every `SQLite` rule key.
@@ -83,7 +83,7 @@ impl SqliteHandler {
         access: Access,
         timeout_secs: u64,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         let read_only = self.connection.read_only();
         let admitted = admit(self.redactor.as_ref(), access, read_only)?;
         let ran = self
@@ -472,7 +472,7 @@ mod tests {
         handler
     }
 
-    async fn read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ErrorData> {
+    async fn read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
         handler
             .read(ReadRequest {
                 query: query.into(),
@@ -483,7 +483,7 @@ mod tests {
             .map(|response| response.rows)
     }
 
-    async fn write(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ErrorData> {
+    async fn write(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
         handler
             .write(WriteRequest { query: query.into() })
             .await
@@ -760,7 +760,7 @@ mod tests {
         let mut handler = handler(false, rules_config()).await;
         handler.redactor = None;
         let error = read(&handler, "SELECT note FROM audit").await.expect_err("fail closed");
-        assert!(error.message.contains("column policy"), "{}", error.message);
+        assert!(error.to_string().contains("column policy"), "{error}");
     }
 
     #[tokio::test]
@@ -800,10 +800,9 @@ mod tests {
             let error = write(&handler, sql).await.expect_err("guard");
             assert!(
                 error
-                    .message
+                    .to_string()
                     .contains("create target \"temp.copy\" resolves to another relation"),
-                "{sql}: {}",
-                error.message
+                "{sql}: {error}"
             );
         }
     }
@@ -834,14 +833,14 @@ mod tests {
             })
             .await
             .expect_err("times out");
-        assert!(error.message.contains("timed out"), "{}", error.message);
+        assert!(error.to_string().contains("timed out"), "{error}");
     }
 
     #[tokio::test]
     async fn writes_are_refused_in_read_only_mode() {
         let handler = handler(true, rules_config()).await;
         let error = write(&handler, "CREATE TABLE t (a)").await.expect_err("read-only");
-        assert_eq!(error.message, SqlError::ReadOnlyViolation.to_string());
+        assert_eq!(error.to_string(), SqlError::ReadOnlyViolation.to_string());
     }
 
     #[tokio::test]

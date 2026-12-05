@@ -11,7 +11,6 @@ repository.workspace = true
 dbmcp-sql-lineage = { workspace = true }
 dbmcp-types = { workspace = true }
 futures-util = { workspace = true }
-rmcp = { workspace = true }
 serde_json = { workspace = true }
 sqlparser = { workspace = true }
 sqlx = { workspace = true }

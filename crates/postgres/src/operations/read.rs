@@ -11,9 +11,9 @@ use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 
 use crate::PostgresHandler;
+use crate::error::ToolError;
 
 impl PostgresHandler {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.
@@ -46,7 +46,7 @@ impl PostgresHandler {
         database: Option<String>,
         cursor: Option<Cursor>,
         timeout: Option<u64>,
-    ) -> Result<ReadResponse, ErrorData> {
+    ) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, Dialect::Postgres)?;
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());

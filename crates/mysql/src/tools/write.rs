@@ -6,9 +6,10 @@ use std::sync::Arc;
 use dbmcp_server::types::{WriteRequest, WriteResponse};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
-use rmcp::model::{ErrorData, JsonObject, ToolAnnotations};
+use rmcp::model::{JsonObject, ToolAnnotations};
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 
 const NAME: &str = "write";
 const TITLE: &str = "Write";
@@ -20,7 +21,7 @@ pub(crate) struct WriteTool<const PINNED: bool>;
 impl<const PINNED: bool> ToolBase for WriteTool<PINNED> {
     type Parameter = WriteRequest;
     type Output = WriteResponse;
-    type Error = ErrorData;
+    type Error = ToolError;
 
     fn name() -> Cow<'static, str> {
         NAME.into()

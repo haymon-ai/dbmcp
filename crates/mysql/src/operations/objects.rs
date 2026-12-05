@@ -5,6 +5,7 @@ use dbmcp_server::types::{names_only, unavailable_kind};
 use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
@@ -15,9 +16,9 @@ impl MysqlHandler {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-params [`ErrorData`] when `kind: database` is asked
+    /// Returns a [`ToolError::Params`] when `kind: database` is asked
     /// for with a pinned database or gets `search`, `detail: full`, or
-    /// `database`, and an internal-error [`ErrorData`] if
+    /// `database`, and [`ToolError::Sql`] if
     /// `database` is invalid or the underlying query fails.
     pub async fn objects(
         &self,
@@ -28,7 +29,7 @@ impl MysqlHandler {
             cursor,
             database,
         }: ObjectsRequest,
-    ) -> Result<ListObjectsResponse, ErrorData> {
+    ) -> Result<ListObjectsResponse, ToolError> {
         let requested = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let database = requested.unwrap_or_else(|| self.connection.default_database_name());
         let page_size = self.config.page_size;
@@ -91,14 +92,15 @@ impl MysqlHandler {
             }
             ObjectKind::Database => {
                 if self.config.name.is_some() {
-                    return Err(unavailable_kind("database", "a database is pinned"));
+                    return Err(unavailable_kind("database", "a database is pinned").into());
                 }
                 names_only("database", search, detail)?;
                 if requested.is_some() {
                     return Err(ErrorData::invalid_params(
                         "kind `database` lists every database on the server: omit `database`",
                         None,
-                    ));
+                    )
+                    .into());
                 }
                 // Server-wide catalog: the default pool lists every database.
                 listing::paginate(cursor, page_size, async |page| {

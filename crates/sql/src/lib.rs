@@ -20,5 +20,5 @@ pub mod validation;
 pub use connection::Connection;
 pub use dbmcp_sql_lineage::Dialect;
 pub use dialect::dialect;
-pub use error::{ErrorKind, SqlError, error_kind};
+pub use error::{ErrorKind, SqlError};
 pub use validation::StatementKind;

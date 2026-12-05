@@ -6,9 +6,10 @@ use std::sync::Arc;
 use dbmcp_server::types::{ExplainRequest, ExplainResponse};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
-use rmcp::model::{ErrorData, JsonObject, ToolAnnotations};
+use rmcp::model::{JsonObject, ToolAnnotations};
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 
 const NAME: &str = "explain";
 const TITLE: &str = "Explain";
@@ -20,7 +21,7 @@ pub(crate) struct ExplainTool<const PINNED: bool>;
 impl<const PINNED: bool> ToolBase for ExplainTool<PINNED> {
     type Parameter = ExplainRequest;
     type Output = ExplainResponse;
-    type Error = ErrorData;
+    type Error = ToolError;
 
     fn name() -> Cow<'static, str> {
         NAME.into()

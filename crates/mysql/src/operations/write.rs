@@ -6,11 +6,11 @@ use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 
 impl MysqlHandler {
     /// Executes a write SQL query.
@@ -33,7 +33,7 @@ impl MysqlHandler {
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
-    pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ErrorData> {
+    pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
         validate_write(&query, self.dialect())?;
 
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());

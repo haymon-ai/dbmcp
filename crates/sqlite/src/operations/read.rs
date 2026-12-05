@@ -10,9 +10,9 @@ use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
+use crate::error::ToolError;
 use crate::types::ReadRequest;
 
 impl SqliteHandler {
@@ -40,7 +40,7 @@ impl SqliteHandler {
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
-    pub async fn read(&self, ReadRequest { query, cursor, timeout }: ReadRequest) -> Result<ReadResponse, ErrorData> {
+    pub async fn read(&self, ReadRequest { query, cursor, timeout }: ReadRequest) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, Dialect::Sqlite)?;
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 

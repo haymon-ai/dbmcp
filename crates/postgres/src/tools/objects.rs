@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
-use rmcp::model::{ErrorData, JsonObject, ToolAnnotations};
+use rmcp::model::{JsonObject, ToolAnnotations};
 
 use crate::PostgresHandler;
+use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
 const NAME: &str = "objects";
@@ -21,7 +22,7 @@ pub(crate) struct ObjectsTool<const PINNED: bool>;
 impl<const PINNED: bool> ToolBase for ObjectsTool<PINNED> {
     type Parameter = ObjectsRequest;
     type Output = ListObjectsResponse;
-    type Error = ErrorData;
+    type Error = ToolError;
 
     fn name() -> Cow<'static, str> {
         NAME.into()

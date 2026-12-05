@@ -121,7 +121,7 @@ fn single_connection_handler(query_timeout: u64) -> PostgresHandler {
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
-async fn assert_timed_out<T>(handler: &PostgresHandler, result: Result<T, rmcp::ErrorData>, marker: &str) {
+async fn assert_timed_out<T>(handler: &PostgresHandler, result: Result<T, dbmcp_postgres::ToolError>, marker: &str) {
     let err = result.map(|_| ()).expect_err("statement times out");
     assert!(
         err.to_string().contains("timed out"),
@@ -477,7 +477,7 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
         .read("SELECT 1".into(), None, None, Some(11))
         .await
         .expect_err("above the cap");
-    assert_eq!(err.message, "timeout 11s exceeds the maximum of 10s");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
 }
 
 #[tokio::test]
@@ -508,7 +508,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
         .explain(None, "SELECT 1".into(), false, Some(11))
         .await
         .expect_err("above the cap");
-    assert_eq!(err.message, "timeout 11s exceeds the maximum of 10s");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
 }
 
 #[tokio::test]
@@ -4991,7 +4991,7 @@ fn handler_with_rules(page_size: u16) -> PostgresHandler {
     ruled_handler(None, page_size, standard_rules())
 }
 
-async fn ruled_read(handler: &PostgresHandler, query: &str) -> Result<Vec<Value>, rmcp::model::ErrorData> {
+async fn ruled_read(handler: &PostgresHandler, query: &str) -> Result<Vec<Value>, dbmcp_postgres::ToolError> {
     handler
         .read(query.into(), None, None, None)
         .await
@@ -4999,7 +4999,7 @@ async fn ruled_read(handler: &PostgresHandler, query: &str) -> Result<Vec<Value>
 }
 
 async fn ruled_refusal(handler: &PostgresHandler, query: &str) -> String {
-    ruled_read(handler, query).await.expect_err(query).message.into_owned()
+    ruled_read(handler, query).await.expect_err(query).to_string()
 }
 
 fn is_email_token(value: &Value) -> bool {
@@ -5296,7 +5296,7 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
         .explain(None, "SELECT email FROM users WHERE id = 1".into(), true, None)
         .await
         .expect_err("ruled analyze");
-    assert!(error.message.contains("explain without ANALYZE"), "{}", error.message);
+    assert!(error.to_string().contains("explain without ANALYZE"), "{error}");
 }
 
 #[tokio::test]
@@ -5333,8 +5333,8 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
         .explain(None, "SELECT id FROM users WHERE email = 'x'".into(), false, None)
         .await
         .expect_err("ruled condition");
-    assert!(error.message.contains("column policy"), "{}", error.message);
-    assert!(error.message.contains("WHERE"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
+    assert!(error.to_string().contains("WHERE"), "{error}");
 }
 
 #[tokio::test]
@@ -5364,7 +5364,7 @@ async fn column_rules_refuse_laundering_writes() {
         .write("INSERT INTO audit (note) SELECT email FROM users".into(), None)
         .await
         .expect_err("laundering");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
     let rows = ruled_read(&handler, "SELECT count(*) AS n FROM audit")
         .await
         .expect("count");
@@ -5385,7 +5385,7 @@ async fn column_rules_redact_returning_rows() {
     assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
 }
 
-async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, rmcp::model::ErrorData> {
+async fn ruled_write(handler: &PostgresHandler, query: &str) -> Result<u64, dbmcp_postgres::ToolError> {
     handler
         .write(query.into(), None)
         .await
@@ -5416,7 +5416,7 @@ async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
     let error = ruled_write(&handler, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')")
         .await
         .expect_err("refused");
-    assert!(error.message.contains("wildcard"), "{}", error.message);
+    assert!(error.to_string().contains("wildcard"), "{error}");
 }
 
 #[tokio::test]
@@ -5469,11 +5469,10 @@ async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains(
+            error.to_string().contains(
                 r#"column "public.policy_hashed.email" is hashed and only takes copies of columns hashed the same way, or NULL"#
             ),
-            "{query}: {}",
-            error.message
+            "{query}: {error}"
         );
     }
     assert_eq!(count_id(&handler, "policy_hashed", 900).await, 0);
@@ -5486,9 +5485,10 @@ async fn column_rules_refuse_derived_copies_into_hashed_columns() {
     let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
     let error = ruled_write(&handler, query).await.expect_err(query);
     assert!(
-        error.message.contains("would weaken the rules of its source columns"),
-        "{}",
-        error.message
+        error
+            .to_string()
+            .contains("would weaken the rules of its source columns"),
+        "{error}"
     );
     assert_eq!(count_id(&handler, "policy_hashed_copy", 900).await, 0);
 }
@@ -5510,9 +5510,10 @@ async fn column_rules_refuse_derived_writes_into_same_ruled_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains("would weaken the rules of its source columns"),
-            "{query}: {}",
-            error.message
+            error
+                .to_string()
+                .contains("would weaken the rules of its source columns"),
+            "{query}: {error}"
         );
     }
     assert_eq!(count_id(&handler, "policy_masked_copy", 901).await, 0);
@@ -5552,11 +5553,10 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains(&format!(
+            error.to_string().contains(&format!(
                 r#"column "public.{table}.email" is hashed and filled by the database, so this write is refused"#
             )),
-            "{query}: {}",
-            error.message
+            "{query}: {error}"
         );
         assert_eq!(count_id(&handler, table, 900).await, 0, "{query}");
     }
@@ -5592,7 +5592,7 @@ async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed
         ),
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
-        assert!(error.message.contains(refusal), "{query}: {}", error.message);
+        assert!(error.to_string().contains(refusal), "{query}: {error}");
     }
     assert_eq!(count_parent(&handler, "alice@example.com").await, 1);
     assert_eq!(stored_k(&handler, "policy_cascade_child").await, child);
@@ -5749,7 +5749,7 @@ async fn column_rules_refuse_multi_statement_writes() {
         )
         .await
         .expect_err("multi-statement");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
 }
 
 #[tokio::test]
@@ -5792,11 +5792,7 @@ async fn column_rules_refuse_every_statement_when_strings_lex_differently() {
             .write("SET standard_conforming_strings = off".into(), None)
             .await
             .expect_err("PostgreSQL 19 removed standard_conforming_strings = off");
-        assert!(
-            error.message.contains("non-standard string literals"),
-            "{}",
-            error.message
-        );
+        assert!(error.to_string().contains("non-standard string literals"), "{error}");
         eprintln!("skipped: PostgreSQL 19+ has no standard_conforming_strings = off");
         return;
     }
@@ -5813,7 +5809,7 @@ async fn column_rules_refuse_bare_creates_shadowed_further_along_the_search_path
         .write(query.into(), None)
         .await
         .expect_err("shadowed view");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
     // For `postgres` the same statement replaces `public.user_emails` itself.
     handler_with_rules(100)
         .write(query.into(), None)
@@ -5828,7 +5824,7 @@ async fn column_rules_refuse_bare_creates_when_pg_temp_leads_the_search_path() {
         .write(query.into(), None)
         .await
         .expect_err("pg_temp first");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
     // The same create lands in `public` for `postgres`.
     let handler = handler_with_rules(100);
     handler.write(query.into(), None).await.expect("create");
@@ -5879,7 +5875,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
         )
         .await
         .expect_err("ruled filter");
-    assert!(error.message.contains("(ruled) used in"), "{}", error.message);
+    assert!(error.to_string().contains("(ruled) used in"), "{error}");
     // The same rule keyed to `app` leaves `analytics.public.events` alone.
     let events = events_name_ruled_in("app")
         .read(query.into(), analytics(), None, None)
@@ -5896,7 +5892,7 @@ async fn column_rules_withhold_errors_raised_at_commit() {
         .write(query.into(), None)
         .await
         .expect_err("unruled commit");
-    assert!(unruled.message.contains("alice@example.com"), "{}", unruled.message);
+    assert!(unruled.to_string().contains("alice@example.com"), "{unruled}");
     // `replace`, not `hash`: a `hash`-ruled column takes no literal.
     let error = ruled_handler(
         None,
@@ -5912,8 +5908,8 @@ async fn column_rules_withhold_errors_raised_at_commit() {
     .write(query.into(), None)
     .await
     .expect_err("ruled commit");
-    assert!(error.message.contains("withheld"), "{}", error.message);
-    assert!(!error.message.contains("@example.com"), "{}", error.message);
+    assert!(error.to_string().contains("withheld"), "{error}");
+    assert!(!error.to_string().contains("@example.com"), "{error}");
 }
 
 fn keys(row: &Value) -> Vec<&str> {
@@ -6045,7 +6041,7 @@ async fn column_rules_on_members_prune_explain_of_their_parent() {
         .explain(None, "SELECT id FROM ptab WHERE id = 1".into(), true, None)
         .await
         .expect_err("analyze");
-    assert!(error.message.contains("explain without ANALYZE"), "{}", error.message);
+    assert!(error.to_string().contains("explain without ANALYZE"), "{error}");
 }
 
 #[tokio::test]
@@ -6057,7 +6053,7 @@ async fn column_rules_on_members_check_whole_rows_of_their_parent() {
                 !Value::from(rows.clone()).to_string().contains("@example.com"),
                 "{rows:?}"
             ),
-            Err(error) => assert!(!error.message.contains("@example.com"), "{}", error.message),
+            Err(error) => assert!(!error.to_string().contains("@example.com"), "{error}"),
         }
     }
 }
@@ -6069,7 +6065,7 @@ async fn column_rules_on_members_refuse_laundering_through_their_parent() {
         .write("INSERT INTO audit (note) SELECT email FROM ptab".into(), None)
         .await
         .expect_err("laundering");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
 }
 
 #[tokio::test]
@@ -6106,7 +6102,7 @@ async fn column_rules_refuse_writes_routed_into_an_unruled_member() {
         .write(insert.into(), None)
         .await
         .expect_err("ptab and ptab_2 are unruled");
-    assert!(error.message.contains("would weaken the rules"), "{}", error.message);
+    assert!(error.to_string().contains("would weaken the rules"), "{error}");
     let handler = ruled_handler(None, 100, vec![email_rule("ptab")]);
     for insert in [insert, &insert.replacen("INTO ptab ", "INTO ptab_1 ", 1)] {
         let response = handler
@@ -6124,7 +6120,7 @@ async fn column_rules_on_a_child_refuse_copying_through_the_parent() {
         .write("UPDATE inh_parent SET note = email WHERE id < 0".into(), None)
         .await
         .expect_err("note is unruled");
-    assert!(error.message.contains("would weaken the rules"), "{}", error.message);
+    assert!(error.to_string().contains("would weaken the rules"), "{error}");
 }
 
 #[tokio::test]
@@ -6136,10 +6132,9 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
         .expect_err("the row would move into unruled ptab_2");
     assert!(
         error
-            .message
+            .to_string()
             .contains("could move rows between differently ruled partitions"),
-        "{}",
-        error.message
+        "{error}"
     );
     let response = handler
         .write("UPDATE ptab_1 SET id = 60 WHERE id < 0".into(), None)
@@ -6157,7 +6152,7 @@ async fn test_objects_kind_database_is_unavailable_when_pinned() {
         })
         .await
         .expect_err("pinned handler must refuse kind database");
-    assert!(error.message.contains("a database is pinned"), "{}", error.message);
+    assert!(error.to_string().contains("a database is pinned"), "{error}");
 }
 
 #[tokio::test]
@@ -6170,7 +6165,7 @@ async fn test_objects_kind_database_rejects_database_parameter() {
         })
         .await
         .expect_err("kind database must refuse a database argument");
-    assert!(error.message.contains("omit `database`"), "{}", error.message);
+    assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
 #[tokio::test]

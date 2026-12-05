@@ -2,9 +2,9 @@
 
 use dbmcp_server::listing;
 use dbmcp_server::types::names_only;
-use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
+use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
@@ -13,8 +13,8 @@ impl SqliteHandler {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-params [`ErrorData`] when `kind: view` gets `search`
-    /// or `detail: full`, and an internal-error [`ErrorData`] if the
+    /// Returns a [`ToolError::Params`] when `kind: view` gets `search`
+    /// or `detail: full`, and [`ToolError::Sql`] if the
     /// underlying query fails.
     pub async fn objects(
         &self,
@@ -24,7 +24,7 @@ impl SqliteHandler {
             detail,
             cursor,
         }: ObjectsRequest,
-    ) -> Result<ListObjectsResponse, ErrorData> {
+    ) -> Result<ListObjectsResponse, ToolError> {
         let page_size = self.config.page_size;
         let search = search.as_deref();
         match kind {

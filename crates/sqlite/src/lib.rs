@@ -4,6 +4,7 @@
 //! [`Server`](dbmcp_server::Server).
 
 mod connection;
+mod error;
 mod handler;
 mod operations;
 mod policy;
@@ -12,4 +13,5 @@ mod tools;
 pub mod types;
 
 pub use dbmcp_privacy::RedactorInitError;
+pub use error::ToolError;
 pub use handler::SqliteHandler;
