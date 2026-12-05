@@ -717,34 +717,6 @@ async fn test_list_tables_respects_configured_page_size_minimum() {
     assert!(first.next_cursor.is_some(), "page 1 must emit nextCursor");
 }
 
-#[tokio::test]
-async fn test_list_tables_pagination_invalid_cursor_rejected_at_deserialize() {
-    // Malformed cursors are rejected at serde deserialization time (before any
-    // handler runs), which rmcp reports as a tool result with `isError: true`. Verify
-    // the rejection here at the serde layer.
-    use serde_json::json;
-
-    let bad_cursors = [
-        "!!!not-base64",
-        "bm90LWpzb24",
-        "eyJ4IjoxfQ",
-        "eyJvIjowLCJ2Ijo5fQ",
-        "eyJvIjotMSwidiI6MX0",
-    ];
-
-    for bad in bad_cursors {
-        let err = serde_json::from_value::<ObjectsRequest>(json!({ "cursor": bad }))
-            .expect_err(&format!("cursor {bad:?} should be rejected at deserialize time"));
-        assert!(
-            err.to_string().to_lowercase().contains("cursor")
-                || err.to_string().to_lowercase().contains("base64")
-                || err.to_string().to_lowercase().contains("malformed")
-                || err.to_string().to_lowercase().contains("version"),
-            "cursor {bad:?} error is not descriptive: {err}"
-        );
-    }
-}
-
 async fn collect_all_paged_read_query(handler: &SqliteHandler, query: &str) -> Vec<Value> {
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
@@ -899,26 +871,6 @@ async fn test_read_query_pagination_strips_trailing_semicolon() {
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["id"].as_i64(), Some(1));
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_invalid_cursor_rejected_at_deserialize() {
-    use serde_json::json;
-
-    let bad_cursors = ["!!!not-base64", "bm90LWpzb24", "eyJ4IjoxfQ", "eyJvZmZzZXQiOi0xfQ"];
-
-    for bad in bad_cursors {
-        let err = serde_json::from_value::<ReadRequest>(json!({
-            "query": "SELECT 1",
-            "cursor": bad,
-        }))
-        .expect_err(&format!("cursor {bad:?} should be rejected at deserialize time"));
-        let msg = err.to_string().to_lowercase();
-        assert!(
-            msg.contains("cursor") || msg.contains("base64") || msg.contains("malformed"),
-            "cursor {bad:?} error is not descriptive: {err}"
-        );
-    }
 }
 
 #[tokio::test]

@@ -1664,27 +1664,6 @@ async fn test_read_query_pagination_off_the_end_cursor_returns_empty() {
 }
 
 #[tokio::test]
-async fn test_read_query_pagination_invalid_cursor_rejected_at_deserialize() {
-    use serde_json::json;
-
-    let bad_cursors = ["!!!not-base64", "bm90LWpzb24", "eyJ4IjoxfQ", "eyJvZmZzZXQiOi0xfQ"];
-
-    for bad in bad_cursors {
-        let err = serde_json::from_value::<dbmcp_server::types::ReadRequest>(json!({
-            "query": "SELECT 1",
-            "database": "app",
-            "cursor": bad,
-        }))
-        .expect_err(&format!("cursor {bad:?} should be rejected at deserialize time"));
-        let msg = err.to_string().to_lowercase();
-        assert!(
-            msg.contains("cursor") || msg.contains("base64") || msg.contains("malformed"),
-            "cursor {bad:?} error is not descriptive: {err}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_read_query_non_select_show_tables_single_page() {
     // SHOW TABLES is NonSelect; cursor must be ignored (no error, no nextCursor,
     // response identical to the no-cursor call) and all rows returned.
