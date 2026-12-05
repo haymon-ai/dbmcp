@@ -180,9 +180,9 @@ pub(crate) fn resolve(
 /// Drops alternatives their own item covers; reports items listed again or shadowed.
 ///
 /// Within one item, an alternative equal to or shadowed by the item's earlier
-/// kept alternatives is dropped silently. Across items, an equal key is
-/// reported once per pair of items, and otherwise an item with an alternative
-/// all earlier items together shadow is reported once.
+/// kept alternatives is dropped silently. Across items, an equal key names
+/// the first earlier item holding it, once per such item; otherwise an item
+/// with an alternative all earlier items together shadow is reported once.
 ///
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
@@ -216,16 +216,19 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
     let mut errors = Vec::new();
     for (at, item) in items.iter().enumerate() {
         let column = &columns[item[0]];
-        let mut repeated = false;
-        for earlier in &items[..at] {
-            if !item
-                .iter()
-                .any(|&own| earlier.iter().any(|&other| keys[own] == keys[other]))
-            {
-                continue;
-            }
-            repeated = true;
-            let first = &columns[earlier[0]];
+        // Each repeated alternative names the first earlier item holding its key.
+        let mut firsts: Vec<usize> = item
+            .iter()
+            .filter_map(|&own| {
+                items[..at]
+                    .iter()
+                    .position(|earlier| earlier.iter().any(|&other| keys[own] == keys[other]))
+            })
+            .collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        for &first in &firsts {
+            let first = &columns[items[first][0]];
             let error = if first.name == column.name {
                 ConfigError::PrivacyRuleRepeat {
                     rule: column.name.clone(),
@@ -241,7 +244,7 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
             };
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
         }
-        if repeated {
+        if !firsts.is_empty() {
             continue;
         }
         let earlier: Vec<usize> = items[..at].iter().flatten().copied().collect();
@@ -721,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn alternatives_repeat_or_share_once_per_pair_of_items() {
+    fn each_repeated_alternative_names_the_first_item_holding_its_key() {
         let backend = database::Backend::Postgres;
         assert_eq!(
             emails(backend, Some("shop"), &["t.a", "t.{b,a}", "t.{a,b}"]),
@@ -734,6 +737,19 @@ mod tests {
         assert_eq!(
             resolved(backend, Some("shop"), &[("a", &["t.{x,y}"]), ("b", &["t.{y,x}"])]),
             Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
+        );
+        // A key held by several earlier items names only the first.
+        assert_eq!(
+            resolved(
+                backend,
+                Some("shop"),
+                &[("a", &["t.x"]), ("b", &["t.{x,y}"]), ("c", &["t.{y,x}"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: item 0 is also in rule b".to_owned(),
+            ])
         );
     }
 
@@ -964,7 +980,6 @@ mod tests {
             Err(vec![
                 "privacy.rules: emails: columns: item 1 repeats item 0".to_owned(),
                 "privacy.rules: emails: columns: item 2 repeats item 0".to_owned(),
-                "privacy.rules: emails: columns: item 2 repeats item 1".to_owned(),
             ])
         );
         assert_eq!(
