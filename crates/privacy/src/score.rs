@@ -11,7 +11,7 @@ pub const MIN_SCORE: Score = Score(0.0);
 /// Confidence score in `[0.0, 1.0]`; non-finite or out-of-range values are rejected at construction.
 ///
 /// `Default` returns [`MIN_SCORE`] (`0.0`) — the inert floor used by [`crate::AnalyzeOptions`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct Score(f32);
 
 impl Score {

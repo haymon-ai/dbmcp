@@ -1225,7 +1225,6 @@ dependencies = [
  "dbmcp-miniglob",
  "http",
  "secrecy",
- "serde",
  "thiserror",
 ]
 

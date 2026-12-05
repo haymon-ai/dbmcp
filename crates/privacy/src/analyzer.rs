@@ -334,47 +334,4 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
     }
-
-    #[test]
-    fn boosted_result_serialises_supportive_keyword() {
-        let p = Pattern::new("p", r"\d{3}", Score::from_static(0.1)).expect("static");
-        let rec = Recognizer::new(Entity::PhoneNumber, vec![p])
-            .expect("non-empty")
-            .with_name("PhoneRecognizer")
-            .with_context(&["phone"]);
-        let a = analyzer_with(rec);
-        let opts = AnalyzeOptions {
-            min_score: Score::default(),
-            context: Some(ctx_settings()),
-        };
-        let out = a.analyze("my phone 415", &opts);
-        assert!(!out.is_empty());
-        let json = serde_json::to_value(&out[0]).expect("serialise");
-        assert_eq!(json["explanation"]["supportive_keyword"], "phone");
-        let final_score = json["explanation"]["final_score"].as_f64().expect("score is number");
-        assert!(final_score >= 0.4);
-    }
-
-    #[test]
-    fn validator_promoted_max_omits_supportive_keyword() {
-        let p = Pattern::new("p", r"\b\d{16}\b", Score::from_static(0.3)).expect("static");
-        let rec = Recognizer::new(Entity::CreditCard, vec![p])
-            .expect("non-empty")
-            .with_name("CreditCardRecognizer")
-            .with_validator(Validator::Luhn)
-            .with_context(&["card"]);
-        let a = analyzer_with(rec);
-        let opts = AnalyzeOptions {
-            min_score: Score::default(),
-            context: Some(ctx_settings()),
-        };
-        let out = a.analyze("my card 4012888888881881", &opts);
-        assert_eq!(out.len(), 1);
-        let json = serde_json::to_value(&out[0]).expect("serialise");
-        assert!(
-            json["explanation"].get("supportive_keyword").is_none(),
-            "validator-promoted MAX score must omit supportive_keyword: {json}"
-        );
-        assert!((json["explanation"]["final_score"].as_f64().expect("number") - 1.0).abs() < 1e-6);
-    }
 }
