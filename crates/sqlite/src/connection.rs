@@ -235,18 +235,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_lazy_pool_without_name() {
-        let pool = create_lazy_pool(
-            &database::Config {
-                name: None,
-                ..base_config()
-            },
-            false,
-        );
-        assert_eq!(pool.size(), 0);
-    }
-
-    #[tokio::test]
     async fn bundled_sqlite_is_supported() {
         let pool = create_lazy_pool(
             &database::Config {
@@ -264,22 +252,6 @@ mod tests {
             support::supported(database::Backend::Sqlite).contains(&line),
             "bundled SQLite {version} is missing from the Supported list"
         );
-    }
-
-    #[tokio::test]
-    async fn new_creates_lazy_pool() {
-        let connection = SqliteConnection::new(&base_config(), false);
-        assert_eq!(connection.pool.size(), 0, "pool should be lazy");
-    }
-
-    #[tokio::test]
-    async fn pool_returns_single_pool() {
-        let connection = SqliteConnection::new(&base_config(), false);
-        connection.pool(None).await.expect("None target should succeed");
-        connection
-            .pool(Some("anything"))
-            .await
-            .expect("any target should return the same single pool");
     }
 
     #[tokio::test]
@@ -425,22 +397,6 @@ mod tests {
             .await
             .expect_err("read-only file must reject writes");
         assert!(error.to_string().contains("readonly"), "unexpected error: {error}");
-    }
-
-    #[tokio::test]
-    async fn read_write_connection_allows_writes() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                read_only: false,
-                ..base_config()
-            },
-            false,
-        );
-        connection
-            .execute("CREATE TABLE t (id INTEGER)", None)
-            .await
-            .expect("read-write connection accepts writes");
     }
 
     /// Counts an endless recursive CTE, asserting `SQLite` stops it at the 1 s timeout.

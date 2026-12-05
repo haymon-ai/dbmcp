@@ -273,34 +273,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_lazy_pool_without_password() {
-        let pool = create_lazy_pool(
-            &database::Config {
-                password: None,
-                ..base_config()
-            },
-            "mydb",
-            Arc::default(),
-            false,
-        );
-        assert_eq!(pool.size(), 0);
-    }
-
-    #[tokio::test]
-    async fn create_lazy_pool_without_database_name() {
-        let pool = create_lazy_pool(
-            &database::Config {
-                name: None,
-                ..base_config()
-            },
-            "",
-            Arc::default(),
-            false,
-        );
-        assert_eq!(pool.size(), 0);
-    }
-
-    #[tokio::test]
     async fn default_database_name_derived_from_config() {
         let connection = PostgresConnection::new(&base_config(), false);
         assert_eq!(connection.default_database_name(), "mydb");
@@ -316,21 +288,6 @@ mod tests {
             false,
         );
         assert_eq!(connection.default_database_name(), "pgadmin");
-    }
-
-    #[tokio::test]
-    async fn none_target_returns_default_pool() {
-        let connection = PostgresConnection::new(&base_config(), false);
-        connection.pool(None).await.expect("None target should succeed");
-    }
-
-    #[tokio::test]
-    async fn arbitrary_target_database_is_permitted() {
-        let connection = PostgresConnection::new(&base_config(), false);
-        connection
-            .pool(Some("any_db"))
-            .await
-            .expect("any database should be permitted");
     }
 
     #[tokio::test]

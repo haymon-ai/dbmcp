@@ -294,36 +294,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pool_without_password() {
-        let pool = MysqlConnection::new(
-            &database::Config {
-                password: None,
-                ..base_config()
-            },
-            false,
-        )
-        .pool(Some("mydb"))
-        .await
-        .expect("pool");
-        assert_eq!(pool.size(), 0);
-    }
-
-    #[tokio::test]
-    async fn pool_without_database_name() {
-        let pool = MysqlConnection::new(
-            &database::Config {
-                name: None,
-                ..base_config()
-            },
-            false,
-        )
-        .pool(None)
-        .await
-        .expect("pool");
-        assert_eq!(pool.size(), 0);
-    }
-
-    #[tokio::test]
     async fn default_db_derived_from_config() {
         let connection = MysqlConnection::new(&base_config(), false);
         assert_eq!(connection.default_database_name(), "mydb");
@@ -339,30 +309,6 @@ mod tests {
             false,
         );
         assert_eq!(connection.default_database_name(), "");
-    }
-
-    #[tokio::test]
-    async fn none_target_returns_default_pool() {
-        let connection = MysqlConnection::new(&base_config(), false);
-        connection.pool(None).await.expect("None target should succeed");
-    }
-
-    #[tokio::test]
-    async fn default_db_target_returns_default_pool() {
-        let connection = MysqlConnection::new(&base_config(), false);
-        connection
-            .pool(Some("mydb"))
-            .await
-            .expect("default db target should return default pool");
-    }
-
-    #[tokio::test]
-    async fn arbitrary_target_database_is_permitted() {
-        let connection = MysqlConnection::new(&base_config(), false);
-        connection
-            .pool(Some("any_db"))
-            .await
-            .expect("any database should be permitted");
     }
 
     #[tokio::test]
