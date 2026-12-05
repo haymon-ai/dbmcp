@@ -16,7 +16,12 @@ fn relation(name: &str, kind: RelationKind, columns: &[&str]) -> Relation {
             None => CatalogColumn::new(*c),
         })
         .collect();
-    Relation::new(RelationId::new("db", "public", name), kind, columns)
+    Relation {
+        id: RelationId::new("db", "public", name),
+        kind,
+        columns,
+        view_sql: None,
+    }
 }
 
 /// Builds a catalog of tables keyed by their unquoted single-part name.
@@ -1342,11 +1347,12 @@ fn ambiguous_whole_row_name_falls_back_to_output_alias() {
     for schema in ["s1", "s2"] {
         catalog.insert(
             WrittenName::query(vec![NamePart::bare(schema), NamePart::bare("users")]),
-            Entry::Resolved(Relation::new(
-                RelationId::new("db", schema, "users"),
-                RelationKind::Table,
-                vec![CatalogColumn::new("id")],
-            )),
+            Entry::Resolved(Relation {
+                id: RelationId::new("db", schema, "users"),
+                kind: RelationKind::Table,
+                columns: vec![CatalogColumn::new("id")],
+                view_sql: None,
+            }),
         );
     }
     let lineage = analyze(
@@ -2388,11 +2394,12 @@ fn statements_the_parser_rejects_fail_closed() {
 fn insert_qualified(catalog: &mut Catalog, parts: &[&str], id: RelationId, cols: &[&str]) {
     catalog.insert(
         WrittenName::query(parts.iter().map(|p| NamePart::bare(*p)).collect()),
-        Entry::Resolved(Relation::new(
+        Entry::Resolved(Relation {
             id,
-            RelationKind::Table,
-            cols.iter().map(|c| CatalogColumn::new(*c)).collect(),
-        )),
+            kind: RelationKind::Table,
+            columns: cols.iter().map(|c| CatalogColumn::new(*c)).collect(),
+            view_sql: None,
+        }),
     );
 }
 

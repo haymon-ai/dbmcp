@@ -124,19 +124,6 @@ pub struct Relation {
     pub view_sql: Option<String>,
 }
 
-impl Relation {
-    /// Creates a relation without a view body.
-    #[must_use]
-    pub fn new(id: RelationId, kind: RelationKind, columns: Vec<CatalogColumn>) -> Self {
-        Self {
-            id,
-            kind,
-            columns,
-            view_sql: None,
-        }
-    }
-}
-
 /// What the backend found for a written name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
