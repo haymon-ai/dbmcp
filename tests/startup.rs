@@ -355,13 +355,44 @@ async fn init_failure_reaches_stderr_before_the_answer() {
 }
 
 #[tokio::test]
-async fn healthy_help_is_unchanged() {
+async fn help_lists_only_file_flags_and_hides_secrets() {
+    const SECRET: &str = "hunter2-help-secret";
     let home = temp_home();
     let mut command = dbmcp(home.path());
     command.arg("--help");
+    for name in [
+        "DBMCP_DB_PASSWORD",
+        "DBMCP_SSH_PASSWORD",
+        "DBMCP_SSH_KEY_PASSPHRASE",
+        "DBMCP_HTTP_AUTH_TOKEN",
+    ] {
+        command.env(name, SECRET);
+    }
     let output = run(command, "").await;
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("--config-file <PATH>"));
+    assert!(output.status.success(), "--help must succeed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        help.contains("--config-file <PATH>") && help.contains("--env-file <PATH>"),
+        "{help}"
+    );
+    assert!(!help.contains("--db-"), "settings flags are gone:\n{help}");
+    assert!(!help.contains(SECRET), "--help leaked a secret:\n{help}");
+}
+
+#[tokio::test]
+async fn version_reports_binary_name_and_version() {
+    let binary = PathBuf::from(
+        std::env::var("CARGO_BIN_EXE_dbmcp")
+            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
+    );
+    let name = binary.file_stem().and_then(|stem| stem.to_str()).expect("binary name");
+    let expected = format!("{name} {}\n", env!("CARGO_PKG_VERSION"));
+    let home = temp_home();
+    let mut command = dbmcp(home.path());
+    command.arg("--version");
+    let output = run(command, "").await;
+    assert!(output.status.success(), "--version must succeed");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }
 
 #[tokio::test]

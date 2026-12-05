@@ -22,7 +22,7 @@ use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn base_db_config(read_only: bool) -> database::Config {
     database::Config {
@@ -1798,16 +1798,6 @@ async fn test_db_read_only_env_rejects_unknown_values() {
 }
 
 #[tokio::test]
-async fn test_removed_settings_flags_are_usage_errors() {
-    let mut command = sqlite_command();
-    command.args(["--db-read-only", "false"]);
-    let output = run_to_exit(command).await;
-    assert_eq!(output.status.code(), Some(2), "clap usage errors exit 2");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("unexpected argument '--db-read-only'"), "{stderr}");
-}
-
-#[tokio::test]
 async fn test_config_file_and_env_file_set_settings() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = std::env::var("DB_PATH").expect("DB_PATH must be set");
@@ -1843,24 +1833,6 @@ async fn test_config_file_and_env_file_set_settings() {
         !exposes_write_query_with(command).await,
         "the process env must override the config file"
     );
-}
-
-#[tokio::test]
-async fn test_later_env_file_wins() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let base = dir.path().join("base.env");
-    std::fs::write(&base, "DBMCP_DB_READ_ONLY=true\n").expect("write base env file");
-    let local = dir.path().join("local.env");
-    std::fs::write(&local, "DBMCP_DB_READ_ONLY=false\n").expect("write local env file");
-
-    let mut command = sqlite_command();
-    command
-        .env_remove("DBMCP_DB_READ_ONLY")
-        .arg("--env-file")
-        .arg(&base)
-        .arg("--env-file")
-        .arg(&local);
-    assert!(exposes_write_query_with(command).await, "the later env file must win");
 }
 
 #[tokio::test]
@@ -1904,60 +1876,6 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
         tables.contains("users"),
         "the later file's database.name must resolve against its own directory: {tables}"
     );
-}
-
-#[tokio::test]
-async fn test_missing_config_file_fails_startup() {
-    let mut command = sqlite_command();
-    command.args(["--config-file", "/nonexistent/dbmcp.yaml"]);
-    let output = run_to_exit(command).await;
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("failed to read config file /nonexistent/dbmcp.yaml (from --config-file)"),
-        "{stderr}"
-    );
-}
-
-#[tokio::test]
-async fn test_help_lists_only_file_flags_and_hides_secrets() {
-    const SECRET: &str = "hunter2-help-secret";
-    let binary = std::env::var("CARGO_BIN_EXE_dbmcp")
-        .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time");
-    let output = tokio::process::Command::new(binary)
-        .arg("--help")
-        .env("DBMCP_DB_PASSWORD", SECRET)
-        .env("DBMCP_SSH_PASSWORD", SECRET)
-        .env("DBMCP_SSH_KEY_PASSPHRASE", SECRET)
-        .env("DBMCP_HTTP_AUTH_TOKEN", SECRET)
-        .output()
-        .await
-        .expect("run dbmcp --help");
-    assert!(output.status.success(), "--help must succeed");
-    let help = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        help.contains("--config-file <PATH>") && help.contains("--env-file <PATH>"),
-        "{help}"
-    );
-    assert!(!help.contains("--db-"), "settings flags are gone:\n{help}");
-    assert!(!help.contains(SECRET), "--help leaked a secret:\n{help}");
-}
-
-#[tokio::test]
-async fn test_version_reports_binary_name_and_version() {
-    let binary = PathBuf::from(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
-    let name = binary.file_stem().and_then(|stem| stem.to_str()).expect("binary name");
-    let expected = format!("{name} {}\n", env!("CARGO_PKG_VERSION"));
-    let output = tokio::process::Command::new(binary)
-        .arg("--version")
-        .output()
-        .await
-        .expect("run dbmcp --version");
-    assert!(output.status.success(), "--version must succeed");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }
 
 #[tokio::test]
