@@ -1,15 +1,13 @@
-//! Configuration problems: what went wrong and which settings it involves.
+//! Loading and validation errors, and the settings they involve.
 //!
 //! [`ConfigError`] says what is wrong. [`Diagnostic`] wraps one with the
 //! settings its producer knows are involved: the ones whose values caused
 //! it and the required ones that are unset. Activation rules in the loader
 //! and every section's `validate()` share this one type; the loader attaches
-//! each involved value's [`Source`] before rendering. Invalid values never
-//! get this far: they fail earlier, in the settings check.
+//! each involved value's [`Source`] before rendering.
 //!
-//! [`LoadError`] is what `load` returns: its private [`LoadErrorKind`]
-//! renders one message per failed stage, and an [`InputError`] is one
-//! invalid input found by the settings check.
+//! [`LoadError`] is what `load` returns; an [`InputError`] is one invalid
+//! input found earlier, by the settings check.
 
 use std::collections::HashMap;
 use std::fmt;

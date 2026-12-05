@@ -22,9 +22,8 @@ use dbmcp_types::privacy;
 use serde_json::Value;
 
 use crate::canonical;
-use crate::error::ShapeError;
 use crate::redact::{Frame, log_redactions};
-use crate::{Entity, Operator, RedactionError, RedactionStats, Redactor};
+use crate::{Entity, Operator, RedactionError, RedactionStats, Redactor, ShapeError};
 
 /// How the values of each output column are redacted, in result order.
 ///

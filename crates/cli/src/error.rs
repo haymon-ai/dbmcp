@@ -2,8 +2,7 @@
 //!
 //! Defines the opaque public [`Error`] returned by [`crate::run`] and the
 //! internal [`ErrorKind`] used for server startup and transport failures,
-//! and [`EnvironmentError`], raised while reading the process environment
-//! before loading.
+//! and [`EnvironmentError`].
 
 use std::process::ExitCode;
 

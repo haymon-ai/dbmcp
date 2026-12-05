@@ -26,10 +26,9 @@ use secrecy::ExposeSecret;
 use serde_json::{Map, Value};
 
 use crate::Entity;
-use crate::error::{RedactionError, RedactorInitError};
 use crate::result::RecognizerResult;
 use crate::words::push_key_words;
-use crate::{AnalyzeOptions, Analyzer, Operator, anonymize};
+use crate::{AnalyzeOptions, Analyzer, Operator, RedactionError, RedactorInitError, anonymize};
 
 /// Per-request redaction summary returned by [`Redactor::apply`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

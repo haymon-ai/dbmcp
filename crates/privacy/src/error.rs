@@ -46,7 +46,7 @@ pub enum NerError {
     Inference(String),
 }
 
-/// Errors produced by [`Redactor::apply`](crate::Redactor::apply).
+/// Why redacting values or result cells failed.
 #[derive(Debug, Error)]
 pub enum RedactionError {
     /// Caught panic from the analyzer or anonymizer pipeline.
@@ -63,7 +63,7 @@ pub enum RedactionError {
 /// never starts in a degraded state.
 #[derive(Debug, Error)]
 pub enum RedactorInitError {
-    /// The optional NER engine failed to load; the server must not start.
+    /// The optional NER engine failed to load.
     #[error("NER engine initialisation failed: {0}")]
     Ner(String),
     /// The OS random source failed while drawing the fallback `hash` key.
