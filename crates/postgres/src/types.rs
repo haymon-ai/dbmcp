@@ -1,6 +1,7 @@
 //! `PostgreSQL`-specific MCP tool request types.
 
 use dbmcp_server::listing::Cursor;
+use dbmcp_server::serde::non_blank;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -44,6 +45,23 @@ pub struct ObjectsRequest {
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Database to list objects from. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ObjectsRequest;
+    use serde_json::json;
+
+    #[test]
+    fn objects_request_trims_database_and_treats_blank_as_unset() {
+        let parse = |database: &str| {
+            serde_json::from_value::<ObjectsRequest>(json!({"database": database}))
+                .expect("parses")
+                .database
+        };
+        assert_eq!(parse("  "), None);
+        assert_eq!(parse(" app "), Some("app".into()));
+    }
 }

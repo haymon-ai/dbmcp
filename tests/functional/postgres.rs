@@ -651,24 +651,6 @@ async fn test_explain_query_invalid_query() {
 }
 
 #[tokio::test]
-async fn test_list_tables_empty_database_falls_back_to_default() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .objects(ObjectsRequest {
-            database: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty db should default to --db-name");
-    let names = response.objects.as_brief().expect("brief mode");
-    assert!(
-        names.iter().any(|t| t == "users"),
-        "expected default-database tables, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_omitted_database_falls_back_to_default() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
 

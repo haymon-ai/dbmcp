@@ -12,6 +12,7 @@ Shared MCP server primitives for [dbmcp](https://dbmcp.haymon.ai) — the privac
 - Request/response schemas for every dbmcp MCP tool (`objects`, `read`, `write`, `explain`)
 - `schemars`-derived JSON schemas
 - `listing` module (`Cursor`, `paginate`, `list_objects`) for paging big result sets across MCP calls
+- `serde` module (`non_blank`) for request fields where a blank value counts as unset
 - `Server` wrapper advertising server info and backend instructions to clients
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

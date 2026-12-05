@@ -50,7 +50,7 @@ impl PostgresHandler {
     ) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, Dialect::Postgres)?;
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let database = database.as_deref();
 
         let start = cursor.map_or(0, |c| c.offset);
         let page_size = Some(usize::from(self.config.page_size));

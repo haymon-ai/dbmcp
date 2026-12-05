@@ -23,7 +23,7 @@ impl PostgresHandler {
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let database = database.as_deref();
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let Enforced {

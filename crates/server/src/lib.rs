@@ -2,11 +2,12 @@
 //!
 //! Provides [`types`] for tool request/response schemas,
 //! [`listing`] cursor pagination, the [`tool`] registry, [`schema`] input
-//! and output schema generators, [`truncate`] caps for query rows, and
-//! the [`Server`] wrapper.
+//! and output schema generators, [`serde`] field deserializers,
+//! [`truncate`] caps for query rows, and the [`Server`] wrapper.
 
 pub mod listing;
 pub mod schema;
+pub mod serde;
 mod server;
 pub mod tool;
 pub mod truncate;

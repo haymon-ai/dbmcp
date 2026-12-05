@@ -46,7 +46,7 @@ impl PostgresHandler {
         }
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
-        let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let database = database.as_deref();
 
         let explain_sql = queries::explain::statement(&query, analyze);
 

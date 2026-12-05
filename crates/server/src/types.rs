@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::listing::Cursor;
+use crate::serde::non_blank;
 use crate::truncate::Truncation;
 
 /// Two-shape listing payload: bare names in brief mode, name-keyed metadata in detailed mode.
@@ -133,7 +134,7 @@ pub struct WriteRequest {
     /// The SQL query to execute.
     pub query: String,
     /// Database to run the query against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
 }
 
@@ -146,7 +147,7 @@ pub struct ReadRequest {
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Database to run the query against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
@@ -255,7 +256,7 @@ pub struct ExplainRequest {
     #[serde(default)]
     pub analyze: bool,
     /// Database to explain against. Defaults to the active database.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
@@ -266,9 +267,10 @@ pub struct ExplainRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadResponse, Truncation, WriteResponse, names_only,
-        resolve_timeout,
+        Detail, ExplainRequest, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadRequest, ReadResponse, Truncation,
+        WriteRequest, WriteResponse, names_only, resolve_timeout,
     };
+    use crate::schema::input_schema;
     use serde_json::{Value, json};
 
     #[test]
@@ -288,6 +290,51 @@ mod tests {
         assert!(names_only("view", Some("  "), Detail::Names).is_ok());
         assert!(names_only("view", Some("ord"), Detail::Names).is_err());
         assert!(names_only("view", None, Detail::Full).is_err());
+    }
+
+    #[test]
+    fn read_request_treats_blank_database_as_unset() {
+        let parse = |body: Value| serde_json::from_value::<ReadRequest>(body).expect("parses").database;
+        assert_eq!(parse(json!({"query": "SELECT 1", "database": "  "})), None);
+        assert_eq!(parse(json!({"query": "SELECT 1", "database": ""})), None);
+    }
+
+    #[test]
+    fn read_request_trims_database_and_keeps_unset_as_unset() {
+        let parse = |body: Value| serde_json::from_value::<ReadRequest>(body).expect("parses").database;
+        assert_eq!(
+            parse(json!({"query": "SELECT 1", "database": " app "})),
+            Some("app".into())
+        );
+        assert_eq!(parse(json!({"query": "SELECT 1", "database": null})), None);
+        assert_eq!(parse(json!({"query": "SELECT 1"})), None);
+    }
+
+    #[test]
+    fn read_request_rejects_non_string_database() {
+        assert!(serde_json::from_value::<ReadRequest>(json!({"query": "SELECT 1", "database": 42})).is_err());
+    }
+
+    #[test]
+    fn read_request_schema_advertises_database_as_optional_string() {
+        let schema = input_schema::<ReadRequest>(false);
+        assert_eq!(
+            schema["properties"]["database"],
+            json!({
+                "description": "Database to run the query against. Defaults to the active database.",
+                "type": ["string", "null"],
+                "default": null,
+            })
+        );
+    }
+
+    #[test]
+    fn write_and_explain_requests_treat_blank_database_as_unset() {
+        let body = json!({"query": "SELECT 1", "database": " "});
+        let write: WriteRequest = serde_json::from_value(body.clone()).expect("parses");
+        let explain: ExplainRequest = serde_json::from_value(body).expect("parses");
+        assert_eq!(write.database, None);
+        assert_eq!(explain.database, None);
     }
 
     #[test]

@@ -647,24 +647,6 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
 }
 
 #[tokio::test]
-async fn test_list_tables_empty_database_falls_back_to_default() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .objects(ObjectsRequest {
-            database: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty db should default to --db-name");
-    let tables = response.objects.as_brief().expect("brief-mode tables");
-    assert!(
-        tables.iter().any(|t| t == "users"),
-        "expected default-database tables, got {tables:?}",
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_omitted_database_falls_back_to_default() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -1570,24 +1552,6 @@ async fn test_list_views_empty_for_view_less_database() {
 }
 
 #[tokio::test]
-async fn test_list_views_empty_database_falls_back_to_default() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty db should default to --db-name");
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "default db has seeded views, got {:?}",
-        response.objects
-    );
-}
-
-#[tokio::test]
 async fn test_list_views_omitted_database_falls_back_to_default() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -1679,24 +1643,6 @@ async fn test_list_triggers_empty_for_trigger_less_database() {
 
     let names = response.objects.as_brief().expect("brief mode");
     assert!(names.is_empty(), "analytics has no triggers, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_triggers_empty_database_falls_back_to_default() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some(String::new()),
-            ..Default::default()
-        })
-        .await
-        .expect("empty db should default to --db-name");
-    assert!(
-        !response.objects.is_empty(),
-        "default db has seeded triggers, got {:?}",
-        response.objects
-    );
 }
 
 #[tokio::test]
