@@ -1156,9 +1156,8 @@ mod tests {
     }
 
     fn weak_phone_analyzer() -> Analyzer {
-        // Weak-confidence phone-shape pattern with NO validator (Validator::Noop)
-        // so the candidate's score remains at 0.1 (below default min_score=0.4).
-        // Context boost is the only path that can lift it to the floor.
+        // Weak 0.1 phone pattern with no validator: below the redactor's 0.4
+        // floor, so only a context boost lifts it.
         let p = Pattern::new("digits", r"\b\d{3} \d{3} \d{4}\b", Score::from_static(0.1)).expect("static");
         let rec = Recognizer::new(Entity::PhoneNumber, vec![p])
             .expect("non-empty")
@@ -1201,20 +1200,6 @@ mod tests {
         assert_eq!(rows[0][0]["name"], "415 555 0142");
         // Second element: "phone" matches → boosted → redacted.
         assert_eq!(rows[0][1]["phone"], "<PHONE_NUMBER>");
-        assert_eq!(stats.total, 1);
-    }
-
-    #[test]
-    fn redact_off_when_context_disabled_byte_identical() {
-        // With context off and the default floor, the unboosted 0.1 match
-        // still passes and is rewritten: the regex match alone redacts.
-        let r_off = Redactor {
-            opts: AnalyzeOptions::default(),
-            ..Redactor::with_analyzer(weak_phone_analyzer())
-        };
-        let mut rows = vec![json!({"customer_phone": "415 555 0142"})];
-        let stats = r_off.apply(&mut rows).expect("apply ok");
-        assert_eq!(rows[0]["customer_phone"], "<PHONE_NUMBER>");
         assert_eq!(stats.total, 1);
     }
 

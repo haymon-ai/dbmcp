@@ -6,8 +6,7 @@ use std::path::PathBuf;
 /// Recognizer fixture loaded from `benches/corpus/{name}.toml`.
 #[derive(Debug, serde::Deserialize)]
 pub struct Corpus {
-    /// Examples that MUST surface the recognizer's entity type.
-    #[serde(default)]
+    /// Sample inputs containing the recognizer's entity type.
     pub positives: Vec<String>,
 }
 
@@ -19,8 +18,7 @@ impl Corpus {
     ///
     /// # Panics
     ///
-    /// Panics on read or parse failure; fixtures are checked into the repo
-    /// and the parser is only invoked from tests and benches.
+    /// Panics on read or parse failure; fixtures are checked into the repo.
     #[must_use]
     pub fn load(stem: &str) -> Self {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
