@@ -1027,23 +1027,6 @@ async fn test_list_views_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_list_views_works_in_read_only_mode() {
-    let handler = handler(true);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            ..Default::default()
-        })
-        .await
-        .expect("list_views in read-only mode");
-
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "read-only mode must still allow listViews"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_returns_seeded_triggers() {
     let handler = handler(true);
     let response = handler
@@ -1062,23 +1045,6 @@ async fn test_list_triggers_returns_seeded_triggers() {
     assert!(
         names.contains(&"posts_before_update".to_string()),
         "expected seeded posts_before_update trigger, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_works_in_read_only_mode() {
-    let handler = handler(true);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers in read-only mode");
-
-    assert!(
-        !response.objects.is_empty(),
-        "read-only mode must still allow listTriggers"
     );
 }
 

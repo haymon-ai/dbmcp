@@ -2033,24 +2033,6 @@ async fn test_list_views_pagination_traverses_pages() {
 }
 
 #[tokio::test]
-async fn test_list_views_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views in read-only mode");
-
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "read-only mode must still allow listViews"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_returns_seeded_triggers() {
     let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = handler
@@ -2121,24 +2103,6 @@ async fn test_list_triggers_omitted_database_falls_back_to_default() {
         !response.objects.is_empty(),
         "default db has seeded triggers, got {:?}",
         response.objects
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers in read-only mode");
-
-    assert!(
-        !response.objects.is_empty(),
-        "read-only mode must still allow listTriggers"
     );
 }
 

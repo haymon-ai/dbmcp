@@ -1573,24 +1573,6 @@ async fn test_list_views_pagination_traverses_pages() {
     assert_eq!(all, single_names, "paginated traversal should equal single page");
 }
 
-#[tokio::test]
-async fn test_list_views_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_views in read-only mode");
-
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "read-only mode must still allow listViews"
-    );
-}
-
 // === spec 063: search + detailed mode tests ===
 
 async fn list_views_brief(handler: &PostgresHandler, search: Option<&str>) -> Vec<String> {
@@ -1976,24 +1958,6 @@ async fn test_list_triggers_empty_for_trigger_less_database() {
 
     let names = response.objects.as_brief().expect("brief mode");
     assert!(names.is_empty(), "analytics has no user triggers, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_triggers_works_in_read_only_mode() {
-    let handler = handler(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = handler
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
-        .await
-        .expect("list_triggers in read-only mode");
-
-    assert!(
-        !response.objects.is_empty(),
-        "read-only mode must still allow listTriggers"
-    );
 }
 
 #[tokio::test]
