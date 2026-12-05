@@ -19,6 +19,8 @@ const CAP: &str = "braces expand to more than 64 alternatives";
 const EMPTY_SEGMENT: &str = "empty segment";
 const STARS: &str = "consecutive * in a segment";
 const WHITESPACE: &str = "whitespace in a segment; write [ ] for a literal space";
+const WHITESPACE_IN_BRACES: &str =
+    "whitespace in braces; separate alternatives with a bare , as in {a,b}, or write [ ] for a literal space";
 const QUOTE: &str =
     "quotes are not supported; write the name as the catalog stores it, with [\"] or [`] for a literal quote";
 
@@ -72,6 +74,8 @@ fn brace_faults() {
         ("a.{", UNCLOSED_BRACES),
         ("a.b}", STRAY_BRACE),
         ("a.b,c", STRAY_COMMA),
+        ("a.{b, c}", WHITESPACE_IN_BRACES),
+        ("a.{b ,c}", WHITESPACE_IN_BRACES),
         ("a.{b,{c,d}}", NESTED),
         ("a.{,b}", EMPTY_ALTERNATIVE),
         ("a.{b,}", EMPTY_ALTERNATIVE),

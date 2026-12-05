@@ -114,6 +114,7 @@ fn lex(key: &str, separator: char) -> Result<Vec<Piece>, GlobError> {
             '?' => Token::Any,
             '[' => Token::Class(class(&mut chars)?),
             ']' => return Err(GlobError::StrayBracket),
+            c if c.is_whitespace() && braces.is_some() => return Err(GlobError::WhitespaceInBraces),
             c if c.is_whitespace() => return Err(GlobError::Whitespace),
             '"' | '`' => return Err(GlobError::Quote),
             c => {
@@ -261,7 +262,7 @@ pub enum GlobError {
     #[error("{0} inside braces; braces stay within one segment, or write [{0}] for a literal {0}")]
     SeparatorInBraces(char),
     /// More alternatives than [`MAX_ALTERNATIVES`].
-    #[error("braces expand to more than 64 alternatives")]
+    #[error("braces expand to more than {} alternatives", MAX_ALTERNATIVES)]
     TooManyAlternatives,
     /// A segment with no chars.
     #[error("empty segment")]
@@ -269,9 +270,14 @@ pub enum GlobError {
     /// Two `*` in a row.
     #[error("consecutive * in a segment")]
     ConsecutiveStars,
-    /// A whitespace char outside a class.
+    /// A whitespace char outside a class and braces.
     #[error("whitespace in a segment; write [ ] for a literal space")]
     Whitespace,
+    /// A whitespace char inside braces, outside a class.
+    #[error(
+        "whitespace in braces; separate alternatives with a bare , as in {{a,b}}, or write [ ] for a literal space"
+    )]
+    WhitespaceInBraces,
     /// A `"` or `` ` `` outside a class.
     #[error("quotes are not supported; write the name as the catalog stores it, with [\"] or [`] for a literal quote")]
     Quote,

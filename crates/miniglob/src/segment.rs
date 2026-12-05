@@ -35,7 +35,7 @@ impl Segment {
     }
 }
 
-/// Folded literal text; built only by [`Segment::exact`].
+/// Folded literal text; built by [`Segment::exact`] and by parsing a key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Literal(pub(crate) String);
 
@@ -50,7 +50,7 @@ pub struct Glob {
 pub(crate) enum Token {
     /// One folded literal char.
     Char(char),
-    /// Exactly one char.
+    /// Exactly one char of the folded name: `İ` folds to two (`i̇`).
     Any,
     /// Any run of chars, including none.
     Star,

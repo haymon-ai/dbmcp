@@ -66,7 +66,9 @@ pub(crate) fn cast(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Res
     Ok(rules)
 }
 
-/// Resolves rules into one [`privacy::ColumnRule`] per listed column, keys filled.
+/// Resolves rules into one [`privacy::ColumnRule`] per kept brace alternative, keys filled.
+///
+/// Alternatives of one item share its rule name and item index.
 ///
 /// Segments drop from the left, as in the engine's own qualified names:
 /// `MySQL`/`MariaDB` fill catalog `def` and schema `database.name`;
@@ -183,6 +185,7 @@ pub(crate) fn resolve(
 /// kept alternatives is dropped silently. Across items, an equal key names
 /// the first earlier item holding it, once per such item; otherwise an item
 /// with an alternative all earlier items together shadow is reported once.
+/// A report names the whole item only when every kept alternative is meant.
 ///
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
@@ -217,28 +220,32 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
     for (at, item) in items.iter().enumerate() {
         let column = &columns[item[0]];
         // Each repeated alternative names the first earlier item holding its key.
-        let mut firsts: Vec<usize> = item
+        let holders: Vec<Option<usize>> = item
             .iter()
-            .filter_map(|&own| {
+            .map(|&own| {
                 items[..at]
                     .iter()
                     .position(|earlier| earlier.iter().any(|&other| keys[own] == keys[other]))
             })
             .collect();
+        let mut firsts: Vec<usize> = holders.iter().flatten().copied().collect();
         firsts.sort_unstable();
         firsts.dedup();
         for &first in &firsts {
+            let whole = holders.iter().all(|holder| *holder == Some(first));
             let first = &columns[items[first][0]];
             let error = if first.name == column.name {
                 ConfigError::PrivacyRuleRepeat {
                     rule: column.name.clone(),
                     item: column.item,
+                    whole,
                     first: first.item,
                 }
             } else {
                 ConfigError::PrivacyRuleShared {
                     rule: column.name.clone(),
                     item: column.item,
+                    whole,
                     other: first.name.clone(),
                 }
             };
@@ -272,6 +279,7 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
             Diagnostic::new(ConfigError::PrivacyRuleShadowed {
                 rule: column.name.clone(),
                 item: column.item,
+                whole: dead.len() == item.len(),
                 others,
             })
             .involving(&[env::PRIVACY_RULES]),
@@ -729,14 +737,21 @@ mod tests {
         assert_eq!(
             emails(backend, Some("shop"), &["t.a", "t.{b,a}", "t.{a,b}"]),
             Err(vec![
-                "privacy.rules: emails: columns: item 1 repeats item 0".to_owned(),
-                "privacy.rules: emails: columns: item 2 repeats item 0".to_owned(),
-                "privacy.rules: emails: columns: item 2 repeats item 1".to_owned(),
+                "privacy.rules: emails: columns: an alternative of item 1 repeats item 0".to_owned(),
+                "privacy.rules: emails: columns: an alternative of item 2 repeats item 0".to_owned(),
+                "privacy.rules: emails: columns: an alternative of item 2 repeats item 1".to_owned(),
             ])
         );
         assert_eq!(
-            resolved(backend, Some("shop"), &[("a", &["t.{x,y}"]), ("b", &["t.{y,x}"])]),
-            Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
+            resolved(
+                backend,
+                Some("shop"),
+                &[("a", &["t.{x,y}"]), ("b", &["t.{y,x}", "t.{z,x}"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: item 0 is also in rule a".to_owned(),
+                "privacy.rules: b: columns: an alternative of item 1 is also in rule a".to_owned(),
+            ])
         );
         // A key held by several earlier items names only the first.
         assert_eq!(
@@ -746,9 +761,9 @@ mod tests {
                 &[("a", &["t.x"]), ("b", &["t.{x,y}"]), ("c", &["t.{y,x}"])]
             ),
             Err(vec![
-                "privacy.rules: b: columns: item 0 is also in rule a".to_owned(),
-                "privacy.rules: c: columns: item 0 is also in rule a".to_owned(),
-                "privacy.rules: c: columns: item 0 is also in rule b".to_owned(),
+                "privacy.rules: b: columns: an alternative of item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: an alternative of item 0 is also in rule a".to_owned(),
+                "privacy.rules: c: columns: an alternative of item 0 is also in rule b".to_owned(),
             ])
         );
     }
@@ -773,6 +788,18 @@ mod tests {
             ),
             Err(vec![
                 "privacy.rules: b: columns: item 0 can never apply; rules x, y collectively match it first".to_owned()
+            ])
+        );
+        // An item with an alternative still to apply names only the alternative.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("a", &["t.*_id"]), ("b", &["t.{user_id,email}"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: an alternative of item 0 can never apply; rule a matches it first"
+                    .to_owned()
             ])
         );
     }
