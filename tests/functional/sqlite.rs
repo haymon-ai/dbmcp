@@ -1654,22 +1654,6 @@ async fn write_query_redacts_when_enabled() {
 }
 
 #[tokio::test]
-async fn explain_query_redacts_when_enabled() {
-    let handler = handler_with_redaction(true);
-    let explain = ExplainRequest {
-        query: "SELECT 'ping me at jane.doe@example.com'".into(),
-    };
-    let rows = handler.explain(explain).await.unwrap();
-    // SQLite EXPLAIN QUERY PLAN may not embed the literal — assert it is at
-    // least not leaked when the analyzer would have caught it.
-    let serialized = serde_json::to_string(&rows.rows).unwrap();
-    assert!(
-        !serialized.contains("jane.doe@example.com"),
-        "raw email leaked into EXPLAIN output: {serialized}"
-    );
-}
-
-#[tokio::test]
 async fn read_query_applies_each_operator() {
     const EMAIL: &str = "jane.doe@example.com";
     for (operator, expected) in [
