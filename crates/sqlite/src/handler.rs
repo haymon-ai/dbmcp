@@ -5,19 +5,15 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec, server_info};
+use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::ServerConfig;
 
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-
-/// Backend-specific description for `SQLite`.
-const DESCRIPTION: &str = "The privacy first MCP server for SQL databases.";
 
 /// Backend-specific instructions for `SQLite` in read-write mode.
 const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
@@ -130,15 +126,12 @@ impl SqliteHandler {
 }
 
 impl ToolHandler for SqliteHandler {
-    fn get_info(&self) -> ServerConfig {
-        let mut info = server_info();
-        info.server_info.description = Some(DESCRIPTION.into());
-        info.instructions = Some(if self.config.read_only {
-            INSTRUCTIONS_READ_ONLY.into()
+    fn instructions(&self) -> &'static str {
+        if self.config.read_only {
+            INSTRUCTIONS_READ_ONLY
         } else {
-            INSTRUCTIONS.into()
-        });
-        info
+            INSTRUCTIONS
+        }
     }
 
     fn tool_router(&self) -> &ToolRouter<Self> {
@@ -256,9 +249,9 @@ mod tests {
 
     #[tokio::test]
     async fn instructions_match_read_only_mode() {
-        let read_write = handler(false).get_info().instructions.expect("instructions present");
+        let read_write = handler(false).instructions();
         assert!(read_write.contains("`write`"));
-        let read_only = handler(true).get_info().instructions.expect("instructions present");
+        let read_only = handler(true).instructions();
         assert!(!read_only.contains("`write`"));
     }
 

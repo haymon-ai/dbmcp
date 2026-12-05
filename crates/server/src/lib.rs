@@ -3,7 +3,7 @@
 //! Provides [`types`] for tool request/response schemas,
 //! [`listing`] cursor pagination, the [`tool`] registry, [`schema`] input
 //! and output schema generators, [`truncate`] caps for query rows, and
-//! the [`Server`] wrapper plus [`server_info`] used by per-backend servers.
+//! the [`Server`] wrapper.
 
 pub mod listing;
 pub mod schema;
@@ -14,5 +14,5 @@ pub mod types;
 
 pub use dbmcp_telemetry::record_catalog_rounds;
 pub use schema::{input_schema, output_schema};
-pub use server::{Server, server_info};
+pub use server::Server;
 pub use tool::{ErrorContext, ToolHandler, ToolRouterExt, ToolSpec, marked_error};
