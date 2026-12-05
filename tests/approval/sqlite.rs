@@ -125,6 +125,7 @@ async fn test_call_tool_error_is_returned_in_band() {
         .expect("tool error must not be a protocol error");
         assert_eq!(result.is_error, Some(true));
         assert!(text(&result).contains("no such table"), "got: {}", text(&result));
+        assert!(text(&result).contains("<untrusted-data-"), "got: {}", text(&result));
     })
     .await;
 }
@@ -188,38 +189,6 @@ async fn test_list_tool_text_is_marked_untrusted() {
             text.contains(&format!("<untrusted-data-{id}>\n{json}\n</untrusted-data-{id}>")),
             "got: {text}"
         );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_tool_error_text_is_marked_untrusted() {
-    common::run_with_client(server(true), |peer| async move {
-        let result = call_tool(
-            &peer,
-            "read",
-            Some(object(json!({"query": "SELECT * FROM missing_table"}))),
-        )
-        .await
-        .expect("tool error must not be a protocol error");
-        assert_eq!(result.is_error, Some(true));
-        assert!(text(&result).contains("<untrusted-data-"), "got: {}", text(&result));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_write_tool_error_text_is_marked_untrusted() {
-    common::run_with_client(server(false), |peer| async move {
-        let result = call_tool(
-            &peer,
-            "write",
-            Some(object(json!({"query": "DROP TABLE missing_table"}))),
-        )
-        .await
-        .expect("tool error must not be a protocol error");
-        assert_eq!(result.is_error, Some(true));
-        assert!(text(&result).contains("<untrusted-data-"), "got: {}", text(&result));
     })
     .await;
 }
