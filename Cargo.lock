@@ -1124,7 +1124,6 @@ dependencies = [
 name = "dbmcp-sql-lineage"
 version = "0.23.0"
 dependencies = [
- "serde",
  "sqlparser",
  "thiserror",
 ]

@@ -123,16 +123,6 @@ impl Redactor {
         }
     }
 
-    /// Override the per-call [`AnalyzeOptions`] used by every leaf scan.
-    ///
-    /// Used by the binary layer to enable context-aware scoring per
-    /// `PrivacyContextConfig`. Default (off) preserves today's behaviour.
-    #[must_use]
-    pub fn with_analyze_options(mut self, opts: AnalyzeOptions) -> Self {
-        self.opts = opts;
-        self
-    }
-
     /// Resolve a [`privacy::Config`] to an optional [`Redactor`].
     ///
     /// Returns `None` when `cfg` is `None` (mode `none`). Under `rules` it
@@ -996,10 +986,13 @@ mod tests {
 
     #[test]
     fn a_key_is_analyzed_with_its_parent_key_path() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor {
+            opts: AnalyzeOptions {
+                min_score: Score::from_static(0.4),
+                context: Some(ctx_settings()),
+            },
+            ..Redactor::with_analyzer(weak_phone_analyzer())
+        };
         let mut rows = vec![json!({"phone": {"415 555 0142": 1}, "name": {"415 555 0142": 1}})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(
@@ -1022,10 +1015,13 @@ mod tests {
         let mut analyzer = Analyzer::empty();
         analyzer.register(phone);
         analyzer.register(Recognizer::new(Entity::Person, vec![word]).expect("non-empty"));
-        let r = Redactor::with_analyzer(analyzer).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor {
+            opts: AnalyzeOptions {
+                min_score: Score::from_static(0.4),
+                context: Some(ctx_settings()),
+            },
+            ..Redactor::with_analyzer(analyzer)
+        };
         let mut rows = vec![json!({"doc": {"secretword": {"x": "415 555 0142"}}})];
         r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0], json!({"doc": {"<PERSON>": {"x": "<PHONE_NUMBER>"}}}));
@@ -1197,10 +1193,13 @@ mod tests {
 
     #[test]
     fn redact_object_with_phone_column_boosts_via_key() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor {
+            opts: AnalyzeOptions {
+                min_score: Score::from_static(0.4),
+                context: Some(ctx_settings()),
+            },
+            ..Redactor::with_analyzer(weak_phone_analyzer())
+        };
         let mut rows = vec![json!({"customer_phone": "415 555 0142"})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0]["customer_phone"], "<PHONE_NUMBER>");
@@ -1209,10 +1208,13 @@ mod tests {
 
     #[test]
     fn redact_nested_object_accumulates_parent_keys() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor {
+            opts: AnalyzeOptions {
+                min_score: Score::from_static(0.4),
+                context: Some(ctx_settings()),
+            },
+            ..Redactor::with_analyzer(weak_phone_analyzer())
+        };
         let mut rows = vec![json!({"user": {"contact": {"phone_number": "415 555 0142"}}})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0]["user"]["contact"]["phone_number"], "<PHONE_NUMBER>");
@@ -1221,10 +1223,13 @@ mod tests {
 
     #[test]
     fn redact_array_does_not_leak_sibling_keys() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor {
+            opts: AnalyzeOptions {
+                min_score: Score::from_static(0.4),
+                context: Some(ctx_settings()),
+            },
+            ..Redactor::with_analyzer(weak_phone_analyzer())
+        };
         // Array of objects: each object has its own key path. A sibling
         // object's "phone" key MUST NOT seed context for the first object.
         let mut rows = vec![json!([

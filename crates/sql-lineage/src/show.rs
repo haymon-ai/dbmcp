@@ -4,7 +4,6 @@
 //! `MariaDB` forms, modifiers only at their grammar positions; anything
 //! else is [`Show::Unsupported`].
 
-use serde::{Deserialize, Serialize};
 use sqlparser::tokenizer::Token;
 
 use crate::dialect::Dialect;
@@ -13,7 +12,7 @@ use crate::dialect::Dialect;
 ///
 /// Every listed form except `WARNINGS`, `ERRORS`, and `Unsupported` lists
 /// schema objects, definitions, settings, or counters, never row values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     /// `SHOW DATABASES` or `SCHEMAS`.
     Databases,

@@ -5,13 +5,12 @@
 //! [`ExplainForm::Analyze`], and every other option, format, or spelling is
 //! [`ExplainForm::Other`].
 
-use serde::{Deserialize, Serialize};
 use sqlparser::ast::{AnalyzeFormat, AnalyzeFormatKind, DescribeAlias, Expr, Statement, UtilityOption};
 
 use crate::dialect::Dialect;
 
 /// The form of an `EXPLAIN`, named by what its result looks like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplainForm {
     /// A plain JSON plan: `PostgreSQL` `(FORMAT JSON)`, `MySQL`-family `FORMAT=JSON`.
     Json,

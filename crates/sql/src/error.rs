@@ -95,10 +95,6 @@ pub enum SqlError {
     #[error("Database error: {0}")]
     Connection(String),
 
-    /// Table not found in database.
-    #[error("Table not found: {0}")]
-    TableNotFound(String),
-
     /// Column rules stopped the statement.
     ///
     /// The message names no value. The gate names the check that refused it,
@@ -135,7 +131,7 @@ impl SqlError {
             | Self::MultiStatement
             | Self::Parse(_)
             | Self::ColumnPolicy(..) => ErrorKind::Refused,
-            Self::Query(_) | Self::TableNotFound(_) | Self::Withheld(_) => ErrorKind::DbError,
+            Self::Query(_) | Self::Withheld(_) => ErrorKind::DbError,
             Self::QueryTimeout { .. } => ErrorKind::Timeout,
             Self::Connection(_) => ErrorKind::Connection,
             Self::Redaction(_) => return None,
@@ -205,7 +201,6 @@ mod tests {
     fn database_errors_are_marked_db_error() {
         for error in [
             SqlError::Query("syntax".into()),
-            SqlError::TableNotFound("users".into()),
             SqlError::Withheld("query failed (SQLSTATE 23505)".into()),
         ] {
             let shown = error.to_string();

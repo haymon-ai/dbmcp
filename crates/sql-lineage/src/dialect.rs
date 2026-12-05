@@ -1,13 +1,12 @@
 //! SQL dialects and their identifier rules.
 
-use serde::{Deserialize, Serialize};
 use sqlparser::ast::{Ident, Statement};
 use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError};
 
 /// The database dialect a statement is written for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dialect {
     /// `PostgreSQL`.
     Postgres,

@@ -1371,7 +1371,10 @@ fn with_view(mut catalog: Catalog, context: Option<&str>, name: &str, columns: &
             parts: vec![NamePart::bare(name)],
             context: context.map_or(Origin::Query, |view| Origin::View(id(view))),
         },
-        Entry::Resolved(relation(name, RelationKind::View, columns).with_view_sql(body)),
+        Entry::Resolved(Relation {
+            view_sql: Some(body.into()),
+            ..relation(name, RelationKind::View, columns)
+        }),
     );
     catalog
 }
@@ -1575,7 +1578,10 @@ fn materialized_view_expands_and_needs_a_body() {
     let mut catalog = users_in_view(fixture(), "mv");
     catalog.insert(
         WrittenName::query(vec![NamePart::bare("mv")]),
-        Entry::Resolved(relation("mv", RelationKind::MatView, &["s"]).with_view_sql("SELECT ssn FROM users")),
+        Entry::Resolved(Relation {
+            view_sql: Some("SELECT ssn FROM users".into()),
+            ..relation("mv", RelationKind::MatView, &["s"])
+        }),
     );
     let lineage = analyze("SELECT * FROM mv", Dialect::Postgres, &catalog).expect("analyze");
     assert_eq!(columns(&lineage), vec![col("s", &["users.ssn"])]);

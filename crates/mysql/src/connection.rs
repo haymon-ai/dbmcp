@@ -92,32 +92,6 @@ impl MysqlConnection {
         }
     }
 
-    /// Resolves the cached pool for `target`, creating it lazily on miss.
-    ///
-    /// Kept crate-private so every tool path goes through the unified
-    /// [`Connection`] methods and cannot bypass timeout / error capture.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError`] if the underlying pool creation fails.
-    pub(crate) async fn pool(&self, target: Option<&str>) -> Result<MySqlPool, SqlError> {
-        let database = match target {
-            Some(name) if !name.is_empty() => name,
-            _ => self.default_database_name(),
-        };
-
-        if let Some(pool) = self.pools.get(database).await {
-            return Ok(pool);
-        }
-
-        let pool = self
-            .pools
-            .get_with(database.to_owned(), async { self.lazy_pool(database) })
-            .await;
-
-        Ok(pool)
-    }
-
     /// Creates a lazy `MySQL` pool for `database`.
     ///
     /// Combines pool lifecycle options with backend-specific connect
@@ -247,7 +221,21 @@ impl Connection for MysqlConnection {
     type DB = sqlx::MySql;
 
     async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
-        self.pool(target).await
+        let database = match target {
+            Some(name) if !name.is_empty() => name,
+            _ => self.default_database_name(),
+        };
+
+        if let Some(pool) = self.pools.get(database).await {
+            return Ok(pool);
+        }
+
+        let pool = self
+            .pools
+            .get_with(database.to_owned(), async { self.lazy_pool(database) })
+            .await;
+
+        Ok(pool)
     }
 
     fn query_timeout(&self) -> u64 {
