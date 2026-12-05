@@ -74,7 +74,7 @@ pub enum Rejection {
     /// A ruled column used outside the output.
     #[error(
         "column policy: column {column:?} (ruled) used in {role}{}",
-        view.as_ref().map(|view| format!(" in view {view:?}")).unwrap_or_default()
+        view.as_ref().map_or_default(|view| format!(" in view {view:?}"))
     )]
     Reference {
         /// The column, as `schema.table.column`.

@@ -93,6 +93,7 @@ mod tests {
     use super::Pattern;
     use crate::error::PatternError;
     use crate::score::Score;
+    use std::assert_matches;
 
     fn s(v: f32) -> Score {
         Score::new(v).expect("valid score")
@@ -101,7 +102,7 @@ mod tests {
     #[test]
     fn rejects_invalid_regex() {
         let err = Pattern::new("bad", "(unclosed", s(0.5)).unwrap_err();
-        assert!(matches!(err, PatternError::InvalidRegex(_)));
+        assert_matches!(err, PatternError::InvalidRegex(_));
     }
 
     #[test]

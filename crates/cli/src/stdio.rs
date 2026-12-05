@@ -25,7 +25,7 @@ pub(crate) async fn serve<H: ToolHandler>(
     let mut signal = std::pin::pin!(signal);
     let transport = rmcp::transport::io::stdio();
     let running = tokio::select! {
-        running = server.serve(transport) => running.map_err(ErrorKind::Transport)?,
+        running = server.serve(transport) => running.map_err(|e| ErrorKind::Transport(Box::new(e)))?,
         () = &mut signal => return Ok(()),
     };
 

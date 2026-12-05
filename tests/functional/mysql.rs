@@ -19,6 +19,7 @@ use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
+use std::assert_matches;
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
 fn backend() -> database::Backend {
@@ -3730,8 +3731,8 @@ async fn test_list_procedures_detailed_session_context_fields_populated() {
         "databaseCollation",
     ] {
         let value = entry.get(key).and_then(Value::as_str);
-        assert!(
-            matches!(value, Some(s) if !s.is_empty()),
+        assert_matches!(
+            value, Some(s) if !s.is_empty(),
             "session-context field {key:?} must be a non-empty string, got {value:?}"
         );
     }
@@ -4427,12 +4428,9 @@ async fn test_read_float_column_full_range() {
         .iter()
         .map(|r| (r["label"].as_str().expect("label"), r))
         .collect();
-    assert!(
-        matches!(by_label["basic"]["f"], Value::Number(_)),
-        "FLOAT must not be Null"
-    );
-    assert!(matches!(by_label["negative"]["f"], Value::Number(_)));
-    assert!(matches!(by_label["overflow"]["f"], Value::Number(_)));
+    assert_matches!(by_label["basic"]["f"], Value::Number(_), "FLOAT must not be Null");
+    assert_matches!(by_label["negative"]["f"], Value::Number(_));
+    assert_matches!(by_label["overflow"]["f"], Value::Number(_));
 }
 
 #[tokio::test]

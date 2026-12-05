@@ -365,6 +365,7 @@ impl Visitor for DangerousFunctionChecker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     // === Statement classification ===
 
@@ -446,19 +447,20 @@ mod tests {
             "SHOW\nWARNINGS",
             "SHOW WARNINGS LIMIT 1 OFFSET 2",
         ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::DiagnosticsBlocked)),
+            assert_matches!(
+                validate_read(sql, Dialect::Mysql),
+                Err(SqlError::DiagnosticsBlocked),
                 "{sql}"
             );
         }
-        assert!(matches!(
+        assert_matches!(
             validate_read("SHOW WARNINGS", Dialect::Postgres),
             Err(SqlError::DiagnosticsBlocked)
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             validate_read("SHOW WARNINGS", Dialect::Sqlite),
             Err(SqlError::DiagnosticsBlocked)
-        ));
+        );
         assert!(validate_read("SHOW VARIABLES", Dialect::Mysql).is_ok());
         assert!(validate_read("SHOW INDEX FROM errors", Dialect::Mysql).is_ok());
         assert!(validate_read("SHOW COLUMNS FROM errors", Dialect::Mysql).is_ok());
@@ -467,33 +469,32 @@ mod tests {
         assert!(validate_read("SHOW TABLE STATUS FROM warnings", Dialect::Mysql).is_ok());
         assert!(validate_read("SHOW search_path", Dialect::Postgres).is_ok());
         // A quoted word is no keyword, but the parsed word still names WARNINGS.
-        assert!(matches!(
+        assert_matches!(
             validate_read("SHOW `WARNINGS`", Dialect::Mysql),
             Err(SqlError::DiagnosticsBlocked)
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             validate_read("SHOW WARNINGS", Dialect::Mariadb),
             Err(SqlError::DiagnosticsBlocked)
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             validate_read("EXPLAIN SHOW WARNINGS", Dialect::Mysql),
             Err(SqlError::DiagnosticsBlocked)
-        ));
+        );
     }
 
     /// Asserts that both `MySQL` dialects and the single-statement check refuse `sql`.
     fn assert_unreadable(sql: &str) {
         for dialect in [Dialect::Mysql, Dialect::Mariadb] {
-            assert!(
-                matches!(validate_read(sql, dialect), Err(SqlError::UnreadableCharacter)),
+            assert_matches!(
+                validate_read(sql, dialect),
+                Err(SqlError::UnreadableCharacter),
                 "{sql:?}"
             );
         }
-        assert!(
-            matches!(
-                validate_single_statement(sql, Dialect::Mysql),
-                Err(SqlError::UnreadableCharacter)
-            ),
+        assert_matches!(
+            validate_single_statement(sql, Dialect::Mysql),
+            Err(SqlError::UnreadableCharacter),
             "{sql:?}"
         );
     }
@@ -558,8 +559,9 @@ mod tests {
             "INSERT INTO t VALUES (1) # \0; USE mydb",
             "INSERT INTO t VALUES (1) --\x01; USE mydb",
         ] {
-            assert!(
-                matches!(validate_write(sql, Dialect::Mysql), Err(SqlError::UnreadableCharacter)),
+            assert_matches!(
+                validate_write(sql, Dialect::Mysql),
+                Err(SqlError::UnreadableCharacter),
                 "{sql:?}"
             );
         }
@@ -572,15 +574,14 @@ mod tests {
         let comment = "SELECT 1 /*!99999 , 2 */";
         let unreadable = "INSERT INTO t VALUES (1) --\u{a0}x";
         for dialect in [Dialect::Mysql, Dialect::Mariadb] {
-            assert!(
-                matches!(
-                    validate_single_statement(comment, dialect),
-                    Err(SqlError::ExecutableCommentBlocked)
-                ),
+            assert_matches!(
+                validate_single_statement(comment, dialect),
+                Err(SqlError::ExecutableCommentBlocked),
                 "{dialect:?}"
             );
-            assert!(
-                matches!(validate_write(unreadable, dialect), Err(SqlError::UnreadableCharacter)),
+            assert_matches!(
+                validate_write(unreadable, dialect),
+                Err(SqlError::UnreadableCharacter),
                 "{dialect:?}"
             );
         }
@@ -604,18 +605,16 @@ mod tests {
             "SHOW /*!99999 TABLES */ WARNINGS",
             "SELECT '/*!'",
         ] {
-            assert!(
-                matches!(
-                    validate_read(sql, Dialect::Mysql),
-                    Err(SqlError::ExecutableCommentBlocked)
-                ),
+            assert_matches!(
+                validate_read(sql, Dialect::Mysql),
+                Err(SqlError::ExecutableCommentBlocked),
                 "{sql}"
             );
         }
-        assert!(matches!(
+        assert_matches!(
             validate_single_statement("SELECT 1 /*M!100000 ; DELETE FROM users */", Dialect::Mysql),
             Err(SqlError::ExecutableCommentBlocked)
-        ));
+        );
         assert!(validate_read("SELECT 1 /* plain */", Dialect::Mysql).is_ok());
         assert!(validate_read("SELECT /*+ MAX_EXECUTION_TIME(1) */ 1", Dialect::Mysql).is_ok());
         assert!(validate_read("SELECT '/*!'", Dialect::Postgres).is_ok());
@@ -624,18 +623,12 @@ mod tests {
 
     #[test]
     fn test_use_blocked() {
-        assert!(matches!(
-            validate_read("USE mydb", Dialect::Mysql),
-            Err(SqlError::UseBlocked)
-        ));
-        assert!(matches!(
-            validate_write("USE mydb", Dialect::Mysql),
-            Err(SqlError::UseBlocked)
-        ));
-        assert!(matches!(
+        assert_matches!(validate_read("USE mydb", Dialect::Mysql), Err(SqlError::UseBlocked));
+        assert_matches!(validate_write("USE mydb", Dialect::Mysql), Err(SqlError::UseBlocked));
+        assert_matches!(
             validate_write("INSERT INTO t VALUES (1); USE mydb", Dialect::Mysql),
             Err(SqlError::UseBlocked)
-        ));
+        );
         assert!(validate_write("INSERT INTO t VALUES (1)", Dialect::Mysql).is_ok());
         assert!(validate_write("SET @x = 1", Dialect::Mysql).is_ok());
         assert!(
@@ -664,8 +657,9 @@ mod tests {
             "SELECT `LOAD_FILE`('/etc/passwd')",
             "SELECT mysql.LOAD_FILE('/etc/passwd')",
         ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::LoadFileBlocked)),
+            assert_matches!(
+                validate_read(sql, Dialect::Mysql),
+                Err(SqlError::LoadFileBlocked),
                 "expected LoadFileBlocked for {sql:?}"
             );
         }
@@ -677,8 +671,9 @@ mod tests {
             "SELECT * FROM users INTO OUTFILE '/tmp/out'",
             "SELECT * FROM users INTO DUMPFILE '/tmp/out'",
         ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Mysql), Err(SqlError::IntoOutfileBlocked)),
+            assert_matches!(
+                validate_read(sql, Dialect::Mysql),
+                Err(SqlError::IntoOutfileBlocked),
                 "expected IntoOutfileBlocked for {sql:?}"
             );
         }
@@ -694,10 +689,10 @@ mod tests {
 
     #[test]
     fn test_set_statement_blocked() {
-        assert!(matches!(
+        assert_matches!(
             validate_read("SET @var = 1", Dialect::Mysql),
             Err(SqlError::ReadOnlyViolation)
-        ));
+        );
     }
 
     #[test]
@@ -739,8 +734,9 @@ mod tests {
         ] {
             for dialect in [Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite] {
                 let result = validate_read(sql, dialect);
-                assert!(
-                    matches!(result, Err(SqlError::ReadOnlyViolation)),
+                assert_matches!(
+                    result,
+                    Err(SqlError::ReadOnlyViolation),
                     "{dialect:?} should refuse {sql:?}: {result:?}"
                 );
             }
@@ -766,8 +762,9 @@ mod tests {
             "SELECT 1; /* x */ DROP TABLE t",
             "INSERT INTO t (a) VALUES (1); DELETE FROM t",
         ] {
-            assert!(
-                matches!(validate_single_statement(sql, dialect), Err(SqlError::MultiStatement)),
+            assert_matches!(
+                validate_single_statement(sql, dialect),
+                Err(SqlError::MultiStatement),
                 "expected MultiStatement for {sql:?}"
             );
         }
@@ -783,11 +780,9 @@ mod tests {
     #[test]
     fn single_statement_rejects_empty_input() {
         for sql in ["", "   ", ";"] {
-            assert!(
-                matches!(
-                    validate_single_statement(sql, Dialect::Postgres),
-                    Err(SqlError::Parse(_))
-                ),
+            assert_matches!(
+                validate_single_statement(sql, Dialect::Postgres),
+                Err(SqlError::Parse(_)),
                 "expected error for {sql:?}"
             );
         }
@@ -798,8 +793,9 @@ mod tests {
         for sql in ["SELECT 1; DROP TABLE x", "SELECT 1; SELECT 2"] {
             for dialect in [Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite] {
                 let result = validate_read(sql, dialect);
-                assert!(
-                    matches!(result, Err(SqlError::MultiStatement)),
+                assert_matches!(
+                    result,
+                    Err(SqlError::MultiStatement),
                     "{dialect:?} should refuse {sql:?}: {result:?}"
                 );
             }
@@ -811,8 +807,9 @@ mod tests {
     #[test]
     fn postgres_copy_to_blocked() {
         let result = validate_read("COPY users TO '/tmp/out.csv'", Dialect::Postgres);
-        assert!(
-            matches!(result, Err(SqlError::ReadOnlyViolation)),
+        assert_matches!(
+            result,
+            Err(SqlError::ReadOnlyViolation),
             "Postgres COPY TO should be blocked: {result:?}"
         );
     }
@@ -903,10 +900,10 @@ mod tests {
                 );
             }
         }
-        assert!(matches!(
+        assert_matches!(
             validate_read("SELECT pg_read_file('/etc/passwd')", Dialect::Postgres),
             Err(SqlError::DangerousFunctionBlocked(f)) if f == "pg_read_file"
-        ));
+        );
     }
 
     #[test]
@@ -953,8 +950,9 @@ mod tests {
             "EXPLAIN ANALYZE WITH x AS (DELETE FROM users RETURNING *) SELECT * FROM x",
             "EXPLAIN ANALYZE SELECT * INTO evil FROM users",
         ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Postgres), Err(SqlError::ReadOnlyViolation)),
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::ReadOnlyViolation),
                 "expected ReadOnlyViolation for {sql:?}"
             );
         }
@@ -984,10 +982,10 @@ mod tests {
 
     #[test]
     fn explain_checks_dangerous_functions() {
-        assert!(matches!(
+        assert_matches!(
             validate_read("EXPLAIN ANALYZE SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
             Err(SqlError::LoadFileBlocked)
-        ));
+        );
     }
 
     #[test]
@@ -999,8 +997,9 @@ mod tests {
             "SELECT * FROM (WITH x AS (DELETE FROM users RETURNING *) SELECT * FROM x) AS t",
             "SELECT * INTO evil FROM users",
         ] {
-            assert!(
-                matches!(validate_read(sql, Dialect::Postgres), Err(SqlError::ReadOnlyViolation)),
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::ReadOnlyViolation),
                 "expected ReadOnlyViolation for {sql:?}"
             );
         }

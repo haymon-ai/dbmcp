@@ -1,5 +1,6 @@
 //! Unit tests for the planner gates, with hand-built lineage.
 
+use std::assert_matches;
 use std::collections::BTreeSet;
 
 use dbmcp_miniglob::parse;
@@ -199,13 +200,13 @@ fn a_wildcard_rule_refuses_every_write() {
     let config = config(vec![rule("*.*.*.*_user_id", privacy::Operator::Hash, "EMAIL_ADDRESS")]);
     let lineage = write("users", "name", vec![], StatementKind::Insert);
     let rejection = pg(&lineage, &config).expect_err("refused");
-    assert!(matches!(rejection, Rejection::WildcardWrite));
+    assert_matches!(rejection, Rejection::WildcardWrite);
     assert_eq!(rejection.gate(), privacy::Gate::Wildcard);
     let view = write("v", "name", vec![], StatementKind::CreateView);
-    assert!(matches!(pg(&view, &config), Err(Rejection::WildcardWrite)));
+    assert_matches!(pg(&view, &config), Err(Rejection::WildcardWrite));
     let mut drop = select(vec![]);
     drop.statement = StatementKind::Drop;
-    assert!(matches!(pg(&drop, &config), Err(Rejection::WildcardWrite)));
+    assert_matches!(pg(&drop, &config), Err(Rejection::WildcardWrite));
     assert!(pg(&select(vec![vec![col("users", "name")]]), &config).is_ok());
 }
 
@@ -445,10 +446,10 @@ fn denied_relations_reject_per_backend() {
 #[test]
 fn sqlite_virtual_relation_rejects() {
     let id = RelationId::new("main", "main", "docs_fts");
-    assert!(matches!(
+    assert_matches!(
         touching(Dialect::Sqlite, id, RelationKind::Virtual),
         Err(Rejection::DeniedRelation { .. })
-    ));
+    );
 }
 
 #[test]
@@ -613,7 +614,7 @@ fn explain_of_relation_only_reached_through_a_view_rejects() {
         origin: Origin::View(table("v")),
     });
     lineage.statement = StatementKind::Explain(ExplainForm::Other, Box::new(StatementKind::Query));
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::Explain { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::Explain { .. }));
 }
 
 #[test]
@@ -627,7 +628,7 @@ fn explain_wrapping_ddl_on_ruled_relation_rejects() {
     });
     lineage.target = Some(table("users"));
     lineage.statement = StatementKind::Explain(ExplainForm::Other, Box::new(StatementKind::Drop));
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::Explain { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::Explain { .. }));
 }
 
 #[test]
@@ -686,10 +687,7 @@ fn plain_explain_still_runs_the_reference_gate() {
     for origin in [Origin::Query, Origin::View(table("v"))] {
         let mut lineage = referencing(col("users", "ssn"), Role::Filter, origin);
         lineage.statement = StatementKind::Explain(ExplainForm::Json, Box::new(StatementKind::Query));
-        assert!(matches!(
-            pg(&lineage, &config),
-            Err(Rejection::Reference { role: "WHERE", .. })
-        ));
+        assert_matches!(pg(&lineage, &config), Err(Rejection::Reference { role: "WHERE", .. }));
     }
 }
 
@@ -698,7 +696,7 @@ fn plain_explain_of_ruled_create_index_rejects() {
     let config = config(vec![ssn("shop.public.users.ssn")]);
     let mut lineage = ddl(StatementKind::CreateIndex, "users");
     lineage.statement = StatementKind::Explain(ExplainForm::Json, Box::new(StatementKind::CreateIndex));
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::RuledIndex { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::RuledIndex { .. }));
 }
 
 #[test]
@@ -852,7 +850,7 @@ fn same_operator_different_entity_conflicts() {
         rule("shop.public.users.phone", privacy::Operator::Hash, "PHONE_NUMBER"),
     ]);
     let lineage = select(vec![vec![col("users", "email"), col("users", "phone")]]);
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::Conflict { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::Conflict { .. }));
 }
 
 #[test]
@@ -1190,7 +1188,7 @@ fn other_statements_skip_the_create_target_gate() {
 fn shadowed_target_rejects_before_laundering() {
     let config = config(vec![ssn("shop.public.users.ssn")]);
     let lineage = write("copy", "x", vec![col("users", "ssn")], StatementKind::CreateTableAs);
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. }));
     let rejection = pg_with(&lineage, &config, &names(Some("app"), &["copy"])).expect_err("shadowed");
     assert_eq!(
         rejection.to_string(),
@@ -1267,7 +1265,7 @@ fn ruled_source_into_other_pair_target_rejects() {
         rule("shop.public.copy.x", privacy::Operator::Mask, "EMAIL_ADDRESS"),
     ] {
         let config = config(vec![ssn("shop.public.users.ssn"), target]);
-        assert!(matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. })));
+        assert_matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. }));
     }
 }
 
@@ -1293,10 +1291,10 @@ fn ctas_of_ruled_data_needs_a_target_rule() {
         vec![col("users", "ssn")],
         StatementKind::CreateTableAs,
     );
-    assert!(matches!(
+    assert_matches!(
         pg(&lineage, &config(vec![ssn("shop.public.users.ssn")])),
         Err(Rejection::Laundering { .. })
-    ));
+    );
     let prewritten = config(vec![ssn("shop.public.users.ssn"), ssn("shop.public.new_users.ssn")]);
     assert!(pg(&lineage, &prewritten).is_ok());
 }
@@ -1316,10 +1314,10 @@ fn create_materialized_view_of_ruled_data_needs_a_target_rule() {
         vec![col("users", "ssn")],
         StatementKind::CreateMaterializedView,
     );
-    assert!(matches!(
+    assert_matches!(
         pg(&lineage, &config(vec![ssn("shop.public.users.ssn")])),
         Err(Rejection::Laundering { .. })
-    ));
+    );
     let prewritten = config(vec![ssn("shop.public.users.ssn"), ssn("shop.public.mv.ssn")]);
     assert!(pg(&lineage, &prewritten).is_ok());
 }
@@ -1451,7 +1449,7 @@ fn conflicting_write_sources_reject() {
         vec![col("users", "ssn"), col("users", "email")],
         StatementKind::Insert,
     );
-    assert!(matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. })));
+    assert_matches!(pg(&lineage, &config), Err(Rejection::Laundering { .. }));
 }
 
 // Writes into `hash`-ruled columns.
@@ -2327,10 +2325,7 @@ fn same_pairs_across_a_family_merge() {
 fn child_rule_covers_references_through_the_parent() {
     let config = config(vec![ssn("shop.public.ptab_1.email")]);
     let lineage = referencing(col("ptab", "email"), Role::Filter, Origin::Query);
-    assert!(matches!(
-        pg_with(&lineage, &config, &tree()),
-        Err(Rejection::Reference { .. })
-    ));
+    assert_matches!(pg_with(&lineage, &config, &tree()), Err(Rejection::Reference { .. }));
 }
 
 #[test]
@@ -2378,10 +2373,7 @@ fn reads_of_a_family_with_a_ruled_member_touch_ruled() {
 fn writes_from_a_parent_of_a_ruled_member_launder() {
     let config = config(vec![ssn("shop.public.ptab_1.email")]);
     let lineage = write("copy", "x", vec![col("ptab", "email")], StatementKind::Insert);
-    assert!(matches!(
-        pg_with(&lineage, &config, &tree()),
-        Err(Rejection::Laundering { .. })
-    ));
+    assert_matches!(pg_with(&lineage, &config, &tree()), Err(Rejection::Laundering { .. }));
 }
 
 #[test]
@@ -2415,10 +2407,7 @@ fn writes_check_each_landing_member_not_the_family_union() {
         ssn("shop.public.ptab_2.email"),
     ]);
     let lineage = write("ptab", "email", vec![col("users", "ssn")], StatementKind::Insert);
-    assert!(matches!(
-        pg_with(&lineage, &config, &tree()),
-        Err(Rejection::Laundering { .. })
-    ));
+    assert_matches!(pg_with(&lineage, &config, &tree()), Err(Rejection::Laundering { .. }));
 }
 
 #[test]
@@ -2463,10 +2452,7 @@ fn every_merge_into_a_non_uniformly_ruled_partitioned_table_rejects() {
         rule("shop.public.ptab_2.email", privacy::Operator::Redact, "US_SSN"),
     ]);
     let lineage = write("ptab", "note", vec![], StatementKind::Merge);
-    assert!(matches!(
-        pg_with(&lineage, &config, &tree()),
-        Err(Rejection::RowMovement { .. })
-    ));
+    assert_matches!(pg_with(&lineage, &config, &tree()), Err(Rejection::RowMovement { .. }));
 }
 
 #[test]

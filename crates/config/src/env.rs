@@ -176,7 +176,7 @@ impl Kind {
                 let path = Path::new(text.ok_or_else(|| format!("expected string, found {}", found()))?);
                 Value::Path(match raw {
                     // An empty value stays empty so the section's checks still see it.
-                    _ if path.as_os_str().is_empty() => PathBuf::new(),
+                    _ if path.is_empty() => PathBuf::new(),
                     Raw::Node { dir, .. } | Raw::EnvFile { dir, .. } => resolve_in_file(path, dir, home),
                     Raw::Text(_) if home_from_env => expand_tilde(path, home),
                     Raw::Text(_) => path.to_path_buf(),

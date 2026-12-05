@@ -60,7 +60,7 @@ pub(crate) fn parse(
     process: template::Lookup<'_>,
     earlier: template::Lookup<'_>,
 ) -> Result<Parsed, Vec<String>> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = text.trim_prefix('\u{feff}');
     let mut entries: IndexMap<String, (String, usize)> = IndexMap::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();

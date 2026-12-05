@@ -29,6 +29,7 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::time::Duration;
 
     use super::*;
@@ -80,7 +81,7 @@ mod tests {
         let [diagnostic] = errors.as_slice() else {
             panic!("expected one diagnostic: {errors:?}");
         };
-        assert!(matches!(diagnostic.error, ConfigError::SshSqliteUnsupported));
+        assert_matches!(diagnostic.error, ConfigError::SshSqliteUnsupported);
         let involved: Vec<&str> = diagnostic.involved.iter().map(|(setting, _)| setting.path).collect();
         assert_eq!(involved, ["ssh.host", "database.backend"]);
     }
@@ -101,10 +102,7 @@ mod tests {
             ..mysql_config()
         };
         let errors = super::config(&config).expect_err("sqlite without name must fail");
-        assert!(
-            matches!(errors[0].error, ConfigError::MissingSqliteDbName),
-            "{errors:?}"
-        );
+        assert_matches!(errors[0].error, ConfigError::MissingSqliteDbName, "{errors:?}");
     }
 
     #[test]
@@ -115,7 +113,7 @@ mod tests {
             ..mysql_config()
         };
         let errors = super::config(&config).expect_err("empty http host must fail");
-        assert!(matches!(errors[0].error, ConfigError::EmptyHttpHost), "{errors:?}");
+        assert_matches!(errors[0].error, ConfigError::EmptyHttpHost, "{errors:?}");
     }
 
     #[test]
@@ -128,7 +126,7 @@ mod tests {
             ..mysql_config()
         };
         let errors = super::config(&config).expect_err("ssh without user must fail");
-        assert!(matches!(errors[0].error, ConfigError::MissingSshUser), "{errors:?}");
+        assert_matches!(errors[0].error, ConfigError::MissingSshUser, "{errors:?}");
     }
 
     #[test]

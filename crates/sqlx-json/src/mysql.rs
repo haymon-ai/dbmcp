@@ -94,10 +94,9 @@ fn text_or_bytes(row: &MySqlRow, idx: usize) -> Option<Cell> {
 /// length that is not a multiple of 4, `NaN`, infinity) stays base64 bytes,
 /// so no value is lost or cut.
 fn vector(bytes: &[u8]) -> Cell {
-    let floats = bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    if !bytes.len().is_multiple_of(4) || floats.clone().any(|f| !f.is_finite()) {
+    let (chunks, rest) = bytes.as_chunks::<4>();
+    let floats = chunks.iter().copied().map(f32::from_le_bytes);
+    if !rest.is_empty() || floats.clone().any(|f| !f.is_finite()) {
         return Cell::Bytes(bytes.to_vec());
     }
     Cell::Json(Value::Array(floats.map(Value::from).collect()))
@@ -106,6 +105,7 @@ fn vector(bytes: &[u8]) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn le(values: &[f32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -121,21 +121,21 @@ mod tests {
 
     #[test]
     fn empty_vector_is_an_empty_array() {
-        assert!(matches!(vector(&[]), Cell::Json(Value::Array(items)) if items.is_empty()));
+        assert_matches!(vector(&[]), Cell::Json(Value::Array(items)) if items.is_empty());
     }
 
     #[test]
     fn vector_with_partial_float_stays_bytes() {
         let mut bytes = le(&[1.5]);
         bytes.push(0);
-        assert!(matches!(vector(&bytes), Cell::Bytes(b) if b == bytes));
+        assert_matches!(vector(&bytes), Cell::Bytes(b) if b == bytes);
     }
 
     #[test]
     fn vector_with_non_finite_float_stays_bytes() {
         for value in [f32::NAN, f32::INFINITY] {
             let bytes = le(&[1.0, value]);
-            assert!(matches!(vector(&bytes), Cell::Bytes(b) if b == bytes));
+            assert_matches!(vector(&bytes), Cell::Bytes(b) if b == bytes);
         }
     }
 }

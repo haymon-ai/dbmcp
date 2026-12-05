@@ -178,6 +178,7 @@ fn roots_with(pem: &[u8]) -> Result<RootCerts, ClientError> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::path::PathBuf;
 
     use super::*;
@@ -324,7 +325,7 @@ mod tests {
             None,
         );
 
-        assert!(matches!(result, Err(ClientError::CaEmpty)));
+        assert_matches!(result, Err(ClientError::CaEmpty));
     }
 
     #[test]

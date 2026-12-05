@@ -53,8 +53,7 @@ impl ConfigFiles {
                 let location = error
                     .location()
                     .filter(|l| l.line() > 0)
-                    .map(|l| format!("{}:{}: ", l.line(), l.column()))
-                    .unwrap_or_default();
+                    .map_or_default(|l| format!("{}:{}: ", l.line(), l.column()));
                 let message = UserMessageFormatter.format_message(&error);
                 let message = message.lines().next().unwrap_or_default();
                 LoadErrorKind::Parse {

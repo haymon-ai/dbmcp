@@ -3,6 +3,7 @@ name = "dbmcp-miniglob"
 description = "Case-folding glob matching for dotted name keys"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 homepage.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -2,6 +2,7 @@
 name = "dbmcp"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -15,6 +16,7 @@ members = [".", "crates/*"]
 [workspace.package]
 version = "0.23.0"
 edition = "2024"
+rust-version = "1.100"
 description = "The privacy first MCP server for SQL databases."
 homepage = "https://dbmcp.haymon.ai"
 license = "MIT"
@@ -152,6 +154,10 @@ suspicious = { level = "warn", priority = -1 }
 multiple_crate_versions = "allow"
 struct_excessive_bools = "allow"
 module_name_repetitions = "allow"
+# `assert_eq!(v, [] as [T; 0])` reads worse than `assert!(v.is_empty())`.
+assert_is_empty = "allow"
+# rmcp, russh and `Connection` fix the `async fn` signatures.
+unused_async_trait_impl = "allow"
 
 [lints]
 workspace = true

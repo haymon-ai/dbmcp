@@ -215,6 +215,7 @@ impl Analyzed {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::collections::BTreeSet;
 
     use dbmcp_sql_lineage::{RelationKind, SourceRef};
@@ -326,7 +327,7 @@ mod tests {
     fn missing_names_reject_after_the_pass_cap() {
         let mut analysis = Analysis::new("SELECT a FROM t", database::Backend::Sqlite);
         for _ in 0..CATALOG_PASSES {
-            assert!(matches!(analysis.step(Vec::new()), Ok(Step::Missing(_))));
+            assert_matches!(analysis.step(Vec::new()), Ok(Step::Missing(_)));
         }
         assert_eq!(analysis.step(Vec::new()).expect_err("cap"), Rejection::CatalogPasses);
         assert_eq!(analysis.rounds(), 16);

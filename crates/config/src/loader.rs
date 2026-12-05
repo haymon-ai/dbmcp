@@ -438,9 +438,7 @@ impl Resolver<'_> {
             Some(endpoint) => telemetry::Destination::Own {
                 endpoint,
                 headers: headers.into_iter().map(|(name, value)| (name, value.into())).collect(),
-                ssl_ca: self
-                    .path(env::TELEMETRY_SSL_CA)
-                    .filter(|path| !path.as_os_str().is_empty()),
+                ssl_ca: self.path(env::TELEMETRY_SSL_CA).filter(|path| !path.is_empty()),
                 resource_attributes,
             },
             None => telemetry::Destination::Default,
@@ -492,6 +490,7 @@ pub(crate) fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::fs;
 
     use secrecy::ExposeSecret;
@@ -764,7 +763,7 @@ mod tests {
                     choice(choices::TELEMETRY_MODE, &telemetry::Mode::Off)
                 }
                 "telemetry.endpoint" => {
-                    assert!(matches!(telemetry.destination, telemetry::Destination::Default));
+                    assert_matches!(telemetry.destination, telemetry::Destination::Default);
                     telemetry::Config::DEFAULT_ENDPOINT.into()
                 }
                 other => panic!("{other} has a schema default; compare it here"),
@@ -1507,7 +1506,7 @@ mod tests {
         let [diagnostic] = diagnostics(&error) else {
             panic!("one diagnostic: {error}");
         };
-        assert!(matches!(diagnostic.error, ConfigError::MissingSshHost));
+        assert_matches!(diagnostic.error, ConfigError::MissingSshHost);
         assert_eq!(diagnostic.missing, [env::SSH_HOST]);
         let file = fixture.dir.path().join("dbmcp.yaml");
         assert_eq!(
@@ -2157,7 +2156,7 @@ mod tests {
     fn otlp_sends_to_the_default_endpoint() {
         let config = resolved(&otlp()).expect("on");
         assert_eq!(config.sink, telemetry::Sink::Otlp);
-        assert!(matches!(config.destination, telemetry::Destination::Default));
+        assert_matches!(config.destination, telemetry::Destination::Default);
     }
 
     #[test]
@@ -2189,7 +2188,7 @@ mod tests {
         );
         let log = resolved(&Fixture::new().env(MODE, "log")).expect("on");
         assert_eq!(log.sink, telemetry::Sink::Log);
-        assert!(matches!(log.destination, telemetry::Destination::Default));
+        assert_matches!(log.destination, telemetry::Destination::Default);
     }
 
     #[test]
@@ -2261,8 +2260,9 @@ mod tests {
                 .env("OTEL_EXPORTER_OTLP_HEADERS", "a=b")
         };
         let default = resolved(&otel(otlp())).expect("OTEL_SDK_DISABLED is not read");
-        assert!(
-            matches!(default.destination, telemetry::Destination::Default),
+        assert_matches!(
+            default.destination,
+            telemetry::Destination::Default,
             "OTEL_* never changes the endpoint"
         );
         let own = resolved(&otel(otlp().env(ENDPOINT, "http://localhost:4318"))).expect("on");
@@ -2287,7 +2287,7 @@ mod tests {
         assert_eq!(own.destination.endpoint(), "http://localhost:4318/v1/metrics");
         let log = resolved(&Fixture::new().env(MODE, "log").env(DO_NOT_TRACK, "1")).expect("on");
         assert_eq!(log.sink, telemetry::Sink::Log);
-        assert!(matches!(log.destination, telemetry::Destination::Default));
+        assert_matches!(log.destination, telemetry::Destination::Default);
     }
 
     #[test]
@@ -2481,10 +2481,10 @@ mod tests {
                 "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
                 "deployment.environment.name=acme",
             );
-        assert!(matches!(
+        assert_matches!(
             resolved(&ignored).expect("on").destination,
             telemetry::Destination::Default
-        ));
+        );
     }
 
     #[test]

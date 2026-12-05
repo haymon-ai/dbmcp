@@ -4,6 +4,7 @@
 //! rest check `--help` and `--version` output. No database is needed: no case
 //! connects, so this target runs in the default `cargo nextest run`.
 
+use std::assert_matches;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
@@ -199,12 +200,12 @@ async fn auto_lifecycle_falls_back_after_method_not_found() {
     let ClientInitializeError::LegacyFallbackFailed { discover, fallback } = error else {
         panic!("expected a legacy fallback, got {error}");
     };
-    assert!(
-        matches!(*discover, ClientInitializeError::JsonRpcError(ref data) if data.code.0 == -32601),
+    assert_matches!(
+        *discover, ClientInitializeError::JsonRpcError(ref data) if data.code.0 == -32601,
         "{discover}"
     );
-    assert!(
-        matches!(*fallback, ClientInitializeError::JsonRpcError(ref data) if data.code.0 == -32603),
+    assert_matches!(
+        *fallback, ClientInitializeError::JsonRpcError(ref data) if data.code.0 == -32603,
         "{fallback}"
     );
 }

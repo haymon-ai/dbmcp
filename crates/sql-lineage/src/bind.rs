@@ -771,7 +771,7 @@ impl Level<'_> {
                 let written = writes.iter().find(|w| w.name == c.name);
                 Col {
                     name: c.name.clone(),
-                    sources: written.map(|w| w.sources.clone()).unwrap_or_default(),
+                    sources: written.map_or_default(|w| w.sources.clone()),
                     flow: match written.map(|w| w.flow) {
                         None | Some(Flow::Default) => Flow::Derived,
                         Some(flow) => flow,

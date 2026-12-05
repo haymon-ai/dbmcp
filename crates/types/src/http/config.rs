@@ -62,7 +62,7 @@ impl Config {
     #[must_use]
     pub fn is_loopback(&self) -> bool {
         let host = self.host.trim();
-        let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+        let host = host.strip_circumfix('[', ']').unwrap_or(host);
         if host.eq_ignore_ascii_case("localhost") {
             return true;
         }

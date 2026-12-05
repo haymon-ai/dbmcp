@@ -632,6 +632,7 @@ mod tests {
     use crate::recognizers::Recognizer;
     use crate::result::Detector;
     use crate::score::Score;
+    use std::assert_matches;
 
     use crate::validators::Validator;
     use serde_json::json;
@@ -805,7 +806,7 @@ mod tests {
                 assert_eq!(stats.total, 0);
                 assert_eq!(stats.string_leaves_scanned, 1);
             }
-            Err(e) => assert!(matches!(e, RedactionError::Internal(_)), "{e}"),
+            Err(e) => assert_matches!(e, RedactionError::Internal(_), "{e}"),
         }
     }
 
@@ -1121,8 +1122,8 @@ mod tests {
         let r = Redactor::with_analyzer(analyzer);
         let mut rows = vec![json!({"msg": "anything"})];
         let err = r.apply(&mut rows).expect_err("must fail-closed");
-        assert!(
-            matches!(&err, RedactionError::Internal(msg) if msg.contains("panicked")),
+        assert_matches!(
+            &err, RedactionError::Internal(msg) if msg.contains("panicked"),
             "{err}"
         );
     }
@@ -1135,8 +1136,8 @@ mod tests {
         // PII-bearing string lives 4 levels deep.
         let mut rows = vec![json!({"a": {"b": {"c": {"d": "anything"}}}})];
         let err = r.apply(&mut rows).expect_err("must fail-closed at any depth");
-        assert!(
-            matches!(&err, RedactionError::Internal(msg) if msg.contains("panicked")),
+        assert_matches!(
+            &err, RedactionError::Internal(msg) if msg.contains("panicked"),
             "{err}"
         );
     }
@@ -1149,8 +1150,8 @@ mod tests {
         // No string leaf: only the key reaches the panicking recognizer.
         let mut rows = vec![json!({"doc": {"anything": 1}})];
         let err = r.apply(&mut rows).expect_err("must fail-closed");
-        assert!(
-            matches!(&err, RedactionError::Internal(msg) if msg.contains("panicked")),
+        assert_matches!(
+            &err, RedactionError::Internal(msg) if msg.contains("panicked"),
             "{err}"
         );
     }
@@ -1436,7 +1437,7 @@ mod tests {
             ..privacy::Config::default()
         };
         let err = Redactor::from_config(Some(&cfg)).expect_err("unreadable model must fail closed");
-        assert!(matches!(err, RedactorInitError::Ner(_)));
+        assert_matches!(err, RedactorInitError::Ner(_));
     }
 
     #[test]
@@ -1601,10 +1602,10 @@ mod tests {
             let r = build(&cfg(operator));
             r.operator(r.global)
         };
-        assert!(matches!(global(privacy::Operator::Replace), Operator::Replace));
-        assert!(matches!(global(privacy::Operator::Mask), Operator::Mask { .. }));
-        assert!(matches!(global(privacy::Operator::Redact), Operator::Redact));
-        assert!(matches!(global(privacy::Operator::Hash), Operator::Hash { .. }));
+        assert_matches!(global(privacy::Operator::Replace), Operator::Replace);
+        assert_matches!(global(privacy::Operator::Mask), Operator::Mask { .. });
+        assert_matches!(global(privacy::Operator::Redact), Operator::Redact);
+        assert_matches!(global(privacy::Operator::Hash), Operator::Hash { .. });
     }
 
     #[test]

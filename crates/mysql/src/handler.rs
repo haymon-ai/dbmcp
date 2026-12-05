@@ -174,6 +174,7 @@ impl ToolHandler for MysqlHandler {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use std::assert_matches;
 
     use super::*;
 
@@ -309,16 +310,18 @@ mod tests {
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
                 .await
                 .expect_err("unreadable character rejected");
-            assert!(
-                matches!(write, ToolError::Sql(SqlError::UnreadableCharacter)),
+            assert_matches!(
+                write,
+                ToolError::Sql(SqlError::UnreadableCharacter),
                 "{backend:?}: {write}"
             );
             let explain = handler
                 .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
                 .await
                 .expect_err("executable comment rejected");
-            assert!(
-                matches!(explain, ToolError::Sql(SqlError::ExecutableCommentBlocked)),
+            assert_matches!(
+                explain,
+                ToolError::Sql(SqlError::ExecutableCommentBlocked),
                 "{backend:?}: {explain}"
             );
         }

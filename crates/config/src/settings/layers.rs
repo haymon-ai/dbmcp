@@ -111,6 +111,7 @@ pub(super) fn non_empty<'a>(environment: &'a HashMap<String, String>, name: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     /// Returns the path of the picked file `name`.
     fn path(name: &str) -> PathBuf {
@@ -244,7 +245,7 @@ mod tests {
             .env_file("b.env", "B C=1\n");
         let mut warnings = Vec::new();
         let error = EnvLayers::read(&fixture.process, fixture.picked(), &mut warnings).expect_err("broken b.env");
-        assert!(matches!(error, LoadErrorKind::EnvFile { .. }), "{error}");
+        assert_matches!(error, LoadErrorKind::EnvFile { .. }, "{error}");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 }

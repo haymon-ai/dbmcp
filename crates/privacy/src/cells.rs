@@ -255,6 +255,7 @@ fn rewrite_whole(value: &mut Value, operator: &Operator, entity: Entity) -> bool
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use std::assert_matches;
 
     use super::*;
 
@@ -368,10 +369,7 @@ mod tests {
         let err = Redactor::with_defaults()
             .apply_cells(&mut cells, Some(&plan(vec![MASKED])))
             .expect_err("count differs");
-        assert!(
-            matches!(err, RedactionError::Shape(ShapeError::ColumnCount { .. })),
-            "{err}"
-        );
+        assert_matches!(err, RedactionError::Shape(ShapeError::ColumnCount { .. }), "{err}");
         assert_eq!(cells.rows[0][1], json!("123-45-6789"));
     }
 
@@ -381,10 +379,7 @@ mod tests {
         let err = Redactor::with_defaults()
             .apply_cells(&mut cells, Some(&plan(vec![MASKED])))
             .expect_err("second row differs");
-        assert!(
-            matches!(err, RedactionError::Shape(ShapeError::ColumnCount { .. })),
-            "{err}"
-        );
+        assert_matches!(err, RedactionError::Shape(ShapeError::ColumnCount { .. }), "{err}");
     }
 
     #[test]

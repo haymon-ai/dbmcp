@@ -3,6 +3,7 @@ name = "ureq-eyeballs"
 description = "Happy Eyeballs (RFC 8305) TCP connector for ureq"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 homepage.workspace = true
 license.workspace = true
 repository.workspace = true

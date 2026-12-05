@@ -1,6 +1,6 @@
 # CI and the release job replace this stage with prebuilt binaries via
 # `--build-context build=<dir>`, laid out as `out/<amd64|arm64>/dbmcp`.
-FROM rust:1.95.0-trixie@sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3 AS build
+FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS build
 
 ARG TARGETARCH
 

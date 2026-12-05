@@ -154,6 +154,7 @@ impl ToolHandler for SqliteHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn handler(read_only: bool) -> SqliteHandler {
         handler_with(read_only, None)
@@ -221,7 +222,7 @@ mod tests {
             )
             .await
             .expect_err("write refused");
-        assert!(matches!(error, ToolError::Sql(SqlError::ReadOnlyViolation)), "{error}");
+        assert_matches!(error, ToolError::Sql(SqlError::ReadOnlyViolation), "{error}");
     }
 
     fn tool_names(router: &ToolRouter<SqliteHandler>) -> Vec<String> {

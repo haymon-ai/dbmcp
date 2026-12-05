@@ -162,6 +162,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -372,8 +373,8 @@ mod tests {
             })
             .await;
         let err = result.expect_err("should fail");
-        assert!(
-            matches!(err, SqlError::Query(ref msg) if msg.contains("syntax error")),
+        assert_matches!(
+            err, SqlError::Query(ref msg) if msg.contains("syntax error"),
             "unexpected error: {err}"
         );
     }
@@ -389,7 +390,7 @@ mod tests {
             })
             .await;
         let err = result.expect_err("should fail");
-        assert!(matches!(err, SqlError::Query(ref m) if *m == message), "{err:?}");
+        assert_matches!(err, SqlError::Query(ref m) if *m == message, "{err:?}");
     }
 
     #[tokio::test]
@@ -410,7 +411,7 @@ mod tests {
                 })
                 .await;
             let err = result.expect_err("should fail");
-            assert!(matches!(err, SqlError::Connection(ref m) if *m == message), "{err:?}");
+            assert_matches!(err, SqlError::Connection(ref m) if *m == message, "{err:?}");
             assert_eq!(err.to_string(), format!("Database error: {message}"));
         }
     }
@@ -449,8 +450,8 @@ mod tests {
         let result: Result<i32, SqlError> =
             execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT 1", async |_, _| Ok(42)).await;
         let err = result.expect_err("should fail");
-        assert!(
-            matches!(err, SqlError::Query(ref msg) if msg.contains("lookup failed")),
+        assert_matches!(
+            err, SqlError::Query(ref msg) if msg.contains("lookup failed"),
             "unexpected error: {err}"
         );
         assert!(!stub.set_called(), "set_timeout called after a failed lookup");

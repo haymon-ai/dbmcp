@@ -410,7 +410,7 @@ mod tests {
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
-            (Err(ErrorKind::Transport(transport)), ExitReason::Transport),
+            (Err(ErrorKind::Transport(Box::new(transport))), ExitReason::Transport),
             (Err(ErrorKind::Config(config)), ExitReason::Other),
         ];
         for (ended, reason) in cases {

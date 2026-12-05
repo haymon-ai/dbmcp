@@ -387,6 +387,7 @@ mod tests {
     use dbmcp_privacy::ShapeError;
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
+    use std::assert_matches;
 
     use super::*;
     use crate::types::{ReadRequest, WriteRequest};
@@ -746,11 +747,9 @@ mod tests {
         )
         .await
         .expect_err("shape refused");
-        assert!(
-            matches!(
-                stop,
-                Stop::Unfit(Unfit::Shape(ShapeError::ColumnCount { expected: 1, actual: 2 }))
-            ),
+        assert_matches!(
+            stop,
+            Stop::Unfit(Unfit::Shape(ShapeError::ColumnCount { expected: 1, actual: 2 })),
             "{stop}"
         );
         assert_eq!(sunk, 0);

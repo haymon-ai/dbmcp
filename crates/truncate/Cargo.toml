@@ -3,6 +3,7 @@ name = "dbmcp-truncate"
 description = "Character caps that fit a list of JSON values into a char budget"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 homepage.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -69,6 +69,7 @@ const TABLES_FOLDED: &str = "(SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME
      WHERE LOWER(CAST(TABLE_SCHEMA AS CHAR)) = ? AND LOWER(CAST(TABLE_NAME AS CHAR)) = ?)";
 
 /// How a `TABLES` branch compares a written name.
+#[derive(Debug)]
 pub(crate) enum Match {
     /// [`TABLES_EXACT`]: stored schema and name, compared exactly.
     Exact,

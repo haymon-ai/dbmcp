@@ -368,14 +368,14 @@ impl Inner {
                 ClientError::HostKey(e) => *e,
                 ClientError::Ssh(source) => SshError::Connect {
                     target: self.ssh_target.clone(),
-                    source,
+                    source: Box::new(source),
                 },
             })?;
 
         let auth_error = |source| SshError::Auth {
             user: self.user.clone(),
             target: self.ssh_target.clone(),
-            source,
+            source: Box::new(source),
         };
 
         if let Some(key) = &self.key {
@@ -499,7 +499,7 @@ async fn forward(inner: Arc<Inner>, mut socket: TcpStream, peer: SocketAddr) {
         Err(source) => {
             let e = SshError::ChannelOpen {
                 target: inner.db_target.clone(),
-                source,
+                source: Box::new(source),
             };
             let message = inner.last_error.set(&e);
             error!("{message}");
@@ -685,6 +685,7 @@ impl client::Handler for Client {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
 
@@ -901,7 +902,7 @@ mod tests {
         let mut socket = TcpStream::connect(tunnel.local_addr()).await.expect("connect");
         let mut buf = [0; 1];
         let read = socket.read(&mut buf).await;
-        assert!(matches!(read, Ok(0) | Err(_)), "socket must close: {read:?}");
+        assert_matches!(read, Ok(0) | Err(_), "socket must close: {read:?}");
     }
 
     #[tokio::test]
@@ -948,7 +949,7 @@ mod tests {
         let err = Tunnel::start(&config, "127.0.0.1", 5432)
             .await
             .expect_err("port in use");
-        assert!(matches!(err, SshError::Bind { .. }), "{err:?}");
+        assert_matches!(err, SshError::Bind { .. }, "{err:?}");
     }
 
     #[tokio::test]
@@ -1048,7 +1049,7 @@ mod tests {
         let err = Tunnel::start(&key_config(ssh, "openssh_ed25519_enc", Some("wrong")), "db", 5432)
             .await
             .expect_err("wrong passphrase");
-        assert!(matches!(err, SshError::KeyDecrypt { .. }), "{err:?}");
+        assert_matches!(err, SshError::KeyDecrypt { .. }, "{err:?}");
         assert_eq!(server.sessions.load(Ordering::SeqCst), 0, "fails before connecting");
     }
 
@@ -1059,7 +1060,7 @@ mod tests {
             ..ssh_config(SocketAddr::from((Ipv4Addr::LOCALHOST, 22)))
         };
         let err = Tunnel::start(&config, "db", 5432).await.expect_err("no credentials");
-        assert!(matches!(err, SshError::MissingCredentials), "{err:?}");
+        assert_matches!(err, SshError::MissingCredentials, "{err:?}");
     }
 
     /// Returns a config verifying host keys against `known_hosts` under `mode`.
@@ -1093,7 +1094,7 @@ mod tests {
             .await
             .expect_err("unknown host");
 
-        assert!(matches!(err, SshError::HostKeyUnknown { .. }), "{err:?}");
+        assert_matches!(err, SshError::HostKeyUnknown { .. }, "{err:?}");
         let fingerprint = known_hosts::fingerprint(host_key().public_key());
         assert_eq!(
             err.to_string(),
@@ -1151,10 +1152,7 @@ mod tests {
             let err = open_session(&verifying_config(ssh, &path, mode))
                 .await
                 .expect_err("changed key");
-            assert!(
-                matches!(err, SshError::HostKeyChanged { line: 2, .. }),
-                "{mode}: {err:?}"
-            );
+            assert_matches!(err, SshError::HostKeyChanged { line: 2, .. }, "{mode}: {err:?}");
         }
         let config = ssh::Config {
             password: None,
@@ -1180,7 +1178,7 @@ mod tests {
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::No))
             .await
             .expect_err("password withheld");
-        assert!(matches!(err, SshError::AuthRejected { .. }), "{err:?}");
+        assert_matches!(err, SshError::AuthRejected { .. }, "{err:?}");
         assert!(server.attempts().is_empty(), "{:?}", server.attempts());
 
         let config = ssh::Config {
@@ -1267,10 +1265,7 @@ mod tests {
             let err = open_session(&verifying_config(ssh, &path, mode))
                 .await
                 .expect_err("revoked key");
-            assert!(
-                matches!(err, SshError::HostKeyRevoked { line: 1, .. }),
-                "{mode}: {err:?}"
-            );
+            assert_matches!(err, SshError::HostKeyRevoked { line: 1, .. }, "{mode}: {err:?}");
         }
     }
 
@@ -1286,7 +1281,7 @@ mod tests {
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::AcceptNew))
             .await
             .expect_err("ed25519 offered for a host recorded as ecdsa");
-        assert!(matches!(err, SshError::HostKeyChanged { line: 1, .. }), "{err:?}");
+        assert_matches!(err, SshError::HostKeyChanged { line: 1, .. }, "{err:?}");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), seeded, "nothing learned");
     }
 
@@ -1318,7 +1313,7 @@ mod tests {
             let err = open_session(&verifying_config(ssh, path, mode))
                 .await
                 .expect_err("unreadable known_hosts");
-            assert!(matches!(err, SshError::KnownHostsRead { .. }), "{mode}: {err:?}");
+            assert_matches!(err, SshError::KnownHostsRead { .. }, "{mode}: {err:?}");
         }
         open_session(&verifying_config(ssh, path, ssh::StrictHostKeyChecking::No))
             .await
@@ -1334,7 +1329,7 @@ mod tests {
         let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
 
         let err = tunnel.inner.connect().await.map(drop).expect_err("unknown host");
-        assert!(matches!(err, SshError::HostKeyUnknown { .. }), "{err:?}");
+        assert_matches!(err, SshError::HostKeyUnknown { .. }, "{err:?}");
 
         std::fs::write(&path, known_hosts_line(ssh, host_key().public_key())).expect("seed");
         tunnel.inner.connect().await.expect("recorded host connects");
@@ -1429,7 +1424,7 @@ mod tests {
             .expect("tunnel starts");
 
         let err = tunnel.inner.session().await.map(drop).expect_err("silent server");
-        assert!(matches!(err, SshError::Timeout { secs: 10, .. }), "{err:?}");
+        assert_matches!(err, SshError::Timeout { secs: 10, .. }, "{err:?}");
         assert_eq!(tunnel.last_error().get(), Some(err.to_string()));
     }
 

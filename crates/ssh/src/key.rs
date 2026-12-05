@@ -160,6 +160,7 @@ impl Pem {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::path::PathBuf;
 
     use russh::keys::Algorithm;
@@ -213,7 +214,7 @@ mod tests {
     fn k2_encrypted_key_without_passphrase() {
         for name in ["openssh_ed25519_enc", "pkcs8_ed25519_enc", "pkcs1_rsa_aes128"] {
             let err = load(name, None).expect_err(name);
-            assert!(matches!(err, SshError::KeyEncrypted { .. }), "{name}: {err:?}");
+            assert_matches!(err, SshError::KeyEncrypted { .. }, "{name}: {err:?}");
             assert_eq!(
                 err.to_string(),
                 format!(
@@ -230,10 +231,7 @@ mod tests {
             for passphrase in [None, Some(PASSPHRASE)] {
                 let err = load(name, passphrase).expect_err(name);
                 let path = fixture(name);
-                assert!(
-                    matches!(err, SshError::KeyUnsupportedEncryption { .. }),
-                    "{name}: {err:?}"
-                );
+                assert_matches!(err, SshError::KeyUnsupportedEncryption { .. }, "{name}: {err:?}");
                 assert_eq!(
                     err.to_string(),
                     format!(
@@ -251,7 +249,7 @@ mod tests {
     fn k5_wrong_passphrase_has_one_message() {
         for name in ["openssh_ed25519_enc", "pkcs8_ed25519_enc", "pkcs1_rsa_aes128"] {
             let err = load(name, Some("wrong")).expect_err(name);
-            assert!(matches!(err, SshError::KeyDecrypt { .. }), "{name}: {err:?}");
+            assert_matches!(err, SshError::KeyDecrypt { .. }, "{name}: {err:?}");
             assert_eq!(
                 err.to_string(),
                 format!(
@@ -265,13 +263,13 @@ mod tests {
     #[test]
     fn missing_file_is_a_read_error() {
         let err = load("does_not_exist", None).expect_err("missing");
-        assert!(matches!(err, SshError::KeyRead { .. }), "{err:?}");
+        assert_matches!(err, SshError::KeyRead { .. }, "{err:?}");
     }
 
     #[test]
     fn garbage_is_a_parse_error() {
         let err = load("openssh_ed25519.pub", Some(PASSPHRASE)).expect_err("public key");
-        assert!(matches!(err, SshError::KeyParse { .. }), "{err:?}");
+        assert_matches!(err, SshError::KeyParse { .. }, "{err:?}");
     }
 
     #[cfg(unix)]
