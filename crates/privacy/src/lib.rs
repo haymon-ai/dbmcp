@@ -45,7 +45,7 @@ mod words;
 pub use crate::analyzer::{AnalyzeOptions, Analyzer};
 pub use crate::anonymizer::anonymize;
 pub use crate::context::ContextSettings;
-pub use crate::error::{NerError, RedactionError, RedactorInitError};
+pub use crate::error::{NerError, RedactionError, RedactorInitError, ShapeError};
 pub use crate::ner::NerEngine;
 pub use crate::operators::{ChunkCount, Operator};
 pub use crate::redact::{MaybeRedact, RedactionStats, Redactor};

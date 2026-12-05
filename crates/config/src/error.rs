@@ -405,7 +405,7 @@ impl<T: fmt::Display> fmt::Display for Bullets<'_, T> {
     }
 }
 
-/// One invalid input: a malformed config file or a value that fails its setting's checks.
+/// One invalid input: a malformed config file or a failing value.
 ///
 /// Renders value-free as `<source>: <path>: <reason>`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

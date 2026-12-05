@@ -36,7 +36,7 @@ pub enum AnalyzerBuildError {
 ///
 /// All variants are returned, never panicked — the release profile uses
 /// `panic = "abort"`, so callers rely on `Result` for fail-closed behaviour.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 pub enum NerError {
     /// The model directory, tokenizer, or weights could not be opened.
     #[error("NER model load failed: {0}")]
@@ -47,7 +47,7 @@ pub enum NerError {
 }
 
 /// Errors produced by [`Redactor::apply`](crate::Redactor::apply).
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 pub enum RedactionError {
     /// Caught panic from the analyzer or anonymizer pipeline.
     #[error("PII redaction internal failure: {0}")]
@@ -61,7 +61,7 @@ pub enum RedactionError {
 ///
 /// Surfacing this aborts server startup — the redactor is fail-closed: it
 /// never starts in a degraded state.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 pub enum RedactorInitError {
     /// The optional NER engine failed to load; the server must not start.
     #[error("NER engine initialisation failed: {0}")]
@@ -75,7 +75,7 @@ pub enum RedactorInitError {
 ///
 /// Messages never name an output column: an unaliased name is expression
 /// text and may hold literals.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ShapeError {
     /// The result has a different number of columns than the plan.
     #[error("column policy: result has {actual} columns but the statement plans {expected}")]

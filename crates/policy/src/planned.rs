@@ -1,8 +1,7 @@
 //! A planned statement: its result checks, error withholding, and redaction.
 
 use dbmcp_privacy::cells::{Cells, Plan, Position, check_columns};
-use dbmcp_privacy::error::ShapeError;
-use dbmcp_privacy::{RedactionError, Redactor};
+use dbmcp_privacy::{RedactionError, Redactor, ShapeError};
 use dbmcp_sql_lineage::{Dialect, RelationId};
 use dbmcp_types::privacy;
 use serde_json::Value;
