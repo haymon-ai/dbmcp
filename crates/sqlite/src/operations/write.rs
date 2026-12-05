@@ -4,9 +4,9 @@ use dbmcp_policy::{Access, Enforced};
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 
 use crate::SqliteHandler;
+use crate::error::ToolError;
 use crate::types::WriteRequest;
 
 impl SqliteHandler {
@@ -20,7 +20,7 @@ impl SqliteHandler {
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
-    pub async fn write(&self, WriteRequest { query }: WriteRequest) -> Result<WriteResponse, ErrorData> {
+    pub async fn write(&self, WriteRequest { query }: WriteRequest) -> Result<WriteResponse, ToolError> {
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let Enforced {

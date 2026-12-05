@@ -5,11 +5,11 @@ use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Dialect;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
 use crate::PostgresHandler;
+use crate::error::ToolError;
 
 impl PostgresHandler {
     /// Executes a write SQL query.
@@ -22,7 +22,7 @@ impl PostgresHandler {
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
-    pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ErrorData> {
+    pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);

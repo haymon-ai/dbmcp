@@ -13,8 +13,8 @@
 mod probe;
 mod rows;
 
-use dbmcp_sqlite::SqliteHandler;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
+use dbmcp_sqlite::{SqliteHandler, ToolError};
 use dbmcp_types::{database, privacy};
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
@@ -201,7 +201,7 @@ async fn test_read_query_timeout_argument() {
     let response = handler.read(request(1)).await;
     assert!(response.is_ok(), "fast query succeeds with a 1s timeout");
     let err = handler.read(request(11)).await.expect_err("above the cap");
-    assert_eq!(err.message, "timeout 11s exceeds the maximum of 10s");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
 }
 
 #[tokio::test]
@@ -241,9 +241,8 @@ async fn test_query_timeout_stops_long_statement() {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let error = handler.read(endless).await.expect_err("endless query must time out");
         assert!(
-            error.message.contains("Query timed out"),
-            "unexpected error: {}",
-            error.message
+            error.to_string().contains("Query timed out"),
+            "unexpected error: {error}"
         );
         handler
             .read(fast)
@@ -298,7 +297,7 @@ async fn test_explain_query_multi_statement_blocked() {
 
     let response = handler.explain(request).await;
     let err_msg = format!(
-        "{:?}",
+        "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
     );
     assert!(
@@ -381,7 +380,7 @@ async fn test_read_query_explain_write_blocked() {
             timeout: None,
         };
         let err_msg = format!(
-            "{:?}",
+            "{}",
             handler
                 .read(request)
                 .await
@@ -414,7 +413,7 @@ async fn test_read_query_dangerous_functions_blocked() {
             timeout: None,
         };
         let err_msg = format!(
-            "{:?}",
+            "{}",
             handler
                 .read(request)
                 .await
@@ -2091,7 +2090,7 @@ async fn hash_operator_error_token_matches_row_token() {
         timeout: None,
     };
     let error = handler.read(select).await.expect_err("table does not exist");
-    let message = handler.redact_error(&error.message);
+    let message = handler.redact_error(&error.to_string());
     assert!(!message.contains("jane.doe@example.com"), "email leaked: {message}");
     assert!(message.contains("<EMAIL_ADDRESS_4e1f0dd69c51e84c>"), "got: {message}");
 }
@@ -3332,7 +3331,7 @@ fn handler_with_rules(page_size: u16) -> SqliteHandler {
     .expect("handler builds")
 }
 
-async fn ruled_read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, rmcp::model::ErrorData> {
+async fn ruled_read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
     handler
         .read(ReadRequest {
             query: query.into(),
@@ -3344,7 +3343,7 @@ async fn ruled_read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, 
 }
 
 async fn ruled_refusal(handler: &SqliteHandler, query: &str) -> String {
-    ruled_read(handler, query).await.expect_err(query).message.into_owned()
+    ruled_read(handler, query).await.expect_err(query).to_string()
 }
 
 fn is_email_token(value: &Value) -> bool {
@@ -3695,8 +3694,8 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
         })
         .await
         .expect_err("ruled condition");
-    assert!(error.message.contains("column policy"), "{}", error.message);
-    assert!(error.message.contains("WHERE"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
+    assert!(error.to_string().contains("WHERE"), "{error}");
 }
 
 #[tokio::test]
@@ -3708,7 +3707,7 @@ async fn column_rules_refuse_laundering_writes() {
         })
         .await
         .expect_err("laundering");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
     let rows = ruled_read(&handler, "SELECT count(*) AS n FROM audit")
         .await
         .expect("count");
@@ -3728,7 +3727,7 @@ async fn column_rules_redact_returning_rows() {
     assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
 }
 
-async fn ruled_write(handler: &SqliteHandler, query: &str) -> Result<u64, rmcp::model::ErrorData> {
+async fn ruled_write(handler: &SqliteHandler, query: &str) -> Result<u64, ToolError> {
     handler
         .write(WriteRequest { query: query.into() })
         .await
@@ -3760,7 +3759,7 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     let error = ruled_write(&handler, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')")
         .await
         .expect_err("refused");
-    assert!(error.message.contains("wildcard"), "{}", error.message);
+    assert!(error.to_string().contains("wildcard"), "{error}");
 }
 
 /// Counts the rows of `table` whose `id` is `id`.
@@ -3789,11 +3788,10 @@ async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains(
+            error.to_string().contains(
                 r#"column "main.policy_hashed.email" is hashed and only takes copies of columns hashed the same way, or NULL"#
             ),
-            "{query}: {}",
-            error.message
+            "{query}: {error}"
         );
     }
     assert_eq!(count_id(&handler, "policy_hashed", 900).await, 0);
@@ -3806,9 +3804,10 @@ async fn column_rules_refuse_derived_copies_into_hashed_columns() {
     let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
     let error = ruled_write(&handler, query).await.expect_err(query);
     assert!(
-        error.message.contains("would weaken the rules of its source columns"),
-        "{}",
-        error.message
+        error
+            .to_string()
+            .contains("would weaken the rules of its source columns"),
+        "{error}"
     );
     assert_eq!(count_id(&handler, "policy_hashed_copy", 900).await, 0);
 }
@@ -3830,9 +3829,10 @@ async fn column_rules_refuse_derived_writes_into_same_ruled_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains("would weaken the rules of its source columns"),
-            "{query}: {}",
-            error.message
+            error
+                .to_string()
+                .contains("would weaken the rules of its source columns"),
+            "{query}: {error}"
         );
     }
     assert_eq!(count_id(&handler, "policy_masked_copy", 901).await, 0);
@@ -3868,11 +3868,10 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
         assert!(
-            error.message.contains(&format!(
+            error.to_string().contains(&format!(
                 r#"column "main.{table}.email" is hashed and filled by the database, so this write is refused"#
             )),
-            "{query}: {}",
-            error.message
+            "{query}: {error}"
         );
         assert_eq!(count_id(&handler, table, 900).await, 0, "{query}");
     }
@@ -3908,7 +3907,7 @@ async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed
         ),
     ] {
         let error = ruled_write(&handler, query).await.expect_err(query);
-        assert!(error.message.contains(refusal), "{query}: {}", error.message);
+        assert!(error.to_string().contains(refusal), "{query}: {error}");
     }
     assert_eq!(count_parent(&handler, "alice@example.com").await, 1);
     assert_eq!(stored_k(&handler, "policy_cascade_child").await, child);
@@ -3992,7 +3991,7 @@ async fn column_rules_refuse_multi_statement_writes() {
         })
         .await
         .expect_err("multi-statement");
-    assert!(error.message.contains("column policy"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
 }
 
 #[tokio::test]

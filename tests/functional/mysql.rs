@@ -11,10 +11,11 @@
 mod probe;
 mod rows;
 
-use dbmcp_mysql::MysqlHandler;
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
+use dbmcp_mysql::{MysqlHandler, ToolError};
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
+use rmcp::model::ErrorData;
 use serde_json::Value;
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -129,7 +130,7 @@ fn single_connection_handler(query_timeout: u64) -> MysqlHandler {
 }
 
 /// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
-async fn assert_timed_out<T>(handler: &MysqlHandler, result: Result<T, rmcp::ErrorData>, marker: &str) {
+async fn assert_timed_out<T>(handler: &MysqlHandler, result: Result<T, ToolError>, marker: &str) {
     let err = result.map(|_| ()).expect_err("statement times out");
     assert!(
         err.to_string().contains("timed out"),
@@ -492,12 +493,12 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
         .read("SELECT 1".into(), None, None, Some(11))
         .await
         .expect_err("above the cap");
-    assert_eq!(err.message, "timeout 11s exceeds the maximum of 10s");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
     let err = handler
         .read("SELECT 1".into(), None, None, Some(0))
         .await
         .expect_err("zero");
-    assert_eq!(err.message, "timeout must be at least 1 second");
+    assert_eq!(err.to_string(), "timeout must be at least 1 second");
 }
 
 #[tokio::test]
@@ -511,7 +512,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
         .explain(None, "SELECT 1".into(), false, Some(11))
         .await
         .expect_err("above the cap");
-    assert_eq!(err.message, "timeout 11s exceeds the maximum of 10s");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
 }
 
 #[tokio::test]
@@ -726,7 +727,7 @@ async fn test_explain_query_multi_statement_blocked_read_only() {
         )
         .await;
     let err_msg = format!(
-        "{:?}",
+        "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
     );
     assert!(
@@ -803,7 +804,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
     ] {
         let response = handler.read(sql.into(), Some("app".into()), None, None).await;
         let err_msg = format!(
-            "{:?}",
+            "{}",
             response.expect_err("Expected EXPLAIN ANALYZE write to be blocked")
         );
         assert!(
@@ -992,9 +993,8 @@ async fn test_read_query_use_statement_rejected() {
         .await
         .expect_err("USE must be rejected by readQuery");
     assert!(
-        error.message.contains("USE is not allowed"),
-        "expected USE rejection, got: {}",
-        error.message
+        error.to_string().contains("USE is not allowed"),
+        "expected USE rejection, got: {error}"
     );
 
     let response = handler
@@ -1025,9 +1025,10 @@ async fn test_read_query_show_warnings_rejected() {
             .await
             .expect_err("diagnostics must be rejected by readQuery");
         assert!(
-            error.message.contains("SHOW WARNINGS and SHOW ERRORS are not allowed"),
-            "expected diagnostics rejection for {sql}, got: {}",
-            error.message
+            error
+                .to_string()
+                .contains("SHOW WARNINGS and SHOW ERRORS are not allowed"),
+            "expected diagnostics rejection for {sql}, got: {error}"
         );
     }
 
@@ -1044,10 +1045,9 @@ async fn test_read_query_show_warnings_rejected() {
             .expect_err("a comment the server reads otherwise must not hide diagnostics");
         assert!(
             error
-                .message
+                .to_string()
                 .contains("characters the parser and the server read differently"),
-            "expected unreadable-character rejection for {sql:?}, got: {}",
-            error.message
+            "expected unreadable-character rejection for {sql:?}, got: {error}"
         );
     }
 }
@@ -1063,9 +1063,8 @@ async fn test_executable_comments_rejected() {
             .await
             .expect_err("readQuery must reject executable comments");
         assert!(
-            error.message.contains("executable comments"),
-            "expected executable-comment rejection for {sql}, got: {}",
-            error.message
+            error.to_string().contains("executable comments"),
+            "expected executable-comment rejection for {sql}, got: {error}"
         );
     }
     for analyze in [false, true] {
@@ -1074,9 +1073,8 @@ async fn test_executable_comments_rejected() {
             .await
             .expect_err("explainQuery must reject executable comments");
         assert!(
-            error.message.contains("executable comments"),
-            "expected executable-comment rejection (analyze: {analyze}), got: {}",
-            error.message
+            error.to_string().contains("executable comments"),
+            "expected executable-comment rejection (analyze: {analyze}), got: {error}"
         );
     }
 
@@ -1104,9 +1102,8 @@ async fn test_write_query_use_statement_rejected() {
         .await
         .expect_err("USE must be rejected by writeQuery");
     assert!(
-        error.message.contains("USE is not allowed"),
-        "expected USE rejection, got: {}",
-        error.message
+        error.to_string().contains("USE is not allowed"),
+        "expected USE rejection, got: {error}"
     );
 
     // A comment the server reads otherwise must not hide a USE.
@@ -1116,10 +1113,9 @@ async fn test_write_query_use_statement_rejected() {
         .expect_err("a hidden USE must be rejected by writeQuery");
     assert!(
         error
-            .message
+            .to_string()
             .contains("characters the parser and the server read differently"),
-        "expected unreadable-character rejection, got: {}",
-        error.message
+        "expected unreadable-character rejection, got: {error}"
     );
 
     let response = handler
@@ -1858,7 +1854,7 @@ async fn test_read_query_vector_is_number_array() {
 
     if !vector {
         let error = result.expect_err("no VECTOR functions before MySQL 9.0 / MariaDB 11.7");
-        assert!(error.message.contains("1305"), "{}", error.message);
+        assert!(error.to_string().contains("1305"), "{error}");
         return;
     }
     let response = result.expect("VECTOR SELECT should succeed");
@@ -5543,7 +5539,7 @@ fn ruled_handler(user: Option<&str>, page_size: u16) -> MysqlHandler {
     .expect("handler builds")
 }
 
-async fn ruled_read(handler: &MysqlHandler, query: &str) -> Result<Vec<Value>, rmcp::model::ErrorData> {
+async fn ruled_read(handler: &MysqlHandler, query: &str) -> Result<Vec<Value>, ToolError> {
     handler
         .read(query.into(), None, None, None)
         .await
@@ -5551,16 +5547,11 @@ async fn ruled_read(handler: &MysqlHandler, query: &str) -> Result<Vec<Value>, r
 }
 
 async fn ruled_refusal(handler: &MysqlHandler, query: &str) -> String {
-    ruled_read(handler, query).await.expect_err(query).message.into_owned()
+    ruled_read(handler, query).await.expect_err(query).to_string()
 }
 
 async fn ruled_write_refusal(handler: &MysqlHandler, query: &str) -> String {
-    handler
-        .write(query.into(), None)
-        .await
-        .expect_err(query)
-        .message
-        .into_owned()
+    handler.write(query.into(), None).await.expect_err(query).to_string()
 }
 
 #[tokio::test]
@@ -5963,9 +5954,9 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
         database::Backend::Mariadb => "ANALYZE is denied on MariaDB while column rules exist",
         _ => "EXPLAIN ANALYZE on ruled relation",
     };
-    assert!(error.message.contains(expected), "{}", error.message);
+    assert!(error.to_string().contains(expected), "{error}");
     assert_eq!(
-        error.data,
+        ErrorData::from(error).data,
         Some(serde_json::json!({ "kind": "refused", "gate": "explain-analyze" })),
         "a counted column-rule refusal"
     );
@@ -5982,10 +5973,9 @@ async fn column_rules_analyze_of_unruled_relations_per_flavour() {
             let error = result.expect_err("MariaDB analyze under rules");
             assert!(
                 error
-                    .message
+                    .to_string()
                     .contains("ANALYZE is denied on MariaDB while column rules exist"),
-                "{}",
-                error.message
+                "{error}"
             );
         }
         _ => assert!(!result.expect("unruled analyze").rows.is_empty()),
@@ -6054,8 +6044,8 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
         .explain(None, "SELECT id FROM users WHERE email = 'x'".into(), false, None)
         .await
         .expect_err("ruled condition");
-    assert!(error.message.contains("column policy"), "{}", error.message);
-    assert!(error.message.contains("WHERE"), "{}", error.message);
+    assert!(error.to_string().contains("column policy"), "{error}");
+    assert!(error.to_string().contains("WHERE"), "{error}");
 }
 
 #[tokio::test]
@@ -6520,7 +6510,7 @@ async fn test_objects_kind_database_is_unavailable_when_pinned() {
         })
         .await
         .expect_err("pinned handler must refuse kind database");
-    assert!(error.message.contains("a database is pinned"), "{}", error.message);
+    assert!(error.to_string().contains("a database is pinned"), "{error}");
 }
 
 #[tokio::test]
@@ -6533,7 +6523,7 @@ async fn test_objects_kind_database_rejects_database_parameter() {
         })
         .await
         .expect_err("kind database must refuse a database argument");
-    assert!(error.message.contains("omit `database`"), "{}", error.message);
+    assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
 #[tokio::test]

@@ -10,9 +10,10 @@ use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{ErrorData, ServerConfig};
+use rmcp::model::ServerConfig;
 
 use crate::connection::SqliteConnection;
+use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 
 /// Backend-specific description for `SQLite`.
@@ -98,7 +99,7 @@ impl SqliteHandler {
         access: Access,
         timeout_secs: u64,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         if let Some(policy) = &self.policy {
             return self.enforce(policy, sql, access, timeout_secs, window).await;
         }
@@ -182,7 +183,7 @@ mod tests {
         Window::new(0, None, dbmcp_truncate::Caps::default())
     }
 
-    async fn execute_email(handler: &SqliteHandler) -> Result<Enforced, ErrorData> {
+    async fn execute_email(handler: &SqliteHandler) -> Result<Enforced, ToolError> {
         let mut window = window();
         handler
             .execute(
@@ -227,7 +228,7 @@ mod tests {
             )
             .await
             .expect_err("write refused");
-        assert_eq!(error, ErrorData::from(SqlError::ReadOnlyViolation));
+        assert!(matches!(error, ToolError::Sql(SqlError::ReadOnlyViolation)), "{error}");
     }
 
     fn tool_names(router: &ToolRouter<SqliteHandler>) -> Vec<String> {

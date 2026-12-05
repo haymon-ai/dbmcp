@@ -10,9 +10,10 @@ use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{ErrorData, ServerConfig};
+use rmcp::model::ServerConfig;
 
 use crate::connection::PostgresConnection;
+use crate::error::ToolError;
 
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 
@@ -112,7 +113,7 @@ impl PostgresHandler {
         timeout_secs: u64,
         database: Option<&str>,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         if let Some(policy) = &self.policy {
             return self.enforce(policy, sql, access, timeout_secs, database, window).await;
         }

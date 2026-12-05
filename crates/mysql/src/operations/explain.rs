@@ -7,9 +7,9 @@ use dbmcp_sql::SqlError;
 use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 use crate::queries;
 
 impl MysqlHandler {
@@ -48,7 +48,7 @@ impl MysqlHandler {
         query: String,
         analyze: bool,
         timeout: Option<u64>,
-    ) -> Result<ExplainResponse, ErrorData> {
+    ) -> Result<ExplainResponse, ToolError> {
         if analyze {
             let _ = validate_read(&query, self.dialect())?;
         } else {

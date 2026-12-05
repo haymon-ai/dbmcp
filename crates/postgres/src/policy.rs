@@ -37,13 +37,13 @@ use dbmcp_policy::{
 use dbmcp_sql::Connection as _;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::model::ErrorData;
 use serde_json::Value;
 use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
 use crate::PostgresHandler;
 use crate::connection::PostgresConnection;
+use crate::error::ToolError;
 use crate::queries;
 use crate::queries::policy::{Resolved, Writes};
 
@@ -147,7 +147,7 @@ impl PostgresHandler {
         timeout_secs: u64,
         database: Option<&str>,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let ran = self
             .connection

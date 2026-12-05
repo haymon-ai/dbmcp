@@ -5,6 +5,7 @@ use dbmcp_server::types::{names_only, unavailable_kind};
 use rmcp::model::ErrorData;
 
 use crate::PostgresHandler;
+use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
@@ -15,9 +16,9 @@ impl PostgresHandler {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-params [`ErrorData`] when `kind: database` is asked
+    /// Returns a [`ToolError::Mcp`] when `kind: database` is asked
     /// for with a pinned database or gets `search`, `detail: full`, or
-    /// `database`, and an internal-error [`ErrorData`] if
+    /// `database`, and [`ToolError::Sql`] if
     /// `database` is invalid or the underlying query fails.
     pub async fn objects(
         &self,
@@ -28,7 +29,7 @@ impl PostgresHandler {
             cursor,
             database,
         }: ObjectsRequest,
-    ) -> Result<ListObjectsResponse, ErrorData> {
+    ) -> Result<ListObjectsResponse, ToolError> {
         let database = database.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let page_size = self.config.page_size;
         let search = search.as_deref();
@@ -105,14 +106,15 @@ impl PostgresHandler {
             }
             ObjectKind::Database => {
                 if self.config.name.is_some() {
-                    return Err(unavailable_kind("database", "a database is pinned"));
+                    return Err(unavailable_kind("database", "a database is pinned").into());
                 }
                 names_only("database", search, detail)?;
                 if database.is_some() {
                     return Err(ErrorData::invalid_params(
                         "kind `database` lists every database on the server: omit `database`",
                         None,
-                    ));
+                    )
+                    .into());
                 }
                 // Server-wide catalog: the default pool lists every database.
                 listing::paginate(cursor, page_size, async |page| {

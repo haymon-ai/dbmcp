@@ -10,9 +10,10 @@ use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{ErrorData, ServerConfig};
+use rmcp::model::ServerConfig;
 
 use crate::connection::MysqlConnection;
+use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 
 /// Backend-specific description for MySQL/MariaDB.
@@ -117,7 +118,7 @@ impl MysqlHandler {
         timeout_secs: u64,
         database: Option<&str>,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         if let Some(policy) = &self.policy {
             return self.enforce(policy, sql, access, timeout_secs, database, window).await;
         }
@@ -297,9 +298,7 @@ mod tests {
     #[tokio::test]
     async fn hint_guards_run_whatever_the_backend() {
         use dbmcp_sql::SqlError;
-        use rmcp::model::ErrorData;
 
-        let message = |error: SqlError| ErrorData::from(error).message;
         for backend in [
             database::Backend::Mysql,
             database::Backend::Mariadb,
@@ -319,15 +318,17 @@ mod tests {
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
                 .await
                 .expect_err("unreadable character rejected");
-            assert_eq!(write.message, message(SqlError::UnreadableCharacter), "{backend:?}");
+            assert!(
+                matches!(write, ToolError::Sql(SqlError::UnreadableCharacter)),
+                "{backend:?}: {write}"
+            );
             let explain = handler
                 .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
                 .await
                 .expect_err("executable comment rejected");
-            assert_eq!(
-                explain.message,
-                message(SqlError::ExecutableCommentBlocked),
-                "{backend:?}"
+            assert!(
+                matches!(explain, ToolError::Sql(SqlError::ExecutableCommentBlocked)),
+                "{backend:?}: {explain}"
             );
         }
     }

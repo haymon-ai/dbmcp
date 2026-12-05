@@ -10,9 +10,9 @@ use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
-use rmcp::model::ErrorData;
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 
 impl MysqlHandler {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.
@@ -29,6 +29,7 @@ impl MysqlHandler {
     ///
     /// # Errors
     ///
+    /// Returns an invalid-params error if [`resolve_timeout`] rejects `timeout`.
     /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
@@ -49,7 +50,7 @@ impl MysqlHandler {
         database: Option<String>,
         cursor: Option<Cursor>,
         timeout: Option<u64>,
-    ) -> Result<ReadResponse, ErrorData> {
+    ) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, self.dialect())?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;

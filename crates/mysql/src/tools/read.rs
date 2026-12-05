@@ -6,9 +6,10 @@ use std::sync::Arc;
 use dbmcp_server::types::{ReadRequest, ReadResponse};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
-use rmcp::model::{ErrorData, JsonObject, ToolAnnotations};
+use rmcp::model::{JsonObject, ToolAnnotations};
 
 use crate::MysqlHandler;
+use crate::error::ToolError;
 
 const NAME: &str = "read";
 const TITLE: &str = "Read";
@@ -20,7 +21,7 @@ pub(crate) struct ReadTool<const PINNED: bool>;
 impl<const PINNED: bool> ToolBase for ReadTool<PINNED> {
     type Parameter = ReadRequest;
     type Output = ReadResponse;
-    type Error = ErrorData;
+    type Error = ToolError;
 
     fn name() -> Cow<'static, str> {
         NAME.into()

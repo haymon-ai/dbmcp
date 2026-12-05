@@ -43,7 +43,6 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
-use rmcp::model::ErrorData;
 use serde_json::Value;
 use sqlparser::tokenizer::{Token, Tokenizer};
 use sqlx::mysql::{MySqlColumn, MySqlDatabaseError, MySqlRow};
@@ -52,6 +51,7 @@ use tracing::warn;
 
 use crate::MysqlHandler;
 use crate::connection::MysqlConnection;
+use crate::error::ToolError;
 use crate::flavour::{self, BackendMismatch};
 use crate::queries;
 use crate::queries::policy::Match;
@@ -306,7 +306,7 @@ impl MysqlHandler {
         timeout_secs: u64,
         database: Option<&str>,
         window: &mut Window,
-    ) -> Result<Enforced, ErrorData> {
+    ) -> Result<Enforced, ToolError> {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
         validate_single_statement(sql, self.dialect())?;

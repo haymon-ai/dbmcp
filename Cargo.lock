@@ -1111,7 +1111,6 @@ dependencies = [
  "dbmcp-sql-lineage",
  "dbmcp-types",
  "futures-util",
- "rmcp",
  "serde_json",
  "sqlparser",
  "sqlx",
@@ -1148,6 +1147,7 @@ dependencies = [
  "sqlparser",
  "sqlx",
  "sqlx-json",
+ "thiserror",
  "tokio",
  "tracing",
 ]
