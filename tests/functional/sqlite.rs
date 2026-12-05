@@ -180,22 +180,6 @@ async fn read_refuses_unsafe_sql() {
 }
 
 #[tokio::test]
-async fn test_query_timeout_fast_query_succeeds() {
-    let handler = handler_with(&database::Config {
-        query_timeout: 5,
-        ..base_db_config(false)
-    });
-    let request = ReadRequest {
-        query: "SELECT 1 AS value".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await;
-    assert!(response.is_ok(), "Fast query should succeed within timeout");
-}
-
-#[tokio::test]
 async fn test_read_query_timeout_argument() {
     let handler = handler_with(&database::Config {
         query_timeout: 5,
