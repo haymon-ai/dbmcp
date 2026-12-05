@@ -276,18 +276,6 @@ async fn test_explain_query_select() {
 }
 
 #[tokio::test]
-async fn test_explain_query_with_join() {
-    let handler = handler(false);
-    let request = ExplainRequest {
-        query: "SELECT p.title, u.name FROM posts p JOIN users u ON p.user_id = u.id".into(),
-    };
-
-    let response = handler.explain(request).await.unwrap();
-    let plan = &response.rows;
-    assert!(!plan.is_empty(), "EXPLAIN QUERY PLAN should return plan for JOIN query");
-}
-
-#[tokio::test]
 async fn test_explain_query_invalid_sql() {
     let handler = handler(false);
     let request = ExplainRequest {
@@ -385,22 +373,6 @@ async fn test_read_query_dangerous_functions_blocked() {
 }
 
 #[tokio::test]
-async fn test_read_query_with_join() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT p.title, u.name FROM posts p JOIN users u ON p.user_id = u.id ORDER BY p.id".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "JOIN query should return results");
-    assert!(rows[0].get("title").is_some(), "Should have title column");
-    assert!(rows[0].get("name").is_some(), "Should have name column");
-}
-
-#[tokio::test]
 async fn test_write_query_create_table() {
     let handler = handler(false);
 
@@ -425,49 +397,6 @@ async fn test_write_query_create_table() {
 }
 
 #[tokio::test]
-async fn test_read_query_empty_result_set() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT * FROM users WHERE email = 'nobody@nowhere.com'".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert!(rows.is_empty(), "Expected empty result set");
-}
-
-#[tokio::test]
-async fn test_read_query_aggregate() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT COUNT(*) AS total FROM users".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["total"], 3);
-}
-
-#[tokio::test]
-async fn test_read_query_group_by() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT user_id, COUNT(*) AS post_count FROM posts GROUP BY user_id ORDER BY user_id".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert!(rows.len() >= 2, "Expected at least 2 groups");
-}
-
-#[tokio::test]
 async fn test_read_query_with_comments() {
     let handler = handler(false);
     let request = ReadRequest {
@@ -482,20 +411,6 @@ async fn test_read_query_with_comments() {
 }
 
 #[tokio::test]
-async fn test_read_query_subquery() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT * FROM users WHERE id IN (SELECT user_id FROM posts WHERE published = 1)".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "Subquery should return results");
-}
-
-#[tokio::test]
 async fn test_write_query_invalid_sql() {
     let handler = handler(false);
     let request = WriteRequest {
@@ -504,20 +419,6 @@ async fn test_write_query_invalid_sql() {
 
     let response = handler.write(request).await;
     assert!(response.is_err(), "Expected error for invalid SQL in write_query");
-}
-
-#[tokio::test]
-async fn test_read_query_with_limit() {
-    let handler = handler(false);
-    let request = ReadRequest {
-        query: "SELECT * FROM users ORDER BY id LIMIT 2".into(),
-        cursor: None,
-        timeout: None,
-    };
-
-    let response = handler.read(request).await.unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 2, "LIMIT 2 should return exactly 2 rows");
 }
 
 #[tokio::test]

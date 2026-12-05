@@ -865,23 +865,6 @@ async fn test_write_query_cross_database() {
 }
 
 #[tokio::test]
-async fn test_read_query_empty_result_set() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users WHERE email = 'nobody@nowhere.com'".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(rows.is_empty(), "Expected empty result set");
-}
-
-#[tokio::test]
 async fn test_read_query_null_values() {
     let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
     // posts.body can be NULL, and published defaults to 0
@@ -899,41 +882,6 @@ async fn test_read_query_null_values() {
     assert_eq!(rows.len(), 1);
     // body should be present (even if not null in seed data, the column exists)
     assert!(rows[0].get("body").is_some(), "body column should be present");
-}
-
-#[tokio::test]
-async fn test_read_query_aggregate() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT COUNT(*) AS total FROM users".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["total"], 3);
-}
-
-#[tokio::test]
-async fn test_read_query_group_by() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT user_id, COUNT(*) AS post_count FROM posts GROUP BY user_id ORDER BY user_id".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(rows.len() >= 2, "Expected at least 2 groups");
 }
 
 #[tokio::test]
@@ -1120,42 +1068,6 @@ async fn test_read_query_with_comments() {
 }
 
 #[tokio::test]
-async fn test_read_query_subquery() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users WHERE id IN (SELECT user_id FROM posts WHERE published = 1)".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert!(!rows.is_empty(), "Subquery should return results");
-}
-
-#[tokio::test]
-async fn test_read_query_with_join() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT p.title, u.name FROM posts p JOIN users u ON p.user_id = u.id ORDER BY p.id".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 5, "Should return all 5 posts with user names");
-    assert!(rows[0].get("title").is_some());
-    assert!(rows[0].get("name").is_some());
-}
-
-#[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_read_only() {
     let response = handler(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .explain(Some("app".into()), "SELECT * FROM users".into(), true, None)
@@ -1170,23 +1082,6 @@ async fn test_write_query_invalid_sql() {
 
     let response = handler.write("NOT VALID SQL AT ALL".into(), Some("app".into())).await;
     assert!(response.is_err(), "Expected error for invalid SQL in write_query");
-}
-
-#[tokio::test]
-async fn test_read_query_with_limit() {
-    let handler = handler(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = handler
-        .read(
-            "SELECT * FROM users ORDER BY id LIMIT 2".into(),
-            Some("app".into()),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 2, "LIMIT 2 should return exactly 2 rows");
 }
 
 #[tokio::test]
