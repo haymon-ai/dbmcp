@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dbmcp_miniglob::{eq_folded, fold, matches};
+use dbmcp_miniglob::{Segment, eq_folded, fold};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
     Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
@@ -159,6 +159,9 @@ fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &N
     Ok(Plan { columns })
 }
 
+/// Why the write gates may read every rule's column as a name.
+const EXACT: &str = "wildcard_write refuses writes while a glob rule exists";
+
 /// Refuses every statement but a read while any wildcard rule exists.
 ///
 /// A wildcard rule cannot name the columns a write may fill, so the write
@@ -205,13 +208,13 @@ fn writes(
         .map(|facts| facts.columns.clone())
         .unwrap_or_default();
     for rule in &config.rules {
-        let name = &rule.key[3];
+        let name = rule.key[3].as_exact().expect(EXACT);
         if rule.operator == privacy::Operator::Hash
             && hashed(name)
             && !columns.iter().any(|column| eq_folded(&column.name, name))
         {
             columns.push(CatalogColumn {
-                name: name.clone(),
+                name: name.to_owned(),
                 star_visible: true,
                 default: true,
                 generated: true,
@@ -400,10 +403,15 @@ fn cascades_and_triggers(
             let relation = fold_relation(&edge.child.relation);
             let column = fold(&edge.child.column);
             if let Some(other) = config.rules.iter().find(|rule| {
-                rule.operator == privacy::Operator::Hash && rule_on(rule, &relation) && rule.key[3] != column
+                rule.operator == privacy::Operator::Hash
+                    && rule_on(rule, &relation)
+                    && rule.key[3].as_exact().expect(EXACT) != column
             }) {
                 return Err(Rejection::Computed {
-                    column: column_name(&SourceRef::new(edge.child.relation.clone(), &other.key[3])),
+                    column: column_name(&SourceRef::new(
+                        edge.child.relation.clone(),
+                        other.key[3].as_exact().expect(EXACT),
+                    )),
                 });
             }
         }
@@ -519,7 +527,7 @@ fn row_movement(lineage: &Lineage, effects: Effects, config: &privacy::Config, n
     };
     // A column no leaf reads under a rule yields empty, equal pair lists.
     let uniform = config.rules.iter().all(|rule| {
-        let column = &rule.key[3];
+        let column = rule.key[3].as_exact().expect(EXACT);
         let mut sets = leaves.iter().map(|leaf| pairs(leaf, column));
         sets.next().is_none_or(|first| {
             sets.all(|set| set.iter().all(|pair| first.contains(pair)) && first.iter().all(|pair| set.contains(pair)))
@@ -561,8 +569,8 @@ fn known_name(column: &OutputColumn) -> Option<String> {
 }
 
 /// Matches a folded rule key against a folded `catalog.schema.table.column`.
-fn key_matches(pattern: &[String; 4], key: &[String; 4]) -> bool {
-    pattern.iter().zip(key).all(|(segment, name)| matches(segment, name))
+fn key_matches(pattern: &[Segment; 4], key: &[String; 4]) -> bool {
+    pattern.iter().zip(key).all(|(segment, name)| segment.matches(name))
 }
 
 /// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
@@ -630,7 +638,7 @@ fn rule_on(rule: &ColumnRule, relation: &[String; 3]) -> bool {
     rule.key[..3]
         .iter()
         .zip(relation)
-        .all(|(segment, name)| matches(segment, name))
+        .all(|(segment, name)| segment.matches(name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

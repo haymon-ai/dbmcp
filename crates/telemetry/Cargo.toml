@@ -30,6 +30,7 @@ ureq-eyeballs = { workspace = true }
 webpki-root-certs = { workspace = true }
 
 [dev-dependencies]
+dbmcp-miniglob = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

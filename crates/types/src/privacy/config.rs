@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use dbmcp_miniglob::Segment;
 use secrecy::SecretString;
 
 use super::{Category, Entity};
@@ -80,8 +81,8 @@ pub struct ColumnRule {
     pub name: String,
     /// The column's position in its rule's `columns` list, for messages only.
     pub item: usize,
-    /// `catalog.schema.table.column`, each segment lowercased.
-    pub key: [String; 4],
+    /// `catalog.schema.table.column`, each segment folded.
+    pub key: [Segment; 4],
     /// The entity the column holds.
     pub entity: Entity,
     /// The operator: the rule's own, else `privacy.operator`.
@@ -89,10 +90,10 @@ pub struct ColumnRule {
 }
 
 impl ColumnRule {
-    /// Reports whether any segment of the key holds a `*`.
+    /// Reports whether any segment of the key is a pattern.
     #[must_use]
     pub fn is_wildcard(&self) -> bool {
-        self.key.iter().any(|segment| segment.contains('*'))
+        self.key.iter().any(|segment| matches!(segment, Segment::Glob(_)))
     }
 }
 

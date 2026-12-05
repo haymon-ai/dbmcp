@@ -11,6 +11,7 @@
 mod probe;
 mod rows;
 
+use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
 use dbmcp_mysql::{MysqlHandler, ToolError};
 use dbmcp_sql::support::Line;
@@ -5469,7 +5470,7 @@ fn column_rule(table: &str, column: &str, entity: &'static str, operator: privac
     privacy::ColumnRule {
         name: format!("{table}_{column}"),
         item: 0,
-        key: ["def", "app", table, column].map(String::from),
+        key: ["def", "app", table, column].map(|segment| Segment::Exact(segment.into())),
         entity: entity.parse().expect("known entity"),
         operator,
     }
@@ -5563,7 +5564,11 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
             rules: vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
-                key: ["*", "*", "*", "*_id"].map(String::from),
+                key: parse("*.*.*.*_id", '.')
+                    .expect("valid key")
+                    .remove(0)
+                    .try_into()
+                    .expect("four segments"),
                 entity: "EMAIL_ADDRESS".parse().expect("known entity"),
                 operator: privacy::Operator::Hash,
             }],

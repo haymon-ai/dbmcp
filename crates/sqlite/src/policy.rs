@@ -382,6 +382,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_miniglob::Segment;
     use dbmcp_policy::{NamePart, Unfit};
     use dbmcp_privacy::ShapeError;
     use dbmcp_sql::SqlError;
@@ -434,7 +435,7 @@ mod tests {
         privacy::ColumnRule {
             name: "rule".into(),
             item: 0,
-            key: key.map(String::from),
+            key: key.map(|segment| Segment::Exact(segment.into())),
             entity: entity.parse().expect("known entity"),
             operator: privacy::Operator::Hash,
         }

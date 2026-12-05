@@ -149,6 +149,8 @@ mod tests {
     use dbmcp_privacy::cells::PlannedColumn;
     use serde_json::json;
 
+    use dbmcp_miniglob::Segment;
+
     use super::*;
 
     /// A config ruling `shop.public.t.a`.
@@ -157,7 +159,7 @@ mod tests {
             rules: vec![privacy::ColumnRule {
                 name: "r".into(),
                 item: 0,
-                key: ["shop", "public", "t", "a"].map(String::from),
+                key: ["shop", "public", "t", "a"].map(|segment| Segment::Exact(segment.into())),
                 entity: dbmcp_types::privacy::Entity::UsSsn,
                 operator: privacy::Operator::Mask,
             }],

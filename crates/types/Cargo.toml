@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dbmcp-miniglob = { workspace = true }
 http = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }

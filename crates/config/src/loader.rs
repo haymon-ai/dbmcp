@@ -1605,7 +1605,15 @@ mod tests {
         privacy
             .rules
             .iter()
-            .map(|r| (r.name.clone(), r.item, r.key.join("."), r.entity.as_str(), r.operator))
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.item,
+                    r.key.each_ref().map(|s| s.as_exact().expect("exact segment")).join("."),
+                    r.entity.as_str(),
+                    r.operator,
+                )
+            })
             .collect()
     }
 
@@ -2030,7 +2038,7 @@ mod tests {
             let keys: Vec<String> = privacy_section(&fixture)
                 .rules
                 .iter()
-                .map(|r| r.key.join("."))
+                .map(|r| r.key.each_ref().map(|s| s.as_exact().expect("exact segment")).join("."))
                 .collect();
             assert_eq!(keys, [expanded], "{backend} {key}");
         }

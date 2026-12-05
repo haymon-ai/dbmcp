@@ -118,6 +118,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
+    use dbmcp_miniglob::Segment;
     use dbmcp_types::privacy::{self, ColumnRule, Entity};
     use dbmcp_types::{Transport, database, http, ssh, telemetry};
     use secrecy::SecretString;
@@ -158,7 +159,7 @@ mod tests {
                 vec![ColumnRule {
                     name: "emails".to_owned(),
                     item: 0,
-                    key: ["main", "main", "users", "email"].map(ToOwned::to_owned),
+                    key: ["main", "main", "users", "email"].map(|segment| Segment::Exact(segment.into())),
                     entity: Entity::EmailAddress,
                     operator: Operator::Hash,
                 }]

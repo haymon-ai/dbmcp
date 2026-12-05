@@ -10,6 +10,7 @@
 mod probe;
 mod rows;
 
+use dbmcp_miniglob::{Segment, parse};
 use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresHandler, ToolError};
 use dbmcp_types::{database, privacy};
@@ -4859,7 +4860,7 @@ fn column_rule(
     privacy::ColumnRule {
         name: format!("{schema}_{table}_{column}"),
         item: 0,
-        key: ["app", schema, table, column].map(String::from),
+        key: ["app", schema, table, column].map(|segment| Segment::Exact(segment.into())),
         entity: entity.parse().expect("known entity"),
         operator,
     }
@@ -5400,7 +5401,11 @@ async fn column_rules_wildcard_keys_match_across_schemas_and_refuse_writes() {
         vec![privacy::ColumnRule {
             name: "ids".into(),
             item: 0,
-            key: ["*", "*", "*", "*_id"].map(String::from),
+            key: parse("*.*.*.*_id", '.')
+                .expect("valid key")
+                .remove(0)
+                .try_into()
+                .expect("four segments"),
             entity: "EMAIL_ADDRESS".parse().expect("known entity"),
             operator: privacy::Operator::Hash,
         }],
@@ -5428,7 +5433,11 @@ async fn column_rules_wildcard_keys_rule_tables_without_a_matching_column() {
         vec![privacy::ColumnRule {
             name: "ssn".into(),
             item: 0,
-            key: ["*", "*", "audit", "*_ssn"].map(String::from),
+            key: parse("*.*.audit.*_ssn", '.')
+                .expect("valid key")
+                .remove(0)
+                .try_into()
+                .expect("four segments"),
             entity: "US_SSN".parse().expect("known entity"),
             operator: privacy::Operator::Mask,
         }],
@@ -5839,7 +5848,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     // Without a pinned database, a rule applies only in the database its key names.
     let events_name_ruled_in = |catalog: &str| {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
-        rule.key[0] = catalog.into();
+        rule.key[0] = Segment::Exact(catalog.into());
         PostgresHandler::new(
             &database::Config {
                 name: None,
