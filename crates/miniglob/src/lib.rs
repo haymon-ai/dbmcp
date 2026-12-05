@@ -3,5 +3,5 @@
 mod fold;
 mod matches;
 
-pub use fold::fold;
+pub use fold::{eq_folded, fold};
 pub use matches::matches;
