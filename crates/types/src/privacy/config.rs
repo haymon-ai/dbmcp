@@ -80,7 +80,7 @@ pub struct ColumnRule {
     pub name: String,
     /// The column's position in its rule's `columns` list, for messages only.
     pub item: usize,
-    /// `catalog.schema.table.column`, each segment folded by `dbmcp_miniglob::fold`.
+    /// `catalog.schema.table.column`, each segment lowercased.
     pub key: [String; 4],
     /// The entity the column holds.
     pub entity: Entity,

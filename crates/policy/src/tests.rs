@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use dbmcp_miniglob::fold;
 use dbmcp_sql_lineage as lineage;
 use dbmcp_sql_lineage::{
     Catalog, Dialect, Entry, ExplainForm, Flow, FunctionUse, Lineage, LineageError, NamePart, Origin, OutputColumn,
@@ -10,7 +11,6 @@ use dbmcp_sql_lineage::{
 };
 use dbmcp_types::privacy;
 
-use dbmcp_miniglob::fold;
 use dbmcp_privacy::cells::{Plan, Position};
 
 use crate::error::reject_lineage;

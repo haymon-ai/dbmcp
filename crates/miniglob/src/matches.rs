@@ -4,8 +4,7 @@
 ///
 /// Each `*` matches any run of characters: `*` matches every name,
 /// `*_id` every name ending in `_id`, and `tenant_*` every one starting
-/// with `tenant_`. No `*` means the name must be equal. Callers reject
-/// `**`, which matches the same names as `*`.
+/// with `tenant_`. No `*` means the name must be equal.
 #[must_use]
 pub fn matches(pattern: &str, name: &str) -> bool {
     let Some((head, rest)) = pattern.split_once('*') else {
@@ -46,7 +45,6 @@ mod tests {
             ("pii_*_ssn", "pii_ssn", false),
             ("a*b*c", "axxbyyc", true),
             ("a*b*c", "acb", false),
-            // head and tail may not overlap
             ("ab*ba", "aba", false),
             ("ab*ba", "abba", true),
             ("exact", "exact", true),

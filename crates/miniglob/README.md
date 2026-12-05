@@ -9,7 +9,7 @@ Case-folding glob matching for dotted name keys, part of [dbmcp](https://dbmcp.h
 
 ## What you get
 
-- `fold`: lowercases a key segment or a name one character at a time
+- `fold`: lowercases a key segment or a name
 - `matches`: matches one folded segment against a folded name, each `*` standing for any run of characters
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)
