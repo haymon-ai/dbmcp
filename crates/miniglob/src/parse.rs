@@ -112,7 +112,11 @@ fn lex(key: &str, separator: char) -> Result<Vec<Piece>, GlobError> {
             }
             '*' => Token::Star,
             '?' => Token::Any,
-            '[' => Token::Class(class(&mut chars)?),
+            '[' => match class(&mut chars)?.as_slice() {
+                // A one-char class escapes that char.
+                [(low, high)] if low == high => Token::Char(*low),
+                ranges => Token::Class(ranges.to_vec()),
+            },
             ']' => return Err(GlobError::StrayBracket),
             c if c.is_whitespace() && braces.is_some() => return Err(GlobError::WhitespaceInBraces),
             c if c.is_whitespace() => return Err(GlobError::Whitespace),

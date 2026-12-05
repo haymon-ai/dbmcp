@@ -95,6 +95,21 @@ impl ColumnRule {
     pub fn is_wildcard(&self) -> bool {
         self.key.iter().any(|segment| segment.as_exact().is_none())
     }
+
+    /// Reports whether the key matches a folded `catalog.schema.table.column`.
+    #[must_use]
+    pub fn matches(&self, key: &[String; 4]) -> bool {
+        self.key.iter().zip(key).all(|(segment, name)| segment.matches(name))
+    }
+
+    /// Reports whether the catalog, schema, and table segments match a folded relation.
+    #[must_use]
+    pub fn on(&self, relation: &[String; 3]) -> bool {
+        self.key
+            .iter()
+            .zip(relation)
+            .all(|(segment, name)| segment.matches(name))
+    }
 }
 
 /// Privacy settings for query tool responses.
@@ -118,7 +133,7 @@ pub struct Config {
     ///
     /// Ignored under [`Mode::Rules`].
     pub model: Option<PathBuf>,
-    /// Column rules, in file order, one per listed column (YAML-only `privacy.rules`).
+    /// Column rules, one per kept brace alternative (YAML-only `privacy.rules`).
     pub rules: Rules,
 }
 

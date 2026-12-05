@@ -108,7 +108,7 @@ A class also writes a character literally: `[*]`, `[?]`, `[[]`, `[]]`, `[{]`, `[
 
 Braces expand in place into separate keys, segments left to right and alternatives as written: `t.{a,b}_{x,y}` becomes `t.a_x`, `t.a_y`, `t.b_x`, `t.b_y`. A key expands to at most 64 keys. An alternative may hold other pieces (`t.{a*,b}`), but not a dot, whitespace, or another pair of braces. Each expanded key is checked like a key of its own; one equal to an earlier alternative of the same item (`t.{a,A}`) is dropped without an error.
 
-Braces alone keep a key exact. Any `*`, `?`, or class makes it a wildcard key, a one-character escape such as `[.]` included. Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, `CREATE VIEW` included, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly, braces allowed, to write.
+Braces and one-character escapes such as `[.]` keep a key exact. Any `*`, `?`, or class of several characters makes it a wildcard key. Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, `CREATE VIEW` included, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly, braces allowed, to write.
 
 Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one: put the narrower key first. A key that earlier keys already match is not checked and never applies: `users.ssn` after `*.*.*.ssn` is masked by the `*.*.*.ssn` rule's operator. Only a column listed twice stops startup; when only some of an item's alternatives repeat, the error names `an alternative of item N`.
 

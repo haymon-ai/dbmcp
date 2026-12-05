@@ -17,7 +17,7 @@ use serde_saphyr::{Location, Spanned};
 use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
-use crate::node::Node;
+use crate::node::{self, Node};
 use dbmcp_miniglob::{Segment, fold, parse};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
@@ -183,12 +183,8 @@ pub(crate) fn resolve(
 
 /// Drops alternatives their own item repeats; reports items listed again.
 ///
-/// Within one item, an alternative equal to an earlier one is dropped
-/// silently. Across items, an equal key names the first earlier item
-/// holding it, once per such item; a report names the whole item only when
-/// every kept alternative is meant. Keys that only match some of the same
-/// columns are not compared: rules match in file order and the first wins.
-///
+/// Across items, an equal key names the first earlier item holding it, once
+/// per such item; the whole item only when every kept alternative is meant.
 /// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
 /// the backend never fills an empty one.
 fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<privacy::ColumnRule>, Vec<Diagnostic>) {
@@ -213,7 +209,8 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
             items.push(Vec::new());
         }
         let own = items.last_mut().expect("an item per column");
-        if !own.iter().any(|&at| keys[at] == keys[index]) {
+        // As written: dropping a wildcard alternative would allow writes.
+        if !own.iter().any(|&at| columns[at].key == column.key) {
             own.push(index);
         }
     }
@@ -325,11 +322,12 @@ fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
 fn key(node: &Node) -> Result<Vec<Key>, String> {
     let text = match node {
         Node::Str(text) => text,
-        // An unquoted `!`, `[`, `{`, `*` or `?` key is YAML syntax, not a string.
+        // An unquoted `!`, `[`, `{` or `?` key is YAML syntax; a local tag may be the key itself.
+        Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(env::unsupported_tag(tag)),
         Node::Unsupported(_) => return Err("YAML tag; quote keys that start with !".into()),
         Node::Seq(_) | Node::Map(_) => {
             return Err(format!(
-                "{}; quote keys that start with [, {{, *, ! or ?",
+                "{}; quote keys that start with [, {{, ! or ?",
                 unexpected("string", node)
             ));
         }
@@ -635,7 +633,7 @@ mod tests {
 
     #[test]
     fn unquoted_pattern_keys_get_a_yaml_hint() {
-        let hint = "; quote keys that start with [, {, *, ! or ?";
+        let hint = "; quote keys that start with [, {, ! or ?";
         assert_eq!(
             columns_error(vec![Node::Seq(Vec::new())]),
             format!("item 0: expected string, found sequence{hint}")
@@ -646,6 +644,15 @@ mod tests {
         );
         assert_eq!(
             columns_error(vec![Node::Unsupported("!secret".into())]),
+            "item 0: YAML tag; quote keys that start with !"
+        );
+        // A YAML type tag is no key, so it is named.
+        assert_eq!(
+            columns_error(vec![Node::Unsupported("tag:yaml.org,2002:binary".into())]),
+            "item 0: YAML tag tag:yaml.org,2002:binary is not supported"
+        );
+        assert_eq!(
+            columns_error(vec![Node::Unsupported("tag:yaml.org,2002:t.c".into())]),
             "item 0: YAML tag; quote keys that start with !"
         );
         assert_eq!(
@@ -680,6 +687,11 @@ mod tests {
 
     #[test]
     fn an_alternative_its_own_item_repeats_is_dropped_silently() {
+        // A wildcard catalog stays beside the filled one, in either order.
+        for key in ["{def,*}.s.t.c", "{*,def}.s.t.c"] {
+            let resolved = emails(database::Backend::Mysql, None, &[key]).expect("valid rule");
+            assert_eq!(resolved.len(), 2, "{key}");
+        }
         let backend = database::Backend::Postgres;
         assert_eq!(
             emails(backend, Some("shop"), &["t.{a,A}"]),
@@ -759,7 +771,7 @@ mod tests {
             .iter()
             .map(privacy::ColumnRule::is_wildcard)
             .collect();
-        assert_eq!(wildcard, [true, true, true, false, false, true, false]);
+        assert_eq!(wildcard, [true, true, false, false, false, true, false]);
     }
 
     #[test]

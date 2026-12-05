@@ -167,7 +167,7 @@ fn wildcard_write(statement: &StatementKind, config: &privacy::Config) -> Result
     if matches!(
         statement,
         StatementKind::Query | StatementKind::Show(_) | StatementKind::Describe
-    ) || !config.rules.iter().any(ColumnRule::is_wildcard)
+    ) || !config.rules.has_wildcard()
     {
         return Ok(());
     }
@@ -405,7 +405,7 @@ fn cascades_and_triggers(
             let relation = fold_relation(&edge.child.relation);
             let column = fold(&edge.child.column);
             for rule in &config.rules {
-                if rule.operator != privacy::Operator::Hash || !rule_on(rule, &relation) {
+                if rule.operator != privacy::Operator::Hash || !rule.on(&relation) {
                     continue;
                 }
                 let other = column_of(rule)?;
@@ -570,8 +570,6 @@ fn known_name(column: &OutputColumn) -> Option<String> {
 }
 
 /// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
-///
-/// Rules match in file order, so an exact rule can narrow a wildcard one.
 #[must_use]
 pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, column: &str) -> Option<&'a ColumnRule> {
     let [catalog, schema, name] = fold_relation(relation);
@@ -627,14 +625,6 @@ pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool 
 /// Folds `relation`'s catalog, schema, and name.
 fn fold_relation(relation: &RelationId) -> [String; 3] {
     [fold(&relation.catalog), fold(&relation.schema), fold(&relation.name)]
-}
-
-/// Reports whether `rule`'s catalog, schema, and table segments match a folded relation.
-fn rule_on(rule: &ColumnRule, relation: &[String; 3]) -> bool {
-    rule.key[..3]
-        .iter()
-        .zip(relation)
-        .all(|(segment, name)| segment.matches(name))
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.

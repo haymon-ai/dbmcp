@@ -1647,10 +1647,16 @@ mod tests {
             ]
         );
         let privacy = privacy_section(&Fixture::new().config("dbmcp.yaml", &format!("{RULES}  operator: redact\n")));
-        assert_eq!(privacy.rules.as_slice()[0].operator, privacy::Operator::Redact);
+        assert_eq!(
+            privacy.rules.iter().next().expect("a rule").operator,
+            privacy::Operator::Redact
+        );
         let inherit = RULES.replace("      operator: mask\n", "      operator: ~\n");
         let privacy = privacy_section(&Fixture::new().config("dbmcp.yaml", &inherit));
-        assert_eq!(privacy.rules.as_slice()[2].operator, privacy::Operator::Hash);
+        assert_eq!(
+            privacy.rules.iter().nth(2).expect("a third rule").operator,
+            privacy::Operator::Hash
+        );
     }
 
     #[test]
@@ -1821,7 +1827,7 @@ mod tests {
     fn null_rules_keep_earlier_ones_and_empty_clears() {
         for null in ["privacy:\n  rules:\n", "privacy:\n  rules: ~\n"] {
             let fixture = Fixture::new().config("a.yaml", RULES).config("b.yaml", null);
-            assert_eq!(privacy_section(&fixture).rules.as_slice().len(), 3, "{null:?}");
+            assert_eq!(privacy_section(&fixture).rules.iter().count(), 3, "{null:?}");
         }
         let fixture = Fixture::new()
             .config("a.yaml", RULES)

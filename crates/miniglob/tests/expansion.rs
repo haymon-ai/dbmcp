@@ -37,9 +37,17 @@ fn braces_expand_in_bash_order() {
 #[test]
 fn a_brace_only_segment_stays_exact_and_any_pattern_makes_a_glob() {
     assert_eq!(expanded("t.{a,b*}"), ["t.a", "t.<glob>"]);
-    assert_eq!(expanded("t.{[.],b}"), ["t.<glob>", "t.b"]);
     assert_eq!(expanded("t.{a?,b}"), ["t.<glob>", "t.b"]);
-    assert_eq!(expanded("t.{[{],[,]}"), ["t.<glob>", "t.<glob>"]);
+    assert_eq!(expanded("t.{[ab],b}"), ["t.<glob>", "t.b"]);
+}
+
+#[test]
+fn a_one_char_class_escapes_and_stays_exact() {
+    assert_eq!(expanded("t.{[.],b}"), ["t..", "t.b"]);
+    assert_eq!(expanded("t.{[{],[,]}"), ["t.{", "t.,"]);
+    assert_eq!(expanded("t.a[*]B[ ]c"), ["t.a*b c"]);
+    assert_eq!(expanded("t.[a-a]"), ["t.a"]);
+    assert_eq!(expanded("t.[ab]*"), ["t.<glob>"]);
 }
 
 #[test]
