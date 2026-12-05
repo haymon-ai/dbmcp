@@ -14,6 +14,9 @@
 //!    activation rules and resolving a sqlite database name from a config
 //!    or env file against that file's directory, then run
 //!    [`validate::config`] on it.
+//!
+//! `DO_NOT_TRACK` and the install channel come from [`LoadOptions`]'s
+//! environment alone, never from env files; no CI is detected.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

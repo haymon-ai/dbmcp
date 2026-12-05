@@ -240,7 +240,7 @@ Returns the execution plan for a SQL query. Supports an optional `analyze` param
 - **Read-only mode** (default) — write tools hidden from AI assistant; `read` enforces AST-based SQL validation
 - **Single-statement enforcement** — `read` / `explain` reject multi-statement SQL at parse level
 - **Dangerous function blocking** — `LOAD_FILE()`, `INTO OUTFILE`, `INTO DUMPFILE` detected in the AST
-- **Identifier validation** — database/table names validated against control characters and empty strings
+- **Identifier handling** — database/table names are bound as parameters, passed as connection options, or quoted per backend; never interpolated raw
 - **HTTP bearer authentication** — `DBMCP_HTTP_AUTH_TOKEN` enforces `Authorization: Bearer <token>` (constant-time compare, 401 on failure); non-loopback binds refuse to start without a token
 - **Origin + Host allowlists** — server-side rejection (403) plus CORS preflight; configurable for HTTP transport. Defends against browser DNS rebinding — not a substitute for authentication
 - **SSL/TLS** — configured via individual `DBMCP_DB_SSL_*` variables

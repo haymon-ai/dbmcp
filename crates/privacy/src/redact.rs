@@ -135,8 +135,8 @@ impl Redactor {
     ///
     /// The `hash` operator is keyed from `cfg.key`, or, when unset, from
     /// [`privacy::Config::MIN_KEY_BYTES`]
-    /// bytes drawn from the OS random source (a per-process key), logging a
-    /// warning when `cfg.operator` or any column rule hashes. Column rules
+    /// bytes drawn from the OS random source (a per-process key, so tokens
+    /// change on restart and differ across replicas), logging a warning when `cfg.operator` or any column rule hashes. Column rules
     /// hash under a key derived from it for rules only, so their tokens never
     /// equal global detection's.
     ///

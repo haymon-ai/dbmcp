@@ -21,7 +21,8 @@
 //! Every routed call is counted and timed by `dbmcp-telemetry`, from route
 //! entry to its final result; an error's value-free `kind` marker classifies
 //! it but never reaches the client. A successful call also records its
-//! result's chars, before the envelope.
+//! result's chars, before the envelope. A refused call whose error names a
+//! column-rule gate also counts that refusal by gate.
 
 use std::borrow::Cow;
 use std::pin::Pin;
