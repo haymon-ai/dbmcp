@@ -9,12 +9,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
-
 use crate::model::{Origin, RelationId, RelationKind};
 
 /// One part of a relation name as written in SQL.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NamePart {
     /// The identifier text without quotes.
     pub value: String,
@@ -41,7 +39,7 @@ impl NamePart {
 }
 
 /// A relation name as written, plus where it was written.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WrittenName {
     /// The dotted parts, outermost qualifier first.
     pub parts: Vec<NamePart>,
@@ -77,7 +75,7 @@ impl fmt::Display for WrittenName {
 }
 
 /// Whether the server tokenizes SQL the same way the parser does.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Lexical {
     /// The server lexes SQL like the parser.
     #[default]
@@ -87,7 +85,7 @@ pub enum Lexical {
 }
 
 /// A column of a catalog relation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogColumn {
     /// The column's actual name.
     pub name: String,
@@ -114,7 +112,7 @@ impl CatalogColumn {
 }
 
 /// A relation the backend resolved a written name to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relation {
     /// Canonical identity.
     pub id: RelationId,
@@ -137,17 +135,10 @@ impl Relation {
             view_sql: None,
         }
     }
-
-    /// Sets the view body.
-    #[must_use]
-    pub fn with_view_sql(mut self, sql: impl Into<String>) -> Self {
-        self.view_sql = Some(sql.into());
-        self
-    }
 }
 
 /// What the backend found for a written name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// The name resolves to this relation.
     Resolved(Relation),
@@ -164,7 +155,7 @@ pub enum Entry {
 }
 
 /// A snapshot of relations keyed by written name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Catalog {
     lexical: Lexical,
     relations: BTreeMap<WrittenName, Entry>,

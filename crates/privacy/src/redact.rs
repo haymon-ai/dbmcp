@@ -123,16 +123,6 @@ impl Redactor {
         }
     }
 
-    /// Override the per-call [`AnalyzeOptions`] used by every leaf scan.
-    ///
-    /// Used by the binary layer to enable context-aware scoring per
-    /// `PrivacyContextConfig`. Default (off) preserves today's behaviour.
-    #[must_use]
-    pub fn with_analyze_options(mut self, opts: AnalyzeOptions) -> Self {
-        self.opts = opts;
-        self
-    }
-
     /// Resolve a [`privacy::Config`] to an optional [`Redactor`].
     ///
     /// Returns `None` when `cfg` is `None` (mode `none`). Under `rules` it
@@ -638,7 +628,6 @@ fn random_key() -> Result<[u8; privacy::Config::MIN_KEY_BYTES], RedactorInitErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::ContextSettings;
     use crate::pattern::Pattern;
     use crate::recognizers::Recognizer;
     use crate::result::Detector;
@@ -996,10 +985,7 @@ mod tests {
 
     #[test]
     fn a_key_is_analyzed_with_its_parent_key_path() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor::with_analyzer(weak_phone_analyzer());
         let mut rows = vec![json!({"phone": {"415 555 0142": 1}, "name": {"415 555 0142": 1}})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(
@@ -1022,10 +1008,7 @@ mod tests {
         let mut analyzer = Analyzer::empty();
         analyzer.register(phone);
         analyzer.register(Recognizer::new(Entity::Person, vec![word]).expect("non-empty"));
-        let r = Redactor::with_analyzer(analyzer).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor::with_analyzer(analyzer);
         let mut rows = vec![json!({"doc": {"secretword": {"x": "415 555 0142"}}})];
         r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0], json!({"doc": {"<PERSON>": {"x": "<PHONE_NUMBER>"}}}));
@@ -1172,19 +1155,9 @@ mod tests {
         );
     }
 
-    fn ctx_settings() -> ContextSettings {
-        ContextSettings {
-            similarity_factor: Score::from_static(0.35),
-            min_score_with_context: Score::from_static(0.4),
-            prefix_words: 5,
-            suffix_words: 0,
-        }
-    }
-
     fn weak_phone_analyzer() -> Analyzer {
-        // Weak-confidence phone-shape pattern with NO validator (Validator::Noop)
-        // so the candidate's score remains at 0.1 (below default min_score=0.4).
-        // Context boost is the only path that can lift it to the floor.
+        // Weak 0.1 phone pattern with no validator: below the redactor's 0.4
+        // floor, so only a context boost lifts it.
         let p = Pattern::new("digits", r"\b\d{3} \d{3} \d{4}\b", Score::from_static(0.1)).expect("static");
         let rec = Recognizer::new(Entity::PhoneNumber, vec![p])
             .expect("non-empty")
@@ -1197,10 +1170,7 @@ mod tests {
 
     #[test]
     fn redact_object_with_phone_column_boosts_via_key() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor::with_analyzer(weak_phone_analyzer());
         let mut rows = vec![json!({"customer_phone": "415 555 0142"})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0]["customer_phone"], "<PHONE_NUMBER>");
@@ -1209,10 +1179,7 @@ mod tests {
 
     #[test]
     fn redact_nested_object_accumulates_parent_keys() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor::with_analyzer(weak_phone_analyzer());
         let mut rows = vec![json!({"user": {"contact": {"phone_number": "415 555 0142"}}})];
         let stats = r.apply(&mut rows).expect("apply ok");
         assert_eq!(rows[0]["user"]["contact"]["phone_number"], "<PHONE_NUMBER>");
@@ -1221,10 +1188,7 @@ mod tests {
 
     #[test]
     fn redact_array_does_not_leak_sibling_keys() {
-        let r = Redactor::with_analyzer(weak_phone_analyzer()).with_analyze_options(AnalyzeOptions {
-            min_score: Score::from_static(0.4),
-            context: Some(ctx_settings()),
-        });
+        let r = Redactor::with_analyzer(weak_phone_analyzer());
         // Array of objects: each object has its own key path. A sibling
         // object's "phone" key MUST NOT seed context for the first object.
         let mut rows = vec![json!([
@@ -1236,23 +1200,6 @@ mod tests {
         assert_eq!(rows[0][0]["name"], "415 555 0142");
         // Second element: "phone" matches → boosted → redacted.
         assert_eq!(rows[0][1]["phone"], "<PHONE_NUMBER>");
-        assert_eq!(stats.total, 1);
-    }
-
-    #[test]
-    fn redact_off_when_context_disabled_byte_identical() {
-        // SC-002: with context disabled the redactor output is unchanged
-        // from the no-context baseline.
-        let r_off = Redactor::with_analyzer(weak_phone_analyzer());
-        let mut rows = vec![json!({"customer_phone": "415 555 0142"})];
-        let stats = r_off.apply(&mut rows).expect("apply ok");
-        // No boost → candidate stays at score 0.1 → below 0.0 floor irrelevant,
-        // but the analyzer's default min_score is 0.0, so the result IS emitted
-        // with score 0.1. Redactor still rewrites it because anonymize replaces
-        // every result regardless of score. Adjust expectation: with context
-        // off there is no `supportive_keyword` and the rewrite is identical to
-        // pre-feature output (the regex match itself triggered redaction).
-        assert_eq!(rows[0]["customer_phone"], "<PHONE_NUMBER>");
         assert_eq!(stats.total, 1);
     }
 

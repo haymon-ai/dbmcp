@@ -5,13 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
-
 use crate::explain::ExplainForm;
 use crate::show::Show;
 
 /// Canonical identity of a relation, as the backend reports it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RelationId {
     /// Catalog or database.
     pub catalog: String,
@@ -33,7 +31,7 @@ impl RelationId {
 }
 
 /// A physical column of a catalog relation.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceRef {
     /// The relation.
     pub relation: RelationId,
@@ -52,7 +50,7 @@ impl SourceRef {
 }
 
 /// Where a reference, relation, or function use came from.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Origin {
     /// The analyzed statement itself.
     Query,
@@ -61,7 +59,7 @@ pub enum Origin {
 }
 
 /// The clause a non-projection column reference sits in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
     /// `JOIN … ON`, `USING`, or `NATURAL` keys.
     Join,
@@ -84,7 +82,7 @@ pub enum Role {
 }
 
 /// A column used outside the projection.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Reference {
     /// The physical column.
     pub source: SourceRef,
@@ -95,7 +93,7 @@ pub struct Reference {
 }
 
 /// The kind of a catalog relation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RelationKind {
     /// Ordinary table.
     Table,
@@ -112,7 +110,7 @@ pub enum RelationKind {
 }
 
 /// A catalog relation the statement touches.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RelationUse {
     /// Canonical identity.
     pub id: RelationId,
@@ -123,7 +121,7 @@ pub struct RelationUse {
 }
 
 /// A function the statement calls.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FunctionUse {
     /// Function name, case-folded per dialect.
     pub name: String,
@@ -134,7 +132,7 @@ pub struct FunctionUse {
 }
 
 /// A type the statement casts to.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TypeUse {
     /// Type name, case-folded per dialect.
     pub name: String,
@@ -145,7 +143,7 @@ pub struct TypeUse {
 }
 
 /// How a column's value reaches it from its sources.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     /// A literal `NULL`, possibly parenthesized or cast.
     Null,
@@ -174,7 +172,7 @@ impl Flow {
 }
 
 /// One column in a statement's result set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputColumn {
     /// Best-effort output name; informational only.
     pub name: String,
@@ -187,7 +185,7 @@ pub struct OutputColumn {
 }
 
 /// The kind of statement analyzed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StatementKind {
     /// A query: `SELECT`, set operation, or `VALUES`.
@@ -226,7 +224,7 @@ pub enum StatementKind {
 }
 
 /// A column a statement writes, with the physical columns feeding it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetColumn {
     /// The target column's actual name, or the new column's name on create.
     pub name: String,
@@ -243,7 +241,7 @@ pub struct TargetColumn {
 }
 
 /// The lineage of a single statement.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lineage {
     /// Output columns in result order; for writes, the `RETURNING` list; for `EXPLAIN`, the explained statement's.
     pub columns: Vec<OutputColumn>,

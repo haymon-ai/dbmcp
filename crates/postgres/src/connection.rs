@@ -94,16 +94,12 @@ impl PostgresConnection {
             pool.close().await;
         }
     }
+}
 
-    /// Resolves the cached pool for `target`, creating it lazily on miss.
-    ///
-    /// Kept crate-private so every tool path goes through the unified
-    /// [`Connection`] methods and cannot bypass timeout / error capture.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError`] if the underlying pool creation fails.
-    pub(crate) async fn pool(&self, target: Option<&str>) -> Result<PgPool, SqlError> {
+impl Connection for PostgresConnection {
+    type DB = sqlx::Postgres;
+
+    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
         let database = match target {
             Some(name) if !name.is_empty() => name,
             _ => self.default_database_name(),
@@ -121,14 +117,6 @@ impl PostgresConnection {
             .await;
 
         Ok(pool)
-    }
-}
-
-impl Connection for PostgresConnection {
-    type DB = sqlx::Postgres;
-
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
-        self.pool(target).await
     }
 
     fn query_timeout(&self) -> u64 {

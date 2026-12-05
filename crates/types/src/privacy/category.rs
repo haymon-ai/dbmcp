@@ -5,7 +5,7 @@
 //! enumerating every entity type.
 
 /// Closed set of PII categories tagging every built-in recognizer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     /// Names, dates of birth, employee IDs, generic personal data.
     Personal,

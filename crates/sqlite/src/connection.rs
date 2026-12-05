@@ -55,15 +55,6 @@ impl SqliteConnection {
         }
     }
 
-    /// Returns the single pool. Target is ignored (`SQLite` is single-file).
-    ///
-    /// Crate-private so every tool path goes through the unified
-    /// [`Connection`] methods and cannot bypass timeout / error capture.
-    #[allow(clippy::unused_async)]
-    pub(crate) async fn pool(&self, _target: Option<&str>) -> Result<SqlitePool, SqlError> {
-        Ok(self.pool.clone())
-    }
-
     /// Closes the single pool, awaiting a clean shutdown.
     ///
     /// Idempotent — `SqlitePool::close` is safe to call more than once.
@@ -75,8 +66,8 @@ impl SqliteConnection {
 impl Connection for SqliteConnection {
     type DB = sqlx::Sqlite;
 
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
-        self.pool(target).await
+    async fn pool(&self, _target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
+        Ok(self.pool.clone())
     }
 
     fn query_timeout(&self) -> u64 {

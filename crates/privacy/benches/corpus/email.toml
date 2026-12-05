@@ -3,9 +3,3 @@ positives = [
     "support+tickets@haymon.ai",
     "foo_bar.baz@sub.domain.co",
 ]
-
-negatives = [
-    "not-an-email",
-    "@nope.com",
-    "me@.com",
-]
