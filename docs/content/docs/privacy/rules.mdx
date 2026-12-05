@@ -76,7 +76,9 @@ A segment may also hold wildcards:
 - `*` matches any run of characters: `*` as a whole segment matches any name, `tenant_*` any name starting with `tenant_`, and `*.users.email` rules `users.email` in every schema.
 - The first segments take them too: `*.*.users.email` rules `users.email` in every database. `**` is rejected.
 
-Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Startup stops for a key an earlier wildcard already covers, since it could never apply: `users.ssn` or `*.tenant_*.users.ssn` after `*.*.*.ssn`. Two wildcards that only overlap, such as `*_id` and `user_*`, are not an error; put the narrower key first.
+Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one. Startup stops for a key whose every column earlier keys already match, since it could never apply: `users.ssn` or `*.tenant_*.users.ssn` after `*.*.*.ssn`. Earlier keys count together, even within one rule: `*.*.*.s*` after `*.*.*.ssn` and `*.*.*.*` never applies. A later key that only overlaps earlier ones, such as `user_*` after `*_id`, is not an error; put the narrower key first.
+
+A wildcard catalog counts as the catalog the backend always uses (`def` on MySQL and MariaDB, `main` on SQLite, `database.name` on PostgreSQL when set), so on MySQL `*.*.users.ssn` repeats `*.users.ssn`.
 
 Wildcard rules govern reads only: while any wildcard rule exists, every write (`write`, `CREATE VIEW` included, and `explain` of a write) is refused until the wildcard rule is removed; rule the columns exactly to write.
 

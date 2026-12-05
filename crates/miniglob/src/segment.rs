@@ -21,7 +21,7 @@ impl Segment {
     pub fn matches(&self, name: &str) -> bool {
         match self {
             Self::Exact(literal) => literal.0 == name,
-            Self::Glob(glob) => run(&glob.tokens, name.chars().map(Token::Char)),
+            Self::Glob(glob) => run(&glob.tokens, name.chars()),
         }
     }
 
@@ -54,23 +54,11 @@ pub(crate) enum Token {
     Star,
 }
 
-/// Reports whether `pattern` matches every name `key` matches.
-///
-/// A `*` of `key` is met only by a `*` of `pattern`, which absorbs any run of chars and stars.
-#[must_use]
-pub fn covers(pattern: &Segment, key: &Segment) -> bool {
-    match (pattern, key) {
-        (Segment::Exact(pattern), key) => key.as_exact() == Some(&pattern.0),
-        (Segment::Glob(pattern), Segment::Exact(key)) => run(&pattern.tokens, key.0.chars().map(Token::Char)),
-        (Segment::Glob(pattern), Segment::Glob(key)) => run(&pattern.tokens, key.tokens.iter().copied()),
-    }
-}
-
 /// Matches `pattern` against `subject`, backtracking to the last `*` on a mismatch.
-fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> bool {
+fn run(pattern: &[Token], mut subject: std::str::Chars<'_>) -> bool {
     let mut token = 0;
     // The last `*` seen and the subject it resumes from.
-    let mut star: Option<(usize, I)> = None;
+    let mut star: Option<(usize, std::str::Chars<'_>)> = None;
     loop {
         let rest = subject.clone();
         let Some(next) = subject.next() else {
@@ -83,7 +71,7 @@ fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> 
                 subject = rest;
                 continue;
             }
-            Some(Token::Char(c)) if next == Token::Char(*c) => {
+            Some(Token::Char(c)) if next == *c => {
                 token += 1;
                 continue;
             }
@@ -101,7 +89,7 @@ fn run<I: Iterator<Item = Token> + Clone>(pattern: &[Token], mut subject: I) -> 
 
 #[cfg(test)]
 mod tests {
-    use crate::{Segment, covers, parse};
+    use crate::{Segment, parse};
 
     /// Parses `pattern` as a one-segment key.
     fn segment(pattern: &str) -> Segment {
@@ -133,27 +121,6 @@ mod tests {
         ];
         for (pattern, name, matches_name) in cases {
             assert_eq!(segment(pattern).matches(name), matches_name, "{pattern} {name}");
-        }
-    }
-
-    #[test]
-    fn covers_needs_a_star_of_the_pattern_for_each_star_of_the_key() {
-        let cases = [
-            ("*", "ssn", true),
-            ("*", "tenant_*", true),
-            ("*", "*", true),
-            ("ssn", "ssn", true),
-            ("ssn", "SSN", true),
-            ("ssn", "other", false),
-            ("ssn", "*", false),
-            ("a*", "*", false),
-            ("*_id", "user_*", false),
-            ("*_id", "*_user_id", true),
-            ("tenant_*", "tenant_*_x", true),
-            ("*_*", "*", false),
-        ];
-        for (pattern, key, covered) in cases {
-            assert_eq!(covers(&segment(pattern), &segment(key)), covered, "{pattern} {key}");
         }
     }
 }

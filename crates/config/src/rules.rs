@@ -9,8 +9,6 @@
 //! Reasons are value-free: they name the rule and the item index, never a
 //! column key.
 
-use std::collections::HashMap;
-
 use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
@@ -18,7 +16,7 @@ use crate::choices;
 use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::Node;
-use dbmcp_miniglob::{Segment, covers, fold, parse};
+use dbmcp_miniglob::{Segment, first_match, fold, parse, shadowed};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
 
@@ -168,16 +166,32 @@ pub(crate) fn resolve(
             );
         }
     }
-    errors.extend(repeats(&resolved));
+    errors.extend(repeats(&resolved, catalog.as_deref()));
     into_result(errors).map(|()| resolved)
 }
 
-/// Reports each column listed again, and each key an earlier wildcard rule covers.
-fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
+/// Reports each column listed again, and each key earlier keys shadow.
+///
+/// A wildcard catalog that matches a non-empty `catalog` counts as `catalog`;
+/// the backend never fills an empty one.
+fn repeats(columns: &[privacy::ColumnRule], catalog: Option<&str>) -> Vec<Diagnostic> {
+    let catalog = catalog.filter(|catalog| !catalog.is_empty());
+    let keys: Vec<[Segment; 4]> = columns
+        .iter()
+        .map(|column| {
+            let mut key = column.key.clone();
+            if let Some(catalog) = catalog
+                && key[0].matches(catalog)
+            {
+                key[0] = Segment::exact(catalog);
+            }
+            key
+        })
+        .collect();
     let mut errors = Vec::new();
-    let mut seen: HashMap<&[Segment; 4], &privacy::ColumnRule> = HashMap::new();
-    for (index, column) in columns.iter().enumerate() {
-        if let Some(first) = seen.get(&column.key) {
+    for (index, (column, key)) in columns.iter().zip(&keys).enumerate() {
+        if let Some(first) = keys[..index].iter().position(|earlier| earlier == key) {
+            let first = &columns[first];
             let error = if first.name == column.name {
                 ConfigError::PrivacyRuleRepeat {
                     rule: column.name.clone(),
@@ -194,25 +208,24 @@ fn repeats(columns: &[privacy::ColumnRule]) -> Vec<Diagnostic> {
             errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
             continue;
         }
-        // First match wins, so a covered key never applies.
-        if let Some(other) = columns[..index].iter().find(|earlier| {
-            earlier.is_wildcard()
-                && earlier
-                    .key
-                    .iter()
-                    .zip(&column.key)
-                    .all(|(pattern, key)| covers(pattern, key))
-        }) {
-            errors.push(
-                Diagnostic::new(ConfigError::PrivacyRuleShadowed {
-                    rule: column.name.clone(),
-                    item: column.item,
-                    other: other.name.clone(),
-                })
-                .involving(&[env::PRIVACY_RULES]),
-            );
+        if !shadowed(key, &keys[..index]) {
+            continue;
         }
-        seen.insert(&column.key, column);
+        let mut others = Vec::new();
+        for (at, candidate) in keys[..index].iter().enumerate() {
+            let name = &columns[at].name;
+            if !others.contains(name) && first_match(key, candidate, &keys[..at]) {
+                others.push(name.clone());
+            }
+        }
+        errors.push(
+            Diagnostic::new(ConfigError::PrivacyRuleShadowed {
+                rule: column.name.clone(),
+                item: column.item,
+                others,
+            })
+            .involving(&[env::PRIVACY_RULES]),
+        );
     }
     errors
 }
@@ -447,9 +460,9 @@ mod tests {
             emails(
                 database::Backend::Postgres,
                 Some("shop"),
-                &["*.users.email", "*.*.users.email"]
+                &["*.users.email", "*.*.orders.email"]
             ),
-            Ok(keys(&["shop.*.users.email", "*.*.users.email"]))
+            Ok(keys(&["shop.*.users.email", "*.*.orders.email"]))
         );
         assert_eq!(
             emails(
@@ -524,8 +537,7 @@ mod tests {
                 &[("hash-all", &["*.*.*.ssn"]), ("ssn-mask", &["users.ssn"])]
             ),
             Err(vec![
-                "privacy.rules: ssn-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
-                    .to_owned()
+                "privacy.rules: ssn-mask: columns: item 0 can never apply; rule hash-all matches it first".to_owned()
             ])
         );
         // An exact key before the wildcard narrows it and stays allowed.
@@ -548,7 +560,7 @@ mod tests {
                 &[("hash-all", &["*.*.*.ssn"]), ("tenant-mask", &["*.tenant_*.users.ssn"])]
             ),
             Err(vec![
-                "privacy.rules: tenant-mask: columns: item 0 can never apply; wildcard rule hash-all matches it first"
+                "privacy.rules: tenant-mask: columns: item 0 can never apply; rule hash-all matches it first"
                     .to_owned()
             ])
         );
@@ -569,6 +581,109 @@ mod tests {
                 &[("a", &["*.*.*.a*"]), ("all", &["*.*.*.*"])]
             ),
             Ok(keys(&["*.*.*.a*", "*.*.*.*"]))
+        );
+    }
+
+    #[test]
+    fn a_shadowed_key_names_each_rule_that_matches_some_of_it_first() {
+        // ids wins users.user_id before all or its own second item can.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[
+                    ("emails", &["*.*.*.email"]),
+                    ("ids", &["*.*.*.*_id", "*.*.*.user_*"]),
+                    ("all", &["*.*.*.*"]),
+                    ("users", &["users.user_id"]),
+                ]
+            ),
+            Err(vec![
+                "privacy.rules: users: columns: item 0 can never apply; rule ids matches it first".to_owned()
+            ])
+        );
+        // ssn wins ssn, all every other s* column.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some("shop"),
+                &[("ssn", &["*.*.*.ssn"]), ("all", &["*.*.*.*"]), ("s", &["*.*.*.s*"]),]
+            ),
+            Err(vec![
+                "privacy.rules: s: columns: item 0 can never apply; rules ssn, all collectively match it first"
+                    .to_owned()
+            ])
+        );
+        // An earlier item of the same rule counts too.
+        assert_eq!(
+            emails(
+                database::Backend::Postgres,
+                Some("shop"),
+                &["*.*.*.email", "users.email"]
+            ),
+            Err(vec![
+                "privacy.rules: emails: columns: item 1 can never apply; rule emails matches it first".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_key_that_matches_no_column_is_kept() {
+        // An empty database.name fills an empty catalog; the rule stays.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some(""),
+                &[("all", &["*.*.*.*"]), ("emails", &["users.email"])]
+            ),
+            Ok(vec![
+                parse("*.*.*.*", '.').expect("valid key"),
+                vec![
+                    Segment::exact(""),
+                    Segment::exact("public"),
+                    Segment::exact("users"),
+                    Segment::exact("email"),
+                ]
+            ])
+        );
+        // Nor does a wildcard catalog read as the empty one.
+        assert_eq!(
+            resolved(
+                database::Backend::Postgres,
+                Some(""),
+                &[("a", &["public.users.ssn"]), ("b", &["*.public.users.ssn"])]
+            ),
+            Ok(vec![
+                vec![
+                    Segment::exact(""),
+                    Segment::exact("public"),
+                    Segment::exact("users"),
+                    Segment::exact("ssn"),
+                ],
+                parse("*.public.users.ssn", '.').expect("valid key"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_wildcard_catalog_reads_as_the_catalog_the_backend_fills() {
+        assert_eq!(
+            resolved(
+                database::Backend::Mysql,
+                None,
+                &[("a", &["*.users.ssn"]), ("b", &["*.*.users.ssn"])]
+            ),
+            Err(vec!["privacy.rules: b: columns: item 0 is also in rule a".to_owned()])
+        );
+        assert_eq!(
+            resolved(
+                database::Backend::Mysql,
+                None,
+                &[("a", &["*.users.*"]), ("b", &["*.*.users.ssn"])]
+            ),
+            Err(vec![
+                "privacy.rules: b: columns: item 0 can never apply; rule a matches it first".to_owned()
+            ])
         );
     }
 
