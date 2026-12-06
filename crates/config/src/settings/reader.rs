@@ -204,6 +204,7 @@ fn check(
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::fs;
     use std::path::PathBuf;
 
@@ -308,10 +309,7 @@ mod tests {
         assert_eq!(settings.get(env::DB_HOST), Some(&Value::Text("process".into())));
         assert_eq!(settings.source(env::DB_HOST), Some(&Source::Env("DBMCP_DB_HOST")));
         assert_eq!(settings.get(env::DB_USER), Some(&Value::Text("file".into())));
-        assert!(matches!(
-            settings.source(env::DB_USER),
-            Some(Source::EnvFile { line: 2, .. })
-        ));
+        assert_matches!(settings.source(env::DB_USER), Some(Source::EnvFile { line: 2, .. }));
         assert_eq!(settings.get(env::DB_PORT), Some(&Value::Int(1111)));
         assert_eq!(settings.source(env::DB_PORT), Some(&inputs.file(4, 9)));
         assert_eq!(settings.get(env::DB_NAME), None);

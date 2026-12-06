@@ -204,11 +204,7 @@ fn writes(
     };
     // A `hash`-ruled column the facts lack (no facts, or a descendant's own
     // column) has every fact.
-    let mut columns = names
-        .facts
-        .get(target)
-        .map(|facts| facts.columns.clone())
-        .unwrap_or_default();
+    let mut columns = names.facts.get(target).map_or_default(|facts| facts.columns.clone());
     for rule in &config.rules {
         let name = column_of(rule)?;
         if rule.operator == privacy::Operator::Hash

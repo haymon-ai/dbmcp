@@ -1,5 +1,6 @@
 //! Unit tests for catalog-aware lineage, one per resolution rule and error.
 
+use std::assert_matches;
 use std::collections::BTreeSet;
 
 use crate::{
@@ -95,8 +96,9 @@ fn r(source: &str, role: Role) -> (String, Role) {
 /// Asserts that analyzing `sql` fails with `Unsupported`.
 fn assert_unsupported(sql: &str, dialect: Dialect, catalog: &Catalog) {
     let result = analyze(sql, dialect, catalog);
-    assert!(
-        matches!(result, Err(LineageError::Unsupported(_))),
+    assert_matches!(
+        result,
+        Err(LineageError::Unsupported(_)),
         "{sql}: expected Unsupported, got {result:?}"
     );
 }
@@ -728,8 +730,8 @@ fn star_without_from_errors() {
 
 #[test]
 fn parse_and_statement_count_errors() {
-    assert!(matches!(pg("SELEC 1"), Err(LineageError::Parse(_))));
-    assert!(matches!(pg(""), Err(LineageError::Parse(_))));
+    assert_matches!(pg("SELEC 1"), Err(LineageError::Parse(_)));
+    assert_matches!(pg(""), Err(LineageError::Parse(_)));
     assert_eq!(pg("SELECT 1; SELECT 2"), Err(LineageError::MultiStatement));
 }
 
@@ -752,7 +754,7 @@ fn nesting_resolves_up_to_the_parser_recursion_limit() {
         .expect("no stack overflow");
     let lineage = lineage.expect("analyze");
     assert_eq!(columns(&lineage), vec![col("id", &["users.id"])]);
-    assert!(matches!(result, Err(LineageError::Parse(_))), "{result:?}");
+    assert_matches!(result, Err(LineageError::Parse(_)));
 }
 
 #[test]
@@ -1319,8 +1321,9 @@ fn whole_row_references_are_postgres_only() {
             "SELECT f(u.*) FROM users u",
         ] {
             let result = analyze(sql, dialect, &fixture());
-            assert!(
-                matches!(result, Err(LineageError::ColumnNotFound { .. })),
+            assert_matches!(
+                result,
+                Err(LineageError::ColumnNotFound { .. }),
                 "{sql} on {dialect:?}: {result:?}"
             );
         }
@@ -1338,7 +1341,7 @@ fn subscripted_qualified_column_binds_the_column() {
     .expect("analyze");
     assert_eq!(names(&lineage.columns[0].sources), vec!["orders.tags"]);
     let result = analyze("SELECT o.nosuch[1] FROM orders o", Dialect::Postgres, &catalog);
-    assert!(matches!(result, Err(LineageError::ColumnNotFound { .. })), "{result:?}");
+    assert_matches!(result, Err(LineageError::ColumnNotFound { .. }));
 }
 
 #[test]
@@ -1567,10 +1570,10 @@ fn view_without_body_or_query_body_is_rejected() {
     let catalog = with_view(fixture(), None, "v", &["id"], "DELETE FROM users");
     assert_unsupported("SELECT * FROM v", Dialect::Postgres, &catalog);
     let catalog = with_view(fixture(), None, "v", &["id"], "SELEC id");
-    assert!(matches!(
+    assert_matches!(
         analyze("SELECT * FROM v", Dialect::Postgres, &catalog),
         Err(LineageError::Parse(message)) if message.starts_with("view `v`: ")
-    ));
+    );
 }
 
 #[test]
@@ -1855,7 +1858,7 @@ fn ctas_with_column_definitions_is_unsupported() {
         Dialect::Postgres,
         &Catalog::new(),
     );
-    assert!(matches!(result, Err(LineageError::Unsupported(_))), "{result:?}");
+    assert_matches!(result, Err(LineageError::Unsupported(_)));
     for dialect in [Dialect::Postgres, Dialect::Mysql] {
         assert_unsupported(
             "CREATE TABLE t2 (uid INT, mail TEXT) AS SELECT id, email FROM users",
@@ -1888,10 +1891,7 @@ fn create_checks_guard_ctas_and_views() {
 fn vacant_name_is_unknown_outside_a_create() {
     for sql in ["SELECT * FROM t2", "DROP TABLE t2", "INSERT INTO t2 VALUES (1)"] {
         let result = on(sql, Dialect::Postgres);
-        assert!(
-            matches!(result, Err(LineageError::UnknownRelation { .. })),
-            "{sql}: {result:?}"
-        );
+        assert_matches!(result, Err(LineageError::UnknownRelation { .. }), "{sql}: {result:?}");
     }
 }
 
@@ -1922,10 +1922,7 @@ fn drop_if_exists_of_vacant_name_has_no_target() {
         "TRUNCATE IF EXISTS ghost",
     ] {
         let result = analyze(sql, Dialect::Postgres, &catalog);
-        assert!(
-            matches!(result, Err(LineageError::UnknownRelation { .. })),
-            "{sql}: {result:?}"
-        );
+        assert_matches!(result, Err(LineageError::UnknownRelation { .. }), "{sql}: {result:?}");
     }
 }
 
@@ -2386,7 +2383,7 @@ fn statements_the_parser_rejects_fail_closed() {
         ),
     ] {
         let result = on(sql, dialect);
-        assert!(matches!(result, Err(LineageError::Parse(_))), "{sql}: {result:?}");
+        assert_matches!(result, Err(LineageError::Parse(_)), "{sql}: {result:?}");
     }
 }
 
@@ -2585,10 +2582,7 @@ fn insert_select_star_without_column_list_maps_by_catalog_order() {
 #[test]
 fn insert_value_count_must_match_target_columns() {
     let result = on("INSERT INTO archive SELECT id, email FROM users", Dialect::Postgres);
-    assert!(
-        matches!(result, Err(LineageError::ColumnCountMismatch { .. })),
-        "{result:?}"
-    );
+    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }));
 }
 
 #[test]
@@ -2700,7 +2694,7 @@ fn mysql_multi_table_update_writes_the_assigned_table() {
         "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.email = 1, o.total = 2",
         Dialect::Mysql,
     );
-    assert!(matches!(result, Err(LineageError::Unsupported(_))), "{result:?}");
+    assert_matches!(result, Err(LineageError::Unsupported(_)));
 }
 
 #[test]
@@ -2786,10 +2780,7 @@ fn writes_through_views_and_derived_tables_are_rejected() {
 #[test]
 fn insert_column_list_shorter_than_select_errors() {
     let result = pg("INSERT INTO users (id) SELECT id, user_id FROM orders");
-    assert!(
-        matches!(result, Err(LineageError::ColumnCountMismatch { .. })),
-        "{result:?}"
-    );
+    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }));
 }
 
 #[test]

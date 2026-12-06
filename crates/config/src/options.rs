@@ -24,5 +24,5 @@ pub struct LoadOptions {
 /// Returns the user's home directory, treating an empty path as absent.
 #[must_use]
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::home_dir().filter(|home| !home.as_os_str().is_empty())
+    std::env::home_dir().filter(|home| !home.is_empty())
 }

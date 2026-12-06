@@ -340,8 +340,7 @@ fn temp_first(search_path: &str, first: &str, user: &str) -> bool {
     for element in search_path.split(',') {
         let element = element.trim();
         let name = element
-            .strip_prefix('"')
-            .and_then(|quoted| quoted.strip_suffix('"'))
+            .strip_circumfix('"', '"')
             .map_or_else(|| element.to_ascii_lowercase(), str::to_owned);
         if name.starts_with("pg_temp") {
             return true;
@@ -561,7 +560,7 @@ fn vacant(probe: &Probe, name: &WrittenName, reference: &RelationRef, schema_exi
 /// Strips the whitespace and trailing semicolon `pg_get_viewdef` wraps a query in.
 fn view_query(body: &str) -> String {
     let body = body.trim();
-    body.strip_suffix(';').unwrap_or(body).trim().to_owned()
+    body.trim_suffix(';').trim().to_owned()
 }
 
 /// Labels the `SQLSTATE` of a database error that may echo a value.
@@ -938,6 +937,7 @@ mod tests {
     /// Tests against the seeded database; `#[ignore]`d outside `./tests/run.sh` and CI.
     mod db {
         use sqlx::SqlStr;
+        use std::assert_matches;
 
         use super::*;
 
@@ -1239,10 +1239,10 @@ mod tests {
                     (1, users, Some("email".to_owned())),
                 ]
             );
-            assert!(matches!(
+            assert_matches!(
                 origins(row.columns(), &Owners::new()),
                 Err(Stop::Refused(Refusal::Unresolved(0)))
-            ));
+            );
         }
     }
 }

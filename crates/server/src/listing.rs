@@ -137,7 +137,7 @@ pub async fn paginate<T, E>(
     fetch: impl AsyncFnOnce(Page) -> Result<Vec<T>, E>,
 ) -> Result<(Vec<T>, Option<Cursor>), E> {
     let page = Page {
-        offset: cursor.map_or(0, |c| c.offset),
+        offset: cursor.map_or_default(|c| c.offset),
         size: page_size,
     };
     let rows = fetch(page).await?;

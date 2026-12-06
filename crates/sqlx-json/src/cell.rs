@@ -143,6 +143,7 @@ fn bigdecimal_to_json(value: &BigDecimal) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use std::str::FromStr;
 
     fn dec(s: &str) -> BigDecimal {
@@ -183,7 +184,7 @@ mod tests {
         let v1 = bigdecimal_to_json(&dec("99999999999999999999.99"));
         let v2 = bigdecimal_to_json(&dec("99999999999999999999.99"));
         assert_eq!(v1, v2);
-        assert!(matches!(v1, Value::String(_)));
+        assert_matches!(v1, Value::String(_));
     }
 
     #[test]
@@ -197,13 +198,13 @@ mod tests {
     #[test]
     fn boundary_15_digit_fraction_is_number() {
         let v = bigdecimal_to_json(&dec("12345678901234.5"));
-        assert!(matches!(v, Value::Number(_)));
+        assert_matches!(v, Value::Number(_));
     }
 
     #[test]
     fn boundary_16_digit_fraction_is_string() {
         let v = bigdecimal_to_json(&dec("12345678901234.56"));
-        assert!(matches!(v, Value::String(_)));
+        assert_matches!(v, Value::String(_));
     }
 
     #[test]
@@ -219,7 +220,7 @@ mod tests {
     #[test]
     fn high_precision_fraction_is_string() {
         let v = bigdecimal_to_json(&dec("0.123456789012345678"));
-        assert!(matches!(v, Value::String(_)));
+        assert_matches!(v, Value::String(_));
     }
 
     #[test]
@@ -228,7 +229,7 @@ mod tests {
         // magnitude exceeds 2^53, so canonical form must emit as string —
         // `Display` writes scientific form past its zero-threshold.
         let v = bigdecimal_to_json(&dec("1000000000000000000000000000000"));
-        assert!(matches!(v, Value::String(_)));
+        assert_matches!(v, Value::String(_));
     }
 
     #[test]

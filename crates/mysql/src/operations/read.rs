@@ -55,7 +55,7 @@ impl MysqlHandler {
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 
-        let start = cursor.map_or(0, |c| c.offset);
+        let start = cursor.map_or_default(|c| c.offset);
         let page_size = Some(usize::from(self.config.page_size));
         let (sql, offset, size) = match kind {
             StatementKind::Select => {

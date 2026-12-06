@@ -14,6 +14,7 @@ use rmcp::model::{
 };
 use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
+use std::assert_matches;
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
 fn server(read_only: bool) -> Server<SqliteHandler> {
@@ -214,16 +215,16 @@ async fn test_call_unknown_tool_is_protocol_error() {
 #[tokio::test]
 async fn test_unadvertised_list_methods_are_method_not_found() {
     common::run_with_client(server(true), |peer| async move {
-        assert!(
-            matches!(peer.list_resources(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND),
+        assert_matches!(
+            peer.list_resources(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND,
             "resources/list must be method-not-found"
         );
-        assert!(
-            matches!(peer.list_resource_templates(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND),
+        assert_matches!(
+            peer.list_resource_templates(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND,
             "resources/templates/list must be method-not-found"
         );
-        assert!(
-            matches!(peer.list_prompts(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND),
+        assert_matches!(
+            peer.list_prompts(None).await, Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND,
             "prompts/list must be method-not-found"
         );
     })

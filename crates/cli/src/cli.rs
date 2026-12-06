@@ -35,7 +35,6 @@ pub(crate) fn command(bin: &'static str, version: &'static str) -> clap::Command
 /// `bin` and `version` are the installed binary's name and version, used
 /// in `--help` and `--version`. Must run inside a Tokio runtime. A global
 /// tracing subscriber that is already installed is kept.
-#[allow(clippy::result_large_err)]
 pub async fn run(bin: &'static str, version: &'static str) -> Result<(), Error> {
     let parsed = command(bin, version)
         .try_get_matches()

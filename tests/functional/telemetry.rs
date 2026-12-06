@@ -27,10 +27,7 @@ fn exports(container: &str) -> Vec<Value> {
 
 /// The metric names of every resource in `export` whose `test.run` is `run`.
 fn metrics_of_run(export: &Value, run: &str) -> Vec<String> {
-    let resources = export["resourceMetrics"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let resources = export["resourceMetrics"].as_array().map_or_default(Vec::as_slice);
     resources
         .iter()
         .filter(|resource| {

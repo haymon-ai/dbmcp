@@ -73,7 +73,6 @@ const _: () =
 ///
 /// Never in practice: the HTTP config is always built alongside the
 /// `http` transport.
-#[allow(clippy::result_large_err)]
 pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
     if config.database.read_only {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
@@ -105,7 +104,6 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
 }
 
 /// Builds one backend handler with `factory`, serves its transport, then closes its pools.
-#[allow(clippy::result_large_err)]
 async fn run<H: ToolHandler>(
     config: &Config,
     telemetry: Telemetry,
@@ -171,7 +169,6 @@ async fn run<H: ToolHandler>(
 /// Answers the handshake with a failed start beside the telemetry close.
 ///
 /// The client gets the error without waiting for the export.
-#[allow(clippy::result_large_err)]
 async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), ErrorKind> {
     let answer = Answer::new(&error, Some(config));
     let respond = async move {
@@ -410,7 +407,7 @@ mod tests {
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
-            (Err(ErrorKind::Transport(transport)), ExitReason::Transport),
+            (Err(ErrorKind::Transport(Box::new(transport))), ExitReason::Transport),
             (Err(ErrorKind::Config(config)), ExitReason::Other),
         ];
         for (ended, reason) in cases {

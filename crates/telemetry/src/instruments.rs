@@ -544,11 +544,7 @@ mod tests {
         }
 
         fn points(&self, name: &str) -> Vec<Point> {
-            let mut points = self
-                .export()
-                .remove(name)
-                .map(|metric| metric.points)
-                .unwrap_or_default();
+            let mut points = self.export().remove(name).map_or_default(|metric| metric.points);
             points.sort();
             points
         }

@@ -54,23 +54,24 @@ impl Score {
 mod tests {
     use super::{MAX_SCORE, MIN_SCORE, Score};
     use crate::error::PatternError;
+    use std::assert_matches;
 
     #[test]
     fn rejects_nan() {
         let err = Score::new(f32::NAN).unwrap_err();
-        assert!(matches!(err, PatternError::InvalidScore { value } if value.is_nan()));
+        assert_matches!(err, PatternError::InvalidScore { value } if value.is_nan());
     }
 
     #[test]
     fn rejects_above_one() {
         let err = Score::new(1.0001).unwrap_err();
-        assert!(matches!(err, PatternError::InvalidScore { .. }));
+        assert_matches!(err, PatternError::InvalidScore { .. });
     }
 
     #[test]
     fn rejects_below_zero() {
         let err = Score::new(-0.0001).unwrap_err();
-        assert!(matches!(err, PatternError::InvalidScore { .. }));
+        assert_matches!(err, PatternError::InvalidScore { .. });
     }
 
     #[test]

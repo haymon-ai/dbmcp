@@ -218,6 +218,7 @@ fn values(row: Value) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::convert::Infallible;
 
     use dbmcp_truncate::Caps;
@@ -315,7 +316,7 @@ mod tests {
         let stop = settle(Some(tx), Access::Write, planned(&config, true), echoing, unfit)
             .await
             .expect_err("refused");
-        assert!(matches!(stop, Stop::Unfit(Unfit::Unplanned(0))), "{stop}");
+        assert_matches!(stop, Stop::Unfit(Unfit::Unplanned(0)), "{stop}");
         assert_eq!(rows(&mut conn).await, 0);
     }
 
@@ -335,7 +336,7 @@ mod tests {
                     "query failed (code X): error detail withheld under column policy"
                 );
             } else {
-                assert!(matches!(stop, Stop::Sql(_)), "{stop}");
+                assert_matches!(stop, Stop::Sql(_), "{stop}");
             }
             assert_eq!(rows(&mut conn).await, 0);
         }
@@ -359,7 +360,7 @@ mod tests {
         )
         .await
         .expect_err("COMMIT fails");
-        assert!(matches!(stop, Stop::Withheld(ref label) if label == "code X"), "{stop}");
+        assert_matches!(stop, Stop::Withheld(ref label) if label == "code X", "{stop}");
     }
 
     #[tokio::test]
@@ -369,7 +370,7 @@ mod tests {
         let stop = settle::<sqlx::Sqlite, _>(None, Access::Write, planned(&config, true), echoing, failed)
             .await
             .expect_err("fails");
-        assert!(matches!(stop, Stop::Withheld(_)), "{stop}");
+        assert_matches!(stop, Stop::Withheld(_), "{stop}");
     }
 
     #[test]
@@ -377,12 +378,12 @@ mod tests {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
         let missing = admit(None, Access::Read, false).expect_err("no redactor");
-        assert!(
-            matches!(missing, SqlError::ColumnPolicy(ref message, None) if message.contains("column policy")),
+        assert_matches!(
+            missing, SqlError::ColumnPolicy(ref message, None) if message.contains("column policy"),
             "{missing}"
         );
         let write = admit(Some(&redactor), Access::Write, true).expect_err("read-only");
-        assert!(matches!(write, SqlError::ReadOnlyViolation), "{write}");
+        assert_matches!(write, SqlError::ReadOnlyViolation, "{write}");
         assert!(admit(Some(&redactor), Access::Read, true).is_ok());
         assert!(admit(Some(&redactor), Access::Write, false).is_ok());
     }
@@ -390,11 +391,11 @@ mod tests {
     #[test]
     fn split_moves_only_database_errors_out() {
         assert!(TestStop::split(Err::<(), _>(TestStop::Sql(sqlx::Error::RowNotFound))).is_err());
-        assert!(matches!(
+        assert_matches!(
             TestStop::split(Err::<(), _>(TestStop::Unfit(Unfit::Unplanned(0)))),
             Ok(Err(Stop::Unfit(_)))
-        ));
-        assert!(matches!(TestStop::split(Ok::<_, TestStop>(())), Ok(Ok(()))));
+        );
+        assert_matches!(TestStop::split(Ok::<_, TestStop>(())), Ok(Ok(())));
     }
 
     #[tokio::test]
@@ -434,7 +435,7 @@ mod tests {
             let text = stop.to_string();
             let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert!(matches!(error, SqlError::Withheld(_)), "{error:?}");
+            assert_matches!(error, SqlError::Withheld(_));
             assert_eq!(error.to_string(), text);
         }
     }
@@ -462,10 +463,8 @@ mod tests {
             let text = stop.to_string();
             let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert!(
-                matches!(error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate),
-                "{error:?}"
-            );
+            assert_matches!(
+                error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate);
         }
     }
 
@@ -489,7 +488,7 @@ mod tests {
             .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
             .await
             .expect_err("unchecked rows are refused");
-        assert!(matches!(error, SqlError::Redaction(_)), "{error:?}");
+        assert_matches!(error, SqlError::Redaction(_));
         assert_eq!(error.kind(), None);
     }
 }

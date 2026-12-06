@@ -216,6 +216,7 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     /// Counts rows of an endless recursive CTE; only a timeout stops it.
     const ENDLESS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) FROM c";
@@ -308,10 +309,7 @@ mod tests {
             .execute_json("CREATE TABLE t (id INTEGER)", None, 0, |_| {})
             .await
             .expect_err("read-only connection must reject writes");
-        assert!(
-            matches!(error, SqlError::ReadOnlyViolation),
-            "unexpected error: {error}"
-        );
+        assert_matches!(error, SqlError::ReadOnlyViolation, "unexpected error: {error}");
     }
 
     #[tokio::test]
@@ -335,10 +333,7 @@ mod tests {
             .read_json(ENDLESS, None, 1, |_| {})
             .await
             .expect_err("endless read must time out");
-        assert!(
-            matches!(error, SqlError::QueryTimeout { .. }),
-            "unexpected error: {error}"
-        );
+        assert_matches!(error, SqlError::QueryTimeout { .. }, "unexpected error: {error}");
         connection
             .execute_json("INSERT INTO t (a) VALUES (1)", None, connection.query_timeout(), |_| {})
             .await

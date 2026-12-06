@@ -733,6 +733,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn refusals_map_to_their_gates() {
@@ -776,7 +777,7 @@ mod tests {
         assert!(probe(2).same("Users", "users", "app"));
         assert_eq!(probe(0).created("New"), "New");
         assert_eq!(probe(1).created("New"), "new");
-        assert!(matches!(
+        assert_matches!(
             probe(2)
                 .branch(&Lookup {
                     schema: "App".into(),
@@ -784,7 +785,7 @@ mod tests {
                 })
                 .0,
             Match::Folded
-        ));
+        );
     }
 
     #[test]
@@ -1075,10 +1076,8 @@ mod tests {
                 .await
                 .err()
                 .expect("mismatch refuses");
-            assert!(
-                matches!(stop, Stop::Refused(Refusal::BackendMismatch(BackendMismatch { configured: c, server: s })) if c == configured && s == server),
-                "{stop:?}"
-            );
+            assert_matches!(
+                stop, Stop::Refused(Refusal::BackendMismatch(BackendMismatch { configured: c, server: s })) if c == configured && s == server);
         }
     }
 }

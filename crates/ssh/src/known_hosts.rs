@@ -68,7 +68,7 @@ impl KnownHosts {
 
     /// Parses `known_hosts` text, skipping blank, comment, and malformed lines.
     pub(crate) fn parse(text: &str) -> Self {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let text = text.trim_prefix('\u{feff}');
         let mut entries = Vec::new();
         for (index, raw) in text.split('\n').enumerate() {
             let number = index + 1;
@@ -161,7 +161,7 @@ pub(crate) fn preferred(recorded: &[Algorithm], default: &[Algorithm]) -> Vec<Al
 pub(crate) fn append(path: &Path, name: &str, key: &PublicKey) -> io::Result<()> {
     let entry = entry(name, key).map_err(io::Error::other)?;
 
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+    if let Some(dir) = path.parent().filter(|dir| !dir.is_empty()) {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]

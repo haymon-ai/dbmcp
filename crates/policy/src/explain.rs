@@ -235,11 +235,7 @@ pub(crate) fn prune(dialect: Dialect, names: &[String], rows: &mut [Vec<Value>])
 
 /// Checks the four `EXPLAIN QUERY PLAN` columns; rows stay unchanged.
 fn sqlite(names: &[String], rows: &[Vec<Value>]) -> Result<(), RedactionError> {
-    if names == SQLITE_COLUMNS && rows.iter().all(|row| row.len() == SQLITE_COLUMNS.len()) {
-        Ok(())
-    } else {
-        Err(unexpected())
-    }
+    (names == SQLITE_COLUMNS && rows.iter().all(|row| row.len() == SQLITE_COLUMNS.len())).ok_or_else(unexpected)
 }
 
 /// Prunes the one `EXPLAIN` text cell of a format v1 plan, keeping it text.

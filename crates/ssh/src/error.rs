@@ -79,7 +79,7 @@ pub enum SshError {
         target: String,
         /// Underlying SSH error.
         #[source]
-        source: russh::Error,
+        source: Box<russh::Error>,
     },
 
     /// The TCP dial, handshake, and authentication exceeded the deadline.
@@ -109,7 +109,7 @@ pub enum SshError {
         target: String,
         /// Underlying SSH error.
         #[source]
-        source: russh::Error,
+        source: Box<russh::Error>,
     },
 
     /// The `known_hosts` file exists but could not be read.
@@ -216,7 +216,7 @@ pub enum SshError {
         target: String,
         /// Underlying SSH error.
         #[source]
-        source: russh::Error,
+        source: Box<russh::Error>,
     },
 }
 
@@ -228,10 +228,10 @@ mod tests {
     fn display_includes_source_exactly_once() {
         let err = SshError::Connect {
             target: "bastion:22".into(),
-            source: russh::Error::IO(std::io::Error::new(
+            source: Box::new(russh::Error::IO(std::io::Error::new(
                 std::io::ErrorKind::ConnectionRefused,
                 "Connection refused",
-            )),
+            ))),
         };
         let rendered = err.to_string();
         assert!(

@@ -6,6 +6,7 @@
 //! Windows retries a refused connect for about two seconds. The timing
 //! bounds are generous for loaded machines.
 
+use std::assert_matches;
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
@@ -593,7 +594,7 @@ fn agent_all_dead_addresses_report_a_timeout() {
     let two = Tarpit::v4();
     let agent = eyeballs_agent(Fixed::one("svc.test", &[one.addr, two.addr]), ms(1000), None);
     let (result, elapsed) = post(&agent, "http://svc.test:0/v1/metrics", b"x");
-    assert!(matches!(result, Err(ureq::Error::Timeout(_))), "{result:?}");
+    assert_matches!(result, Err(ureq::Error::Timeout(_)));
     within(elapsed, 950, 1300);
 }
 
@@ -641,7 +642,7 @@ fn agent_read_timeout_is_a_ureq_timeout() {
     let server = Server::start(Mode::Hang);
     let agent = eyeballs_agent(Fixed::one("svc.test", &[server.addr]), ms(800), None);
     let (result, elapsed) = post(&agent, &url(&server), b"x");
-    assert!(matches!(result, Err(ureq::Error::Timeout(_))), "{result:?}");
+    assert_matches!(result, Err(ureq::Error::Timeout(_)));
     within(elapsed, 750, 1200);
 }
 

@@ -34,8 +34,7 @@ pub(crate) fn metrics_url(base: &str) -> Result<String, ConfigError> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err(ConfigError::TelemetryEndpointUserinfo);
     }
-    let path = url.path();
-    let path = path.strip_suffix('/').unwrap_or(path);
+    let path = url.path().trim_suffix('/');
     if path.ends_with("/v1/metrics") {
         return Err(ConfigError::TelemetryEndpointSignalPath);
     }

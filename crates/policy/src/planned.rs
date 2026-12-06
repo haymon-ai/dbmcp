@@ -148,6 +148,7 @@ mod tests {
     use dbmcp_privacy::ShapeError;
     use dbmcp_privacy::cells::PlannedColumn;
     use serde_json::json;
+    use std::assert_matches;
 
     use dbmcp_miniglob::Segment;
 
@@ -335,7 +336,7 @@ mod tests {
         let refused = planned
             .redact(&redactor(&config), names(1), vec![vec![json!("123-45-6789")]])
             .await;
-        assert!(matches!(refused, Err(RedactionError::Internal(_))), "{refused:?}");
+        assert_matches!(refused, Err(RedactionError::Internal(_)));
         let empty = planned.redact(&redactor(&config), names(1), Vec::new()).await;
         assert_eq!(empty.expect("no rows to check"), Vec::<Value>::new());
     }
@@ -381,7 +382,7 @@ mod tests {
                 vec![vec![json!("Seq Scan")]],
             )
             .await;
-        assert!(matches!(refused, Err(RedactionError::Internal(_))), "{refused:?}");
+        assert_matches!(refused, Err(RedactionError::Internal(_)));
     }
 
     #[test]

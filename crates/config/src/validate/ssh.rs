@@ -60,6 +60,7 @@ pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::assert_matches;
     use std::path::Path;
 
     use super::*;
@@ -129,10 +130,10 @@ pub(crate) mod tests {
         };
         let errors = super::ssh(&config).expect_err("must fail");
         assert_eq!(errors.len(), 1);
-        assert!(matches!(
+        assert_matches!(
             &errors[0].error,
             ConfigError::FileNotFound(name, _) if *name == "ssh.key"
-        ));
+        );
         assert_eq!(
             errors[0].to_string(),
             format!(
@@ -149,7 +150,7 @@ pub(crate) mod tests {
             ..ssh_config()
         };
         let errors = super::ssh(&config).expect_err("must fail");
-        assert!(matches!(&errors[0].error, ConfigError::FileNotFound(_, _)));
+        assert_matches!(&errors[0].error, ConfigError::FileNotFound(_, _));
     }
 
     #[test]
@@ -195,11 +196,11 @@ pub(crate) mod tests {
             ..ssh_config()
         };
         let errors = super::ssh(&config).expect_err("must fail");
-        assert!(matches!(errors[0].error, ConfigError::EmptySshHost));
-        assert!(matches!(errors[1].error, ConfigError::MissingSshUser));
-        assert!(matches!(errors[2].error, ConfigError::MissingSshAuth));
-        assert!(matches!(errors[3].error, ConfigError::SshKeyPassphraseWithoutKey));
-        assert!(matches!(errors[4].error, ConfigError::MissingSshKnownHosts));
+        assert_matches!(errors[0].error, ConfigError::EmptySshHost);
+        assert_matches!(errors[1].error, ConfigError::MissingSshUser);
+        assert_matches!(errors[2].error, ConfigError::MissingSshAuth);
+        assert_matches!(errors[3].error, ConfigError::SshKeyPassphraseWithoutKey);
+        assert_matches!(errors[4].error, ConfigError::MissingSshKnownHosts);
         assert_eq!(errors.len(), 5);
     }
 }

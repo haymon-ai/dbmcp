@@ -3,6 +3,7 @@ name = "dbmcp-cli"
 description = "Command-line interface for dbmcp"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 homepage.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -63,7 +63,7 @@ pub(super) fn files(
     home: Option<&Path>,
 ) -> Result<impl Iterator<Item = Result<(PathBuf, String), LoadErrorKind>> + use<>, LoadErrorKind> {
     let (raw, origin, base): (Vec<&Path>, String, &Path) = if !flags.is_empty() {
-        if flags.iter().any(|path| path.as_os_str().is_empty()) {
+        if flags.iter().any(|path| path.is_empty()) {
             return Err(LoadErrorKind::List {
                 origin: kind.flag().to_owned(),
                 problem: "empty path",

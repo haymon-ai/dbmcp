@@ -189,7 +189,7 @@ impl Tier {
                 line,
                 reason: Reason::Newer,
             } => {
-                let latest = supported(backend).last().map(ToString::to_string).unwrap_or_default();
+                let latest = supported(backend).last().map_or_default(ToString::to_string);
                 format!(
                     "{} {line} is newer than the versions tested (Best effort); latest tested is {latest}",
                     name(backend)
@@ -293,6 +293,7 @@ const fn name(backend: database::Backend) -> &'static str {
 mod tests {
     use super::*;
     use database::Backend::{Mariadb, Mysql, Postgres, Sqlite};
+    use std::assert_matches;
 
     #[test]
     fn parse_reads_the_leading_major_minor() {
@@ -352,13 +353,13 @@ mod tests {
                 reason: Reason::Newer
             }
         );
-        assert!(matches!(
+        assert_matches!(
             classify(Postgres, Line::major(20), None, false),
             Tier::BestEffort {
                 reason: Reason::Newer,
                 ..
             }
-        ));
+        );
     }
 
     #[test]
@@ -371,20 +372,20 @@ mod tests {
                 reason: Reason::Untested
             }
         );
-        assert!(matches!(
+        assert_matches!(
             classify(Mysql, Line::new(8, 0), None, false),
             Tier::BestEffort {
                 reason: Reason::Untested,
                 ..
             }
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             classify(Postgres, Line::major(14), None, false),
             Tier::BestEffort {
                 reason: Reason::Untested,
                 ..
             }
-        ));
+        );
     }
 
     #[test]

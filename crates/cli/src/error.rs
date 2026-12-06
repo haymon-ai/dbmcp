@@ -20,7 +20,6 @@ impl Error {
     ///
     /// Invalid command-line arguments keep clap's usage exit code; every
     /// other failure maps to [`ExitCode::FAILURE`].
-    #[must_use]
     pub fn exit_code(&self) -> ExitCode {
         match &self.0 {
             ErrorKind::Arguments(error) => u8::try_from(error.exit_code()).map_or(ExitCode::FAILURE, ExitCode::from),
@@ -40,10 +39,7 @@ pub(crate) enum EnvironmentError {
 }
 
 /// Internal causes of an [`Error`].
-///
-/// Only returned once to the `dbmcp` binary's `main` at exit, so variant size is irrelevant.
 #[derive(Debug, thiserror::Error)]
-#[allow(clippy::large_enum_variant)]
 pub(crate) enum ErrorKind {
     /// Command-line arguments could not be parsed.
     ///
@@ -53,7 +49,7 @@ pub(crate) enum ErrorKind {
 
     /// MCP transport failed to initialize.
     #[error("transport error: {0}")]
-    Transport(rmcp::service::ServerInitializeError),
+    Transport(Box<rmcp::service::ServerInitializeError>),
 
     /// The HTTP listener could not bind.
     #[error(transparent)]
@@ -128,7 +124,7 @@ mod tests {
             .expect_err("the task panics");
         for kind in [
             ErrorKind::Arguments(unknown),
-            ErrorKind::Transport(closed),
+            ErrorKind::Transport(Box::new(closed)),
             ErrorKind::Bind(io()),
             ErrorKind::Io(io()),
             ErrorKind::Environment(EnvironmentError::NotUtf8("DBMCP_DB_NAME".into())),

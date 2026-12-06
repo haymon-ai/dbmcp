@@ -106,7 +106,7 @@ pub fn plan(sql: &str, dialect: Dialect, limit: u64, offset: u64) -> Page {
     let merged = match keyword {
         None => {
             let trimmed = sql.trim_end();
-            let body = trimmed.strip_suffix(';').unwrap_or(trimmed).trim_end();
+            let body = trimmed.trim_suffix(';').trim_end();
             format!("{body}\nLIMIT {fetch} OFFSET {skip}")
         }
         Some(start) => {

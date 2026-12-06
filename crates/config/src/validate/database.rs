@@ -61,6 +61,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::assert_matches;
 
     pub(crate) fn db_config(backend: database::Backend) -> database::Config {
         database::Config {
@@ -83,12 +84,9 @@ pub(crate) mod tests {
         }
 
         let errors = super::database(&config(0, 60)).expect_err("cap without a timeout");
-        assert!(matches!(errors[0].error, ConfigError::MaxQueryTimeoutWithoutTimeout));
+        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutWithoutTimeout);
         let errors = super::database(&config(30, 10)).expect_err("cap below the timeout");
-        assert!(matches!(
-            errors[0].error,
-            ConfigError::MaxQueryTimeoutBelowTimeout(10, 30)
-        ));
+        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutBelowTimeout(10, 30));
     }
 
     #[test]
@@ -147,9 +145,9 @@ pub(crate) mod tests {
         };
         let errors = super::database(&config).expect_err("three missing files must fail");
         assert_eq!(errors.len(), 3);
-        assert!(matches!(&errors[0].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca"));
-        assert!(matches!(&errors[1].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_cert"));
-        assert!(matches!(&errors[2].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_key"));
+        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca");
+        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_cert");
+        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_key");
     }
 
     #[test]
