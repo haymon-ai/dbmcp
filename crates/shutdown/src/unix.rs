@@ -4,16 +4,11 @@ use tracing::{info, warn};
 
 /// Installs the shutdown signal handlers and returns a future resolving on the first.
 ///
-/// On Unix it listens for `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless
-/// ignored at startup (e.g. under `nohup`). Once the first signal arrives,
-/// the same signal again exits the process at once with `128 + signal`,
-/// skipping the rest of the shutdown; a different signal is ignored.
-///
-/// Call it once per process, before the server accepts a client, so a
-/// signal never takes the OS default once a client can talk to the server.
-/// Dropping the future before the first signal restores the default action
-/// for every signal it handles, so a later signal ends the process as if no
-/// handler was ever installed.
+/// Listens for `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless ignored at
+/// startup (e.g. under `nohup`). Once the first signal arrives, the same
+/// signal again exits the process at once with `128 + signal`, skipping the
+/// rest of the shutdown; a different signal is ignored. Dropping the future
+/// before the first signal restores each signal's previous action.
 ///
 /// # Panics
 ///
@@ -46,11 +41,12 @@ pub fn signal() -> impl Future<Output = ()> + Send + 'static {
     }
 }
 
-/// One installed Unix signal handler; dropping it restores `SIG_DFL`.
+/// One installed Unix signal handler; dropping it restores the previous action.
 struct Listener {
     signal: tokio::signal::unix::Signal,
     name: &'static str,
     number: i32,
+    previous: libc::sigaction,
 }
 
 impl Listener {
@@ -58,19 +54,24 @@ impl Listener {
     fn install(kind: tokio::signal::unix::SignalKind, name: &'static str) -> Option<Self> {
         let number = kind.as_raw_value();
         // Read before installing the handler, which would replace it.
-        if disposition(number, false) == libc::SIG_IGN {
+        let previous = sigaction(number, None);
+        if previous.sa_sigaction == libc::SIG_IGN {
             return None;
         }
         let signal = tokio::signal::unix::signal(kind)
             .unwrap_or_else(|error| panic!("failed to install {name} handler: {error}"));
-        Some(Self { signal, name, number })
+        Some(Self {
+            signal,
+            name,
+            number,
+            previous,
+        })
     }
 }
 
 impl Drop for Listener {
-    /// Restores `SIG_DFL`, so the signal is no longer caught and thrown away.
     fn drop(&mut self) {
-        disposition(self.number, true);
+        sigaction(self.number, Some(&self.previous));
     }
 }
 
@@ -86,19 +87,16 @@ async fn next_signal(listeners: &mut [Listener]) -> &Listener {
     &listeners[index]
 }
 
-/// Returns `signal`'s disposition, first setting it to `SIG_DFL` if `reset`.
-#[allow(unsafe_code, reason = "reads and sets the disposition with `sigaction`; see SAFETY")]
-fn disposition(signal: libc::c_int, reset: bool) -> libc::sighandler_t {
-    let default = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+/// Returns `signal`'s action, first replacing it with `new` if given.
+#[allow(unsafe_code, reason = "reads and sets the action with `sigaction`; see SAFETY")]
+fn sigaction(signal: libc::c_int, new: Option<&libc::sigaction>) -> libc::sigaction {
+    let new = new.map_or(std::ptr::null(), std::ptr::from_ref);
     let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
-    let new = if reset { default.as_ptr() } else { std::ptr::null() };
-    // SAFETY: an all-zero `sigaction` is valid and reads `SIG_DFL` with no
-    // flags and an empty mask; `sigaction` reads `new` only if it is not
-    // null, and writes the previous disposition into `old`, which is valid
-    // for writes. Should the call fail, `old` stays all zeroes, `SIG_DFL`.
-    let old = unsafe {
+    // SAFETY: `sigaction` reads `new` only if it is not null, and writes the
+    // previous action into `old`, which is valid for writes. Should the call
+    // fail, `old` stays all zeroes, a valid `sigaction` reading `SIG_DFL`.
+    unsafe {
         libc::sigaction(signal, new, old.as_mut_ptr());
         old.assume_init()
-    };
-    old.sa_sigaction
+    }
 }

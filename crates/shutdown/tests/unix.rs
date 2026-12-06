@@ -41,7 +41,10 @@ fn child() {
     let Ok(scenario) = std::env::var(SCENARIO) else {
         return;
     };
-    let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime builds");
     runtime.block_on(async {
         let signal = dbmcp_shutdown::signal();
         match scenario.as_str() {

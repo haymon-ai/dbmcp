@@ -4,14 +4,11 @@ use tracing::{info, warn};
 
 /// Installs the console event handlers and returns a future resolving on the first.
 ///
-/// It listens for Ctrl-C, Ctrl-Break,
-/// a closing console window, logoff, and system shutdown; Windows ends the
-/// process about 5 seconds after a close, logoff, or shutdown event. Once
-/// the first event arrives, the same event again exits the process at once
-/// with code 1, skipping the rest of the shutdown; a different one is ignored.
-///
-/// Call it before the server accepts a client, so a signal never takes the
-/// OS default once a client can talk to the server.
+/// Listens for Ctrl-C, Ctrl-Break, a closing console window, logoff, and
+/// system shutdown; Windows ends the process about 5 seconds after a close,
+/// logoff, or shutdown event. Once the first event arrives, the same event
+/// again exits the process at once with code 1, skipping the rest of the
+/// shutdown; a different one is ignored.
 ///
 /// # Panics
 ///
