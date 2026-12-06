@@ -120,11 +120,11 @@ fn required_variables() {
     err("not ok ${UNSET_VAR?}", missing);
     err(
         "not ok ${UNSET_VAR:?Mandatory Variable ${FOO}}",
-        &format!("{missing}: Mandatory Variable first"),
+        &format!("{missing}: Mandatory Variable ${{FOO}}"),
     );
     err(
         "not ok ${UNSET_VAR?Mandatory Variable ${FOO}}",
-        &format!("{missing}: Mandatory Variable first"),
+        &format!("{missing}: Mandatory Variable ${{FOO}}"),
     );
     ok("ok ${FOO:?err}", "ok first");
     ok("ok ${FOO?err}", "ok first");
@@ -176,4 +176,9 @@ fn unused_defaults_are_not_evaluated() {
 #[test]
 fn unicode_text_passes_through() {
     ok("grüße ${FOO} ✓", "grüße first ✓");
+}
+
+#[test]
+fn a_malformed_reason_is_still_invalid() {
+    assert_eq!(sub("${UNSET_VAR:?${ }}"), Err(TemplateError::Invalid));
 }

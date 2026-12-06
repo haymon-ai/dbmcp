@@ -185,3 +185,33 @@ fn blank_and_comment_lines_are_skipped() {
         assert!(parsed.file.is_empty(), "{text:?}");
     }
 }
+
+#[test]
+fn debug_shows_names_but_no_values() {
+    let parsed = parse_str("KEY=secret-value\n").expect("valid");
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("KEY") && debug.contains("/test.env"), "{debug}");
+    assert!(!debug.contains("secret-value"), "{debug}");
+}
+
+#[test]
+fn text_after_a_closing_quote_is_an_error() {
+    const AFTER_QUOTE: &str = "unexpected text after quoted value";
+    for (text, line) in [
+        ("DBMCP_DB_HOST='db' DBMCP_DB_READ_ONLY=false", 1),
+        (r#"FOO="bar" junk"#, 1),
+        ("OK=1\nFOO='bar'x", 2),
+        ("FOO=\"a\nb\" BAR=1", 1),
+    ] {
+        let errors = parse_str(text).expect_err(text);
+        assert_eq!(errors, [format!("line {line}: {AFTER_QUOTE}")], "{text:?}");
+    }
+}
+
+#[test]
+fn blanks_after_a_closing_quote_are_allowed() {
+    let parsed = parse_str("A='1'  \t\nB=\"2\"\r\nC=3").expect("valid");
+    assert_eq!(parsed.file.get("A"), Some("1"));
+    assert_eq!(parsed.file.get("B"), Some("2"));
+    assert_eq!(parsed.file.get("C"), Some("3"));
+}

@@ -9,10 +9,11 @@ Env files, Compose-style `${}` substitution, and the process env stacked above t
 
 ## What you get
 
-- `parse`: reads `KEY=VAL` and `KEY: VAL` lines, `export`, bare `KEY` (inherits), `#` comments, single quotes (literal), double quotes (shell escapes, multi-line), and `${}` in unquoted and double-quoted values
+- `parse`: reads `KEY=VAL` and `KEY: VAL` lines, `export`, bare `KEY` (inherits), `#` comments, single quotes (literal), double quotes (shell escapes, multi-line), text after a closing quote rejected unless it is blank or a `#` comment, and `${}` in unquoted and double-quoted values
 - `${}` and bare `KEY` read the process env first, then earlier keys of the same file, then earlier env files; the caller supplies both lookups
 - `substitute`: `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR:+alt}`, `${VAR:?err}` and their forms without `:`, nesting, `$$` for a literal `$`
 - `Layers`: stacks env files above the process env; `var` reads a name as a shell would (process env, then the last env file; an empty value is a value)
-- Errors name the line and never echo file contents; unset plain references come back as warnings
+- Errors name the line and never echo a value: a failed `${VAR:?reason}` shows `reason` as written, without substitution; unset plain references come back as warnings
+- `Debug` output shows key names and paths, never values
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

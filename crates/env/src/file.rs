@@ -3,11 +3,14 @@
 //! Supports `#` comment lines, `KEY=VAL` or
 //! `KEY: VAL`, an optional `export ` prefix, a bare `KEY` that inherits
 //! the process value, unquoted values cut at ` #` and trimmed, single quotes
-//! literal, double quotes with shell escapes, multi-line quoted values, and
+//! literal, double quotes with shell escapes, multi-line quoted values (only
+//! blanks and a `#` comment may follow the closing quote on its line), and
 //! `${}` expansion of unquoted and double-quoted values against the process
 //! env first, then earlier keys of the same file, then earlier env files.
-//! Errors are collected per line and never echo file contents.
+//! Errors are collected per line and never echo a value; a failed
+//! `${VAR:?reason}` shows its reason as written.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -15,14 +18,25 @@ use indexmap::IndexMap;
 use crate::template;
 
 /// A parsed env file: each key's value and 1-based line, in file order.
-#[derive(Debug, Clone)]
+///
+/// `Debug` shows the path and the key names, never a value.
+#[derive(Clone)]
 pub struct EnvFile {
     path: PathBuf,
     entries: IndexMap<String, (String, usize)>,
 }
 
+impl fmt::Debug for EnvFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvFile")
+            .field("path", &self.path)
+            .field("keys", &self.entries.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
 impl EnvFile {
-    /// Returns the absolute path the file was read from.
+    /// Returns the path given to [`parse`], unchanged.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -116,6 +130,16 @@ pub fn parse(
             }
         };
         pos = end;
+        if text[value_start..].starts_with(['"', '\'']) {
+            // Only blanks and a comment may follow a closing quote on its line.
+            let line_end = text[end..].find('\n').map_or(text.len(), |n| end + n);
+            let rest = text[end..line_end].trim_start_matches(is_space);
+            if !rest.is_empty() && !rest.starts_with('#') {
+                errors.push(format!("line {line}: unexpected text after quoted value"));
+                pos = line_end;
+                continue;
+            }
+        }
         let value = if expand {
             let mut unset = Vec::new();
             match template::substitute(&raw, &lookup, &mut unset) {

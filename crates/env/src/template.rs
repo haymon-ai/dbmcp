@@ -3,7 +3,8 @@
 //! Supports `$VAR`, `${VAR}`,
 //! `${VAR:-default}` / `${VAR-default}`, `${VAR:+alt}` / `${VAR+alt}`,
 //! `${VAR:?err}` / `${VAR?err}`, nesting inside the default, alternate, and
-//! error text, and `$$` as a literal `$`. A `$` followed by anything else
+//! error text (the error text of a failed `?` / `:?` is kept as written),
+//! and `$$` as a literal `$`. A `$` followed by anything else
 //! stays literal; a malformed `${` is an error. Unset plain references
 //! become `""` and are reported back so the caller can warn.
 
@@ -19,7 +20,7 @@ pub enum TemplateError {
     MissingRequired {
         /// Variable name.
         name: String,
-        /// User-written error text, already substituted.
+        /// User-written error text, as written: `${}` in it is not substituted.
         reason: String,
     },
 }
@@ -150,10 +151,14 @@ fn apply(
     }
 }
 
+/// Builds the error for a failed `?` / `:?`; `arg` must still be a valid template.
+///
+/// The reason keeps `arg` as written, so it never shows another variable's value.
 fn missing(name: &str, arg: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -> Result<TemplateError, TemplateError> {
+    substitute(arg, lookup, unset)?;
     Ok(TemplateError::MissingRequired {
         name: name.to_owned(),
-        reason: substitute(arg, lookup, unset)?,
+        reason: arg.to_owned(),
     })
 }
 

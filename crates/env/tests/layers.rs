@@ -84,3 +84,17 @@ fn position_names_the_first_file_read_from_a_path() {
     assert_eq!(layers.position(Path::new("b.env")), Some(1));
     assert_eq!(layers.position(Path::new("c.env")), None);
 }
+
+#[test]
+fn debug_shows_names_but_no_values() {
+    let process = process(&[("P_SECRET", "process-value")]);
+    let mut layers = Layers::new(&process);
+    push(&mut layers, "/a.env", "F_SECRET=file-value\n");
+    let debug = format!("{layers:?}");
+    for name in ["P_SECRET", "F_SECRET", "/a.env"] {
+        assert!(debug.contains(name), "{name} missing from {debug}");
+    }
+    for value in ["process-value", "file-value"] {
+        assert!(!debug.contains(value), "{value} shown in {debug}");
+    }
+}

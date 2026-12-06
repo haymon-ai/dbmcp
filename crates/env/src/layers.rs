@@ -6,15 +6,28 @@
 //! value, which is what makes `${VAR-default}` differ from `${VAR:-default}`.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 
 use crate::file::{self, EnvFile};
 
 /// The process env above the env files pushed so far.
-#[derive(Debug)]
+///
+/// `Debug` shows the variable names and the files, never a value.
 pub struct Layers<'a> {
     process: &'a HashMap<String, String>,
     files: Vec<EnvFile>,
+}
+
+impl fmt::Debug for Layers<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<_> = self.process.keys().collect();
+        names.sort_unstable();
+        f.debug_struct("Layers")
+            .field("process", &names)
+            .field("files", &self.files)
+            .finish()
+    }
 }
 
 impl<'a> Layers<'a> {
