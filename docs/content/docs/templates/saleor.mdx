@@ -18,15 +18,15 @@ privacy:
   rules:
     emails:
       columns:
-        - account_user.email
-        - account_staffnotificationrecipient.staff_email
-        - order_order.user_email
-        - checkout_checkout.email
-        - payment_payment.billing_email
+        - 'account_user.email'
+        - 'account_staffnotificationrecipient.staff_email'
+        - 'order_order.user_email'
+        - 'checkout_checkout.email'
+        - 'payment_payment.billing_email'
         - 'giftcard_giftcard.{created_by_email,used_by_email}'
-        - giftcard_giftcard.assigned_to_email  # 3.23+
-        - discount_vouchercustomer.customer_email
-        - app_appproblem.dismissed_by_user_email  # 3.22+
+        - 'giftcard_giftcard.assigned_to_email'  # 3.23+
+        - 'discount_vouchercustomer.customer_email'
+        - 'app_appproblem.dismissed_by_user_email'  # 3.22+
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -38,7 +38,7 @@ privacy:
       operator: hash
     phones:
       columns:
-        - account_address.phone
+        - 'account_address.phone'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -49,14 +49,14 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - account_address.postal_code
-        - payment_payment.billing_postal_code
+        - 'account_address.postal_code'
+        - 'payment_payment.billing_postal_code'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - account_address.company_name
-        - payment_payment.billing_company_name
+        - 'account_address.company_name'
+        - 'payment_payment.billing_company_name'
       entity: ORGANIZATION
       operator: hash
     cards:
@@ -67,62 +67,62 @@ privacy:
       operator: redact
     ip-addresses:
       columns:
-        - payment_payment.customer_ip_address
+        - 'payment_payment.customer_ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - account_user.note
-        - account_customernote.content
-        - order_order.customer_note
-        - checkout_checkout.note
+        - 'account_user.note'
+        - 'account_customernote.content'
+        - 'order_order.customer_note'
+        - 'checkout_checkout.note'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - account_user.password
-        - app_apptoken.auth_token
+        - 'account_user.password'
+        - 'app_apptoken.auth_token'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - giftcard_giftcard.code
+        - 'giftcard_giftcard.code'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - account_user.jwt_token_key
-        - webhook_webhook.secret_key
+        - 'account_user.jwt_token_key'
+        - 'webhook_webhook.secret_key'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'account_user.{search_document,metadata,private_metadata}'
-        - account_user.search_vector  # 3.23+
+        - 'account_user.search_vector'  # 3.23+
         - 'order_order.{search_document,search_vector,metadata,private_metadata}'
-        - checkout_checkout.search_vector  # 3.23+
+        - 'checkout_checkout.search_vector'  # 3.23+
         - 'account_address.{metadata,private_metadata}'
         - 'checkout_checkoutmetadata.{metadata,private_metadata}'
         - 'payment_payment.{metadata,private_metadata,extra_data}'
         - 'payment_transactionitem.{metadata,private_metadata}'
         - 'giftcard_giftcard.{metadata,private_metadata}'
-        - account_customerevent.parameters
-        - order_orderevent.parameters
-        - giftcard_giftcardevent.parameters
-        - invoice_invoiceevent.parameters
-        - csv_exportevent.parameters
+        - 'account_customerevent.parameters'
+        - 'order_orderevent.parameters'
+        - 'giftcard_giftcardevent.parameters'
+        - 'invoice_invoiceevent.parameters'
+        - 'csv_exportevent.parameters'
         - 'payment_transaction.{gateway_response,action_required_data}'
-        - core_eventpayload.payload
-        - core_eventdeliveryattempt.response
+        - 'core_eventpayload.payload'
+        - 'core_eventdeliveryattempt.response'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - giftcard_giftcard.search_vector
-        - webhook_webhook.custom_headers
-        - plugins_pluginconfiguration.configuration
+        - 'giftcard_giftcard.search_vector'
+        - 'webhook_webhook.custom_headers'
+        - 'plugins_pluginconfiguration.configuration'
         - 'core_eventdeliveryattempt.{request_headers,response_headers}'
       entity: MIXED_CONTENT
       operator: redact

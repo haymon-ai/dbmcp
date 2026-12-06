@@ -21,13 +21,13 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - auth_oauth2_linked_login.email
-        - oauth2_system_account.email
-        - oauth2_issuer.systememail
-        - badge_backpack.email
+        - 'user.email'
+        - 'auth_oauth2_linked_login.email'
+        - 'oauth2_system_account.email'
+        - 'oauth2_issuer.systememail'
+        - 'badge_backpack.email'
         - 'badge.{issuercontact,imageauthoremail}'
-        - badge_endorsement.issueremail
+        - 'badge_endorsement.issueremail'
         # Bundled activity and enrolment plugins (optional)
         - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
@@ -36,24 +36,24 @@ privacy:
       columns:
         - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
         - 'user.{lastnamephonetic,moodlenetprofile}'
-        - tool_mfa.label
-        - auth_oauth2_linked_login.username
-        - oauth2_system_account.username
-        - mnet_session.username
-        - mnet_sso_access_control.username
-        - repository_instances.username
-        - badge.imageauthorname
+        - 'tool_mfa.label'
+        - 'auth_oauth2_linked_login.username'
+        - 'oauth2_system_account.username'
+        - 'mnet_session.username'
+        - 'mnet_sso_access_control.username'
+        - 'repository_instances.username'
+        - 'badge.imageauthorname'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - user_devices.pushid
+        - 'user_devices.pushid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'user.{phone1,phone2}'
-        - sms_messages.recipientnumber
+        - 'sms_messages.recipientnumber'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -64,23 +64,23 @@ privacy:
     companies:
       columns:
         - 'user.{institution,department}'
-        - badge.issuername
-        - badge_endorsement.issuername
+        - 'badge.issuername'
+        - 'badge_endorsement.issuername'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - user.lastip
+        - 'user.lastip'
         - 'sessions.{firstip,lastip}'
-        - log.ip
-        - mnet_log.ip
-        - logstore_standard_log.ip
-        - tool_mfa.createdfromip
-        - external_tokens.iprestriction
-        - external_services_users.iprestriction
-        - user_private_key.iprestriction
+        - 'log.ip'
+        - 'mnet_log.ip'
+        - 'logstore_standard_log.ip'
+        - 'tool_mfa.createdfromip'
+        - 'external_tokens.iprestriction'
+        - 'external_services_users.iprestriction'
+        - 'user_private_key.iprestriction'
         # Bundled activity and enrolment plugins (optional)
-        - chat_users.ip
+        - 'chat_users.ip'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -92,12 +92,12 @@ privacy:
         - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'forum_posts.{subject,message}'
-        - comments.content
+        - 'comments.content'
         - 'post.{subject,summary,content}'
-        - grade_grades.feedback
+        - 'grade_grades.feedback'
         - 'tool_dataprivacy_request.{comments,dpocomment}'
-        - tool_policy_acceptances.note
-        - sms_messages.content
+        - 'tool_policy_acceptances.note'
+        - 'sms_messages.content'
         - 'ai_action_generate_text.{prompt,generatedcontent}'
         - 'ai_action_summarise_text.{prompt,generatedcontent}'
         - 'ai_action_generate_image.{prompt,revisedprompt}'
@@ -105,80 +105,80 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.password
-        - user_password_history.hash
+        - 'user.password'
+        - 'user_password_history.hash'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - badge_backpack.password
-        - repository_instances.password
-        - enrol.password
-        - groups.enrolmentkey
-        - course_request.password
+        - 'badge_backpack.password'
+        - 'repository_instances.password'
+        - 'enrol.password'
+        - 'groups.enrolmentkey'
+        - 'course_request.password'
         # Bundled activity and enrolment plugins (optional)
-        - quiz.password
-        - quiz_overrides.password
-        - lti.password
+        - 'quiz.password'
+        - 'quiz_overrides.password'
+        - 'lti.password'
         - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - user.secret
-        - user_password_resets.token
-        - sessions.sid
-        - external_tokens.sid
-        - mnet_session.token
-        - auth_oauth2_linked_login.confirmtoken
-        - tool_mfa_secrets.sessionid
+        - 'user.secret'
+        - 'user_password_resets.token'
+        - 'sessions.sid'
+        - 'external_tokens.sid'
+        - 'mnet_session.token'
+        - 'auth_oauth2_linked_login.confirmtoken'
+        - 'tool_mfa_secrets.sessionid'
         # Bundled activity and enrolment plugins (optional)
-        - chat_users.sid
+        - 'chat_users.sid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - tool_mfa.secret
-        - tool_mfa_secrets.secret
+        - 'tool_mfa.secret'
+        - 'tool_mfa_secrets.secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - user_private_key.value
+        - 'user_private_key.value'
         - 'external_tokens.{token,privatetoken}'
         - 'registration_hubs.{token,secret}'
-        - oauth2_issuer.clientsecret
-        - oauth2_system_account.refreshtoken
-        - oauth2_access_token.token
-        - oauth2_refresh_token.token
+        - 'oauth2_issuer.clientsecret'
+        - 'oauth2_system_account.refreshtoken'
+        - 'oauth2_access_token.token'
+        - 'oauth2_refresh_token.token'
         - 'badge_backpack_oauth2.{token,refreshtoken}'
-        - messageinbound_datakeys.datakey
+        - 'messageinbound_datakeys.datakey'
         # Bundled activity and enrolment plugins (optional)
-        - lti.servicesalt
-        - lti_tool_proxies.secret
-        - lti_access_tokens.token
-        - enrol_lti_tools.secret
-        - enrol_lti_users.consumersecret
-        - enrol_lti_lti2_consumer.secret
+        - 'lti.servicesalt'
+        - 'lti_tool_proxies.secret'
+        - 'lti_access_tokens.token'
+        - 'enrol_lti_tools.secret'
+        - 'enrol_lti_users.consumersecret'
+        - 'enrol_lti_lti2_consumer.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_info_data.data
-        - user_preferences.value
-        - logstore_standard_log.other
+        - 'user_info_data.data'
+        - 'user_preferences.value'
+        - 'logstore_standard_log.other'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sessions.sessdata
-        - config.value
-        - config_plugins.value
-        - portfolio_instance_user.value
-        - repository_instance_config.value
-        - sms_gateways.config
+        - 'sessions.sessdata'
+        - 'config.value'
+        - 'config_plugins.value'
+        - 'portfolio_instance_user.value'
+        - 'repository_instance_config.value'
+        - 'sms_gateways.config'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -191,13 +191,13 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - auth_oauth2_linked_login.email
-        - oauth2_system_account.email
-        - oauth2_issuer.systememail
-        - badge_backpack.email
-        - badge.issuercontact
-        - badge_endorsement.issueremail
+        - 'user.email'
+        - 'auth_oauth2_linked_login.email'
+        - 'oauth2_system_account.email'
+        - 'oauth2_issuer.systememail'
+        - 'badge_backpack.email'
+        - 'badge.issuercontact'
+        - 'badge_endorsement.issueremail'
         # Bundled activity and enrolment plugins (optional)
         - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
@@ -206,23 +206,23 @@ privacy:
       columns:
         - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
         - 'user.{lastnamephonetic,moodlenetprofile}'
-        - tool_mfa.label
-        - auth_oauth2_linked_login.username
-        - oauth2_system_account.username
-        - mnet_session.username
-        - mnet_sso_access_control.username
-        - repository_instances.username
+        - 'tool_mfa.label'
+        - 'auth_oauth2_linked_login.username'
+        - 'oauth2_system_account.username'
+        - 'mnet_session.username'
+        - 'mnet_sso_access_control.username'
+        - 'repository_instances.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - user_devices.pushid
+        - 'user_devices.pushid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'user.{phone1,phone2}'
-        - sms_messages.recipientnumber
+        - 'sms_messages.recipientnumber'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -233,21 +233,21 @@ privacy:
     companies:
       columns:
         - 'user.{institution,department}'
-        - badge.issuername
-        - badge_endorsement.issuername
+        - 'badge.issuername'
+        - 'badge_endorsement.issuername'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - user.lastip
+        - 'user.lastip'
         - 'sessions.{firstip,lastip}'
-        - log.ip
-        - mnet_log.ip
-        - logstore_standard_log.ip
-        - tool_mfa.createdfromip
-        - external_tokens.iprestriction
-        - external_services_users.iprestriction
-        - user_private_key.iprestriction
+        - 'log.ip'
+        - 'mnet_log.ip'
+        - 'logstore_standard_log.ip'
+        - 'tool_mfa.createdfromip'
+        - 'external_tokens.iprestriction'
+        - 'external_services_users.iprestriction'
+        - 'user_private_key.iprestriction'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -259,12 +259,12 @@ privacy:
         - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'forum_posts.{subject,message}'
-        - comments.content
+        - 'comments.content'
         - 'post.{subject,summary,content}'
-        - grade_grades.feedback
+        - 'grade_grades.feedback'
         - 'tool_dataprivacy_request.{comments,dpocomment}'
-        - tool_policy_acceptances.note
-        - sms_messages.content
+        - 'tool_policy_acceptances.note'
+        - 'sms_messages.content'
         - 'ai_action_generate_text.{prompt,generatedcontent}'
         - 'ai_action_summarise_text.{prompt,generatedcontent}'
         - 'ai_action_explain_text.{prompt,generatedcontent}'
@@ -273,79 +273,79 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.password
-        - user_password_history.hash
+        - 'user.password'
+        - 'user_password_history.hash'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - badge_backpack.password
-        - repository_instances.password
-        - enrol.password
-        - groups.enrolmentkey
-        - course_request.password
+        - 'badge_backpack.password'
+        - 'repository_instances.password'
+        - 'enrol.password'
+        - 'groups.enrolmentkey'
+        - 'course_request.password'
         # Bundled activity and enrolment plugins (optional)
-        - quiz.password
-        - quiz_overrides.password
-        - lti.password
+        - 'quiz.password'
+        - 'quiz_overrides.password'
+        - 'lti.password'
         - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - user.secret
-        - user_password_resets.token
-        - sessions.sid
-        - external_tokens.sid
-        - mnet_session.token
-        - auth_oauth2_linked_login.confirmtoken
-        - tool_mfa_secrets.sessionid
+        - 'user.secret'
+        - 'user_password_resets.token'
+        - 'sessions.sid'
+        - 'external_tokens.sid'
+        - 'mnet_session.token'
+        - 'auth_oauth2_linked_login.confirmtoken'
+        - 'tool_mfa_secrets.sessionid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - tool_mfa.secret
-        - tool_mfa_secrets.secret
+        - 'tool_mfa.secret'
+        - 'tool_mfa_secrets.secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - user_private_key.value
+        - 'user_private_key.value'
         - 'external_tokens.{token,privatetoken}'
         - 'registration_hubs.{token,secret}'
-        - oauth2_issuer.clientsecret
-        - oauth2_system_account.refreshtoken
-        - oauth2_access_token.token
-        - oauth2_refresh_token.token
+        - 'oauth2_issuer.clientsecret'
+        - 'oauth2_system_account.refreshtoken'
+        - 'oauth2_access_token.token'
+        - 'oauth2_refresh_token.token'
         - 'badge_backpack_oauth2.{token,refreshtoken}'
-        - messageinbound_datakeys.datakey
+        - 'messageinbound_datakeys.datakey'
         # Bundled activity and enrolment plugins (optional)
-        - lti.servicesalt
-        - lti_tool_proxies.secret
-        - lti_access_tokens.token
-        - enrol_lti_tools.secret
-        - enrol_lti_users.consumersecret
-        - enrol_lti_lti2_consumer.secret
+        - 'lti.servicesalt'
+        - 'lti_tool_proxies.secret'
+        - 'lti_access_tokens.token'
+        - 'enrol_lti_tools.secret'
+        - 'enrol_lti_users.consumersecret'
+        - 'enrol_lti_lti2_consumer.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_info_data.data
-        - user_preferences.value
-        - logstore_standard_log.other
+        - 'user_info_data.data'
+        - 'user_preferences.value'
+        - 'logstore_standard_log.other'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sessions.sessdata
-        - config.value
-        - config_plugins.value
-        - portfolio_instance_user.value
-        - repository_instance_config.value
-        - sms_gateways.config
-        - ai_providers.config
+        - 'sessions.sessdata'
+        - 'config.value'
+        - 'config_plugins.value'
+        - 'portfolio_instance_user.value'
+        - 'repository_instance_config.value'
+        - 'sms_gateways.config'
+        - 'ai_providers.config'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -358,13 +358,13 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - auth_oauth2_linked_login.email
-        - oauth2_system_account.email
-        - oauth2_issuer.systememail
-        - badge_backpack.email
-        - badge.issuercontact
-        - badge_endorsement.issueremail
+        - 'user.email'
+        - 'auth_oauth2_linked_login.email'
+        - 'oauth2_system_account.email'
+        - 'oauth2_issuer.systememail'
+        - 'badge_backpack.email'
+        - 'badge.issuercontact'
+        - 'badge_endorsement.issueremail'
         # Bundled activity and enrolment plugins (optional)
         - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
@@ -373,23 +373,23 @@ privacy:
       columns:
         - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
         - 'user.{lastnamephonetic,moodlenetprofile}'
-        - tool_mfa.label
-        - auth_oauth2_linked_login.username
-        - oauth2_system_account.username
-        - mnet_session.username
-        - mnet_sso_access_control.username
-        - repository_instances.username
+        - 'tool_mfa.label'
+        - 'auth_oauth2_linked_login.username'
+        - 'oauth2_system_account.username'
+        - 'mnet_session.username'
+        - 'mnet_sso_access_control.username'
+        - 'repository_instances.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - user_devices.pushid
+        - 'user_devices.pushid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'user.{phone1,phone2}'
-        - sms_messages.recipientnumber
+        - 'sms_messages.recipientnumber'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -400,21 +400,21 @@ privacy:
     companies:
       columns:
         - 'user.{institution,department}'
-        - badge.issuername
-        - badge_endorsement.issuername
+        - 'badge.issuername'
+        - 'badge_endorsement.issuername'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - user.lastip
+        - 'user.lastip'
         - 'sessions.{firstip,lastip}'
-        - log.ip
-        - mnet_log.ip
-        - logstore_standard_log.ip
-        - tool_mfa.createdfromip
-        - external_tokens.iprestriction
-        - external_services_users.iprestriction
-        - user_private_key.iprestriction
+        - 'log.ip'
+        - 'mnet_log.ip'
+        - 'logstore_standard_log.ip'
+        - 'tool_mfa.createdfromip'
+        - 'external_tokens.iprestriction'
+        - 'external_services_users.iprestriction'
+        - 'user_private_key.iprestriction'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -426,12 +426,12 @@ privacy:
         - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'forum_posts.{subject,message}'
-        - comments.content
+        - 'comments.content'
         - 'post.{subject,summary,content}'
-        - grade_grades.feedback
+        - 'grade_grades.feedback'
         - 'tool_dataprivacy_request.{comments,dpocomment}'
-        - tool_policy_acceptances.note
-        - sms_messages.content
+        - 'tool_policy_acceptances.note'
+        - 'sms_messages.content'
         - 'ai_action_generate_text.{prompt,generatedcontent}'
         - 'ai_action_summarise_text.{prompt,generatedcontent}'
         - 'ai_action_explain_text.{prompt,generatedcontent}'
@@ -440,79 +440,79 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.password
-        - user_password_history.hash
+        - 'user.password'
+        - 'user_password_history.hash'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - badge_backpack.password
-        - repository_instances.password
-        - enrol.password
-        - groups.enrolmentkey
-        - course_request.password
+        - 'badge_backpack.password'
+        - 'repository_instances.password'
+        - 'enrol.password'
+        - 'groups.enrolmentkey'
+        - 'course_request.password'
         # Bundled activity and enrolment plugins (optional)
-        - quiz.password
-        - quiz_overrides.password
-        - lti.password
+        - 'quiz.password'
+        - 'quiz_overrides.password'
+        - 'lti.password'
         - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - user.secret
-        - user_password_resets.token
-        - sessions.sid
-        - external_tokens.sid
-        - mnet_session.token
-        - auth_oauth2_linked_login.confirmtoken
-        - tool_mfa_secrets.sessionid
+        - 'user.secret'
+        - 'user_password_resets.token'
+        - 'sessions.sid'
+        - 'external_tokens.sid'
+        - 'mnet_session.token'
+        - 'auth_oauth2_linked_login.confirmtoken'
+        - 'tool_mfa_secrets.sessionid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - tool_mfa.secret
-        - tool_mfa_secrets.secret
+        - 'tool_mfa.secret'
+        - 'tool_mfa_secrets.secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - user_private_key.value
+        - 'user_private_key.value'
         - 'external_tokens.{token,privatetoken}'
         - 'registration_hubs.{token,secret}'
-        - oauth2_issuer.clientsecret
-        - oauth2_system_account.refreshtoken
-        - oauth2_access_token.token
-        - oauth2_refresh_token.token
+        - 'oauth2_issuer.clientsecret'
+        - 'oauth2_system_account.refreshtoken'
+        - 'oauth2_access_token.token'
+        - 'oauth2_refresh_token.token'
         - 'badge_backpack_oauth2.{token,refreshtoken}'
-        - messageinbound_datakeys.datakey
+        - 'messageinbound_datakeys.datakey'
         # Bundled activity and enrolment plugins (optional)
-        - lti.servicesalt
-        - lti_tool_proxies.secret
-        - lti_access_tokens.token
-        - enrol_lti_tools.secret
-        - enrol_lti_users.consumersecret
-        - enrol_lti_lti2_consumer.secret
+        - 'lti.servicesalt'
+        - 'lti_tool_proxies.secret'
+        - 'lti_access_tokens.token'
+        - 'enrol_lti_tools.secret'
+        - 'enrol_lti_users.consumersecret'
+        - 'enrol_lti_lti2_consumer.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_info_data.data
-        - user_preferences.value
-        - logstore_standard_log.other
+        - 'user_info_data.data'
+        - 'user_preferences.value'
+        - 'logstore_standard_log.other'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sessions.sessdata
-        - config.value
-        - config_plugins.value
-        - portfolio_instance_user.value
-        - repository_instance_config.value
-        - sms_gateways.config
-        - ai_providers.config
+        - 'sessions.sessdata'
+        - 'config.value'
+        - 'config_plugins.value'
+        - 'portfolio_instance_user.value'
+        - 'repository_instance_config.value'
+        - 'sms_gateways.config'
+        - 'ai_providers.config'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -525,13 +525,13 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - auth_oauth2_linked_login.email
-        - oauth2_system_account.email
-        - oauth2_issuer.systememail
-        - badge_backpack.email
-        - badge.issuercontact
-        - badge_endorsement.issueremail
+        - 'user.email'
+        - 'auth_oauth2_linked_login.email'
+        - 'oauth2_system_account.email'
+        - 'oauth2_issuer.systememail'
+        - 'badge_backpack.email'
+        - 'badge.issuercontact'
+        - 'badge_endorsement.issueremail'
         # Bundled activity and enrolment plugins (optional)
         - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
@@ -539,24 +539,24 @@ privacy:
     names:
       columns:
         - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
-        - user.lastnamephonetic
-        - tool_mfa.label
-        - auth_oauth2_linked_login.username
-        - oauth2_system_account.username
-        - mnet_session.username
-        - mnet_sso_access_control.username
-        - repository_instances.username
+        - 'user.lastnamephonetic'
+        - 'tool_mfa.label'
+        - 'auth_oauth2_linked_login.username'
+        - 'oauth2_system_account.username'
+        - 'mnet_session.username'
+        - 'mnet_sso_access_control.username'
+        - 'repository_instances.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - user_devices.pushid
+        - 'user_devices.pushid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'user.{phone1,phone2}'
-        - sms_messages.recipientnumber
+        - 'sms_messages.recipientnumber'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -567,21 +567,21 @@ privacy:
     companies:
       columns:
         - 'user.{institution,department}'
-        - badge.issuername
-        - badge_endorsement.issuername
+        - 'badge.issuername'
+        - 'badge_endorsement.issuername'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - user.lastip
+        - 'user.lastip'
         - 'sessions.{firstip,lastip}'
-        - log.ip
-        - mnet_log.ip
-        - logstore_standard_log.ip
-        - tool_mfa.createdfromip
-        - external_tokens.iprestriction
-        - external_services_users.iprestriction
-        - user_private_key.iprestriction
+        - 'log.ip'
+        - 'mnet_log.ip'
+        - 'logstore_standard_log.ip'
+        - 'tool_mfa.createdfromip'
+        - 'external_tokens.iprestriction'
+        - 'external_services_users.iprestriction'
+        - 'user_private_key.iprestriction'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -593,12 +593,12 @@ privacy:
         - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'forum_posts.{subject,message}'
-        - comments.content
+        - 'comments.content'
         - 'post.{subject,summary,content}'
-        - grade_grades.feedback
+        - 'grade_grades.feedback'
         - 'tool_dataprivacy_request.{comments,dpocomment}'
-        - tool_policy_acceptances.note
-        - sms_messages.content
+        - 'tool_policy_acceptances.note'
+        - 'sms_messages.content'
         - 'ai_action_generate_text.{prompt,generatedcontent}'
         - 'ai_action_summarise_text.{prompt,generatedcontent}'
         - 'ai_action_explain_text.{prompt,generatedcontent}'
@@ -607,79 +607,79 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.password
-        - user_password_history.hash
+        - 'user.password'
+        - 'user_password_history.hash'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - badge_backpack.password
-        - repository_instances.password
-        - enrol.password
-        - groups.enrolmentkey
-        - course_request.password
+        - 'badge_backpack.password'
+        - 'repository_instances.password'
+        - 'enrol.password'
+        - 'groups.enrolmentkey'
+        - 'course_request.password'
         # Bundled activity and enrolment plugins (optional)
-        - quiz.password
-        - quiz_overrides.password
-        - lti.password
+        - 'quiz.password'
+        - 'quiz_overrides.password'
+        - 'lti.password'
         - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - user.secret
-        - user_password_resets.token
-        - sessions.sid
-        - external_tokens.sid
-        - mnet_session.token
-        - auth_oauth2_linked_login.confirmtoken
-        - tool_mfa_secrets.sessionid
+        - 'user.secret'
+        - 'user_password_resets.token'
+        - 'sessions.sid'
+        - 'external_tokens.sid'
+        - 'mnet_session.token'
+        - 'auth_oauth2_linked_login.confirmtoken'
+        - 'tool_mfa_secrets.sessionid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - tool_mfa.secret
-        - tool_mfa_secrets.secret
+        - 'tool_mfa.secret'
+        - 'tool_mfa_secrets.secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - user_private_key.value
+        - 'user_private_key.value'
         - 'external_tokens.{token,privatetoken}'
         - 'registration_hubs.{token,secret}'
-        - oauth2_issuer.clientsecret
-        - oauth2_system_account.refreshtoken
-        - oauth2_access_token.token
-        - oauth2_refresh_token.token
+        - 'oauth2_issuer.clientsecret'
+        - 'oauth2_system_account.refreshtoken'
+        - 'oauth2_access_token.token'
+        - 'oauth2_refresh_token.token'
         - 'badge_backpack_oauth2.{token,refreshtoken}'
-        - messageinbound_datakeys.datakey
+        - 'messageinbound_datakeys.datakey'
         # Bundled activity and enrolment plugins (optional)
-        - lti.servicesalt
-        - lti_tool_proxies.secret
-        - lti_access_tokens.token
-        - enrol_lti_tools.secret
-        - enrol_lti_users.consumersecret
-        - enrol_lti_lti2_consumer.secret
+        - 'lti.servicesalt'
+        - 'lti_tool_proxies.secret'
+        - 'lti_access_tokens.token'
+        - 'enrol_lti_tools.secret'
+        - 'enrol_lti_users.consumersecret'
+        - 'enrol_lti_lti2_consumer.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_info_data.data
-        - user_preferences.value
-        - logstore_standard_log.other
+        - 'user_info_data.data'
+        - 'user_preferences.value'
+        - 'logstore_standard_log.other'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sessions.sessdata
-        - config.value
-        - config_plugins.value
-        - portfolio_instance_user.value
-        - repository_instance_config.value
-        - sms_gateways.config
-        - ai_providers.config
+        - 'sessions.sessdata'
+        - 'config.value'
+        - 'config_plugins.value'
+        - 'portfolio_instance_user.value'
+        - 'repository_instance_config.value'
+        - 'sms_gateways.config'
+        - 'ai_providers.config'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -692,13 +692,13 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - auth_oauth2_linked_login.email
-        - oauth2_system_account.email
-        - oauth2_issuer.systememail
-        - badge_backpack.email
-        - badge.issuercontact
-        - badge_endorsement.issueremail
+        - 'user.email'
+        - 'auth_oauth2_linked_login.email'
+        - 'oauth2_system_account.email'
+        - 'oauth2_issuer.systememail'
+        - 'badge_backpack.email'
+        - 'badge.issuercontact'
+        - 'badge_endorsement.issueremail'
         # Bundled activity and enrolment plugins (optional)
         - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
@@ -706,24 +706,24 @@ privacy:
     names:
       columns:
         - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
-        - user.lastnamephonetic
-        - tool_mfa.label
-        - auth_oauth2_linked_login.username
-        - oauth2_system_account.username
-        - mnet_session.username
-        - mnet_sso_access_control.username
-        - repository_instances.username
+        - 'user.lastnamephonetic'
+        - 'tool_mfa.label'
+        - 'auth_oauth2_linked_login.username'
+        - 'oauth2_system_account.username'
+        - 'mnet_session.username'
+        - 'mnet_sso_access_control.username'
+        - 'repository_instances.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - user_devices.pushid
+        - 'user_devices.pushid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'user.{phone1,phone2}'
-        - sms_messages.recipientnumber
+        - 'sms_messages.recipientnumber'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -734,22 +734,22 @@ privacy:
     companies:
       columns:
         - 'user.{institution,department}'
-        - badge.issuername
-        - badge_endorsement.issuername
+        - 'badge.issuername'
+        - 'badge_endorsement.issuername'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - user.lastip
+        - 'user.lastip'
         - 'sessions.{firstip,lastip}'
-        - log.ip
-        - mnet_log.ip
-        - logstore_standard_log.ip
-        - tool_mfa.createdfromip
-        - external_tokens.iprestriction
-        - external_services_users.iprestriction
-        - user_private_key.iprestriction
-        - rest_api_tokens.lastaccessip
+        - 'log.ip'
+        - 'mnet_log.ip'
+        - 'logstore_standard_log.ip'
+        - 'tool_mfa.createdfromip'
+        - 'external_tokens.iprestriction'
+        - 'external_services_users.iprestriction'
+        - 'user_private_key.iprestriction'
+        - 'rest_api_tokens.lastaccessip'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -761,12 +761,12 @@ privacy:
         - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
         - 'forum_posts.{subject,message}'
-        - comments.content
+        - 'comments.content'
         - 'post.{subject,summary,content}'
-        - grade_grades.feedback
+        - 'grade_grades.feedback'
         - 'tool_dataprivacy_request.{comments,dpocomment}'
-        - tool_policy_acceptances.note
-        - sms_messages.content
+        - 'tool_policy_acceptances.note'
+        - 'sms_messages.content'
         - 'ai_action_generate_text.{prompt,generatedcontent}'
         - 'ai_action_summarise_text.{prompt,generatedcontent}'
         - 'ai_action_explain_text.{prompt,generatedcontent}'
@@ -775,84 +775,84 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.password
-        - user_password_history.hash
+        - 'user.password'
+        - 'user_password_history.hash'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - badge_backpack.password
-        - repository_instances.password
-        - enrol.password
-        - groups.enrolmentkey
-        - course_request.password
+        - 'badge_backpack.password'
+        - 'repository_instances.password'
+        - 'enrol.password'
+        - 'groups.enrolmentkey'
+        - 'course_request.password'
         # Bundled activity and enrolment plugins (optional)
-        - quiz.password
-        - quiz_overrides.password
-        - lti.password
+        - 'quiz.password'
+        - 'quiz_overrides.password'
+        - 'lti.password'
         - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - user.secret
-        - user_password_resets.token
-        - sessions.sid
-        - external_tokens.sid
-        - mnet_session.token
-        - auth_oauth2_linked_login.confirmtoken
-        - tool_mfa_secrets.sessionid
+        - 'user.secret'
+        - 'user_password_resets.token'
+        - 'sessions.sid'
+        - 'external_tokens.sid'
+        - 'mnet_session.token'
+        - 'auth_oauth2_linked_login.confirmtoken'
+        - 'tool_mfa_secrets.sessionid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - tool_mfa.secret
-        - tool_mfa_secrets.secret
+        - 'tool_mfa.secret'
+        - 'tool_mfa_secrets.secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - user_private_key.value
+        - 'user_private_key.value'
         - 'external_tokens.{token,privatetoken}'
         - 'registration_hubs.{token,secret}'
-        - oauth2_issuer.clientsecret
-        - oauth2_system_account.refreshtoken
-        - oauth2_access_token.token
-        - oauth2_refresh_token.token
+        - 'oauth2_issuer.clientsecret'
+        - 'oauth2_system_account.refreshtoken'
+        - 'oauth2_access_token.token'
+        - 'oauth2_refresh_token.token'
         - 'badge_backpack_oauth2.{token,refreshtoken}'
-        - messageinbound_datakeys.datakey
-        - rest_api_tokens.token
-        - oauth2_server_client_secrets.secret
-        - oauth2_server_client_access_tokens.identifier
-        - oauth2_server_client_auth_codes.identifier
+        - 'messageinbound_datakeys.datakey'
+        - 'rest_api_tokens.token'
+        - 'oauth2_server_client_secrets.secret'
+        - 'oauth2_server_client_access_tokens.identifier'
+        - 'oauth2_server_client_auth_codes.identifier'
         - 'oauth2_server_client_refresh_tokens.{identifier,accesstokenidentifier}'
         # Bundled activity and enrolment plugins (optional)
-        - lti.servicesalt
-        - lti_tool_proxies.secret
-        - lti_access_tokens.token
-        - enrol_lti_tools.secret
-        - enrol_lti_users.consumersecret
-        - enrol_lti_lti2_consumer.secret
+        - 'lti.servicesalt'
+        - 'lti_tool_proxies.secret'
+        - 'lti_access_tokens.token'
+        - 'enrol_lti_tools.secret'
+        - 'enrol_lti_users.consumersecret'
+        - 'enrol_lti_lti2_consumer.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_info_data.data
-        - user_preferences.value
-        - logstore_standard_log.other
+        - 'user_info_data.data'
+        - 'user_preferences.value'
+        - 'logstore_standard_log.other'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sessions.sessdata
-        - config.value
-        - config_plugins.value
-        - portfolio_instance_user.value
-        - repository_instance_config.value
-        - sms_gateways.config
-        - ai_providers.config
+        - 'sessions.sessdata'
+        - 'config.value'
+        - 'config_plugins.value'
+        - 'portfolio_instance_user.value'
+        - 'repository_instance_config.value'
+        - 'sms_gateways.config'
+        - 'ai_providers.config'
       entity: MIXED_CONTENT
       operator: redact
 ```

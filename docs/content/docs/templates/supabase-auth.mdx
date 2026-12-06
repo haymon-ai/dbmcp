@@ -19,90 +19,90 @@ privacy:
     emails:
       columns:
         - 'auth.users.{email,email_change}'
-        - auth.identities.email
-        - auth.saml_relay_states.for_email
-        - auth.one_time_tokens.relates_to
+        - 'auth.identities.email'
+        - 'auth.saml_relay_states.for_email'
+        - 'auth.one_time_tokens.relates_to'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - auth.scim_users.user_name
-        - auth.mfa_factors.friendly_name
-        - auth.webauthn_credentials.friendly_name
+        - 'auth.scim_users.user_name'
+        - 'auth.mfa_factors.friendly_name'
+        - 'auth.webauthn_credentials.friendly_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - auth.identities.provider_id
-        - auth.scim_users.external_id
+        - 'auth.identities.provider_id'
+        - 'auth.scim_users.external_id'
       entity: USER_ID
       operator: hash
     phones:
       columns:
         - 'auth.users.{phone,phone_change}'
-        - auth.mfa_factors.phone
+        - 'auth.mfa_factors.phone'
       entity: PHONE_NUMBER
       operator: hash
     companies:
       columns:
         # SSO domains (optional)
-        - auth.sso_domains.domain
+        - 'auth.sso_domains.domain'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - auth.sessions.ip
-        - auth.audit_log_entries.ip_address
-        - auth.mfa_challenges.ip_address
+        - 'auth.sessions.ip'
+        - 'auth.audit_log_entries.ip_address'
+        - 'auth.mfa_challenges.ip_address'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - auth.sessions.user_agent
+        - 'auth.sessions.user_agent'
       entity: USER_AGENT
       operator: hash
     passwords:
       columns:
-        - auth.users.encrypted_password
-        - auth.mfa_recovery_codes.code_hash
-        - auth.oauth_clients.client_secret_hash
+        - 'auth.users.encrypted_password'
+        - 'auth.mfa_recovery_codes.code_hash'
+        - 'auth.oauth_clients.client_secret_hash'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - 'auth.users.{confirmation_token,recovery_token,email_change_token_new}'
-        - 'auth.users.{email_change_token_current,phone_change_token,reauthentication_token}'
+        - 'auth.users.{confirmation,recovery,phone_change,reauthentication}_token'
+        - 'auth.users.email_change_token_{new,current}'
         - 'auth.one_time_tokens.{token_hash,link_token_hash}'
-        - auth.flow_state.invite_token
+        - 'auth.flow_state.invite_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - auth.mfa_factors.secret
-        - auth.mfa_challenges.otp_code
+        - 'auth.mfa_factors.secret'
+        - 'auth.mfa_challenges.otp_code'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
         - 'auth.refresh_tokens.{token,parent}'
-        - auth.sessions.refresh_token_hmac_key
+        - 'auth.sessions.refresh_token_hmac_key'
         - 'auth.flow_state.{auth_code,code_challenge,provider_access_token,provider_refresh_token}'
         - 'auth.oauth_authorizations.{authorization_code,code_challenge}'
-        - auth.oauth_client_states.code_verifier
-        - auth.custom_oauth_providers.client_secret
-        - auth.scim_tokens.token_hash
+        - 'auth.oauth_client_states.code_verifier'
+        - 'auth.custom_oauth_providers.client_secret'
+        - 'auth.scim_tokens.token_hash'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'auth.users.{raw_user_meta_data,raw_app_meta_data}'
-        - auth.identities.identity_data
-        - auth.audit_log_entries.payload
-        - auth.scim_users.resource
+        - 'auth.identities.identity_data'
+        - 'auth.audit_log_entries.payload'
+        - 'auth.scim_users.resource'
         - 'auth.mfa_factors.{web_authn_credential,last_webauthn_challenge_data}'
-        - auth.mfa_challenges.web_authn_session_data
-        - auth.webauthn_challenges.session_data
+        - 'auth.mfa_challenges.web_authn_session_data'
+        - 'auth.webauthn_challenges.session_data'
       entity: MIXED_CONTENT
       operator: replace
 ```

@@ -27,37 +27,37 @@ privacy:
     names:
       columns:
         - 'user_entity.{username,first_name,last_name}'
-        - federated_identity.federated_username
-        - broker_link.broker_username
-        - username_login_failure.username
+        - 'federated_identity.federated_username'
+        - 'broker_link.broker_username'
+        - 'username_login_failure.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - federated_identity.federated_user_id
-        - broker_link.broker_user_id
+        - 'federated_identity.federated_user_id'
+        - 'broker_link.broker_user_id'
       entity: USER_ID
       operator: hash
     companies:
       columns:
         # Organizations (optional)
         - 'org.{name,alias}'
-        - org_domain.name
+        - 'org_domain.name'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - event_entity.ip_address
-        - admin_event_entity.ip_address
-        - username_login_failure.last_ip_failure
+        - 'event_entity.ip_address'
+        - 'admin_event_entity.ip_address'
+        - 'username_login_failure.last_ip_failure'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - credential.user_label
-        - fed_user_credential.user_label
+        - 'credential.user_label'
+        - 'fed_user_credential.user_label'
         # Organizations (optional)
-        - org.description
+        - 'org.description'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -69,8 +69,8 @@ privacy:
     secrets:
       columns:
         - 'client.{secret,registration_token}'
-        - federated_identity.token
-        - broker_link.token
+        - 'federated_identity.token'
+        - 'broker_link.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -79,21 +79,21 @@ privacy:
         - 'user_attribute.{value,long_value,long_value_hash,long_value_hash_lower_case}'
         - 'fed_user_attribute.{value,long_value,long_value_hash,long_value_hash_lower_case}'
         - 'event_entity.{details_json,details_json_long_value}'
-        - admin_event_entity.representation
-        - offline_user_session.data
-        - offline_client_session.data
-        - credential.credential_data
-        - fed_user_credential.credential_data
+        - 'admin_event_entity.representation'
+        - 'offline_user_session.data'
+        - 'offline_client_session.data'
+        - 'credential.credential_data'
+        - 'fed_user_credential.credential_data'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - component_config.value
-        - client_attributes.value
-        - identity_provider_config.value
-        - realm_smtp_config.value
-        - user_federation_config.value
+        - 'component_config.value'
+        - 'client_attributes.value'
+        - 'identity_provider_config.value'
+        - 'realm_smtp_config.value'
+        - 'user_federation_config.value'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -112,35 +112,35 @@ privacy:
     names:
       columns:
         - 'user_entity.{username,first_name,last_name}'
-        - federated_identity.federated_username
-        - broker_link.broker_username
+        - 'federated_identity.federated_username'
+        - 'broker_link.broker_username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - federated_identity.federated_user_id
-        - broker_link.broker_user_id
+        - 'federated_identity.federated_user_id'
+        - 'broker_link.broker_user_id'
       entity: USER_ID
       operator: hash
     companies:
       columns:
         # Organizations (optional)
         - 'org.{name,alias}'
-        - org_domain.name
+        - 'org_domain.name'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - event_entity.ip_address
-        - admin_event_entity.ip_address
+        - 'event_entity.ip_address'
+        - 'admin_event_entity.ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - credential.user_label
-        - fed_user_credential.user_label
+        - 'credential.user_label'
+        - 'fed_user_credential.user_label'
         # Organizations (optional)
-        - org.description
+        - 'org.description'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -152,8 +152,8 @@ privacy:
     secrets:
       columns:
         - 'client.{secret,registration_token}'
-        - federated_identity.token
-        - broker_link.token
+        - 'federated_identity.token'
+        - 'broker_link.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -163,20 +163,20 @@ privacy:
         - 'fed_user_attribute.{value,long_value,long_value_hash,long_value_hash_lower_case}'
         - 'event_entity.{details_json,details_json_long_value}'
         - 'admin_event_entity.{representation,details_json}'
-        - offline_user_session.data
-        - offline_client_session.data
-        - credential.credential_data
-        - fed_user_credential.credential_data
+        - 'offline_user_session.data'
+        - 'offline_client_session.data'
+        - 'credential.credential_data'
+        - 'fed_user_credential.credential_data'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - component_config.value
-        - client_attributes.value
-        - identity_provider_config.value
-        - realm_smtp_config.value
-        - user_federation_config.value
+        - 'component_config.value'
+        - 'client_attributes.value'
+        - 'identity_provider_config.value'
+        - 'realm_smtp_config.value'
+        - 'user_federation_config.value'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -191,43 +191,43 @@ privacy:
       columns:
         - 'user_entity.{email,email_constraint}'
         # Organizations (optional)
-        - org_invitation.email
+        - 'org_invitation.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'user_entity.{username,first_name,last_name}'
-        - federated_identity.federated_username
-        - broker_link.broker_username
+        - 'federated_identity.federated_username'
+        - 'broker_link.broker_username'
         # Organizations (optional)
         - 'org_invitation.{first_name,last_name}'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - federated_identity.federated_user_id
-        - broker_link.broker_user_id
+        - 'federated_identity.federated_user_id'
+        - 'broker_link.broker_user_id'
       entity: USER_ID
       operator: hash
     companies:
       columns:
         # Organizations (optional)
         - 'org.{name,alias}'
-        - org_domain.name
+        - 'org_domain.name'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - event_entity.ip_address
-        - admin_event_entity.ip_address
+        - 'event_entity.ip_address'
+        - 'admin_event_entity.ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - credential.user_label
-        - fed_user_credential.user_label
+        - 'credential.user_label'
+        - 'fed_user_credential.user_label'
         # Organizations (optional)
-        - org.description
+        - 'org.description'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -239,14 +239,14 @@ privacy:
     tokens:
       columns:
         # Organizations (optional)
-        - org_invitation.invite_link
+        - 'org_invitation.invite_link'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
         - 'client.{secret,registration_token}'
-        - federated_identity.token
-        - broker_link.token
+        - 'federated_identity.token'
+        - 'broker_link.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -256,20 +256,20 @@ privacy:
         - 'fed_user_attribute.{value,long_value,long_value_hash,long_value_hash_lower_case}'
         - 'event_entity.{details_json,details_json_long_value}'
         - 'admin_event_entity.{representation,details_json}'
-        - offline_user_session.data
-        - offline_client_session.data
-        - credential.credential_data
-        - fed_user_credential.credential_data
+        - 'offline_user_session.data'
+        - 'offline_client_session.data'
+        - 'credential.credential_data'
+        - 'fed_user_credential.credential_data'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - component_config.value
-        - client_attributes.value
-        - identity_provider_config.value
-        - realm_smtp_config.value
-        - user_federation_config.value
+        - 'component_config.value'
+        - 'client_attributes.value'
+        - 'identity_provider_config.value'
+        - 'realm_smtp_config.value'
+        - 'user_federation_config.value'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -284,44 +284,44 @@ privacy:
       columns:
         - 'user_entity.{email,email_constraint}'
         # Organizations (optional)
-        - org_invitation.email
+        - 'org_invitation.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'user_entity.{username,first_name,last_name}'
-        - federated_identity.federated_username
-        - broker_link.broker_username
+        - 'federated_identity.federated_username'
+        - 'broker_link.broker_username'
         # Organizations (optional)
         - 'org_invitation.{first_name,last_name}'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - federated_identity.federated_user_id
-        - broker_link.broker_user_id
+        - 'federated_identity.federated_user_id'
+        - 'broker_link.broker_user_id'
       entity: USER_ID
       operator: hash
     companies:
       columns:
         # Organizations (optional)
         - 'org.{name,alias}'
-        - org_domain.name
+        - 'org_domain.name'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - event_entity.ip_address
-        - admin_event_entity.ip_address
-        - login_failure.last_ip_failure
+        - 'event_entity.ip_address'
+        - 'admin_event_entity.ip_address'
+        - 'login_failure.last_ip_failure'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - credential.user_label
-        - fed_user_credential.user_label
+        - 'credential.user_label'
+        - 'fed_user_credential.user_label'
         # Organizations (optional)
-        - org.description
+        - 'org.description'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -333,14 +333,14 @@ privacy:
     tokens:
       columns:
         # Organizations (optional)
-        - org_invitation.invite_link
+        - 'org_invitation.invite_link'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
         - 'client.{secret,registration_token}'
-        - federated_identity.token
-        - broker_link.token
+        - 'federated_identity.token'
+        - 'broker_link.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -350,27 +350,27 @@ privacy:
         - 'fed_user_attribute.{value,long_value,long_value_hash,long_value_hash_lower_case}'
         - 'event_entity.{details_json,details_json_long_value}'
         - 'admin_event_entity.{representation,details_json}'
-        - offline_user_session.data
-        - offline_client_session.data
-        - credential.credential_data
-        - fed_user_credential.credential_data
+        - 'offline_user_session.data'
+        - 'offline_client_session.data'
+        - 'credential.credential_data'
+        - 'fed_user_credential.credential_data'
         - 'auth_session.{auth_notes,client_notes,user_session_notes}'
-        - single_use_object.notes
-        - user_consent_client_scope.parameter
-        - fed_user_consent_cl_scope.parameter
-        - user_ver_credential.user_attributes
-        - fed_user_ver_credential.user_attributes
+        - 'single_use_object.notes'
+        - 'user_consent_client_scope.parameter'
+        - 'fed_user_consent_cl_scope.parameter'
+        - 'user_ver_credential.user_attributes'
+        - 'fed_user_ver_credential.user_attributes'
         - 'outbox_entry.{payload,metadata}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - component_config.value
-        - client_attributes.value
-        - identity_provider_config.value
-        - realm_smtp_config.value
-        - user_federation_config.value
+        - 'component_config.value'
+        - 'client_attributes.value'
+        - 'identity_provider_config.value'
+        - 'realm_smtp_config.value'
+        - 'user_federation_config.value'
       entity: MIXED_CONTENT
       operator: redact
 ```

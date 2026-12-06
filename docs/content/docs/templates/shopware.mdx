@@ -21,11 +21,11 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - order_customer.email
-        - newsletter_recipient.email
-        - user.email
-        - product_review.external_email
+        - 'customer.email'
+        - 'order_customer.email'
+        - 'newsletter_recipient.email'
+        - 'user.email'
+        - 'product_review.external_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -36,14 +36,14 @@ privacy:
         - 'order_address.{first_name,last_name}'
         - 'newsletter_recipient.{first_name,last_name}'
         - 'user.{username,first_name,last_name}'
-        - product_review.external_user
-        - import_export_log.username
+        - 'product_review.external_user'
+        - 'import_export_log.username'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - customer_address.phone_number
-        - order_address.phone_number
+        - 'customer_address.phone_number'
+        - 'order_address.phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -55,93 +55,93 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - customer_address.zipcode
-        - order_address.zipcode
-        - newsletter_recipient.zip_code
+        - 'customer_address.zipcode'
+        - 'order_address.zipcode'
+        - 'newsletter_recipient.zip_code'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer.company
+        - 'customer.company'
         - 'customer_address.{company,department}'
-        - order_customer.company
+        - 'order_customer.company'
         - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer.vat_ids
-        - order_customer.vat_ids
-        - order_address.vat_id
-        - customer_address.vat_id
+        - 'customer.vat_ids'
+        - 'order_customer.vat_ids'
+        - 'order_address.vat_id'
+        - 'customer_address.vat_id'
       entity: VAT_NUMBER
       operator: hash
     birth-dates:
       columns:
-        - customer.birthday
+        - 'customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - customer.remote_address
-        - order_customer.remote_address
-        - sales_channel.maintenance_ip_whitelist
+        - 'customer.remote_address'
+        - 'order_customer.remote_address'
+        - 'sales_channel.maintenance_ip_whitelist'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - order.customer_comment
+        - 'order.customer_comment'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
         - 'customer.{password,legacy_password}'
-        - user.password
-        - user_access_key.secret_access_key
-        - integration.secret_access_key
+        - 'user.password'
+        - 'user_access_key.secret_access_key'
+        - 'integration.secret_access_key'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.hash
-        - newsletter_recipient.hash
-        - order.deep_link_code
-        - document.deep_link_code
-        - sales_channel_api_context.token
-        - cart.token
-        - customer_recovery.hash
-        - user_recovery.hash
+        - 'customer.hash'
+        - 'newsletter_recipient.hash'
+        - 'order.deep_link_code'
+        - 'document.deep_link_code'
+        - 'sales_channel_api_context.token'
+        - 'cart.token'
+        - 'customer_recovery.hash'
+        - 'user_recovery.hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - user.store_token
-        - app.app_secret
-        - product_export.access_key
-        - import_export_file.access_token
+        - 'user.store_token'
+        - 'app.app_secret'
+        - 'product_export.access_key'
+        - 'import_export_file.access_token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer.custom_fields
-        - customer_address.custom_fields
-        - customer_wishlist.custom_fields
-        - newsletter_recipient.custom_fields
-        - order.custom_fields
-        - order_customer.custom_fields
-        - order_address.custom_fields
-        - order_delivery.custom_fields
-        - order_line_item.custom_fields
-        - order_transaction.custom_fields
-        - product_review.custom_fields
-        - user.custom_fields
+        - 'customer.custom_fields'
+        - 'customer_address.custom_fields'
+        - 'customer_wishlist.custom_fields'
+        - 'newsletter_recipient.custom_fields'
+        - 'order.custom_fields'
+        - 'order_customer.custom_fields'
+        - 'order_address.custom_fields'
+        - 'order_delivery.custom_fields'
+        - 'order_line_item.custom_fields'
+        - 'order_transaction.custom_fields'
+        - 'product_review.custom_fields'
+        - 'user.custom_fields'
         - 'log_entry.{message,context,extra}'
         - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
-        - sales_channel_api_context.payload
-        - promotion_individual_code.payload
-        - enqueue.body
-        - dead_message.serialized_original_message
+        - 'sales_channel_api_context.payload'
+        - 'promotion_individual_code.payload'
+        - 'enqueue.body'
+        - 'dead_message.serialized_original_message'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -154,11 +154,11 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - order_customer.email
-        - newsletter_recipient.email
-        - user.email
-        - product_review.external_email
+        - 'customer.email'
+        - 'order_customer.email'
+        - 'newsletter_recipient.email'
+        - 'user.email'
+        - 'product_review.external_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -169,14 +169,14 @@ privacy:
         - 'order_address.{first_name,last_name}'
         - 'newsletter_recipient.{first_name,last_name}'
         - 'user.{username,first_name,last_name}'
-        - product_review.external_user
-        - import_export_log.username
+        - 'product_review.external_user'
+        - 'import_export_log.username'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - customer_address.phone_number
-        - order_address.phone_number
+        - 'customer_address.phone_number'
+        - 'order_address.phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -188,91 +188,91 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - customer_address.zipcode
-        - order_address.zipcode
-        - newsletter_recipient.zip_code
+        - 'customer_address.zipcode'
+        - 'order_address.zipcode'
+        - 'newsletter_recipient.zip_code'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer.company
+        - 'customer.company'
         - 'customer_address.{company,department}'
-        - order_customer.company
+        - 'order_customer.company'
         - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer.vat_ids
-        - order_customer.vat_ids
-        - order_address.vat_id
+        - 'customer.vat_ids'
+        - 'order_customer.vat_ids'
+        - 'order_address.vat_id'
       entity: VAT_NUMBER
       operator: hash
     birth-dates:
       columns:
-        - customer.birthday
+        - 'customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - customer.remote_address
-        - order_customer.remote_address
-        - sales_channel.maintenance_ip_whitelist
+        - 'customer.remote_address'
+        - 'order_customer.remote_address'
+        - 'sales_channel.maintenance_ip_whitelist'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - order.customer_comment
+        - 'order.customer_comment'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
         - 'customer.{password,legacy_password}'
-        - user.password
-        - user_access_key.secret_access_key
-        - integration.secret_access_key
+        - 'user.password'
+        - 'user_access_key.secret_access_key'
+        - 'integration.secret_access_key'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.hash
-        - newsletter_recipient.hash
-        - order.deep_link_code
-        - document.deep_link_code
-        - sales_channel_api_context.token
-        - cart.token
-        - customer_recovery.hash
-        - user_recovery.hash
+        - 'customer.hash'
+        - 'newsletter_recipient.hash'
+        - 'order.deep_link_code'
+        - 'document.deep_link_code'
+        - 'sales_channel_api_context.token'
+        - 'cart.token'
+        - 'customer_recovery.hash'
+        - 'user_recovery.hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - user.store_token
-        - app.app_secret
-        - product_export.access_key
-        - import_export_file.access_token
+        - 'user.store_token'
+        - 'app.app_secret'
+        - 'product_export.access_key'
+        - 'import_export_file.access_token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer.custom_fields
-        - customer_address.custom_fields
-        - customer_wishlist.custom_fields
-        - newsletter_recipient.custom_fields
-        - order.custom_fields
-        - order_customer.custom_fields
-        - order_address.custom_fields
-        - order_delivery.custom_fields
-        - order_line_item.custom_fields
-        - order_transaction.custom_fields
-        - product_review.custom_fields
-        - user.custom_fields
+        - 'customer.custom_fields'
+        - 'customer_address.custom_fields'
+        - 'customer_wishlist.custom_fields'
+        - 'newsletter_recipient.custom_fields'
+        - 'order.custom_fields'
+        - 'order_customer.custom_fields'
+        - 'order_address.custom_fields'
+        - 'order_delivery.custom_fields'
+        - 'order_line_item.custom_fields'
+        - 'order_transaction.custom_fields'
+        - 'product_review.custom_fields'
+        - 'user.custom_fields'
         - 'log_entry.{message,context,extra}'
         - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
-        - sales_channel_api_context.payload
-        - promotion_individual_code.payload
-        - messenger_messages.body
+        - 'sales_channel_api_context.payload'
+        - 'promotion_individual_code.payload'
+        - 'messenger_messages.body'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -285,11 +285,11 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - order_customer.email
-        - newsletter_recipient.email
-        - user.email
-        - product_review.external_email
+        - 'customer.email'
+        - 'order_customer.email'
+        - 'newsletter_recipient.email'
+        - 'user.email'
+        - 'product_review.external_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -300,14 +300,14 @@ privacy:
         - 'order_address.{first_name,last_name}'
         - 'newsletter_recipient.{first_name,last_name}'
         - 'user.{username,first_name,last_name}'
-        - product_review.external_user
-        - import_export_log.username
+        - 'product_review.external_user'
+        - 'import_export_log.username'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - customer_address.phone_number
-        - order_address.phone_number
+        - 'customer_address.phone_number'
+        - 'order_address.phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -319,92 +319,92 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - customer_address.zipcode
-        - order_address.zipcode
-        - newsletter_recipient.zip_code
+        - 'customer_address.zipcode'
+        - 'order_address.zipcode'
+        - 'newsletter_recipient.zip_code'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer.company
+        - 'customer.company'
         - 'customer_address.{company,department}'
-        - order_customer.company
+        - 'order_customer.company'
         - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer.vat_ids
-        - order_customer.vat_ids
-        - order_address.vat_id
+        - 'customer.vat_ids'
+        - 'order_customer.vat_ids'
+        - 'order_address.vat_id'
       entity: VAT_NUMBER
       operator: hash
     birth-dates:
       columns:
-        - customer.birthday
+        - 'customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - customer.remote_address
-        - order_customer.remote_address
-        - sales_channel.maintenance_ip_whitelist
+        - 'customer.remote_address'
+        - 'order_customer.remote_address'
+        - 'sales_channel.maintenance_ip_whitelist'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - order.customer_comment
+        - 'order.customer_comment'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
         - 'customer.{password,legacy_password}'
-        - user.password
-        - user_access_key.secret_access_key
-        - integration.secret_access_key
+        - 'user.password'
+        - 'user_access_key.secret_access_key'
+        - 'integration.secret_access_key'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.hash
-        - newsletter_recipient.hash
-        - order.deep_link_code
-        - document.deep_link_code
-        - sales_channel_api_context.token
-        - cart.token
-        - customer_recovery.hash
-        - user_recovery.hash
+        - 'customer.hash'
+        - 'newsletter_recipient.hash'
+        - 'order.deep_link_code'
+        - 'document.deep_link_code'
+        - 'sales_channel_api_context.token'
+        - 'cart.token'
+        - 'customer_recovery.hash'
+        - 'user_recovery.hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - user.store_token
-        - app.app_secret
-        - product_export.access_key
-        - import_export_file.access_token
-        - deleted_apps.app_secret
+        - 'user.store_token'
+        - 'app.app_secret'
+        - 'product_export.access_key'
+        - 'import_export_file.access_token'
+        - 'deleted_apps.app_secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer.custom_fields
-        - customer_address.custom_fields
-        - customer_wishlist.custom_fields
-        - newsletter_recipient.custom_fields
-        - order.custom_fields
-        - order_customer.custom_fields
-        - order_address.custom_fields
-        - order_delivery.custom_fields
-        - order_line_item.custom_fields
+        - 'customer.custom_fields'
+        - 'customer_address.custom_fields'
+        - 'customer_wishlist.custom_fields'
+        - 'newsletter_recipient.custom_fields'
+        - 'order.custom_fields'
+        - 'order_customer.custom_fields'
+        - 'order_address.custom_fields'
+        - 'order_delivery.custom_fields'
+        - 'order_line_item.custom_fields'
         - 'order_transaction.{custom_fields,validation_data}'
-        - product_review.custom_fields
-        - user.custom_fields
+        - 'product_review.custom_fields'
+        - 'user.custom_fields'
         - 'log_entry.{message,context,extra}'
         - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
-        - sales_channel_api_context.payload
-        - promotion_individual_code.payload
-        - messenger_messages.body
+        - 'sales_channel_api_context.payload'
+        - 'promotion_individual_code.payload'
+        - 'messenger_messages.body'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -417,11 +417,11 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - order_customer.email
-        - newsletter_recipient.email
-        - user.email
-        - product_review.external_email
+        - 'customer.email'
+        - 'order_customer.email'
+        - 'newsletter_recipient.email'
+        - 'user.email'
+        - 'product_review.external_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -432,20 +432,20 @@ privacy:
         - 'order_address.{first_name,last_name}'
         - 'newsletter_recipient.{first_name,last_name}'
         - 'user.{username,first_name,last_name}'
-        - product_review.external_user
-        - import_export_log.username
-        - consent_state.actor
+        - 'product_review.external_user'
+        - 'import_export_log.username'
+        - 'consent_state.actor'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - oauth_user.user_sub
+        - 'oauth_user.user_sub'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - customer_address.phone_number
-        - order_address.phone_number
+        - 'customer_address.phone_number'
+        - 'order_address.phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -457,95 +457,95 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - customer_address.zipcode
-        - order_address.zipcode
-        - newsletter_recipient.zip_code
+        - 'customer_address.zipcode'
+        - 'order_address.zipcode'
+        - 'newsletter_recipient.zip_code'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer.company
+        - 'customer.company'
         - 'customer_address.{company,department}'
-        - order_customer.company
+        - 'order_customer.company'
         - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer.vat_ids
-        - order_customer.vat_ids
-        - order_address.vat_id
+        - 'customer.vat_ids'
+        - 'order_customer.vat_ids'
+        - 'order_address.vat_id'
       entity: VAT_NUMBER
       operator: hash
     birth-dates:
       columns:
-        - customer.birthday
+        - 'customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - customer.remote_address
-        - order_customer.remote_address
+        - 'customer.remote_address'
+        - 'order_customer.remote_address'
         - 'sales_channel.{maintenance_ip_whitelist,maintenance_ip_allowlist}'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
         - 'order.{customer_comment,internal_comment}'
-        - state_machine_history.internal_comment
+        - 'state_machine_history.internal_comment'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
         - 'customer.{password,legacy_password}'
-        - user.password
-        - user_access_key.secret_access_key
-        - integration.secret_access_key
+        - 'user.password'
+        - 'user_access_key.secret_access_key'
+        - 'integration.secret_access_key'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.hash
-        - newsletter_recipient.hash
-        - order.deep_link_code
-        - document.deep_link_code
-        - sales_channel_api_context.token
-        - cart.token
-        - customer_recovery.hash
-        - user_recovery.hash
+        - 'customer.hash'
+        - 'newsletter_recipient.hash'
+        - 'order.deep_link_code'
+        - 'document.deep_link_code'
+        - 'sales_channel_api_context.token'
+        - 'cart.token'
+        - 'customer_recovery.hash'
+        - 'user_recovery.hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - user.store_token
+        - 'user.store_token'
         - 'app.{app_secret,unconfirmed_app_secrets}'
-        - product_export.access_key
-        - import_export_file.access_token
+        - 'product_export.access_key'
+        - 'import_export_file.access_token'
         - 'deleted_apps.{app_secret,unconfirmed_app_secrets}'
-        - oauth_user.token
+        - 'oauth_user.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer.custom_fields
-        - customer_address.custom_fields
-        - customer_wishlist.custom_fields
-        - newsletter_recipient.custom_fields
-        - order.custom_fields
-        - order_customer.custom_fields
-        - order_address.custom_fields
-        - order_delivery.custom_fields
-        - order_line_item.custom_fields
+        - 'customer.custom_fields'
+        - 'customer_address.custom_fields'
+        - 'customer_wishlist.custom_fields'
+        - 'newsletter_recipient.custom_fields'
+        - 'order.custom_fields'
+        - 'order_customer.custom_fields'
+        - 'order_address.custom_fields'
+        - 'order_delivery.custom_fields'
+        - 'order_line_item.custom_fields'
         - 'order_transaction.{custom_fields,validation_data}'
-        - product_review.custom_fields
-        - user.custom_fields
+        - 'product_review.custom_fields'
+        - 'user.custom_fields'
         - 'log_entry.{message,context,extra}'
         - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
-        - sales_channel_api_context.payload
-        - promotion_individual_code.payload
-        - messenger_messages.body
-        - consent_log.message
+        - 'sales_channel_api_context.payload'
+        - 'promotion_individual_code.payload'
+        - 'messenger_messages.body'
+        - 'consent_log.message'
       entity: MIXED_CONTENT
       operator: replace
 ```

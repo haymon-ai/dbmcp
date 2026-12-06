@@ -21,27 +21,27 @@ privacy:
   rules:
     emails:
       columns:
-        - customer_entity.email
-        - customer_grid_flat.email
-        - quote.customer_email
-        - quote_address.email
-        - sales_order.customer_email
-        - sales_order_address.email
-        - sales_order_grid.customer_email
-        - sales_invoice_grid.customer_email
-        - sales_shipment_grid.customer_email
-        - sales_creditmemo_grid.customer_email
-        - newsletter_subscriber.subscriber_email
-        - admin_user.email
-        - integration.email
-        - magento_login_as_customer_log.customer_email
-        - password_reset_request_event.account_reference
+        - 'customer_entity.email'
+        - 'customer_grid_flat.email'
+        - 'quote.customer_email'
+        - 'quote_address.email'
+        - 'sales_order.customer_email'
+        - 'sales_order_address.email'
+        - 'sales_order_grid.customer_email'
+        - 'sales_invoice_grid.customer_email'
+        - 'sales_shipment_grid.customer_email'
+        - 'sales_creditmemo_grid.customer_email'
+        - 'newsletter_subscriber.subscriber_email'
+        - 'admin_user.email'
+        - 'integration.email'
+        - 'magento_login_as_customer_log.customer_email'
+        - 'password_reset_request_event.account_reference'
         # Dotdigital (optional)
-        - email_contact.email
-        - email_campaign.email
-        - email_automation.email
-        - email_abandoned_cart.email
-        - email_coupon_attribute.email
+        - 'email_contact.email'
+        - 'email_campaign.email'
+        - 'email_automation.email'
+        - 'email_abandoned_cart.email'
+        - 'email_coupon_attribute.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -60,16 +60,16 @@ privacy:
         - 'sales_creditmemo_grid.{customer_name,billing_name}'
         - 'sales_order_payment.{cc_owner,echeck_account_name}'
         - 'gift_message.{sender,recipient}'
-        - review_detail.nickname
+        - 'review_detail.nickname'
         - 'admin_user.{firstname,lastname,username}'
-        - magento_login_as_customer_log.user_name
-        - oauth_token_request_log.user_name
+        - 'magento_login_as_customer_log.user_name'
+        - 'oauth_token_request_log.user_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - quote_payment.paypal_payer_id
-        - paypal_settlement_report_row.consumer_id
+        - 'quote_payment.paypal_payer_id'
+        - 'paypal_settlement_report_row.consumer_id'
       entity: USER_ID
       operator: hash
     phones:
@@ -90,34 +90,34 @@ privacy:
         - 'sales_invoice_grid.{billing_address,shipping_address}'
         - 'sales_shipment_grid.{billing_address,shipping_address}'
         - 'sales_creditmemo_grid.{billing_address,shipping_address}'
-        - sales_shipment.shipping_label
+        - 'sales_shipment.shipping_label'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - customer_address_entity.postcode
-        - customer_grid_flat.billing_postcode
-        - quote_address.postcode
-        - sales_order_address.postcode
+        - 'customer_address_entity.postcode'
+        - 'customer_grid_flat.billing_postcode'
+        - 'quote_address.postcode'
+        - 'sales_order_address.postcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer_address_entity.company
-        - customer_grid_flat.billing_company
-        - quote_address.company
-        - sales_order_address.company
+        - 'customer_address_entity.company'
+        - 'customer_grid_flat.billing_company'
+        - 'quote_address.company'
+        - 'sales_order_address.company'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer_address_entity.vat_id
+        - 'customer_address_entity.vat_id'
         - 'customer_grid_flat.{billing_vat_id,taxvat}'
         - 'quote_address.{vat_id,validated_vat_number}'
-        - sales_order_address.vat_id
-        - customer_entity.taxvat
-        - quote.customer_taxvat
-        - sales_order.customer_taxvat
+        - 'sales_order_address.vat_id'
+        - 'customer_entity.taxvat'
+        - 'quote.customer_taxvat'
+        - 'sales_order.customer_taxvat'
       entity: VAT_NUMBER
       operator: hash
     cards:
@@ -128,71 +128,71 @@ privacy:
       operator: redact
     card-codes:
       columns:
-        - quote_payment.cc_cid_enc
+        - 'quote_payment.cc_cid_enc'
       entity: CVV
       operator: redact
     routing-numbers:
       columns:
-        - sales_order_payment.echeck_routing_number
+        - 'sales_order_payment.echeck_routing_number'
       entity: ROUTING_NUMBER_US
       operator: redact
     birth-dates:
       columns:
-        - customer_entity.dob
-        - customer_grid_flat.dob
-        - quote.customer_dob
-        - sales_order.customer_dob
+        - 'customer_entity.dob'
+        - 'customer_grid_flat.dob'
+        - 'quote.customer_dob'
+        - 'sales_order.customer_dob'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - quote.remote_ip
+        - 'quote.remote_ip'
         - 'sales_order.{remote_ip,x_forwarded_for}'
         - 'rating_option_vote.{remote_ip,remote_ip_long}'
-        - sendfriend_log.ip
-        - admin_user_session.ip
-        - password_reset_request_event.ip
+        - 'sendfriend_log.ip'
+        - 'admin_user_session.ip'
+        - 'password_reset_request_event.ip'
         # Dotdigital (optional)
-        - email_contact_consent.consent_ip
+        - 'email_contact_consent.consent_ip'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - quote.customer_note
-        - quote_address.customer_notes
-        - sales_order.customer_note
-        - sales_order_status_history.comment
-        - sales_invoice.customer_note
-        - sales_invoice_comment.comment
-        - sales_shipment.customer_note
-        - sales_shipment_comment.comment
-        - sales_creditmemo.customer_note
-        - sales_creditmemo_comment.comment
-        - gift_message.message
+        - 'quote.customer_note'
+        - 'quote_address.customer_notes'
+        - 'sales_order.customer_note'
+        - 'sales_order_status_history.comment'
+        - 'sales_invoice.customer_note'
+        - 'sales_invoice_comment.comment'
+        - 'sales_shipment.customer_note'
+        - 'sales_shipment_comment.comment'
+        - 'sales_creditmemo.customer_note'
+        - 'sales_creditmemo_comment.comment'
+        - 'gift_message.message'
         # Review text (optional)
         - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer_entity.password_hash
-        - quote.password_hash
-        - admin_user.password
-        - admin_passwords.password_hash
+        - 'customer_entity.password_hash'
+        - 'quote.password_hash'
+        - 'admin_user.password'
+        - 'admin_passwords.password_hash'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
         - 'customer_entity.{rp_token,confirmation}'
-        - customer_grid_flat.confirmation
-        - admin_user.rp_token
-        - newsletter_subscriber.subscriber_confirm_code
-        - login_as_customer.secret
-        - persistent_session.key
-        - sales_order.protect_code
-        - quote_id_mask.masked_id
-        - wishlist.sharing_code
-        - downloadable_link_purchased_item.link_hash
+        - 'customer_grid_flat.confirmation'
+        - 'admin_user.rp_token'
+        - 'newsletter_subscriber.subscriber_confirm_code'
+        - 'login_as_customer.secret'
+        - 'persistent_session.key'
+        - 'sales_order.protect_code'
+        - 'quote_id_mask.masked_id'
+        - 'wishlist.sharing_code'
+        - 'downloadable_link_purchased_item.link_hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
@@ -200,45 +200,45 @@ privacy:
         - 'oauth_consumer.{key,secret}'
         - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
-        - tfa_user_config.encoded_config
+        - 'tfa_user_config.encoded_config'
         # Dotdigital (optional)
-        - admin_user.refresh_token
+        - 'admin_user.refresh_token'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
-        - vault_payment_token.gateway_token
-        - paypal_billing_agreement.reference_id
+        - 'vault_payment_token.gateway_token'
+        - 'paypal_billing_agreement.reference_id'
       entity: PAYMENT_TOKEN
       operator: redact
     private-keys:
       columns:
-        - paypal_cert.content
+        - 'paypal_cert.content'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer_entity_varchar.value
-        - customer_entity_text.value
-        - customer_address_entity_varchar.value
-        - customer_address_entity_text.value
+        - 'customer_entity_varchar.value'
+        - 'customer_entity_text.value'
+        - 'customer_address_entity_varchar.value'
+        - 'customer_address_entity_text.value'
         - 'quote_payment.{additional_information,additional_data}'
         - 'sales_order_payment.{additional_information,additional_data}'
-        - sales_payment_transaction.additional_information
-        - paypal_payment_transaction.additional_information
-        - vault_payment_token.details
-        - quote_item_option.value
-        - sales_order_item.product_options
-        - persistent_session.info
-        - admin_user.extra
-        - captcha_log.value
-        - authorization_role.role_name
-        - queue_message.body
+        - 'sales_payment_transaction.additional_information'
+        - 'paypal_payment_transaction.additional_information'
+        - 'vault_payment_token.details'
+        - 'quote_item_option.value'
+        - 'sales_order_item.product_options'
+        - 'persistent_session.info'
+        - 'admin_user.extra'
+        - 'captcha_log.value'
+        - 'authorization_role.role_name'
+        - 'queue_message.body'
         - 'magento_operation.{serialized_data,result_serialized_data}'
-        - importexport_importdata.data
+        - 'importexport_importdata.data'
         # Dotdigital (optional)
-        - email_importer.import_data
+        - 'email_importer.import_data'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -251,27 +251,27 @@ privacy:
   rules:
     emails:
       columns:
-        - customer_entity.email
-        - customer_grid_flat.email
-        - quote.customer_email
-        - quote_address.email
-        - sales_order.customer_email
-        - sales_order_address.email
-        - sales_order_grid.customer_email
-        - sales_invoice_grid.customer_email
-        - sales_shipment_grid.customer_email
-        - sales_creditmemo_grid.customer_email
-        - newsletter_subscriber.subscriber_email
-        - admin_user.email
-        - integration.email
-        - magento_login_as_customer_log.customer_email
-        - password_reset_request_event.account_reference
+        - 'customer_entity.email'
+        - 'customer_grid_flat.email'
+        - 'quote.customer_email'
+        - 'quote_address.email'
+        - 'sales_order.customer_email'
+        - 'sales_order_address.email'
+        - 'sales_order_grid.customer_email'
+        - 'sales_invoice_grid.customer_email'
+        - 'sales_shipment_grid.customer_email'
+        - 'sales_creditmemo_grid.customer_email'
+        - 'newsletter_subscriber.subscriber_email'
+        - 'admin_user.email'
+        - 'integration.email'
+        - 'magento_login_as_customer_log.customer_email'
+        - 'password_reset_request_event.account_reference'
         # Dotdigital (optional)
-        - email_contact.email
-        - email_campaign.email
-        - email_automation.email
-        - email_abandoned_cart.email
-        - email_coupon_attribute.email
+        - 'email_contact.email'
+        - 'email_campaign.email'
+        - 'email_automation.email'
+        - 'email_abandoned_cart.email'
+        - 'email_coupon_attribute.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -290,16 +290,16 @@ privacy:
         - 'sales_creditmemo_grid.{customer_name,billing_name}'
         - 'sales_order_payment.{cc_owner,echeck_account_name}'
         - 'gift_message.{sender,recipient}'
-        - review_detail.nickname
+        - 'review_detail.nickname'
         - 'admin_user.{firstname,lastname,username}'
-        - magento_login_as_customer_log.user_name
-        - oauth_token_request_log.user_name
+        - 'magento_login_as_customer_log.user_name'
+        - 'oauth_token_request_log.user_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - quote_payment.paypal_payer_id
-        - paypal_settlement_report_row.consumer_id
+        - 'quote_payment.paypal_payer_id'
+        - 'paypal_settlement_report_row.consumer_id'
       entity: USER_ID
       operator: hash
     phones:
@@ -320,34 +320,34 @@ privacy:
         - 'sales_invoice_grid.{billing_address,shipping_address}'
         - 'sales_shipment_grid.{billing_address,shipping_address}'
         - 'sales_creditmemo_grid.{billing_address,shipping_address}'
-        - sales_shipment.shipping_label
+        - 'sales_shipment.shipping_label'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - customer_address_entity.postcode
-        - customer_grid_flat.billing_postcode
-        - quote_address.postcode
-        - sales_order_address.postcode
+        - 'customer_address_entity.postcode'
+        - 'customer_grid_flat.billing_postcode'
+        - 'quote_address.postcode'
+        - 'sales_order_address.postcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer_address_entity.company
-        - customer_grid_flat.billing_company
-        - quote_address.company
-        - sales_order_address.company
+        - 'customer_address_entity.company'
+        - 'customer_grid_flat.billing_company'
+        - 'quote_address.company'
+        - 'sales_order_address.company'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer_address_entity.vat_id
+        - 'customer_address_entity.vat_id'
         - 'customer_grid_flat.{billing_vat_id,taxvat}'
         - 'quote_address.{vat_id,validated_vat_number}'
-        - sales_order_address.vat_id
-        - customer_entity.taxvat
-        - quote.customer_taxvat
-        - sales_order.customer_taxvat
+        - 'sales_order_address.vat_id'
+        - 'customer_entity.taxvat'
+        - 'quote.customer_taxvat'
+        - 'sales_order.customer_taxvat'
       entity: VAT_NUMBER
       operator: hash
     cards:
@@ -358,72 +358,72 @@ privacy:
       operator: redact
     card-codes:
       columns:
-        - quote_payment.cc_cid_enc
+        - 'quote_payment.cc_cid_enc'
       entity: CVV
       operator: redact
     routing-numbers:
       columns:
-        - sales_order_payment.echeck_routing_number
+        - 'sales_order_payment.echeck_routing_number'
       entity: ROUTING_NUMBER_US
       operator: redact
     birth-dates:
       columns:
-        - customer_entity.dob
-        - customer_grid_flat.dob
-        - quote.customer_dob
-        - sales_order.customer_dob
+        - 'customer_entity.dob'
+        - 'customer_grid_flat.dob'
+        - 'quote.customer_dob'
+        - 'sales_order.customer_dob'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - quote.remote_ip
+        - 'quote.remote_ip'
         - 'sales_order.{remote_ip,x_forwarded_for}'
         - 'rating_option_vote.{remote_ip,remote_ip_long}'
-        - sendfriend_log.ip
-        - admin_user_session.ip
-        - password_reset_request_event.ip
+        - 'sendfriend_log.ip'
+        - 'admin_user_session.ip'
+        - 'password_reset_request_event.ip'
         # Dotdigital (optional)
-        - email_contact_consent.consent_ip
+        - 'email_contact_consent.consent_ip'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - quote.customer_note
-        - quote_address.customer_notes
-        - sales_order.customer_note
-        - sales_order_status_history.comment
-        - sales_invoice.customer_note
-        - sales_invoice_comment.comment
-        - sales_shipment.customer_note
-        - sales_shipment_comment.comment
-        - sales_creditmemo.customer_note
-        - sales_creditmemo_comment.comment
-        - gift_message.message
+        - 'quote.customer_note'
+        - 'quote_address.customer_notes'
+        - 'sales_order.customer_note'
+        - 'sales_order_status_history.comment'
+        - 'sales_invoice.customer_note'
+        - 'sales_invoice_comment.comment'
+        - 'sales_shipment.customer_note'
+        - 'sales_shipment_comment.comment'
+        - 'sales_creditmemo.customer_note'
+        - 'sales_creditmemo_comment.comment'
+        - 'gift_message.message'
         # Review text (optional)
         - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer_entity.password_hash
-        - quote.password_hash
-        - admin_user.password
-        - admin_passwords.password_hash
+        - 'customer_entity.password_hash'
+        - 'quote.password_hash'
+        - 'admin_user.password'
+        - 'admin_passwords.password_hash'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
         - 'customer_entity.{rp_token,confirmation}'
-        - customer_grid_flat.confirmation
-        - admin_user.rp_token
-        - newsletter_subscriber.subscriber_confirm_code
-        - login_as_customer.secret
-        - persistent_session.key
-        - sales_order.protect_code
-        - quote_id_mask.masked_id
-        - wishlist.sharing_code
-        - downloadable_link_purchased_item.link_hash
-        - sales_order_confirm_cancel.confirmation_key
+        - 'customer_grid_flat.confirmation'
+        - 'admin_user.rp_token'
+        - 'newsletter_subscriber.subscriber_confirm_code'
+        - 'login_as_customer.secret'
+        - 'persistent_session.key'
+        - 'sales_order.protect_code'
+        - 'quote_id_mask.masked_id'
+        - 'wishlist.sharing_code'
+        - 'downloadable_link_purchased_item.link_hash'
+        - 'sales_order_confirm_cancel.confirmation_key'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
@@ -431,45 +431,45 @@ privacy:
         - 'oauth_consumer.{key,secret}'
         - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
-        - tfa_user_config.encoded_config
+        - 'tfa_user_config.encoded_config'
         # Dotdigital (optional)
-        - admin_user.refresh_token
+        - 'admin_user.refresh_token'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
-        - vault_payment_token.gateway_token
-        - paypal_billing_agreement.reference_id
+        - 'vault_payment_token.gateway_token'
+        - 'paypal_billing_agreement.reference_id'
       entity: PAYMENT_TOKEN
       operator: redact
     private-keys:
       columns:
-        - paypal_cert.content
+        - 'paypal_cert.content'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer_entity_varchar.value
-        - customer_entity_text.value
-        - customer_address_entity_varchar.value
-        - customer_address_entity_text.value
+        - 'customer_entity_varchar.value'
+        - 'customer_entity_text.value'
+        - 'customer_address_entity_varchar.value'
+        - 'customer_address_entity_text.value'
         - 'quote_payment.{additional_information,additional_data}'
         - 'sales_order_payment.{additional_information,additional_data}'
-        - sales_payment_transaction.additional_information
-        - paypal_payment_transaction.additional_information
-        - vault_payment_token.details
-        - quote_item_option.value
-        - sales_order_item.product_options
-        - persistent_session.info
-        - admin_user.extra
-        - captcha_log.value
-        - authorization_role.role_name
-        - queue_message.body
+        - 'sales_payment_transaction.additional_information'
+        - 'paypal_payment_transaction.additional_information'
+        - 'vault_payment_token.details'
+        - 'quote_item_option.value'
+        - 'sales_order_item.product_options'
+        - 'persistent_session.info'
+        - 'admin_user.extra'
+        - 'captcha_log.value'
+        - 'authorization_role.role_name'
+        - 'queue_message.body'
         - 'magento_operation.{serialized_data,result_serialized_data}'
-        - importexport_importdata.data
+        - 'importexport_importdata.data'
         # Dotdigital (optional)
-        - email_importer.import_data
+        - 'email_importer.import_data'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -482,27 +482,27 @@ privacy:
   rules:
     emails:
       columns:
-        - customer_entity.email
-        - customer_grid_flat.email
-        - quote.customer_email
-        - quote_address.email
-        - sales_order.customer_email
-        - sales_order_address.email
-        - sales_order_grid.customer_email
-        - sales_invoice_grid.customer_email
-        - sales_shipment_grid.customer_email
-        - sales_creditmemo_grid.customer_email
-        - newsletter_subscriber.subscriber_email
-        - admin_user.email
-        - integration.email
-        - magento_login_as_customer_log.customer_email
-        - password_reset_request_event.account_reference
+        - 'customer_entity.email'
+        - 'customer_grid_flat.email'
+        - 'quote.customer_email'
+        - 'quote_address.email'
+        - 'sales_order.customer_email'
+        - 'sales_order_address.email'
+        - 'sales_order_grid.customer_email'
+        - 'sales_invoice_grid.customer_email'
+        - 'sales_shipment_grid.customer_email'
+        - 'sales_creditmemo_grid.customer_email'
+        - 'newsletter_subscriber.subscriber_email'
+        - 'admin_user.email'
+        - 'integration.email'
+        - 'magento_login_as_customer_log.customer_email'
+        - 'password_reset_request_event.account_reference'
         # Dotdigital (optional)
-        - email_contact.email
-        - email_campaign.email
-        - email_automation.email
-        - email_abandoned_cart.email
-        - email_coupon_attribute.email
+        - 'email_contact.email'
+        - 'email_campaign.email'
+        - 'email_automation.email'
+        - 'email_abandoned_cart.email'
+        - 'email_coupon_attribute.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -521,16 +521,16 @@ privacy:
         - 'sales_creditmemo_grid.{customer_name,billing_name}'
         - 'sales_order_payment.{cc_owner,echeck_account_name}'
         - 'gift_message.{sender,recipient}'
-        - review_detail.nickname
+        - 'review_detail.nickname'
         - 'admin_user.{firstname,lastname,username}'
-        - magento_login_as_customer_log.user_name
-        - oauth_token_request_log.user_name
+        - 'magento_login_as_customer_log.user_name'
+        - 'oauth_token_request_log.user_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - quote_payment.paypal_payer_id
-        - paypal_settlement_report_row.consumer_id
+        - 'quote_payment.paypal_payer_id'
+        - 'paypal_settlement_report_row.consumer_id'
       entity: USER_ID
       operator: hash
     phones:
@@ -551,34 +551,34 @@ privacy:
         - 'sales_invoice_grid.{billing_address,shipping_address}'
         - 'sales_shipment_grid.{billing_address,shipping_address}'
         - 'sales_creditmemo_grid.{billing_address,shipping_address}'
-        - sales_shipment.shipping_label
+        - 'sales_shipment.shipping_label'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - customer_address_entity.postcode
-        - customer_grid_flat.billing_postcode
-        - quote_address.postcode
-        - sales_order_address.postcode
+        - 'customer_address_entity.postcode'
+        - 'customer_grid_flat.billing_postcode'
+        - 'quote_address.postcode'
+        - 'sales_order_address.postcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer_address_entity.company
-        - customer_grid_flat.billing_company
-        - quote_address.company
-        - sales_order_address.company
+        - 'customer_address_entity.company'
+        - 'customer_grid_flat.billing_company'
+        - 'quote_address.company'
+        - 'sales_order_address.company'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - customer_address_entity.vat_id
+        - 'customer_address_entity.vat_id'
         - 'customer_grid_flat.{billing_vat_id,taxvat}'
         - 'quote_address.{vat_id,validated_vat_number}'
-        - sales_order_address.vat_id
-        - customer_entity.taxvat
-        - quote.customer_taxvat
-        - sales_order.customer_taxvat
+        - 'sales_order_address.vat_id'
+        - 'customer_entity.taxvat'
+        - 'quote.customer_taxvat'
+        - 'sales_order.customer_taxvat'
       entity: VAT_NUMBER
       operator: hash
     cards:
@@ -589,72 +589,72 @@ privacy:
       operator: redact
     card-codes:
       columns:
-        - quote_payment.cc_cid_enc
+        - 'quote_payment.cc_cid_enc'
       entity: CVV
       operator: redact
     routing-numbers:
       columns:
-        - sales_order_payment.echeck_routing_number
+        - 'sales_order_payment.echeck_routing_number'
       entity: ROUTING_NUMBER_US
       operator: redact
     birth-dates:
       columns:
-        - customer_entity.dob
-        - customer_grid_flat.dob
-        - quote.customer_dob
-        - sales_order.customer_dob
+        - 'customer_entity.dob'
+        - 'customer_grid_flat.dob'
+        - 'quote.customer_dob'
+        - 'sales_order.customer_dob'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - quote.remote_ip
+        - 'quote.remote_ip'
         - 'sales_order.{remote_ip,x_forwarded_for}'
         - 'rating_option_vote.{remote_ip,remote_ip_long}'
-        - sendfriend_log.ip
-        - admin_user_session.ip
-        - password_reset_request_event.ip
+        - 'sendfriend_log.ip'
+        - 'admin_user_session.ip'
+        - 'password_reset_request_event.ip'
         # Dotdigital (optional)
-        - email_contact_consent.consent_ip
+        - 'email_contact_consent.consent_ip'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - quote.customer_note
-        - quote_address.customer_notes
-        - sales_order.customer_note
-        - sales_order_status_history.comment
-        - sales_invoice.customer_note
-        - sales_invoice_comment.comment
-        - sales_shipment.customer_note
-        - sales_shipment_comment.comment
-        - sales_creditmemo.customer_note
-        - sales_creditmemo_comment.comment
-        - gift_message.message
+        - 'quote.customer_note'
+        - 'quote_address.customer_notes'
+        - 'sales_order.customer_note'
+        - 'sales_order_status_history.comment'
+        - 'sales_invoice.customer_note'
+        - 'sales_invoice_comment.comment'
+        - 'sales_shipment.customer_note'
+        - 'sales_shipment_comment.comment'
+        - 'sales_creditmemo.customer_note'
+        - 'sales_creditmemo_comment.comment'
+        - 'gift_message.message'
         # Review text (optional)
         - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer_entity.password_hash
-        - quote.password_hash
-        - admin_user.password
-        - admin_passwords.password_hash
+        - 'customer_entity.password_hash'
+        - 'quote.password_hash'
+        - 'admin_user.password'
+        - 'admin_passwords.password_hash'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
         - 'customer_entity.{rp_token,confirmation}'
-        - customer_grid_flat.confirmation
-        - admin_user.rp_token
-        - newsletter_subscriber.subscriber_confirm_code
-        - login_as_customer.secret
-        - persistent_session.key
-        - sales_order.protect_code
-        - quote_id_mask.masked_id
-        - wishlist.sharing_code
-        - downloadable_link_purchased_item.link_hash
-        - sales_order_confirm_cancel.confirmation_key
+        - 'customer_grid_flat.confirmation'
+        - 'admin_user.rp_token'
+        - 'newsletter_subscriber.subscriber_confirm_code'
+        - 'login_as_customer.secret'
+        - 'persistent_session.key'
+        - 'sales_order.protect_code'
+        - 'quote_id_mask.masked_id'
+        - 'wishlist.sharing_code'
+        - 'downloadable_link_purchased_item.link_hash'
+        - 'sales_order_confirm_cancel.confirmation_key'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
@@ -662,45 +662,45 @@ privacy:
         - 'oauth_consumer.{key,secret}'
         - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
-        - tfa_user_config.encoded_config
+        - 'tfa_user_config.encoded_config'
         # Dotdigital (optional)
-        - admin_user.refresh_token
+        - 'admin_user.refresh_token'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
-        - vault_payment_token.gateway_token
-        - paypal_billing_agreement.reference_id
+        - 'vault_payment_token.gateway_token'
+        - 'paypal_billing_agreement.reference_id'
       entity: PAYMENT_TOKEN
       operator: redact
     private-keys:
       columns:
-        - paypal_cert.content
+        - 'paypal_cert.content'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer_entity_varchar.value
-        - customer_entity_text.value
-        - customer_address_entity_varchar.value
-        - customer_address_entity_text.value
+        - 'customer_entity_varchar.value'
+        - 'customer_entity_text.value'
+        - 'customer_address_entity_varchar.value'
+        - 'customer_address_entity_text.value'
         - 'quote_payment.{additional_information,additional_data}'
         - 'sales_order_payment.{additional_information,additional_data}'
-        - sales_payment_transaction.additional_information
-        - paypal_payment_transaction.additional_information
-        - vault_payment_token.details
-        - quote_item_option.value
-        - sales_order_item.product_options
-        - persistent_session.info
-        - admin_user.extra
-        - captcha_log.value
-        - authorization_role.role_name
-        - queue_message.body
+        - 'sales_payment_transaction.additional_information'
+        - 'paypal_payment_transaction.additional_information'
+        - 'vault_payment_token.details'
+        - 'quote_item_option.value'
+        - 'sales_order_item.product_options'
+        - 'persistent_session.info'
+        - 'admin_user.extra'
+        - 'captcha_log.value'
+        - 'authorization_role.role_name'
+        - 'queue_message.body'
         - 'magento_operation.{serialized_data,result_serialized_data}'
-        - importexport_importdata.data
+        - 'importexport_importdata.data'
         # Dotdigital (optional)
-        - email_importer.import_data
+        - 'email_importer.import_data'
       entity: MIXED_CONTENT
       operator: replace
 ```

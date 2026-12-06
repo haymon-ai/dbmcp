@@ -18,19 +18,19 @@ privacy:
   rules:
     emails:
       columns:
-        - leads.email
-        - companies.companyemail
-        - email_stats.email_address
-        - users.email
+        - 'leads.email'
+        - 'companies.companyemail'
+        - 'email_stats.email_address'
+        - 'users.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'leads.{firstname,lastname,facebook,foursquare,instagram,linkedin,skype,twitter}'
-        - contact_merge_records.name
+        - 'contact_merge_records.name'
         - 'users.{username,first_name,last_name}'
-        - audit_log.user_name
-        - lead_event_log.user_name
+        - 'audit_log.user_name'
+        - 'lead_event_log.user_name'
         # Admin names on records (optional)
         - 'leads.{created_by_user,modified_by_user,checked_out_by_user}'
         - 'companies.{created_by_user,modified_by_user,checked_out_by_user}'
@@ -62,7 +62,7 @@ privacy:
         - 'monitoring.{created_by_user,modified_by_user,checked_out_by_user}'
         - 'tweets.{created_by_user,modified_by_user,checked_out_by_user}'
         # Social plugin (optional)
-        - tweet_stats.handle
+        - 'tweet_stats.handle'
       entity: PERSON
       operator: hash
     phones:
@@ -75,114 +75,114 @@ privacy:
       columns:
         - 'leads.{address1,address2,city}'
         - 'companies.{companyaddress1,companyaddress2,companycity}'
-        - page_hits.city
-        - video_hits.city
+        - 'page_hits.city'
+        - 'video_hits.city'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - leads.zipcode
-        - companies.companyzipcode
+        - 'leads.zipcode'
+        - 'companies.companyzipcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - leads.company
-        - companies.companyname
-        - page_hits.organization
-        - video_hits.organization
+        - 'leads.company'
+        - 'companies.companyname'
+        - 'page_hits.organization'
+        - 'video_hits.organization'
       entity: ORGANIZATION
       operator: hash
     urls:
       columns:
-        - leads.website
-        - companies.companywebsite
+        - 'leads.website'
+        - 'companies.companywebsite'
         - 'page_hits.{url,referer}'
         - 'video_hits.{url,referer}'
         - 'lead_utmtags.{url,referer}'
-        - form_submissions.referer
-        - asset_downloads.referer
+        - 'form_submissions.referer'
+        - 'asset_downloads.referer'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - ip_addresses.ip_address
-        - audit_log.ip_address
-        - page_hits.remote_host
-        - video_hits.remote_host
-        - lead_utmtags.remote_host
+        - 'ip_addresses.ip_address'
+        - 'audit_log.ip_address'
+        - 'page_hits.remote_host'
+        - 'video_hits.remote_host'
+        - 'lead_utmtags.remote_host'
       entity: IP_ADDRESS
       operator: hash
     user-ids:
       columns:
-        - push_ids.push_id
-        - lead_devices.tracking_id
-        - page_hits.tracking_id
-        - form_submissions.tracking_id
-        - asset_downloads.tracking_id
+        - 'push_ids.push_id'
+        - 'lead_devices.tracking_id'
+        - 'page_hits.tracking_id'
+        - 'form_submissions.tracking_id'
+        - 'asset_downloads.tracking_id'
       entity: USER_ID
       operator: hash
     user-agents:
       columns:
-        - page_hits.user_agent
-        - video_hits.user_agent
-        - lead_utmtags.user_agent
+        - 'page_hits.user_agent'
+        - 'video_hits.user_agent'
+        - 'lead_utmtags.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - lead_notes.text
-        - lead_donotcontact.comments
-        - users.signature
+        - 'lead_notes.text'
+        - 'lead_donotcontact.comments'
+        - 'users.signature'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - user_tokens.secret
-        - email_stats.tracking_hash
-        - sms_message_stats.tracking_hash
-        - push_notification_stats.tracking_hash
+        - 'user_tokens.secret'
+        - 'email_stats.tracking_hash'
+        - 'sms_message_stats.tracking_hash'
+        - 'push_notification_stats.tracking_hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - oauth2_accesstokens.token
-        - oauth2_refreshtokens.token
-        - oauth2_authcodes.token
-        - oauth2_clients.secret
-        - webhooks.secret
-        - plugin_integration_settings.api_keys
+        - 'oauth2_accesstokens.token'
+        - 'oauth2_refreshtokens.token'
+        - 'oauth2_authcodes.token'
+        - 'oauth2_clients.secret'
+        - 'webhooks.secret'
+        - 'plugin_integration_settings.api_keys'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'leads.{internal,social_cache}'
-        - lead_devices.client_info
-        - companies.social_cache
-        - ip_addresses.ip_details
+        - 'lead_devices.client_info'
+        - 'companies.social_cache'
+        - 'ip_addresses.ip_details'
         - 'email_stats.{tokens,open_details}'
-        - sms_message_stats.tokens
+        - 'sms_message_stats.tokens'
         - 'push_notification_stats.{tokens,click_details}'
         - 'email_copies.{subject,body,body_text}'
-        - lead_event_log.properties
-        - audit_log.details
-        - campaign_lead_event_log.metadata
-        - campaign_lead_event_failed_log.reason
+        - 'lead_event_log.properties'
+        - 'audit_log.details'
+        - 'campaign_lead_event_log.metadata'
+        - 'campaign_lead_event_failed_log.reason'
         - 'webhook_queue.{payload,payload_compressed}'
-        - page_hits.query
-        - video_hits.query
-        - lead_utmtags.query
-        - notifications.message
-        - contact_export_scheduler.data
-        - integration_entity.internal
-        - lead_lists.filters
-        - tweet_stats.response_details
+        - 'page_hits.query'
+        - 'video_hits.query'
+        - 'lead_utmtags.query'
+        - 'notifications.message'
+        - 'contact_export_scheduler.data'
+        - 'integration_entity.internal'
+        - 'lead_lists.filters'
+        - 'tweet_stats.response_details'
       entity: MIXED_CONTENT
       operator: replace
 ```

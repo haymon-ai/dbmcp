@@ -21,26 +21,26 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - teams.email
-        - compliances.emails
+        - 'users.email'
+        - 'teams.email'
+        - 'compliances.emails'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'users.{username,firstname,lastname,nickname}'
-        - outgoingoauthconnections.credentialsusername
+        - 'outgoingoauthconnections.credentialsusername'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - users.authdata
-        - sessions.deviceid
+        - 'users.authdata'
+        - 'sessions.deviceid'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - audits.ipaddress
+        - 'audits.ipaddress'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -49,52 +49,52 @@ privacy:
         - 'posts.{message,props}'
         - 'drafts.{message,props}'
         - 'scheduledposts.{message,props}'
-        - fileinfo.content
+        - 'fileinfo.content'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - outgoingoauthconnections.credentialspassword
+        - 'outgoingoauthconnections.credentialspassword'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - sessions.token
-        - tokens.token
-        - desktoptokens.token
-        - teams.inviteid
+        - 'sessions.token'
+        - 'tokens.token'
+        - 'desktoptokens.token'
+        - 'teams.inviteid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.mfasecret
+        - 'users.mfasecret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - useraccesstokens.token
+        - 'useraccesstokens.token'
         - 'oauthaccessdata.{token,refreshtoken}'
-        - oauthauthdata.code
-        - oauthapps.clientsecret
-        - outgoingoauthconnections.clientsecret
+        - 'oauthauthdata.code'
+        - 'oauthapps.clientsecret'
+        - 'outgoingoauthconnections.clientsecret'
         - 'remoteclusters.{token,remotetoken}'
-        - commands.token
-        - outgoingwebhooks.token
+        - 'commands.token'
+        - 'outgoingwebhooks.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'users.{props,notifyprops,timezone}'
-        - sessions.props
-        - tokens.extra
-        - audits.extrainfo
-        - pluginkeyvaluestore.pvalue
+        - 'sessions.props'
+        - 'tokens.extra'
+        - 'audits.extrainfo'
+        - 'pluginkeyvaluestore.pvalue'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -107,26 +107,26 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - teams.email
-        - compliances.emails
+        - 'users.email'
+        - 'teams.email'
+        - 'compliances.emails'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'users.{username,firstname,lastname,nickname}'
-        - outgoingoauthconnections.credentialsusername
+        - 'outgoingoauthconnections.credentialsusername'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - users.authdata
-        - sessions.deviceid
+        - 'users.authdata'
+        - 'sessions.deviceid'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - audits.ipaddress
+        - 'audits.ipaddress'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -135,52 +135,52 @@ privacy:
         - 'posts.{message,props}'
         - 'drafts.{message,props}'
         - 'scheduledposts.{message,props}'
-        - fileinfo.content
+        - 'fileinfo.content'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - outgoingoauthconnections.credentialspassword
+        - 'outgoingoauthconnections.credentialspassword'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - sessions.token
-        - tokens.token
-        - desktoptokens.token
-        - teams.inviteid
+        - 'sessions.token'
+        - 'tokens.token'
+        - 'desktoptokens.token'
+        - 'teams.inviteid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.mfasecret
+        - 'users.mfasecret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - useraccesstokens.token
+        - 'useraccesstokens.token'
         - 'oauthaccessdata.{token,refreshtoken}'
-        - oauthauthdata.code
-        - oauthapps.clientsecret
-        - outgoingoauthconnections.clientsecret
+        - 'oauthauthdata.code'
+        - 'oauthapps.clientsecret'
+        - 'outgoingoauthconnections.clientsecret'
         - 'remoteclusters.{token,remotetoken}'
-        - commands.token
-        - outgoingwebhooks.token
+        - 'commands.token'
+        - 'outgoingwebhooks.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'users.{props,notifyprops,timezone}'
-        - sessions.props
-        - tokens.extra
-        - audits.extrainfo
-        - pluginkeyvaluestore.pvalue
+        - 'sessions.props'
+        - 'tokens.extra'
+        - 'audits.extrainfo'
+        - 'pluginkeyvaluestore.pvalue'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -193,26 +193,26 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - teams.email
-        - compliances.emails
+        - 'users.email'
+        - 'teams.email'
+        - 'compliances.emails'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'users.{username,firstname,lastname,nickname}'
-        - outgoingoauthconnections.credentialsusername
+        - 'outgoingoauthconnections.credentialsusername'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - users.authdata
-        - sessions.deviceid
+        - 'users.authdata'
+        - 'sessions.deviceid'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - audits.ipaddress
+        - 'audits.ipaddress'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -221,54 +221,54 @@ privacy:
         - 'posts.{message,props}'
         - 'drafts.{message,props}'
         - 'scheduledposts.{message,props}'
-        - fileinfo.content
-        - temporaryposts.message
-        - translations.text
+        - 'fileinfo.content'
+        - 'temporaryposts.message'
+        - 'translations.text'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - outgoingoauthconnections.credentialspassword
+        - 'outgoingoauthconnections.credentialspassword'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - sessions.token
-        - tokens.token
-        - desktoptokens.token
-        - teams.inviteid
+        - 'sessions.token'
+        - 'tokens.token'
+        - 'desktoptokens.token'
+        - 'teams.inviteid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.mfasecret
+        - 'users.mfasecret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - useraccesstokens.token
+        - 'useraccesstokens.token'
         - 'oauthaccessdata.{token,refreshtoken}'
-        - oauthauthdata.code
-        - oauthapps.clientsecret
-        - outgoingoauthconnections.clientsecret
+        - 'oauthauthdata.code'
+        - 'oauthapps.clientsecret'
+        - 'outgoingoauthconnections.clientsecret'
         - 'remoteclusters.{token,remotetoken}'
-        - commands.token
-        - outgoingwebhooks.token
+        - 'commands.token'
+        - 'outgoingwebhooks.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'users.{props,notifyprops,timezone}'
-        - sessions.props
-        - tokens.extra
-        - audits.extrainfo
-        - pluginkeyvaluestore.pvalue
+        - 'sessions.props'
+        - 'tokens.extra'
+        - 'audits.extrainfo'
+        - 'pluginkeyvaluestore.pvalue'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -281,26 +281,26 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - teams.email
-        - compliances.emails
+        - 'users.email'
+        - 'teams.email'
+        - 'compliances.emails'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'users.{username,firstname,lastname,nickname}'
-        - outgoingoauthconnections.credentialsusername
+        - 'outgoingoauthconnections.credentialsusername'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - users.authdata
-        - sessions.deviceid
+        - 'users.authdata'
+        - 'sessions.deviceid'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - audits.ipaddress
+        - 'audits.ipaddress'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -309,55 +309,55 @@ privacy:
         - 'posts.{message,props}'
         - 'drafts.{message,props}'
         - 'scheduledposts.{message,props}'
-        - fileinfo.content
-        - temporaryposts.message
-        - translations.text
-        - channeljoinrequests.message
+        - 'fileinfo.content'
+        - 'temporaryposts.message'
+        - 'translations.text'
+        - 'channeljoinrequests.message'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - outgoingoauthconnections.credentialspassword
+        - 'outgoingoauthconnections.credentialspassword'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - sessions.token
-        - tokens.token
-        - desktoptokens.token
-        - teams.inviteid
+        - 'sessions.token'
+        - 'tokens.token'
+        - 'desktoptokens.token'
+        - 'teams.inviteid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.mfasecret
+        - 'users.mfasecret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - useraccesstokens.token
+        - 'useraccesstokens.token'
         - 'oauthaccessdata.{token,refreshtoken}'
-        - oauthauthdata.code
-        - oauthapps.clientsecret
-        - outgoingoauthconnections.clientsecret
+        - 'oauthauthdata.code'
+        - 'oauthapps.clientsecret'
+        - 'outgoingoauthconnections.clientsecret'
         - 'remoteclusters.{token,remotetoken}'
-        - commands.token
-        - outgoingwebhooks.token
+        - 'commands.token'
+        - 'outgoingwebhooks.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'users.{props,notifyprops,timezone}'
-        - sessions.props
-        - tokens.extra
-        - audits.extrainfo
-        - pluginkeyvaluestore.pvalue
+        - 'sessions.props'
+        - 'tokens.extra'
+        - 'audits.extrainfo'
+        - 'pluginkeyvaluestore.pvalue'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -370,26 +370,26 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - teams.email
-        - compliances.emails
+        - 'users.email'
+        - 'teams.email'
+        - 'compliances.emails'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'users.{username,firstname,lastname,nickname}'
-        - outgoingoauthconnections.credentialsusername
+        - 'outgoingoauthconnections.credentialsusername'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - users.authdata
+        - 'users.authdata'
         - 'sessions.{deviceid,voipdeviceid}'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - audits.ipaddress
+        - 'audits.ipaddress'
       entity: IP_ADDRESS
       operator: hash
     text:
@@ -398,55 +398,55 @@ privacy:
         - 'posts.{message,props}'
         - 'drafts.{message,props}'
         - 'scheduledposts.{message,props}'
-        - fileinfo.content
-        - temporaryposts.message
-        - translations.text
-        - channeljoinrequests.message
+        - 'fileinfo.content'
+        - 'temporaryposts.message'
+        - 'translations.text'
+        - 'channeljoinrequests.message'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
+        - 'users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - outgoingoauthconnections.credentialspassword
+        - 'outgoingoauthconnections.credentialspassword'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - sessions.token
-        - tokens.token
-        - desktoptokens.token
-        - teams.inviteid
+        - 'sessions.token'
+        - 'tokens.token'
+        - 'desktoptokens.token'
+        - 'teams.inviteid'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.mfasecret
+        - 'users.mfasecret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - useraccesstokens.token
+        - 'useraccesstokens.token'
         - 'oauthaccessdata.{token,refreshtoken}'
-        - oauthauthdata.code
-        - oauthapps.clientsecret
-        - outgoingoauthconnections.clientsecret
+        - 'oauthauthdata.code'
+        - 'oauthapps.clientsecret'
+        - 'outgoingoauthconnections.clientsecret'
         - 'remoteclusters.{token,remotetoken}'
-        - commands.token
-        - outgoingwebhooks.token
+        - 'commands.token'
+        - 'outgoingwebhooks.token'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
         - 'users.{props,notifyprops,timezone}'
-        - sessions.props
-        - tokens.extra
-        - audits.extrainfo
-        - pluginkeyvaluestore.pvalue
+        - 'sessions.props'
+        - 'tokens.extra'
+        - 'audits.extrainfo'
+        - 'pluginkeyvaluestore.pvalue'
       entity: MIXED_CONTENT
       operator: replace
 ```

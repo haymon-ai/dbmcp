@@ -19,11 +19,11 @@ privacy:
   rules:
     emails:
       columns:
-        - oxuser.OXUSERNAME
-        - oxorder.OXBILLEMAIL
-        - oxnewssubscribed.OXEMAIL
-        - oxpricealarm.OXEMAIL
-        - oxinvitations.OXEMAIL
+        - 'oxuser.OXUSERNAME'
+        - 'oxorder.OXBILLEMAIL'
+        - 'oxnewssubscribed.OXEMAIL'
+        - 'oxpricealarm.OXEMAIL'
+        - 'oxinvitations.OXEMAIL'
         # Shop operator details (optional)
         - 'oxshops.{OXINFOEMAIL,OXORDEREMAIL,OXOWNEREMAIL}'
       entity: EMAIL_ADDRESS
@@ -34,8 +34,8 @@ privacy:
         - 'oxaddress.{OXFNAME,OXLNAME}'
         - 'oxorder.{OXBILLFNAME,OXBILLLNAME,OXDELFNAME,OXDELLNAME}'
         - 'oxnewssubscribed.{OXFNAME,OXLNAME}'
-        - oxrecommlists.OXAUTHOR
-        - oxshops.OXSMTPUSER
+        - 'oxrecommlists.OXAUTHOR'
+        - 'oxshops.OXSMTPUSER'
         # Shop operator details (optional)
         - 'oxshops.{OXFNAME,OXLNAME}'
       entity: PERSON
@@ -53,90 +53,90 @@ privacy:
       columns:
         - 'oxuser.{OXSTREET,OXSTREETNR,OXADDINFO,OXCITY}'
         - 'oxaddress.{OXSTREET,OXSTREETNR,OXADDINFO,OXCITY}'
-        - 'oxorder.{OXBILLSTREET,OXBILLSTREETNR,OXBILLADDINFO,OXBILLCITY,OXDELSTREET,OXDELSTREETNR}'
-        - 'oxorder.{OXDELADDINFO,OXDELCITY}'
+        - 'oxorder.{OXBILLSTREET,OXBILLSTREETNR,OXBILLADDINFO,OXBILLCITY}'
+        - 'oxorder.{OXDELSTREET,OXDELSTREETNR,OXDELADDINFO,OXDELCITY}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - oxuser.OXZIP
-        - oxaddress.OXZIP
+        - 'oxuser.OXZIP'
+        - 'oxaddress.OXZIP'
         - 'oxorder.{OXBILLZIP,OXDELZIP}'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - oxuser.OXCOMPANY
-        - oxaddress.OXCOMPANY
+        - 'oxuser.OXCOMPANY'
+        - 'oxaddress.OXCOMPANY'
         - 'oxorder.{OXBILLCOMPANY,OXDELCOMPANY}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - oxuser.OXUSTID
-        - oxorder.OXBILLUSTID
+        - 'oxuser.OXUSTID'
+        - 'oxorder.OXBILLUSTID'
         # Shop operator details (optional)
-        - oxshops.OXVATNUMBER
+        - 'oxshops.OXVATNUMBER'
       entity: VAT_NUMBER
       operator: hash
     tax-numbers:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXTAXNUMBER
+        - 'oxshops.OXTAXNUMBER'
       entity: TAX_NUMBER_DE
       operator: hash
     registry-numbers:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXHRBNR
+        - 'oxshops.OXHRBNR'
       entity: COMMERCIAL_REGISTER_DE
       operator: hash
     ibans:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXIBANNUMBER
+        - 'oxshops.OXIBANNUMBER'
       entity: IBAN_CODE
       operator: hash
     bank-accounts:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXBANKNUMBER
+        - 'oxshops.OXBANKNUMBER'
       entity: BANK_ACCOUNT
       operator: hash
     bics:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXBICCODE
+        - 'oxshops.OXBICCODE'
       entity: BIC_CODE
       operator: hash
     bank-codes:
       columns:
         # Shop operator details (optional)
-        - oxshops.OXBANKCODE
+        - 'oxshops.OXBANKCODE'
       entity: BANK_CODE
       operator: hash
     birth-dates:
       columns:
-        - oxuser.OXBIRTHDATE
+        - 'oxuser.OXBIRTHDATE'
       entity: DATE_OF_BIRTH
       operator: replace
     urls:
       columns:
-        - oxuser.OXURL
+        - 'oxuser.OXURL'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - oxorder.OXIP
+        - 'oxorder.OXIP'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
         - 'oxorder.{OXREMARK,OXCARDTEXT}'
-        - oxremark.OXTEXT
+        - 'oxremark.OXTEXT'
         # Reviews and Listmania (optional)
-        - oxreviews.OXTEXT
-        - oxrecommlists.OXDESC
+        - 'oxreviews.OXTEXT'
+        - 'oxrecommlists.OXDESC'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -146,29 +146,29 @@ privacy:
       operator: redact
     plaintext-passwords:
       columns:
-        - oxshops.OXSMTPPWD
+        - 'oxshops.OXSMTPPWD'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - oxuser.OXUPDATEKEY
+        - 'oxuser.OXUPDATEKEY'
         # Coupon codes (optional)
-        - oxvouchers.OXVOUCHERNR
+        - 'oxvouchers.OXVOUCHERNR'
       entity: AUTH_TOKEN
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - oxuserpayments.OXVALUE
-        - oxorderarticles.OXPERSPARAM
-        - oxuserbasketitems.OXPERSPARAM
-        - oxadminlog.OXSQL
+        - 'oxuserpayments.OXVALUE'
+        - 'oxorderarticles.OXPERSPARAM'
+        - 'oxuserbasketitems.OXPERSPARAM'
+        - 'oxadminlog.OXSQL'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - oxconfig.OXVARVALUE
+        - 'oxconfig.OXVARVALUE'
       entity: MIXED_CONTENT
       operator: redact
 ```

@@ -22,7 +22,7 @@ privacy:
         - 'sylius_shop_user.{email,email_canonical}'
         - 'sylius_admin_user.{email,email_canonical}'
         # Shop contact and billing data (optional)
-        - sylius_channel.contact_email
+        - 'sylius_channel.contact_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -34,20 +34,20 @@ privacy:
         # logins
         - 'sylius_shop_user.{username,username_canonical}'
         - 'sylius_admin_user.{username,username_canonical}'
-        - sylius_address_log_entries.username
+        - 'sylius_address_log_entries.username'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - sylius_user_oauth.identifier  # account id at the OAuth provider
+        - 'sylius_user_oauth.identifier'  # account id at the OAuth provider
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - sylius_customer.phone_number
-        - sylius_address.phone_number
+        - 'sylius_customer.phone_number'
+        - 'sylius_address.phone_number'
         # Shop contact and billing data (optional)
-        - sylius_channel.contact_phone_number
+        - 'sylius_channel.contact_phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
@@ -59,52 +59,52 @@ privacy:
       operator: hash
     postcodes:
       columns:
-        - sylius_address.postcode
+        - 'sylius_address.postcode'
         # Shop contact and billing data (optional)
-        - sylius_shop_billing_data.postcode
+        - 'sylius_shop_billing_data.postcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - sylius_address.company
+        - 'sylius_address.company'
         # Shop contact and billing data (optional)
-        - sylius_shop_billing_data.company
+        - 'sylius_shop_billing_data.company'
       entity: ORGANIZATION
       operator: hash
     tax-ids:
       columns:
         # Shop contact and billing data (optional)
-        - sylius_shop_billing_data.tax_id
+        - 'sylius_shop_billing_data.tax_id'
       entity: TAX_ID
       operator: hash
     birth-dates:
       columns:
-        - sylius_customer.birthday
+        - 'sylius_customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     ip-addresses:
       columns:
-        - sylius_order.customer_ip
+        - 'sylius_order.customer_ip'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - sylius_order.notes
+        - 'sylius_order.notes'
         - 'sylius_product_review.{title,comment}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - sylius_shop_user.password
-        - sylius_admin_user.password
+        - 'sylius_shop_user.password'
+        - 'sylius_admin_user.password'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
         - 'sylius_shop_user.{password_reset_token,email_verification_token}'
         - 'sylius_admin_user.{password_reset_token,email_verification_token}'
-        - sylius_order.token_value  # cart/order token of the Shop API
-        - sylius_payment_security_token.hash  # Payum capture/notify token
+        - 'sylius_order.token_value'  # cart/order token of the Shop API
+        - 'sylius_payment_security_token.hash'  # Payum capture/notify token
         - 'sylius_payment_security_token.{after_url,target_url}'
       entity: AUTH_TOKEN
       operator: redact
@@ -116,17 +116,17 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - sylius_payment.details
+        - 'sylius_payment.details'
         - 'sylius_payment_request.{payload,response_data}'
-        - sylius_payment_security_token.details
-        - sylius_address_log_entries.data
+        - 'sylius_payment_security_token.details'
+        - 'sylius_address_log_entries.data'
         - 'messenger_messages.{body,headers}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - sylius_gateway_config.config
+        - 'sylius_gateway_config.config'
       entity: MIXED_CONTENT
       operator: redact
 ```

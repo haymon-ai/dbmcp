@@ -23,22 +23,22 @@ privacy:
     emails:
       columns:
         - 'user_emails.{email,normalized_email}'
-        - email_tokens.email
-        - email_login_codes.email
+        - 'email_tokens.email'
+        - 'email_login_codes.email'
         - 'email_change_requests.{old_email,new_email}'
-        - invites.email
-        - screened_emails.email
-        - user_histories.email
+        - 'invites.email'
+        - 'screened_emails.email'
+        - 'user_histories.email'
         - 'email_logs.{to_address,cc_addresses,bcc_addresses}'
-        - skipped_email_logs.to_address
+        - 'skipped_email_logs.to_address'
         - 'incoming_emails.{from_address,to_addresses,cc_addresses}'
-        - single_sign_on_records.external_email
-        - user_open_ids.email
-        - oauth2_user_infos.email
-        - dsa_notices.email
+        - 'single_sign_on_records.external_email'
+        - 'user_open_ids.email'
+        - 'oauth2_user_infos.email'
+        - 'dsa_notices.email'
         # Bundled plugins (optional)
-        - github_commits.email
-        - blog_review_feedback.email
+        - 'github_commits.email'
+        - 'blog_review_feedback.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
@@ -46,64 +46,64 @@ privacy:
         - 'users.{username,username_lower,name}'
         - 'user_search_data.{raw_data,search_data}'
         - 'single_sign_on_records.{external_username,external_name}'
-        - oauth2_user_infos.name
-        - dsa_notices.name
+        - 'oauth2_user_infos.name'
+        - 'dsa_notices.name'
         # Bundled plugins (optional)
-        - blog_review_feedback.name
-        - calendar_events.username
-        - discourse_automation_pending_pms.target_usernames
+        - 'blog_review_feedback.name'
+        - 'calendar_events.username'
+        - 'discourse_automation_pending_pms.target_usernames'
       entity: PERSON
       operator: hash
     addresses:
       columns:
-        - user_profiles.location
+        - 'user_profiles.location'
       entity: LOCATION
       operator: hash
     birth-dates:
       columns:
-        - users.date_of_birth
+        - 'users.date_of_birth'
       entity: DATE_OF_BIRTH
       operator: replace
     urls:
       columns:
-        - user_profiles.website
-        - user_open_ids.url
-        - single_sign_on_records.external_avatar_url
+        - 'user_profiles.website'
+        - 'user_open_ids.url'
+        - 'single_sign_on_records.external_avatar_url'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
         - 'users.{ip_address,registration_ip_address}'
-        - user_ip_address_histories.ip_address
-        - screened_ip_addresses.ip_address
-        - screened_emails.ip_address
-        - user_auth_tokens.client_ip
-        - user_auth_token_logs.client_ip
-        - user_histories.ip_address
-        - search_logs.ip_address
-        - topic_views.ip_address
-        - topic_link_clicks.ip_address
-        - incoming_links.ip_address
-        - user_profile_views.ip_address
-        - browser_pageview_events.ip_address
-        - browser_pageview_events_backup.ip_address
+        - 'user_ip_address_histories.ip_address'
+        - 'screened_ip_addresses.ip_address'
+        - 'screened_emails.ip_address'
+        - 'user_auth_tokens.client_ip'
+        - 'user_auth_token_logs.client_ip'
+        - 'user_histories.ip_address'
+        - 'search_logs.ip_address'
+        - 'topic_views.ip_address'
+        - 'topic_link_clicks.ip_address'
+        - 'incoming_links.ip_address'
+        - 'user_profile_views.ip_address'
+        - 'browser_pageview_events.ip_address'
+        - 'browser_pageview_events_backup.ip_address'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - user_auth_tokens.user_agent
-        - user_auth_token_logs.user_agent
-        - search_logs.user_agent
-        - post_stats.writing_device_user_agent
-        - browser_pageview_events.user_agent
-        - browser_pageview_events_backup.user_agent
+        - 'user_auth_tokens.user_agent'
+        - 'user_auth_token_logs.user_agent'
+        - 'search_logs.user_agent'
+        - 'post_stats.writing_device_user_agent'
+        - 'browser_pageview_events.user_agent'
+        - 'browser_pageview_events_backup.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
         - 'user_profiles.{bio_raw,bio_cooked}'
         # Bundled plugins (optional)
-        - blog_review_feedback.message
+        - 'blog_review_feedback.message'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -113,78 +113,78 @@ privacy:
       operator: redact
     plaintext-passwords:
       columns:
-        - groups.email_password
+        - 'groups.email_password'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
         - 'user_auth_tokens.{auth_token,prev_auth_token}'
-        - user_auth_token_logs.auth_token
+        - 'user_auth_token_logs.auth_token'
         - 'retired_user_auth_tokens.{token_hash,previous_token_hash}'
-        - email_tokens.token_hash
+        - 'email_tokens.token_hash'
         - 'invites.{invite_key,email_token}'
-        - unsubscribe_keys.key
-        - post_reply_keys.reply_key
+        - 'unsubscribe_keys.key'
+        - 'post_reply_keys.reply_key'
         # Bundled plugins (optional)
-        - ai_artifact_shares.share_key
-        - shared_ai_conversations.share_key
-        - blog_reviews.token
+        - 'ai_artifact_shares.share_key'
+        - 'shared_ai_conversations.share_key'
+        - 'blog_reviews.token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - email_login_codes.code_hash
-        - user_second_factors.data
+        - 'email_login_codes.code_hash'
+        - 'user_second_factors.data'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
         - 'api_keys.{key_hash,truncated_key}'
-        - user_api_keys.key_hash
-        - web_hooks.secret
-        - mcp_oauth_access_tokens.token_hash
-        - mcp_oauth_refresh_tokens.token_hash
-        - mcp_oauth_authorization_codes.code_hash
+        - 'user_api_keys.key_hash'
+        - 'web_hooks.secret'
+        - 'mcp_oauth_access_tokens.token_hash'
+        - 'mcp_oauth_refresh_tokens.token_hash'
+        - 'mcp_oauth_authorization_codes.code_hash'
         # Bundled plugins (optional)
-        - ai_secrets.secret
-        - llm_models.api_key
-        - embedding_definitions.api_key
-        - decision_models.api_key
+        - 'ai_secrets.secret'
+        - 'llm_models.api_key'
+        - 'embedding_definitions.api_key'
+        - 'decision_models.api_key'
         - 'ai_mcp_oauth_tokens.{access_token,refresh_token}'
-        - incoming_chat_webhooks.key
-        - blog_publications.schedule_token
+        - 'incoming_chat_webhooks.key'
+        - 'blog_publications.schedule_token'
       entity: API_KEY
       operator: redact
     private-keys:
       columns:
-        - remote_themes.private_key
+        - 'remote_themes.private_key'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - user_custom_fields.value
+        - 'user_custom_fields.value'
         - 'user_associated_accounts.{info,extra}'
-        - single_sign_on_records.last_payload
+        - 'single_sign_on_records.last_payload'
         - 'incoming_emails.{raw,subject,error,rejection_message}'
-        - email_logs.raw
-        - posts.raw_email
+        - 'email_logs.raw'
+        - 'posts.raw_email'
         - 'user_histories.{details,context,subject,previous_value,new_value}'
-        - reviewables.payload
-        - notifications.data
-        - plugin_store_rows.value
-        - message_bus.data
+        - 'reviewables.payload'
+        - 'notifications.data'
+        - 'plugin_store_rows.value'
+        - 'message_bus.data'
         - 'ai_api_audit_logs.{raw_request_payload,raw_response_payload}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - site_settings.value
-        - user_associated_accounts.credentials
-        - push_subscriptions.data
+        - 'site_settings.value'
+        - 'user_associated_accounts.credentials'
+        - 'push_subscriptions.data'
         # Bundled plugins (optional)
-        - discourse_workflows_credentials.data
+        - 'discourse_workflows_credentials.data'
       entity: MIXED_CONTENT
       operator: redact
 ```

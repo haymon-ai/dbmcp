@@ -28,9 +28,9 @@ privacy:
       operator: hash
     passwords:
       columns:
-        - users.encrypted_password
+        - 'users.encrypted_password'
         # devise-two-factor (optional)
-        - users.otp_backup_codes
+        - 'users.otp_backup_codes'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
@@ -41,7 +41,7 @@ privacy:
     otp-secrets:
       columns:
         # devise-two-factor (optional)
-        - users.otp_secret
+        - 'users.otp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
@@ -49,7 +49,7 @@ privacy:
         # devise-two-factor (optional)
         - 'users.{encrypted_otp_secret,encrypted_otp_secret_iv,encrypted_otp_secret_salt}'
         # Doorkeeper (optional)
-        - oauth_applications.secret
+        - 'oauth_applications.secret'
         - 'oauth_access_grants.{token,code_challenge}'
         - 'oauth_access_tokens.{token,refresh_token,previous_refresh_token}'
       entity: API_KEY

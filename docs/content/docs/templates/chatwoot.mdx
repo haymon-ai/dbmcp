@@ -18,44 +18,44 @@ privacy:
   rules:
     emails:
       columns:
-        - contacts.email
+        - 'contacts.email'
         - 'users.{email,uid,unconfirmed_email}'
         # Channel identifiers (optional)
-        - channel_email.email
-        - inboxes.email_address
-        - accounts.support_email
+        - 'channel_email.email'
+        - 'inboxes.email_address'
+        - 'accounts.support_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
         - 'contacts.{name,middle_name,last_name}'
         - 'users.{name,display_name}'
-        - audits.username
+        - 'audits.username'
         # Channel identifiers (optional)
         - 'channel_email.{imap_login,smtp_login}'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - contacts.identifier
-        - contact_inboxes.source_id
+        - 'contacts.identifier'
+        - 'contact_inboxes.source_id'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - contacts.phone_number
+        - 'contacts.phone_number'
         # Channel identifiers (optional)
-        - channel_sms.phone_number
-        - channel_twilio_sms.phone_number
-        - channel_whatsapp.phone_number
+        - 'channel_sms.phone_number'
+        - 'channel_twilio_sms.phone_number'
+        - 'channel_whatsapp.phone_number'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - contacts.location
+        - 'contacts.location'
         - 'attachments.{coordinates_lat,coordinates_long}'
-        - user_sessions.city
-        - audits.city
+        - 'user_sessions.city'
+        - 'audits.city'
       entity: LOCATION
       operator: hash
     companies:
@@ -66,28 +66,28 @@ privacy:
     ip-addresses:
       columns:
         - 'users.{current_sign_in_ip,last_sign_in_ip}'
-        - user_sessions.ip_address
-        - audits.remote_address
+        - 'user_sessions.ip_address'
+        - 'audits.remote_address'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - user_sessions.user_agent
+        - 'user_sessions.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - users.message_signature
+        - 'users.message_signature'
         - 'messages.{content,processed_message_content}'
-        - notes.content
+        - 'notes.content'
         - 'csat_survey_responses.{feedback_message,csat_review_notes}'
-        - calls.transcript
-        - campaign_recipients.message_content
+        - 'calls.transcript'
+        - 'campaign_recipients.message_content'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.encrypted_password
+        - 'users.encrypted_password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
@@ -98,7 +98,7 @@ privacy:
     tokens:
       columns:
         - 'users.{reset_password_token,confirmation_token,pubsub_token,tokens}'
-        - contact_inboxes.pubsub_token
+        - 'contact_inboxes.pubsub_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
@@ -108,25 +108,25 @@ privacy:
       operator: redact
     secrets:
       columns:
-        - access_tokens.token
+        - 'access_tokens.token'
         - 'notification_subscriptions.{identifier,subscription_attributes}'
-        - agent_bots.secret
-        - webhooks.secret
+        - 'agent_bots.secret'
+        - 'webhooks.secret'
         - 'channel_api.{hmac_token,secret}'
-        - channel_web_widgets.hmac_token
+        - 'channel_web_widgets.hmac_token'
         - 'channel_facebook_pages.{user_access_token,page_access_token}'
-        - channel_instagram.access_token
+        - 'channel_instagram.access_token'
         - 'channel_line.{line_channel_secret,line_channel_token}'
-        - channel_sms.secret
-        - channel_telegram.bot_token
+        - 'channel_sms.secret'
+        - 'channel_telegram.bot_token'
         - 'channel_tiktok.{access_token,refresh_token}'
         - 'channel_twilio_sms.{auth_token,api_key_secret}'
         - 'channel_twitter_profiles.{twitter_access_token,twitter_access_token_secret}'
-        - channel_whatsapp.business_management_token
-        - integrations_hooks.access_token
-        - data_imports.access_token
-        - shopify_custom_apps.client_secret
-        - captain_mcp_servers.oauth_credentials
+        - 'channel_whatsapp.business_management_token'
+        - 'integrations_hooks.access_token'
+        - 'data_imports.access_token'
+        - 'shopify_custom_apps.client_secret'
+        - 'captain_mcp_servers.oauth_credentials'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -136,27 +136,27 @@ privacy:
         - 'conversations.{additional_attributes,custom_attributes}'
         - 'messages.{content_attributes,additional_attributes}'
         - 'companies.{additional_attributes,custom_attributes}'
-        - users.custom_attributes
-        - calls.meta
-        - attachments.meta
-        - notifications.meta
-        - audits.audited_changes
+        - 'users.custom_attributes'
+        - 'calls.meta'
+        - 'attachments.meta'
+        - 'notifications.meta'
+        - 'audits.audited_changes'
         - 'copilot_runs.{context,transcript}'
-        - copilot_messages.message
+        - 'copilot_messages.message'
         - 'copilot_tool_calls.{arguments,result}'
-        - captain_custom_tools.headers
-        - installation_configs.serialized_value
+        - 'captain_custom_tools.headers'
+        - 'installation_configs.serialized_value'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - channel_email.provider_config
-        - channel_sms.provider_config
-        - channel_whatsapp.provider_config
-        - integrations_hooks.settings
-        - captain_mcp_servers.auth_config
-        - captain_custom_tools.auth_config
+        - 'channel_email.provider_config'
+        - 'channel_sms.provider_config'
+        - 'channel_whatsapp.provider_config'
+        - 'integrations_hooks.settings'
+        - 'captain_mcp_servers.auth_config'
+        - 'captain_custom_tools.auth_config'
       entity: MIXED_CONTENT
       operator: redact
 ```
