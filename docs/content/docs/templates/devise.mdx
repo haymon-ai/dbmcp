@@ -18,49 +18,40 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - users.unconfirmed_email
+        - 'users.{email,unconfirmed_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     ip-addresses:
       columns:
-        - users.current_sign_in_ip
-        - users.last_sign_in_ip
+        - 'users.{current_sign_in_ip,last_sign_in_ip}'
       entity: IP_ADDRESS
       operator: hash
     passwords:
       columns:
-        - users.encrypted_password
+        - 'users.encrypted_password'
         # devise-two-factor (optional)
-        - users.otp_backup_codes
+        - 'users.otp_backup_codes'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - users.reset_password_token
-        - users.confirmation_token
-        - users.unlock_token
+        - 'users.{reset_password_token,confirmation_token,unlock_token}'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
         # devise-two-factor (optional)
-        - users.otp_secret
+        - 'users.otp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
         # devise-two-factor (optional)
-        - users.encrypted_otp_secret
-        - users.encrypted_otp_secret_iv
-        - users.encrypted_otp_secret_salt
+        - 'users.{encrypted_otp_secret,encrypted_otp_secret_iv,encrypted_otp_secret_salt}'
         # Doorkeeper (optional)
-        - oauth_applications.secret
-        - oauth_access_grants.token
-        - oauth_access_grants.code_challenge
-        - oauth_access_tokens.token
-        - oauth_access_tokens.refresh_token
-        - oauth_access_tokens.previous_refresh_token
+        - 'oauth_applications.secret'
+        - 'oauth_access_grants.{token,code_challenge}'
+        - 'oauth_access_tokens.{token,refresh_token,previous_refresh_token}'
       entity: API_KEY
       operator: redact
 ```

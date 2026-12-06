@@ -18,222 +18,192 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - customer_login.email
-        - customer_affiliate.paypal
-        - order.email
-        - return.email
-        - user.email
-        - gdpr.email                 # 4.0+
-        - voucher.from_email         # 3.0–4.0
-        - voucher.to_email           # 3.0–4.0
-        - order_voucher.from_email   # 3.0–4.0
-        - order_voucher.to_email     # 3.0–4.0
+        - 'customer.email'
+        - 'customer_login.email'
+        - 'customer_affiliate.paypal'
+        - 'order.email'
+        - 'return.email'
+        - 'user.email'
+        - 'gdpr.email'  # 4.0+
+        - 'voucher.{from_email,to_email}'  # 3.0–4.0
+        - 'order_voucher.{from_email,to_email}'  # 3.0–4.0
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - customer.firstname
-        - customer.lastname
-        - address.firstname
-        - address.lastname
-        - order.firstname
-        - order.lastname
-        - order.payment_firstname
-        - order.payment_lastname
-        - order.shipping_firstname
-        - order.shipping_lastname
-        - return.firstname
-        - return.lastname
-        - review.author
-        - customer_affiliate.cheque
-        - customer_affiliate.bank_account_name
-        - user.username
-        - user.firstname
-        - user.lastname
-        - api.username
-        - article_comment.author     # 4.1+
-        - voucher.from_name          # 3.0–4.0
-        - voucher.to_name            # 3.0–4.0
-        - order_voucher.from_name    # 3.0–4.0
-        - order_voucher.to_name      # 3.0–4.0
+        - 'customer.{firstname,lastname}'
+        - 'address.{firstname,lastname}'
+        - 'order.{firstname,lastname}'
+        - 'order.{payment,shipping}_{firstname,lastname}'
+        - 'return.{firstname,lastname}'
+        - 'review.author'
+        - 'customer_affiliate.{cheque,bank_account_name}'
+        - 'user.{username,firstname,lastname}'
+        - 'api.username'
+        - 'article_comment.author'  # 4.1+
+        - 'voucher.{from_name,to_name}'  # 3.0–4.0
+        - 'order_voucher.{from_name,to_name}'  # 3.0–4.0
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - customer.telephone
-        - order.telephone
-        - return.telephone
-        - customer.fax               # 3.0 only
-        - order.fax                  # 3.0 only
+        - 'customer.telephone'
+        - 'order.telephone'
+        - 'return.telephone'
+        - 'customer.fax'  # 3.0 only
+        - 'order.fax'  # 3.0 only
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - address.address_1
-        - address.address_2
-        - address.city
-        - order.payment_address_1
-        - order.payment_address_2
-        - order.payment_city
-        - order.shipping_address_1
-        - order.shipping_address_2
-        - order.shipping_city
+        - 'address.{address_1,address_2,city}'
+        - 'order.{payment,shipping}_{address_1,address_2,city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - address.postcode
-        - order.payment_postcode
-        - order.shipping_postcode
+        - 'address.postcode'
+        - 'order.{payment_postcode,shipping_postcode}'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - address.company
-        - order.payment_company
-        - order.shipping_company
-        - customer_affiliate.company
-        - customer_affiliate.bank_name
+        - 'address.company'
+        - 'order.{payment_company,shipping_company}'
+        - 'customer_affiliate.{company,bank_name}'
       entity: ORGANIZATION
       operator: hash
     tax-ids:
       columns:
-        - customer_affiliate.tax
+        - 'customer_affiliate.tax'
       entity: TAX_ID
       operator: hash
     bank-accounts:
       columns:
-        - customer_affiliate.bank_account_number
+        - 'customer_affiliate.bank_account_number'
       entity: BANK_ACCOUNT
       operator: hash
     bics:
       columns:
-        - customer_affiliate.bank_swift_code
+        - 'customer_affiliate.bank_swift_code'
       entity: BIC_CODE
       operator: hash
     bank-codes:
       columns:
-        - customer_affiliate.bank_branch_number
+        - 'customer_affiliate.bank_branch_number'
       entity: BANK_CODE
       operator: hash
     urls:
       columns:
-        - customer_online.url
-        - customer_online.referer
-        - customer_affiliate.website
+        - 'customer_online.{url,referer}'
+        - 'customer_affiliate.website'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - customer.ip
-        - customer_ip.ip
-        - customer_login.ip
-        - customer_online.ip
-        - customer_activity.ip
-        - customer_search.ip
-        - order.ip
-        - order.forwarded_ip
-        - user.ip
-        - api_ip.ip
-        - api_session.ip             # 3.0–4.0
-        - api_history.ip             # 4.1+
-        - customer_affiliate_report.ip  # 4.0+
-        - customer_authorize.ip      # 4.1+
-        - user_login.ip              # 4.0.1+
-        - user_authorize.ip          # 4.0.2+
-        - subscription.ip            # 4.0.2 only
-        - subscription.forwarded_ip  # 4.0.2 only
-        - article_comment.ip         # 4.1+
-        - article_rating.ip          # 4.1+
-        - download_report.ip         # 4.0+
-        - marketing_report.ip        # 4.0+
-        - product_report.ip          # 4.0+
+        - 'customer.ip'
+        - 'customer_ip.ip'
+        - 'customer_login.ip'
+        - 'customer_online.ip'
+        - 'customer_activity.ip'
+        - 'customer_search.ip'
+        - 'order.{ip,forwarded_ip}'
+        - 'user.ip'
+        - 'api_ip.ip'
+        - 'api_session.ip'  # 3.0–4.0
+        - 'api_history.ip'  # 4.1+
+        - 'customer_affiliate_report.ip'  # 4.0+
+        - 'customer_authorize.ip'  # 4.1+
+        - 'user_login.ip'  # 4.0.1+
+        - 'user_authorize.ip'  # 4.0.2+
+        - 'subscription.{ip,forwarded_ip}'  # 4.0.2 only
+        - 'article_comment.ip'  # 4.1+
+        - 'article_rating.ip'  # 4.1+
+        - 'download_report.ip'  # 4.0+
+        - 'marketing_report.ip'  # 4.0+
+        - 'product_report.ip'  # 4.0+
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - order.user_agent
-        - customer_authorize.user_agent  # 4.1+
-        - user_login.user_agent      # 4.0.1+
-        - user_authorize.user_agent  # 4.0.2+
-        - subscription.user_agent    # 4.0.2 only
+        - 'order.user_agent'
+        - 'customer_authorize.user_agent'  # 4.1+
+        - 'user_login.user_agent'  # 4.0.1+
+        - 'user_authorize.user_agent'  # 4.0.2+
+        - 'subscription.user_agent'  # 4.0.2 only
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - order.comment
-        - order_history.comment
-        - return.comment
-        - return_history.comment
-        - review.text
-        - customer_history.comment
-        - customer_transaction.description
-        - customer_reward.description
-        - article_comment.comment    # 4.0.2+
-        - subscription.comment       # 4.0.2+
-        - subscription_history.comment  # 4.0+
-        - voucher.message            # 3.0–4.0
-        - order_voucher.message      # 3.0–4.0
+        - 'order.comment'
+        - 'order_history.comment'
+        - 'return.comment'
+        - 'return_history.comment'
+        - 'review.text'
+        - 'customer_history.comment'
+        - 'customer_transaction.description'
+        - 'customer_reward.description'
+        - 'article_comment.comment'  # 4.0.2+
+        - 'subscription.comment'  # 4.0.2+
+        - 'subscription_history.comment'  # 4.0+
+        - 'voucher.message'  # 3.0–4.0
+        - 'order_voucher.message'  # 3.0–4.0
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer.password
-        - user.password
-        - customer.salt              # 3.0 only
-        - user.salt                  # 3.0 only
+        - 'customer.password'
+        - 'user.password'
+        - 'customer.salt'  # 3.0 only
+        - 'user.salt'  # 3.0 only
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.token
-        - customer.code
-        - user.code                  # 3.0–4.1.0.0
-        - session.session_id
-        - cart.session_id
-        - api_session.session_id     # 3.0–4.0
-        - gdpr.code                  # 4.0+
-        - customer_authorize.token   # 4.1+
-        - customer_token.code        # 4.1.0.1+
-        - user_login.token           # 4.0.1 only
-        - user_authorize.token       # 4.0.2+
-        - user_token.code            # 4.1.0.1+
-        - voucher.code               # 3.0–4.0
-        - order_voucher.code         # 3.0–4.0
+        - 'customer.{token,code}'
+        - 'user.code'  # 3.0–4.1.0.0
+        - 'session.session_id'
+        - 'cart.session_id'
+        - 'api_session.session_id'  # 3.0–4.0
+        - 'gdpr.code'  # 4.0+
+        - 'customer_authorize.token'  # 4.1+
+        - 'customer_token.code'  # 4.1.0.1+
+        - 'user_login.token'  # 4.0.1 only
+        - 'user_authorize.token'  # 4.0.2+
+        - 'user_token.code'  # 4.1.0.1+
+        - 'voucher.code'  # 3.0–4.0
+        - 'order_voucher.code'  # 3.0–4.0
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - api.key
+        - 'api.key'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
-        - customer_payment.token     # 4.0.0–4.0.1
+        - 'customer_payment.token'  # 4.0.0–4.0.1
       entity: PAYMENT_TOKEN
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - customer.custom_field
-        - address.custom_field
-        - order.custom_field
-        - order.payment_custom_field
-        - order.shipping_custom_field
-        - customer_affiliate.custom_field
-        - customer_activity.data
-        - order_option.value
-        - subscription_option.value  # 4.1+
-        - cart.option
-        - customer_search.keyword
+        - 'customer.custom_field'
+        - 'address.custom_field'
+        - 'order.{custom_field,payment_custom_field,shipping_custom_field}'
+        - 'customer_affiliate.custom_field'
+        - 'customer_activity.data'
+        - 'order_option.value'
+        - 'subscription_option.value'  # 4.1+
+        - 'cart.option'
+        - 'customer_search.keyword'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - session.data
-        - setting.value
+        - 'session.data'
+        - 'setting.value'
       entity: MIXED_CONTENT
       operator: redact
 ```

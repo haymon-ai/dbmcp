@@ -18,153 +18,139 @@ privacy:
   rules:
     emails:
       columns:
-        - customer.email
-        - employee.email
-        - customer_thread.email
-        - mail.recipient
+        - 'customer.email'
+        - 'employee.email'
+        - 'customer_thread.email'
+        - 'mail.recipient'
         # Newsletter subscription (ps_emailsubscription) (optional)
-        - emailsubscription.email
+        - 'emailsubscription.email'
         # Stock alerts (ps_emailalerts) (optional)
-        - mailalert_customer_oos.customer_email
+        - 'mailalert_customer_oos.customer_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - customer.firstname
-        - customer.lastname
-        - address.firstname
-        - address.lastname
-        - employee.firstname
-        - employee.lastname
-        - stock_mvt.employee_firstname
-        - stock_mvt.employee_lastname
-        - supply_order_history.employee_firstname
-        - supply_order_history.employee_lastname
-        - supply_order_receipt_history.employee_firstname
-        - supply_order_receipt_history.employee_lastname
+        - 'customer.{firstname,lastname}'
+        - 'address.{firstname,lastname}'
+        - 'employee.{firstname,lastname}'
+        - 'stock_mvt.{employee_firstname,employee_lastname}'
+        - 'supply_order_history.{employee_firstname,employee_lastname}'
+        - 'supply_order_receipt_history.{employee_firstname,employee_lastname}'
         # Product reviews (productcomments) (optional)
-        - product_comment.customer_name
+        - 'product_comment.customer_name'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - address.phone
-        - address.phone_mobile
+        - 'address.{phone,phone_mobile}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - address.address1
-        - address.address2
-        - address.city
+        - 'address.{address1,address2,city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - address.postcode
+        - 'address.postcode'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - customer.company
-        - address.company
+        - 'customer.company'
+        - 'address.company'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - address.vat_number
+        - 'address.vat_number'
       entity: VAT_NUMBER
       operator: hash
     registry-numbers:
       columns:
-        - customer.siret
+        - 'customer.siret'
       entity: COMMERCIAL_REGISTER
       operator: hash
     id-cards:
       columns:
-        - address.dni
+        - 'address.dni'
       entity: NATIONAL_ID
       operator: replace
     birth-dates:
       columns:
-        - customer.birthday
+        - 'customer.birthday'
       entity: DATE_OF_BIRTH
       operator: replace
     urls:
       columns:
-        - customer.website
-        - connections.http_referer
-        - connections_source.http_referer
-        - connections_source.request_uri
+        - 'customer.website'
+        - 'connections.http_referer'
+        - 'connections_source.{http_referer,request_uri}'
         # Newsletter subscription (ps_emailsubscription) (optional)
-        - emailsubscription.http_referer
+        - 'emailsubscription.http_referer'
         # 404 log (pagesnotfound) (optional)
-        - pagenotfound.request_uri
-        - pagenotfound.http_referer
+        - 'pagenotfound.{request_uri,http_referer}'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - connections.ip_address
-        - customer.ip_registration_newsletter
-        - customer_message.ip_address
+        - 'connections.ip_address'
+        - 'customer.ip_registration_newsletter'
+        - 'customer_message.ip_address'
         # Newsletter subscription (ps_emailsubscription) (optional)
-        - emailsubscription.ip_registration_newsletter
+        - 'emailsubscription.ip_registration_newsletter'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - customer_message.user_agent
+        - 'customer_message.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - customer.note
-        - address.other
-        - customer_message.message
-        - message.message
-        - cart.gift_message
-        - orders.gift_message
-        - orders.note
-        - order_invoice.note
-        - order_return.question
+        - 'customer.note'
+        - 'address.other'
+        - 'customer_message.message'
+        - 'message.message'
+        - 'cart.gift_message'
+        - 'orders.{gift_message,note}'
+        - 'order_invoice.note'
+        - 'order_return.question'
         # Product reviews (productcomments) (optional)
-        - product_comment.title
-        - product_comment.content
+        - 'product_comment.{title,content}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer.passwd
-        - employee.passwd
-        - referrer.passwd             # 1.7 only
+        - 'customer.passwd'
+        - 'employee.passwd'
+        - 'referrer.passwd'  # 1.7 only
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - customer.secure_key
-        - cart.secure_key
-        - orders.secure_key
-        - customer.reset_password_token
-        - employee.reset_password_token
-        - customer_session.token
-        - employee_session.token
-        - customer_thread.token
-        - order_detail.download_hash
+        - 'customer.{secure_key,reset_password_token}'
+        - 'cart.secure_key'
+        - 'orders.secure_key'
+        - 'employee.reset_password_token'
+        - 'customer_session.token'
+        - 'employee_session.token'
+        - 'customer_thread.token'
+        - 'order_detail.download_hash'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
-        - webservice_account.key
-        - api_access.client_secret    # 8.1–8.2
-        - api_client.client_secret    # 9.0+
+        - 'webservice_account.key'
+        - 'api_access.client_secret'  # 8.1–8.2
+        - 'api_client.client_secret'  # 9.0+
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - cart.checkout_session_data
-        - log.message
+        - 'cart.checkout_session_data'
+        - 'log.message'
       entity: MIXED_CONTENT
       operator: replace
 ```

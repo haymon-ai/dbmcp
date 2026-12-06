@@ -21,274 +21,233 @@ privacy:
   rules:
     emails:
       columns:
-        - res_partner.email
-        - res_partner.email_normalized
-        - res_users.login
-        - res_company.email
-        - mail_message.email_from
-        - mail_message.reply_to
-        - mail_mail.email_to
-        - mail_mail.email_cc
-        - mail_blacklist.email
-        - ir_mail_server.smtp_user
-        - fetchmail_server.user
+        - 'res_partner.{email,email_normalized}'
+        - 'res_users.login'
+        - 'res_company.email'
+        - 'mail_message.{email_from,reply_to}'
+        - 'mail_mail.{email_to,email_cc}'
+        - 'mail_blacklist.email'
+        - 'ir_mail_server.smtp_user'
+        - 'fetchmail_server.user'
         # crm (optional)
-        - crm_lead.email_from
-        - crm_lead.email_normalized
+        - 'crm_lead.{email_from,email_normalized}'
         # hr (optional)
-        - hr_employee.work_email
-        - hr_employee.private_email
+        - 'hr_employee.{work_email,private_email}'
         # sale, account, payment (optional)
-        - account_move.invoice_source_email
-        - payment_transaction.partner_email
+        - 'account_move.invoice_source_email'
+        - 'payment_transaction.partner_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - res_partner.name
-        - res_partner.complete_name
-        - res_partner.commercial_company_name
-        - mail_guest.name
-        - mail_activity.res_name
-        - mail_message.record_name
-        - res_partner_bank.acc_holder_name
+        - 'res_partner.{name,complete_name,commercial_company_name}'
+        - 'mail_guest.name'
+        - 'mail_activity.res_name'
+        - 'mail_message.record_name'
+        - 'res_partner_bank.acc_holder_name'
         # crm (optional)
-        - crm_lead.contact_name
+        - 'crm_lead.contact_name'
         # hr (optional)
-        - hr_employee.name
-        - hr_employee.emergency_contact
-        - resource_resource.name
-        - hr_employee.spouse_complete_name
+        - 'hr_employee.{name,emergency_contact,spouse_complete_name}'
+        - 'resource_resource.name'
         # sale, account, payment (optional)
-        - sale_order.signed_by
-        - account_move.invoice_partner_display_name
-        - payment_transaction.partner_name
+        - 'sale_order.signed_by'
+        - 'account_move.invoice_partner_display_name'
+        - 'payment_transaction.partner_name'
         # calendar (optional)
-        - calendar_attendee.common_name
+        - 'calendar_attendee.common_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
         # auth_oauth (optional)
-        - res_users.oauth_uid
+        - 'res_users.oauth_uid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - res_partner.phone_sanitized
-        - res_partner.phone
-        - res_company.phone
-        - phone_blacklist.number
-        - res_partner.mobile
-        - res_company.mobile
+        - 'res_partner.{phone_sanitized,phone,mobile}'
+        - 'res_company.{phone,mobile}'
+        - 'phone_blacklist.number'
         # crm (optional)
-        - crm_lead.phone
-        - crm_lead.phone_sanitized
-        - crm_lead.mobile
+        - 'crm_lead.{phone,phone_sanitized,mobile}'
         # hr (optional)
-        - hr_employee.work_phone
-        - hr_employee.mobile_phone
-        - hr_employee.private_phone
-        - hr_employee.emergency_phone
+        - 'hr_employee.{work_phone,mobile_phone,private_phone,emergency_phone}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_phone
+        - 'payment_transaction.partner_phone'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - res_partner.street
-        - res_partner.street2
-        - res_partner.city
-        - res_partner.partner_latitude
-        - res_partner.partner_longitude
+        - 'res_partner.{street,street2,city,partner_latitude,partner_longitude}'
         # crm (optional)
-        - crm_lead.street
-        - crm_lead.street2
-        - crm_lead.city
+        - 'crm_lead.{street,street2,city}'
         # hr (optional)
-        - hr_employee.place_of_birth
-        - hr_employee.private_street
-        - hr_employee.private_street2
-        - hr_employee.private_city
+        - 'hr_employee.{place_of_birth,private_street,private_street2,private_city}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_address
-        - payment_transaction.partner_city
+        - 'payment_transaction.{partner_address,partner_city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - res_partner.zip
+        - 'res_partner.zip'
         # crm (optional)
-        - crm_lead.zip
+        - 'crm_lead.zip'
         # hr (optional)
-        - hr_employee.private_zip
+        - 'hr_employee.private_zip'
         # sale, account, payment (optional)
-        - payment_transaction.partner_zip
+        - 'payment_transaction.partner_zip'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - res_partner.company_name
+        - 'res_partner.company_name'
         # crm (optional)
-        - crm_lead.partner_name
+        - 'crm_lead.partner_name'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - res_partner.vat
+        - 'res_partner.vat'
       entity: VAT_NUMBER
       operator: hash
     registry-numbers:
       columns:
-        - res_partner.company_registry
+        - 'res_partner.company_registry'
       entity: COMMERCIAL_REGISTER
       operator: hash
     bank-accounts:
       columns:
-        - res_partner_bank.acc_number
-        - res_partner_bank.sanitized_acc_number
+        - 'res_partner_bank.{acc_number,sanitized_acc_number}'
       entity: BANK_ACCOUNT
       operator: hash
     cards:
       columns:
         # sale, account, payment (optional)
-        - payment_token.payment_details
+        - 'payment_token.payment_details'
       entity: CREDIT_CARD
       operator: redact
     birth-dates:
       columns:
         # hr (optional)
-        - hr_employee.birthday
-        - hr_employee.spouse_birthdate
+        - 'hr_employee.{birthday,spouse_birthdate}'
       entity: DATE_OF_BIRTH
       operator: replace
     social-security-numbers:
       columns:
         # hr (optional)
-        - hr_employee.ssnid
-        - hr_employee.sinid
+        - 'hr_employee.{ssnid,sinid}'
       entity: SOCIAL_SECURITY
       operator: replace
     id-cards:
       columns:
         # hr (optional)
-        - hr_employee.identification_id
+        - 'hr_employee.identification_id'
       entity: NATIONAL_ID
       operator: replace
     passports:
       columns:
         # hr (optional)
-        - hr_employee.passport_id
+        - 'hr_employee.passport_id'
       entity: PASSPORT
       operator: replace
     residence-permits:
       columns:
         # hr (optional)
-        - hr_employee.permit_no
-        - hr_employee.visa_no
+        - 'hr_employee.{permit_no,visa_no}'
       entity: RESIDENCE_PERMIT
       operator: replace
     license-plates:
       columns:
         # hr (optional)
-        - hr_employee.private_car_plate
+        - 'hr_employee.private_car_plate'
       entity: LICENSE_PLATE
       operator: replace
     text:
       columns:
-        - res_partner.comment
-        - res_users.signature
-        - mail_message.subject
-        - mail_message.body
-        - mail_mail.body_html
-        - mail_message_translation.body
-        - mail_activity.summary
-        - mail_activity.note
+        - 'res_partner.comment'
+        - 'res_users.signature'
+        - 'mail_message.{subject,body}'
+        - 'mail_mail.body_html'
+        - 'mail_message_translation.body'
+        - 'mail_activity.{summary,note}'
         # crm (optional)
-        - crm_lead.description
+        - 'crm_lead.description'
         # hr (optional)
-        - hr_employee.additional_note
-        - hr_employee.notes
-        - hr_employee.departure_description
+        - 'hr_employee.{additional_note,notes,departure_description}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - res_users.password
+        - 'res_users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - ir_mail_server.smtp_pass
-        - fetchmail_server.password
+        - 'ir_mail_server.smtp_pass'
+        - 'fetchmail_server.password'
         # hr (optional)
-        - hr_employee.pin
+        - 'hr_employee.pin'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - auth_totp_device.key
-        - auth_totp_device.index
-        - mail_guest.access_token
-        - ir_attachment.access_token
-        - res_partner.signup_token
+        - 'auth_totp_device.{key,index}'
+        - 'mail_guest.access_token'
+        - 'ir_attachment.access_token'
+        - 'res_partner.signup_token'
         # sale, account, payment (optional)
-        - sale_order.access_token
-        - account_move.access_token
+        - 'sale_order.access_token'
+        - 'account_move.access_token'
         # calendar (optional)
-        - calendar_attendee.access_token
+        - 'calendar_attendee.access_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - res_users.totp_secret
+        - 'res_users.totp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - res_users_apikeys.key
-        - res_users_apikeys.index
-        - mail_partner_device.keys
+        - 'res_users_apikeys.{key,index}'
+        - 'mail_partner_device.keys'
         # auth_oauth (optional)
-        - res_users.oauth_access_token
+        - 'res_users.oauth_access_token'
         # hr (optional)
-        - hr_employee.barcode
+        - 'hr_employee.barcode'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
         # sale, account, payment (optional)
-        - payment_token.provider_ref
+        - 'payment_token.provider_ref'
       entity: PAYMENT_TOKEN
       operator: redact
     push-endpoints:
       columns:
-        - mail_partner_device.endpoint
+        - 'mail_partner_device.endpoint'
       entity: URL
       operator: redact
     private-keys:
       columns:
-        - ir_mail_server.smtp_ssl_private_key
+        - 'ir_mail_server.smtp_ssl_private_key'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - mail_tracking_value.old_value_char
-        - mail_tracking_value.old_value_text
-        - mail_tracking_value.new_value_char
-        - mail_tracking_value.new_value_text
-        - mail_mail.headers
-        - mail_mail.failure_reason
-        - mail_notification.failure_reason
-        - ir_attachment.index_content
+        - 'mail_tracking_value.{old_value_char,old_value_text,new_value_char,new_value_text}'
+        - 'mail_mail.{headers,failure_reason}'
+        - 'mail_notification.failure_reason'
+        - 'ir_attachment.index_content'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - ir_config_parameter.value
-        - ir_attachment.db_datas
+        - 'ir_config_parameter.value'
+        - 'ir_attachment.db_datas'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -301,282 +260,240 @@ privacy:
   rules:
     emails:
       columns:
-        - res_partner.email
-        - res_partner.email_normalized
-        - res_users.login
-        - res_company.email
-        - mail_message.email_from
-        - mail_message.reply_to
-        - mail_mail.email_to
-        - mail_mail.email_cc
-        - mail_blacklist.email
-        - ir_mail_server.smtp_user
-        - fetchmail_server.user
+        - 'res_partner.{email,email_normalized}'
+        - 'res_users.login'
+        - 'res_company.email'
+        - 'mail_message.{email_from,reply_to}'
+        - 'mail_mail.{email_to,email_cc}'
+        - 'mail_blacklist.email'
+        - 'ir_mail_server.smtp_user'
+        - 'fetchmail_server.user'
         # crm (optional)
-        - crm_lead.email_from
-        - crm_lead.email_normalized
+        - 'crm_lead.{email_from,email_normalized}'
         # hr (optional)
-        - hr_employee.work_email
-        - hr_employee.private_email
+        - 'hr_employee.{work_email,private_email}'
         # sale, account, payment (optional)
-        - account_move.invoice_source_email
-        - payment_transaction.partner_email
+        - 'account_move.invoice_source_email'
+        - 'payment_transaction.partner_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - res_partner.name
-        - res_partner.complete_name
-        - res_partner.commercial_company_name
-        - mail_guest.name
-        - mail_activity.res_name
-        - mail_message.record_name
-        - res_partner_bank.acc_holder_name
+        - 'res_partner.{name,complete_name,commercial_company_name}'
+        - 'mail_guest.name'
+        - 'mail_activity.res_name'
+        - 'mail_message.record_name'
+        - 'res_partner_bank.acc_holder_name'
         # crm (optional)
-        - crm_lead.contact_name
+        - 'crm_lead.contact_name'
         # hr (optional)
-        - hr_employee.name
-        - hr_employee.emergency_contact
-        - resource_resource.name
-        - hr_employee.spouse_complete_name
+        - 'hr_employee.{name,emergency_contact,spouse_complete_name}'
+        - 'resource_resource.name'
         # sale, account, payment (optional)
-        - sale_order.signed_by
-        - account_move.invoice_partner_display_name
-        - payment_transaction.partner_name
+        - 'sale_order.signed_by'
+        - 'account_move.invoice_partner_display_name'
+        - 'payment_transaction.partner_name'
         # calendar (optional)
-        - calendar_attendee.common_name
+        - 'calendar_attendee.common_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
         # auth_oauth (optional)
-        - res_users.oauth_uid
+        - 'res_users.oauth_uid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - res_partner.phone_sanitized
-        - res_partner.phone
-        - res_company.phone
-        - phone_blacklist.number
-        - res_partner.mobile
-        - res_company.mobile
+        - 'res_partner.{phone_sanitized,phone,mobile}'
+        - 'res_company.{phone,mobile}'
+        - 'phone_blacklist.number'
         # crm (optional)
-        - crm_lead.phone
-        - crm_lead.phone_sanitized
-        - crm_lead.mobile
+        - 'crm_lead.{phone,phone_sanitized,mobile}'
         # hr (optional)
-        - hr_employee.work_phone
-        - hr_employee.mobile_phone
-        - hr_employee.private_phone
-        - hr_employee.emergency_phone
+        - 'hr_employee.{work_phone,mobile_phone,private_phone,emergency_phone}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_phone
+        - 'payment_transaction.partner_phone'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - res_partner.street
-        - res_partner.street2
-        - res_partner.city
-        - res_partner.partner_latitude
-        - res_partner.partner_longitude
-        - res_device_log.city
+        - 'res_partner.{street,street2,city,partner_latitude,partner_longitude}'
+        - 'res_device_log.city'
         # crm (optional)
-        - crm_lead.street
-        - crm_lead.street2
-        - crm_lead.city
+        - 'crm_lead.{street,street2,city}'
         # hr (optional)
-        - hr_employee.place_of_birth
-        - hr_employee.private_street
-        - hr_employee.private_street2
-        - hr_employee.private_city
+        - 'hr_employee.{place_of_birth,private_street,private_street2,private_city}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_address
-        - payment_transaction.partner_city
+        - 'payment_transaction.{partner_address,partner_city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - res_partner.zip
+        - 'res_partner.zip'
         # crm (optional)
-        - crm_lead.zip
+        - 'crm_lead.zip'
         # hr (optional)
-        - hr_employee.private_zip
+        - 'hr_employee.private_zip'
         # sale, account, payment (optional)
-        - payment_transaction.partner_zip
+        - 'payment_transaction.partner_zip'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - res_partner.company_name
+        - 'res_partner.company_name'
         # crm (optional)
-        - crm_lead.partner_name
+        - 'crm_lead.partner_name'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - res_partner.vat
+        - 'res_partner.vat'
       entity: VAT_NUMBER
       operator: hash
     registry-numbers:
       columns:
-        - res_partner.company_registry
+        - 'res_partner.company_registry'
       entity: COMMERCIAL_REGISTER
       operator: hash
     bank-accounts:
       columns:
-        - res_partner_bank.acc_number
-        - res_partner_bank.sanitized_acc_number
+        - 'res_partner_bank.{acc_number,sanitized_acc_number}'
       entity: BANK_ACCOUNT
       operator: hash
     cards:
       columns:
         # sale, account, payment (optional)
-        - payment_token.payment_details
+        - 'payment_token.payment_details'
       entity: CREDIT_CARD
       operator: redact
     birth-dates:
       columns:
         # hr (optional)
-        - hr_employee.birthday
-        - hr_employee.spouse_birthdate
+        - 'hr_employee.{birthday,spouse_birthdate}'
       entity: DATE_OF_BIRTH
       operator: replace
     social-security-numbers:
       columns:
         # hr (optional)
-        - hr_employee.ssnid
-        - hr_employee.sinid
+        - 'hr_employee.{ssnid,sinid}'
       entity: SOCIAL_SECURITY
       operator: replace
     id-cards:
       columns:
         # hr (optional)
-        - hr_employee.identification_id
+        - 'hr_employee.identification_id'
       entity: NATIONAL_ID
       operator: replace
     passports:
       columns:
         # hr (optional)
-        - hr_employee.passport_id
+        - 'hr_employee.passport_id'
       entity: PASSPORT
       operator: replace
     residence-permits:
       columns:
         # hr (optional)
-        - hr_employee.permit_no
-        - hr_employee.visa_no
+        - 'hr_employee.{permit_no,visa_no}'
       entity: RESIDENCE_PERMIT
       operator: replace
     license-plates:
       columns:
         # hr (optional)
-        - hr_employee.private_car_plate
+        - 'hr_employee.private_car_plate'
       entity: LICENSE_PLATE
       operator: replace
     ip-addresses:
       columns:
-        - res_device_log.ip_address
+        - 'res_device_log.ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - res_partner.comment
-        - res_users.signature
-        - mail_message.subject
-        - mail_message.body
-        - mail_mail.body_html
-        - mail_message_translation.body
-        - mail_activity.summary
-        - mail_activity.note
-        - mail_scheduled_message.subject
-        - mail_scheduled_message.body
+        - 'res_partner.comment'
+        - 'res_users.signature'
+        - 'mail_message.{subject,body}'
+        - 'mail_mail.body_html'
+        - 'mail_message_translation.body'
+        - 'mail_activity.{summary,note}'
+        - 'mail_scheduled_message.{subject,body}'
         # crm (optional)
-        - crm_lead.description
+        - 'crm_lead.description'
         # hr (optional)
-        - hr_employee.additional_note
-        - hr_employee.notes
-        - hr_employee.departure_description
+        - 'hr_employee.{additional_note,notes,departure_description}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - res_users.password
+        - 'res_users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - ir_mail_server.smtp_pass
-        - fetchmail_server.password
+        - 'ir_mail_server.smtp_pass'
+        - 'fetchmail_server.password'
         # hr (optional)
-        - hr_employee.pin
+        - 'hr_employee.pin'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - auth_totp_device.key
-        - auth_totp_device.index
-        - mail_guest.access_token
-        - ir_attachment.access_token
-        - res_device_log.session_identifier
+        - 'auth_totp_device.{key,index}'
+        - 'mail_guest.access_token'
+        - 'ir_attachment.access_token'
+        - 'res_device_log.session_identifier'
         # sale, account, payment (optional)
-        - sale_order.access_token
-        - account_move.access_token
+        - 'sale_order.access_token'
+        - 'account_move.access_token'
         # calendar (optional)
-        - calendar_attendee.access_token
+        - 'calendar_attendee.access_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - res_users.totp_secret
+        - 'res_users.totp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - res_users_apikeys.key
-        - res_users_apikeys.index
-        - mail_push_device.keys
+        - 'res_users_apikeys.{key,index}'
+        - 'mail_push_device.keys'
         # auth_oauth (optional)
-        - res_users.oauth_access_token
+        - 'res_users.oauth_access_token'
         # hr (optional)
-        - hr_employee.barcode
+        - 'hr_employee.barcode'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
         # sale, account, payment (optional)
-        - payment_token.provider_ref
+        - 'payment_token.provider_ref'
       entity: PAYMENT_TOKEN
       operator: redact
     push-endpoints:
       columns:
-        - mail_push_device.endpoint
+        - 'mail_push_device.endpoint'
       entity: URL
       operator: redact
     private-keys:
       columns:
-        - ir_mail_server.smtp_ssl_private_key
+        - 'ir_mail_server.smtp_ssl_private_key'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - mail_tracking_value.old_value_char
-        - mail_tracking_value.old_value_text
-        - mail_tracking_value.new_value_char
-        - mail_tracking_value.new_value_text
-        - mail_mail.headers
-        - mail_mail.failure_reason
-        - mail_notification.failure_reason
-        - ir_attachment.index_content
+        - 'mail_tracking_value.{old_value_char,old_value_text,new_value_char,new_value_text}'
+        - 'mail_mail.{headers,failure_reason}'
+        - 'mail_notification.failure_reason'
+        - 'ir_attachment.index_content'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - ir_config_parameter.value
-        - ir_attachment.db_datas
+        - 'ir_config_parameter.value'
+        - 'ir_attachment.db_datas'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -589,285 +506,245 @@ privacy:
   rules:
     emails:
       columns:
-        - res_partner.email
-        - res_partner.email_normalized
-        - res_users.login
-        - res_company.email
-        - mail_message.email_from
-        - mail_message.reply_to
-        - mail_mail.email_to
-        - mail_mail.email_cc
-        - mail_blacklist.email
-        - ir_mail_server.smtp_user
-        - fetchmail_server.user
-        - mail_message.incoming_email_to
-        - mail_message.incoming_email_cc
-        - mail_message.outgoing_email_to
-        - mail_notification.mail_email_address
-        - mail_guest.email
+        - 'res_partner.{email,email_normalized}'
+        - 'res_users.login'
+        - 'res_company.email'
+        - 'mail_message.{email_from,reply_to,incoming_email_to,incoming_email_cc,outgoing_email_to}'
+        - 'mail_mail.{email_to,email_cc}'
+        - 'mail_blacklist.email'
+        - 'ir_mail_server.smtp_user'
+        - 'fetchmail_server.user'
+        - 'mail_notification.mail_email_address'
+        - 'mail_guest.email'
         # crm (optional)
-        - crm_lead.email_from
-        - crm_lead.email_normalized
+        - 'crm_lead.{email_from,email_normalized}'
         # hr (optional)
-        - hr_employee.work_email
-        - hr_employee.private_email
+        - 'hr_employee.{work_email,private_email}'
         # sale, account, payment (optional)
-        - account_move.invoice_source_email
-        - payment_transaction.partner_email
+        - 'account_move.invoice_source_email'
+        - 'payment_transaction.partner_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - res_partner.name
-        - res_partner.complete_name
-        - res_partner.commercial_company_name
-        - mail_guest.name
-        - mail_activity.res_name
-        - res_partner_bank.acc_holder_name
+        - 'res_partner.{name,complete_name,commercial_company_name}'
+        - 'mail_guest.name'
+        - 'mail_activity.res_name'
+        - 'res_partner_bank.acc_holder_name'
         # crm (optional)
-        - crm_lead.contact_name
+        - 'crm_lead.contact_name'
         # hr (optional)
-        - hr_employee.name
-        - hr_employee.emergency_contact
-        - resource_resource.name
-        - hr_employee.legal_name
-        - hr_version.spouse_complete_name
+        - 'hr_employee.{name,emergency_contact,legal_name}'
+        - 'resource_resource.name'
+        - 'hr_version.spouse_complete_name'
         # sale, account, payment (optional)
-        - sale_order.signed_by
-        - account_move.invoice_partner_display_name
-        - payment_transaction.partner_name
+        - 'sale_order.signed_by'
+        - 'account_move.invoice_partner_display_name'
+        - 'payment_transaction.partner_name'
         # calendar (optional)
-        - calendar_attendee.common_name
+        - 'calendar_attendee.common_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
         # auth_oauth (optional)
-        - res_users.oauth_uid
+        - 'res_users.oauth_uid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - res_partner.phone
-        - res_company.phone
-        - phone_blacklist.number
-        - res_partner.phone_sanitized
+        - 'res_partner.{phone,phone_sanitized}'
+        - 'res_company.phone'
+        - 'phone_blacklist.number'
         # crm (optional)
-        - crm_lead.phone
-        - crm_lead.phone_sanitized
+        - 'crm_lead.{phone,phone_sanitized}'
         # hr (optional)
-        - hr_employee.work_phone
-        - hr_employee.mobile_phone
-        - hr_employee.private_phone
-        - hr_employee.emergency_phone
+        - 'hr_employee.{work_phone,mobile_phone,private_phone,emergency_phone}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_phone
+        - 'payment_transaction.partner_phone'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - res_partner.street
-        - res_partner.street2
-        - res_partner.city
-        - res_partner.partner_latitude
-        - res_partner.partner_longitude
-        - res_device_log.city
+        - 'res_partner.{street,street2,city,partner_latitude,partner_longitude}'
+        - 'res_device_log.city'
         # crm (optional)
-        - crm_lead.street
-        - crm_lead.street2
-        - crm_lead.city
+        - 'crm_lead.{street,street2,city}'
         # hr (optional)
-        - hr_employee.place_of_birth
-        - hr_version.private_street
-        - hr_version.private_street2
-        - hr_version.private_city
+        - 'hr_employee.place_of_birth'
+        - 'hr_version.{private_street,private_street2,private_city}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_address
-        - payment_transaction.partner_city
+        - 'payment_transaction.{partner_address,partner_city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - res_partner.zip
+        - 'res_partner.zip'
         # crm (optional)
-        - crm_lead.zip
+        - 'crm_lead.zip'
         # hr (optional)
-        - hr_version.private_zip
+        - 'hr_version.private_zip'
         # sale, account, payment (optional)
-        - payment_transaction.partner_zip
+        - 'payment_transaction.partner_zip'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - res_partner.company_name
+        - 'res_partner.company_name'
         # crm (optional)
-        - crm_lead.partner_name
+        - 'crm_lead.partner_name'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - res_partner.vat
+        - 'res_partner.vat'
       entity: VAT_NUMBER
       operator: hash
     registry-numbers:
       columns:
-        - res_partner.company_registry
+        - 'res_partner.company_registry'
       entity: COMMERCIAL_REGISTER
       operator: hash
     bank-accounts:
       columns:
-        - res_partner_bank.acc_number
-        - res_partner_bank.sanitized_acc_number
+        - 'res_partner_bank.{acc_number,sanitized_acc_number}'
       entity: BANK_ACCOUNT
       operator: hash
     cards:
       columns:
         # sale, account, payment (optional)
-        - payment_token.payment_details
+        - 'payment_token.payment_details'
       entity: CREDIT_CARD
       operator: redact
     birth-dates:
       columns:
         # hr (optional)
-        - hr_employee.birthday
-        - hr_version.spouse_birthdate
+        - 'hr_employee.birthday'
+        - 'hr_version.spouse_birthdate'
       entity: DATE_OF_BIRTH
       operator: replace
     social-security-numbers:
       columns:
         # hr (optional)
-        - hr_version.ssnid
+        - 'hr_version.ssnid'
       entity: SOCIAL_SECURITY
       operator: replace
     id-cards:
       columns:
         # hr (optional)
-        - hr_version.identification_id
+        - 'hr_version.identification_id'
       entity: NATIONAL_ID
       operator: replace
     passports:
       columns:
         # hr (optional)
-        - hr_version.passport_id
+        - 'hr_version.passport_id'
       entity: PASSPORT
       operator: replace
     residence-permits:
       columns:
         # hr (optional)
-        - hr_employee.permit_no
-        - hr_employee.visa_no
+        - 'hr_employee.{permit_no,visa_no}'
       entity: RESIDENCE_PERMIT
       operator: replace
     license-plates:
       columns:
         # hr (optional)
-        - hr_employee.private_car_plate
+        - 'hr_employee.private_car_plate'
       entity: LICENSE_PLATE
       operator: replace
     ip-addresses:
       columns:
-        - res_device_log.ip_address
+        - 'res_device_log.ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - res_partner.comment
-        - res_users.signature
-        - mail_message.subject
-        - mail_message.body
-        - mail_mail.body_html
-        - mail_message_translation.body
-        - mail_activity.summary
-        - mail_activity.note
-        - mail_scheduled_message.subject
-        - mail_scheduled_message.body
-        - res_users.out_of_office_message
-        - mail_activity.feedback
-        - res_partner_bank.note
+        - 'res_partner.comment'
+        - 'res_users.{signature,out_of_office_message}'
+        - 'mail_message.{subject,body}'
+        - 'mail_mail.body_html'
+        - 'mail_message_translation.body'
+        - 'mail_activity.{summary,note,feedback}'
+        - 'mail_scheduled_message.{subject,body}'
+        - 'res_partner_bank.note'
         # crm (optional)
-        - crm_lead.description
+        - 'crm_lead.description'
         # hr (optional)
-        - hr_version.additional_note
-        - hr_version.departure_description
+        - 'hr_version.{additional_note,departure_description}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - res_users.password
+        - 'res_users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - ir_mail_server.smtp_pass
-        - fetchmail_server.password
+        - 'ir_mail_server.smtp_pass'
+        - 'fetchmail_server.password'
         # hr (optional)
-        - hr_employee.pin
+        - 'hr_employee.pin'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - auth_totp_device.key
-        - auth_totp_device.index
-        - mail_guest.access_token
-        - ir_attachment.access_token
-        - res_device_log.session_identifier
+        - 'auth_totp_device.{key,index}'
+        - 'mail_guest.access_token'
+        - 'ir_attachment.access_token'
+        - 'res_device_log.session_identifier'
         # sale, account, payment (optional)
-        - sale_order.access_token
-        - account_move.access_token
+        - 'sale_order.access_token'
+        - 'account_move.access_token'
         # calendar (optional)
-        - calendar_attendee.access_token
+        - 'calendar_attendee.access_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - res_users.totp_secret
+        - 'res_users.totp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - res_users_apikeys.key
-        - res_users_apikeys.index
-        - mail_push_device.keys
+        - 'res_users_apikeys.{key,index}'
+        - 'mail_push_device.keys'
         # auth_oauth (optional)
-        - res_users.oauth_access_token
+        - 'res_users.oauth_access_token'
         # hr (optional)
-        - hr_employee.barcode
+        - 'hr_employee.barcode'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
         # sale, account, payment (optional)
-        - payment_token.provider_ref
+        - 'payment_token.provider_ref'
       entity: PAYMENT_TOKEN
       operator: redact
     push-endpoints:
       columns:
-        - mail_push_device.endpoint
+        - 'mail_push_device.endpoint'
       entity: URL
       operator: redact
     private-keys:
       columns:
-        - ir_mail_server.smtp_ssl_private_key
+        - 'ir_mail_server.smtp_ssl_private_key'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - mail_tracking_value.old_value_char
-        - mail_tracking_value.old_value_text
-        - mail_tracking_value.new_value_char
-        - mail_tracking_value.new_value_text
-        - mail_mail.headers
-        - mail_mail.failure_reason
-        - mail_notification.failure_reason
-        - ir_attachment.index_content
+        - 'mail_tracking_value.{old_value_char,old_value_text,new_value_char,new_value_text}'
+        - 'mail_mail.{headers,failure_reason}'
+        - 'mail_notification.failure_reason'
+        - 'ir_attachment.index_content'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - ir_config_parameter.value
-        - ir_attachment.db_datas
+        - 'ir_config_parameter.value'
+        - 'ir_attachment.db_datas'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -880,269 +757,230 @@ privacy:
   rules:
     emails:
       columns:
-        - res_partner.email
-        - res_partner.email_normalized
-        - res_users.login
-        - res_company.email
-        - mail_message.email_from
-        - mail_message.reply_to
-        - mail_mail.email_to
-        - mail_mail.email_cc
-        - mail_blacklist.email
-        - ir_mail_server.smtp_user
-        - fetchmail_server.user
-        - mail_message.incoming_email_to
-        - mail_message.incoming_email_cc
-        - mail_message.outgoing_email_to
-        - mail_notification.mail_email_address
-        - mail_guest.email
+        - 'res_partner.{email,email_normalized}'
+        - 'res_users.login'
+        - 'res_company.email'
+        - 'mail_message.{email_from,reply_to,incoming_email_to,incoming_email_cc,outgoing_email_to}'
+        - 'mail_mail.{email_to,email_cc}'
+        - 'mail_blacklist.email'
+        - 'ir_mail_server.smtp_user'
+        - 'fetchmail_server.user'
+        - 'mail_notification.mail_email_address'
+        - 'mail_guest.email'
         # crm (optional)
-        - crm_lead.email_from
-        - crm_lead.email_normalized
+        - 'crm_lead.{email_from,email_normalized}'
         # hr (optional)
-        - hr_employee.work_email
-        - hr_employee.private_email
+        - 'hr_employee.{work_email,private_email}'
         # sale, account, payment (optional)
-        - account_move.invoice_source_email
-        - payment_transaction.partner_email
+        - 'account_move.invoice_source_email'
+        - 'payment_transaction.partner_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - res_partner.name
-        - res_partner.complete_name
-        - res_partner.commercial_company_name
-        - mail_guest.name
-        - mail_activity.res_name
-        - res_partner_bank.holder_name
+        - 'res_partner.{name,complete_name,commercial_company_name}'
+        - 'mail_guest.name'
+        - 'mail_activity.res_name'
+        - 'res_partner_bank.holder_name'
         # crm (optional)
-        - crm_lead.contact_name
+        - 'crm_lead.contact_name'
         # hr (optional)
-        - hr_employee.name
-        - hr_employee.emergency_contact
-        - resource_resource.name
-        - hr_employee.legal_name
-        - hr_version.spouse_complete_name
+        - 'hr_employee.{name,emergency_contact,legal_name}'
+        - 'resource_resource.name'
+        - 'hr_version.spouse_complete_name'
         # sale, account, payment (optional)
-        - sale_order.signed_by
-        - account_move.invoice_partner_display_name
-        - payment_transaction.partner_name
+        - 'sale_order.signed_by'
+        - 'account_move.invoice_partner_display_name'
+        - 'payment_transaction.partner_name'
         # calendar (optional)
-        - calendar_attendee.common_name
+        - 'calendar_attendee.common_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
         # auth_oauth (optional)
-        - res_users.oauth_uid
+        - 'res_users.oauth_uid'
       entity: USER_ID
       operator: hash
     phones:
       columns:
-        - res_partner.phone
-        - res_company.phone
-        - phone_blacklist.number
-        - res_partner.phone_sanitized
-        - mail_activity.phone
+        - 'res_partner.{phone,phone_sanitized}'
+        - 'res_company.phone'
+        - 'phone_blacklist.number'
+        - 'mail_activity.phone'
         # crm (optional)
-        - crm_lead.phone
-        - crm_lead.phone_sanitized
+        - 'crm_lead.{phone,phone_sanitized}'
         # hr (optional)
-        - hr_employee.work_phone
-        - hr_employee.mobile_phone
-        - hr_employee.private_phone
-        - hr_employee.emergency_phone
+        - 'hr_employee.{work_phone,mobile_phone,private_phone,emergency_phone}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_phone
+        - 'payment_transaction.partner_phone'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - res_partner.street
-        - res_partner.street2
-        - res_partner.city
-        - res_partner.partner_latitude
-        - res_partner.partner_longitude
-        - res_device_log.city
+        - 'res_partner.{street,street2,city,partner_latitude,partner_longitude}'
+        - 'res_device_log.city'
         # crm (optional)
-        - crm_lead.street
-        - crm_lead.street2
-        - crm_lead.city
+        - 'crm_lead.{street,street2,city}'
         # hr (optional)
-        - hr_employee.place_of_birth
-        - hr_version.private_street
-        - hr_version.private_street2
-        - hr_version.private_city
+        - 'hr_employee.place_of_birth'
+        - 'hr_version.{private_street,private_street2,private_city}'
         # sale, account, payment (optional)
-        - payment_transaction.partner_address
-        - payment_transaction.partner_city
+        - 'payment_transaction.{partner_address,partner_city}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - res_partner.zip
+        - 'res_partner.zip'
         # crm (optional)
-        - crm_lead.zip
+        - 'crm_lead.zip'
         # hr (optional)
-        - hr_version.private_zip
+        - 'hr_version.private_zip'
         # sale, account, payment (optional)
-        - payment_transaction.partner_zip
+        - 'payment_transaction.partner_zip'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
         # crm (optional)
-        - crm_lead.partner_name
+        - 'crm_lead.partner_name'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
       columns:
-        - res_partner.vat
+        - 'res_partner.vat'
       entity: VAT_NUMBER
       operator: hash
     bank-accounts:
       columns:
-        - res_partner_bank.account_number
-        - res_partner_bank.sanitized_account_number
+        - 'res_partner_bank.{account_number,sanitized_account_number}'
       entity: BANK_ACCOUNT
       operator: hash
     cards:
       columns:
         # sale, account, payment (optional)
-        - payment_token.payment_details
+        - 'payment_token.payment_details'
       entity: CREDIT_CARD
       operator: redact
     birth-dates:
       columns:
         # hr (optional)
-        - hr_employee.birthday
-        - hr_version.spouse_birthdate
+        - 'hr_employee.birthday'
+        - 'hr_version.spouse_birthdate'
       entity: DATE_OF_BIRTH
       operator: replace
     id-cards:
       columns:
         # hr (optional)
-        - hr_version.identification_id
+        - 'hr_version.identification_id'
       entity: NATIONAL_ID
       operator: replace
     passports:
       columns:
         # hr (optional)
-        - hr_version.passport_id
+        - 'hr_version.passport_id'
       entity: PASSPORT
       operator: replace
     residence-permits:
       columns:
         # hr (optional)
-        - hr_employee.permit_no
-        - hr_employee.visa_no
+        - 'hr_employee.{permit_no,visa_no}'
       entity: RESIDENCE_PERMIT
       operator: replace
     ip-addresses:
       columns:
-        - res_device_log.ip_address
+        - 'res_device_log.ip_address'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - res_partner.comment
-        - res_users.signature
-        - mail_message.subject
-        - mail_message.body
-        - mail_mail.body_html
-        - mail_message_translation.body
-        - mail_activity.summary
-        - mail_activity.note
-        - mail_scheduled_message.subject
-        - mail_scheduled_message.body
-        - res_users.out_of_office_message
-        - mail_activity.feedback
-        - res_partner_bank.note
+        - 'res_partner.comment'
+        - 'res_users.{signature,out_of_office_message}'
+        - 'mail_message.{subject,body}'
+        - 'mail_mail.body_html'
+        - 'mail_message_translation.body'
+        - 'mail_activity.{summary,note,feedback}'
+        - 'mail_scheduled_message.{subject,body}'
+        - 'res_partner_bank.note'
         # crm (optional)
-        - crm_lead.description
+        - 'crm_lead.description'
         # hr (optional)
-        - hr_employee.additional_note
-        - hr_employee_departure.departure_description
+        - 'hr_employee.additional_note'
+        - 'hr_employee_departure.departure_description'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - res_users.password
+        - 'res_users.password'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
-        - ir_mail_server.smtp_pass
-        - fetchmail_server.password
+        - 'ir_mail_server.smtp_pass'
+        - 'fetchmail_server.password'
         # hr (optional)
-        - hr_employee.pin
+        - 'hr_employee.pin'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - auth_totp_device.key
-        - auth_totp_device.index
-        - mail_guest.access_token
-        - ir_attachment.access_token
-        - res_device_log.session_identifier
+        - 'auth_totp_device.{key,index}'
+        - 'mail_guest.access_token'
+        - 'ir_attachment.access_token'
+        - 'res_device_log.session_identifier'
         # sale, account, payment (optional)
-        - sale_order.access_token
-        - account_move.access_token
+        - 'sale_order.access_token'
+        - 'account_move.access_token'
         # calendar (optional)
-        - calendar_attendee.access_token
+        - 'calendar_attendee.access_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - res_users.totp_secret
+        - 'res_users.totp_secret'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - res_users_apikeys.key
-        - res_users_apikeys.index
-        - mail_push_device.keys
+        - 'res_users_apikeys.{key,index}'
+        - 'mail_push_device.keys'
         # auth_oauth (optional)
-        - res_users.oauth_access_token
+        - 'res_users.oauth_access_token'
         # hr (optional)
-        - hr_employee.barcode
+        - 'hr_employee.barcode'
       entity: API_KEY
       operator: redact
     payment-tokens:
       columns:
         # sale, account, payment (optional)
-        - payment_token.provider_ref
+        - 'payment_token.provider_ref'
       entity: PAYMENT_TOKEN
       operator: redact
     push-endpoints:
       columns:
-        - mail_push_device.endpoint
+        - 'mail_push_device.endpoint'
       entity: URL
       operator: redact
     private-keys:
       columns:
-        - ir_mail_server.smtp_ssl_private_key
+        - 'ir_mail_server.smtp_ssl_private_key'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - mail_tracking_value.old_value_char
-        - mail_tracking_value.old_value_text
-        - mail_tracking_value.new_value_char
-        - mail_tracking_value.new_value_text
-        - mail_mail.headers
-        - mail_mail.failure_reason
-        - mail_notification.failure_reason
-        - ir_attachment.index_content
-        - res_partner.additional_identifiers
+        - 'mail_tracking_value.{old_value_char,old_value_text,new_value_char,new_value_text}'
+        - 'mail_mail.{headers,failure_reason}'
+        - 'mail_notification.failure_reason'
+        - 'ir_attachment.index_content'
+        - 'res_partner.additional_identifiers'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - ir_config_parameter.value
-        - ir_attachment.db_datas
+        - 'ir_config_parameter.value'
+        - 'ir_attachment.db_datas'
       entity: MIXED_CONTENT
       operator: redact
 ```

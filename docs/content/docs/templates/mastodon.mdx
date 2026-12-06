@@ -22,126 +22,113 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - users.unconfirmed_email
-        - email_subscriptions.email
-        - canonical_email_blocks.canonical_email_hash
-        - fasp_providers.contact_email
+        - 'users.{email,unconfirmed_email}'
+        - 'email_subscriptions.email'
+        - 'canonical_email_blocks.canonical_email_hash'
+        - 'fasp_providers.contact_email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - webauthn_credentials.nickname
+        - 'webauthn_credentials.nickname'
         # Public profiles (optional: published to every federated server)
-        - accounts.username
-        - accounts.display_name
-        - account_aliases.acct
-        - account_migrations.acct
-        - relationship_severance_events.target_name
+        - 'accounts.{username,display_name}'
+        - 'account_aliases.acct'
+        - 'account_migrations.acct'
+        - 'relationship_severance_events.target_name'
       entity: PERSON
       operator: hash
     user-ids:
       columns:
-        - identities.uid
+        - 'identities.uid'
       entity: USER_ID
       operator: hash
     ip-addresses:
       columns:
-        - users.sign_up_ip
-        - login_activities.ip
-        - session_activations.ip
-        - oauth_access_tokens.last_used_ip
-        - ip_blocks.ip
-        - fasp_debug_callbacks.ip
+        - 'users.sign_up_ip'
+        - 'login_activities.ip'
+        - 'session_activations.ip'
+        - 'oauth_access_tokens.last_used_ip'
+        - 'ip_blocks.ip'
+        - 'fasp_debug_callbacks.ip'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - login_activities.user_agent
-        - session_activations.user_agent
+        - 'login_activities.user_agent'
+        - 'session_activations.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - account_moderation_notes.content
-        - report_notes.content
-        - instance_moderation_notes.content
-        - account_notes.comment
-        - account_warnings.text
-        - appeals.text
-        - reports.comment
-        - user_invite_requests.text
-        - invites.comment
-        - ip_blocks.comment
-        - domain_blocks.private_comment
+        - 'account_moderation_notes.content'
+        - 'report_notes.content'
+        - 'instance_moderation_notes.content'
+        - 'account_notes.comment'
+        - 'account_warnings.text'
+        - 'appeals.text'
+        - 'reports.comment'
+        - 'user_invite_requests.text'
+        - 'invites.comment'
+        - 'ip_blocks.comment'
+        - 'domain_blocks.private_comment'
         # Post content (optional: statuses also holds direct messages)
-        - statuses.text
-        - statuses.spoiler_text
-        - status_edits.text
-        - status_edits.spoiler_text
-        - status_edits.media_descriptions
-        - status_edits.poll_options
-        - media_attachments.description
-        - polls.options
+        - 'statuses.{text,spoiler_text}'
+        - 'status_edits.{text,spoiler_text,media_descriptions,poll_options}'
+        - 'media_attachments.description'
+        - 'polls.options'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.encrypted_password
-        - users.otp_backup_codes
+        - 'users.{encrypted_password,otp_backup_codes}'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - users.reset_password_token
-        - users.confirmation_token
-        - email_subscriptions.confirmation_token
-        - session_activations.session_id
-        - invites.code
-        - generated_annual_reports.share_key
+        - 'users.{reset_password_token,confirmation_token}'
+        - 'email_subscriptions.confirmation_token'
+        - 'session_activations.session_id'
+        - 'invites.code'
+        - 'generated_annual_reports.share_key'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.otp_secret
-        - users.sign_in_token
+        - 'users.{otp_secret,sign_in_token}'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - oauth_access_tokens.token
-        - oauth_access_tokens.refresh_token
-        - oauth_access_grants.token
-        - oauth_access_grants.code_challenge
-        - oauth_applications.secret
-        - web_push_subscriptions.key_auth
-        - web_push_subscriptions.key_p256dh
-        - webhooks.secret
+        - 'oauth_access_tokens.{token,refresh_token}'
+        - 'oauth_access_grants.{token,code_challenge}'
+        - 'oauth_applications.secret'
+        - 'web_push_subscriptions.{key_auth,key_p256dh}'
+        - 'webhooks.secret'
       entity: API_KEY
       operator: redact
     push-endpoints:
       columns:
-        - web_push_subscriptions.endpoint
+        - 'web_push_subscriptions.endpoint'
       entity: URL
       operator: redact
     private-keys:
       columns:
-        - accounts.private_key
-        - keypairs.private_key
-        - fasp_providers.server_private_key_pem
+        - 'accounts.private_key'
+        - 'keypairs.private_key'
+        - 'fasp_providers.server_private_key_pem'
       entity: PRIVATE_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - admin_action_logs.human_identifier
-        - admin_action_logs.recorded_changes
-        - accounts.fields
-        - bulk_import_rows.data
-        - scheduled_statuses.params
-        - generated_annual_reports.data
-        - fasp_debug_callbacks.request_body
-        - settings.value
+        - 'admin_action_logs.{human_identifier,recorded_changes}'
+        - 'accounts.fields'
+        - 'bulk_import_rows.data'
+        - 'scheduled_statuses.params'
+        - 'generated_annual_reports.data'
+        - 'fasp_debug_callbacks.request_body'
+        - 'settings.value'
       entity: MIXED_CONTENT
       operator: replace
 ```

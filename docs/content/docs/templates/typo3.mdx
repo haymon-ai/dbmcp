@@ -18,182 +18,151 @@ privacy:
   rules:
     emails:
       columns:
-        - fe_users.email
-        - be_users.email
-        - pages.author_email
+        - 'fe_users.email'
+        - 'be_users.email'
+        - 'pages.author_email'
         # tt_address (optional)
-        - tt_address.email
+        - 'tt_address.email'
         # powermail (optional)
-        - tx_powermail_domain_model_mail.sender_mail
-        - tx_powermail_domain_model_mail.receiver_mail
+        - 'tx_powermail_domain_model_mail.{sender_mail,receiver_mail}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - fe_users.username
-        - fe_users.name
-        - fe_users.first_name
-        - fe_users.middle_name
-        - fe_users.last_name
-        - be_users.username
-        - be_users.realName
-        - sys_lockedrecords.username
-        - pages.author
-        - sys_file_metadata.creator
+        - 'fe_users.{username,name,first_name,middle_name,last_name}'
+        - 'be_users.{username,realName}'
+        - 'sys_lockedrecords.username'
+        - 'pages.author'
+        - 'sys_file_metadata.creator'
         # tt_address (optional)
-        - tt_address.name
-        - tt_address.first_name
-        - tt_address.middle_name
-        - tt_address.last_name
-        - tt_address.skype # 9.1 only
-        - tt_address.twitter
-        - tt_address.facebook
-        - tt_address.instagram
-        - tt_address.tiktok
-        - tt_address.linkedin
-        - tt_address.bluesky # 10.0+
-        - tt_address.youtubechannel # 10.0+
+        - 'tt_address.{name,first_name,middle_name,last_name}'
+        - 'tt_address.{twitter,facebook,instagram,tiktok,linkedin}'
+        - 'tt_address.skype'  # 9.1 only
+        - 'tt_address.{bluesky,youtubechannel}'  # 10.0+
         # powermail (optional)
-        - tx_powermail_domain_model_mail.sender_name
+        - 'tx_powermail_domain_model_mail.sender_name'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - fe_users.telephone
-        - fe_users.fax
+        - 'fe_users.{telephone,fax}'
         # tt_address (optional)
-        - tt_address.phone
-        - tt_address.mobile
-        - tt_address.fax
-        - tt_address.whatsapp # 10.0+
+        - 'tt_address.{phone,mobile,fax}'
+        - 'tt_address.whatsapp'  # 10.0+
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - fe_users.address
-        - fe_users.city
-        - sys_file_metadata.location_country
-        - sys_file_metadata.location_region
-        - sys_file_metadata.location_city
-        - sys_file_metadata.latitude
-        - sys_file_metadata.longitude
+        - 'fe_users.{address,city}'
+        - 'sys_file_metadata.{location_country,location_region,location_city,latitude,longitude}'
         # tt_address (optional)
-        - tt_address.address
-        - tt_address.building
-        - tt_address.room
-        - tt_address.city
-        - tt_address.region
-        - tt_address.latitude
-        - tt_address.longitude
+        - 'tt_address.{address,building,room,city,region,latitude,longitude}'
         # femanager (optional)
-        - fe_users.state
+        - 'fe_users.state'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
-        - fe_users.zip
+        - 'fe_users.zip'
         # tt_address (optional)
-        - tt_address.zip
+        - 'tt_address.zip'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
-        - fe_users.company
+        - 'fe_users.company'
         # tt_address (optional)
-        - tt_address.company
-        - tt_address.linkedincompany # 10.0+
+        - 'tt_address.company'
+        - 'tt_address.linkedincompany'  # 10.0+
       entity: ORGANIZATION
       operator: hash
     birth-dates:
       columns:
         # tt_address (optional)
-        - tt_address.birthday
+        - 'tt_address.birthday'
         # femanager (optional)
-        - fe_users.date_of_birth
+        - 'fe_users.date_of_birth'
       entity: DATE_OF_BIRTH
       operator: replace
     urls:
       columns:
-        - fe_users.www
+        - 'fe_users.www'
         # tt_address (optional)
-        - tt_address.www
+        - 'tt_address.www'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - fe_sessions.ses_iplock
-        - be_sessions.ses_iplock
-        - sys_log.IP
+        - 'fe_sessions.ses_iplock'
+        - 'be_sessions.ses_iplock'
+        - 'sys_log.IP'
         # powermail (optional)
-        - tx_powermail_domain_model_mail.sender_ip
+        - 'tx_powermail_domain_model_mail.sender_ip'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
         # powermail (optional)
-        - tx_powermail_domain_model_mail.user_agent
+        - 'tx_powermail_domain_model_mail.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - fe_users.description
-        - be_users.description
+        - 'fe_users.description'
+        - 'be_users.description'
         # System extensions (optional)
-        - sys_note.subject
-        - sys_note.message
+        - 'sys_note.{subject,message}'
         # tt_address (optional)
-        - tt_address.description
+        - 'tt_address.description'
         # powermail (optional)
-        - tx_powermail_domain_model_mail.body
-        - tx_powermail_domain_model_mail.subject
+        - 'tx_powermail_domain_model_mail.{body,subject}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - fe_users.password
-        - be_users.password
+        - 'fe_users.password'
+        - 'be_users.password'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - be_users.password_reset_token
+        - 'be_users.password_reset_token'
         # System extensions (optional)
-        - fe_users.felogin_forgotHash
-        - sys_preview.keyword
+        - 'fe_users.felogin_forgotHash'
+        - 'sys_preview.keyword'
       entity: AUTH_TOKEN
       operator: redact
     secrets:
       columns:
         # System extensions (optional)
-        - sys_reaction.secret
-        - sys_webhook.secret
+        - 'sys_reaction.secret'
+        - 'sys_webhook.secret'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - sys_log.log_data
-        - sys_log.data
-        - sys_history.history_data
-        - be_users.uc
-        - fe_users.uc
-        - be_users.user_settings # 14.3+
-        - sys_messenger_messages.body
+        - 'sys_log.{log_data,data}'
+        - 'sys_history.history_data'
+        - 'be_users.uc'
+        - 'fe_users.uc'
+        - 'be_users.user_settings'  # 14.3+
+        - 'sys_messenger_messages.body'
         # powermail (optional)
-        - tx_powermail_domain_model_answer.value
+        - 'tx_powermail_domain_model_answer.value'
         # femanager (optional)
-        - fe_users.tx_femanager_changerequest
-        - tx_femanager_domain_model_log.additional_properties
+        - 'fe_users.tx_femanager_changerequest'
+        - 'tx_femanager_domain_model_log.additional_properties'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - be_users.mfa
-        - fe_users.mfa
-        - be_sessions.ses_data
-        - fe_sessions.ses_data
-        - sys_webhook.additional_headers
+        - 'be_users.mfa'
+        - 'fe_users.mfa'
+        - 'be_sessions.ses_data'
+        - 'fe_sessions.ses_data'
+        - 'sys_webhook.additional_headers'
       entity: MIXED_CONTENT
       operator: redact
 ```

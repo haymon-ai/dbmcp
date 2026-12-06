@@ -18,132 +18,118 @@ privacy:
   rules:
     emails:
       columns:
-        - members.email
-        - users.email
-        - invites.email
-        - members_stripe_customers.email
-        - members_email_change_events.from_email
-        - members_email_change_events.to_email
-        - email_recipients.member_email
-        - donation_payment_events.email
-        - suppressions.email
-        - email_spam_complaint_events.email_address
-        - automated_email_recipients.member_email
-        - automation_runs.member_email
-        - gifts.buyer_email
-        - gift_deliveries.recipient_email
+        - 'members.email'
+        - 'users.email'
+        - 'invites.email'
+        - 'members_stripe_customers.email'
+        - 'members_email_change_events.{from_email,to_email}'
+        - 'email_recipients.member_email'
+        - 'donation_payment_events.email'
+        - 'suppressions.email'
+        - 'email_spam_complaint_events.email_address'
+        - 'automated_email_recipients.member_email'
+        - 'automation_runs.member_email'
+        - 'gifts.buyer_email'
+        - 'gift_deliveries.recipient_email'
         # Sender addresses (optional)
-        - newsletters.sender_email
-        - email_design_settings.sender_email
-        - welcome_email_automated_emails.sender_email
-        - automated_emails.sender_email   # before 6.30
+        - 'newsletters.sender_email'
+        - 'email_design_settings.sender_email'
+        - 'welcome_email_automated_emails.sender_email'
+        - 'automated_emails.sender_email'  # before 6.30
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - members.name
-        - users.name
-        - members_stripe_customers.name
-        - email_recipients.member_name
-        - donation_payment_events.name
-        - automated_email_recipients.member_name
-        - gifts.buyer_name
-        - gifts.recipient_name
+        - 'members.name'
+        - 'users.name'
+        - 'members_stripe_customers.name'
+        - 'email_recipients.member_name'
+        - 'donation_payment_events.name'
+        - 'automated_email_recipients.member_name'
+        - 'gifts.{buyer_name,recipient_name}'
         # Staff public profiles (optional)
-        - users.facebook
-        - users.twitter
-        - users.threads
-        - users.bluesky
-        - users.mastodon
-        - users.tiktok
-        - users.youtube
-        - users.instagram
-        - users.linkedin
+        - 'users.{facebook,twitter,threads,bluesky,mastodon,tiktok,youtube,instagram,linkedin}'
       entity: PERSON
       operator: hash
     addresses:
       columns:
-        - members.geolocation
+        - 'members.geolocation'
         # Staff public profiles (optional)
-        - users.location
+        - 'users.location'
       entity: LOCATION
       operator: hash
     urls:
       columns:
         # Staff public profiles (optional)
-        - users.website
+        - 'users.website'
       entity: URL
       operator: replace
     ip-addresses:
       columns:
-        - user_sessions.ip_address
+        - 'user_sessions.ip_address'
       entity: IP_ADDRESS
       operator: hash
     user-agents:
       columns:
-        - user_sessions.user_agent
+        - 'user_sessions.user_agent'
       entity: USER_AGENT
       operator: hash
     text:
       columns:
-        - members.note
-        - members.expertise
-        - donation_payment_events.donation_message
-        - gifts.personal_message
+        - 'members.{note,expertise}'
+        - 'donation_payment_events.donation_message'
+        - 'gifts.personal_message'
         # Staff public profiles (optional)
-        - users.bio
+        - 'users.bio'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.password
-        - user_accounts.password
+        - 'users.password'
+        - 'user_accounts.password'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - members.transient_id
-        - tokens.token
-        - invites.token
-        - sessions.session_id
-        - user_sessions.token
-        - verifications.value
-        - gifts.token
-        - gift_links.token
-        - post_gift_links.gift_link_token
+        - 'members.transient_id'
+        - 'tokens.token'
+        - 'invites.token'
+        - 'sessions.session_id'
+        - 'user_sessions.token'
+        - 'verifications.value'
+        - 'gifts.token'
+        - 'gift_links.token'
+        - 'post_gift_links.gift_link_token'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - user_two_factors.secret
-        - user_two_factors.backup_codes
+        - 'user_two_factors.{secret,backup_codes}'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - api_keys.secret
-        - webhooks.secret
-        - user_accounts.access_token
-        - user_accounts.refresh_token
-        - user_accounts.id_token
+        - 'api_keys.secret'
+        - 'webhooks.secret'
+        - 'user_accounts.{access_token,refresh_token,id_token}'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - tokens.data
-        - verifications.identifier
-        - sessions.session_data
-        - comments.html
-        - email_recipient_failures.message
-        - members_metafield_values.value_text
-        - actions.context
+        - 'tokens.data'
+        - 'verifications.identifier'
+        - 'sessions.session_data'
+        - 'comments.html'
+        - 'email_recipient_failures.message'
+        - 'members_metafield_values.value_text'
+        - 'actions.context'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - settings.value
+        - 'settings.value'
       entity: MIXED_CONTENT
       operator: redact
 ```

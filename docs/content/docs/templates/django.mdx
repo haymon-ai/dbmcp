@@ -18,37 +18,34 @@ privacy:
   rules:
     emails:
       columns:
-        - auth_user.email
+        - 'auth_user.email'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - auth_user.username
-        - auth_user.first_name
-        - auth_user.last_name
+        - 'auth_user.{username,first_name,last_name}'
       entity: PERSON
       operator: hash
     passwords:
       columns:
-        - auth_user.password
+        - 'auth_user.password'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - django_session.session_key
+        - 'django_session.session_key'
       entity: AUTH_TOKEN
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - django_admin_log.object_repr
-        - django_admin_log.change_message
+        - 'django_admin_log.{object_repr,change_message}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.
     mixed-content-secrets:
       columns:
-        - django_session.session_data
+        - 'django_session.session_data'
       entity: MIXED_CONTENT
       operator: redact
 ```
