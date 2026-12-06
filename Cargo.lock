@@ -1033,6 +1033,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbmcp-ner"
+version = "0.23.0"
+dependencies = [
+ "ort",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokenizers",
+]
+
+[[package]]
 name = "dbmcp-policy"
 version = "0.23.0"
 dependencies = [
@@ -1082,17 +1093,16 @@ dependencies = [
  "bs58",
  "criterion",
  "dbmcp-miniglob",
+ "dbmcp-ner",
  "dbmcp-types",
  "fancy-regex 0.20.2",
  "getrandom 0.4.3",
  "hmac",
- "ort",
  "secrecy",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
- "tokenizers",
  "tokio",
  "tracing",
 ]

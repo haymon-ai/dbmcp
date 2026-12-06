@@ -28,6 +28,7 @@ dbmcp-cli = { path = "crates/cli", version = "0.23.0" }
 dbmcp-config = { path = "crates/config", version = "0.23.0" }
 dbmcp-miniglob = { path = "crates/miniglob", version = "0.23.0" }
 dbmcp-mysql = { path = "crates/mysql", version = "0.23.0" }
+dbmcp-ner = { path = "crates/ner", version = "0.23.0" }
 dbmcp-policy = { path = "crates/policy", version = "0.23.0" }
 dbmcp-postgres = { path = "crates/postgres", version = "0.23.0" }
 dbmcp-privacy = { path = "crates/privacy", version = "0.23.0" }

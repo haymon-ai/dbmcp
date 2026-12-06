@@ -296,6 +296,7 @@ This is a Cargo workspace with the following crates:
 | `dbmcp-mysql` | `crates/mysql/` | MySQL/MariaDB backend handler and operations |
 | `dbmcp-postgres` | `crates/postgres/` | PostgreSQL backend handler and operations |
 | `dbmcp-sqlite` | `crates/sqlite/` | SQLite backend handler and operations |
+| `dbmcp-ner` | `crates/ner/` | Named entity recognition over ONNX Runtime |
 | `dbmcp-privacy` | `crates/privacy/` | Sensitive-data detection and anonymisation of query output |
 | `dbmcp-policy` | `crates/policy/` | Column-rule planning and fail-closed enforcement for `privacy.rules` |
 | `dbmcp-sql-lineage` | `crates/sql-lineage/` | Column-level SQL lineage extraction |

@@ -333,7 +333,7 @@ impl Redactor {
 
         result.map_err(|_| RedactionError::Internal("analyzer panicked".into()))?;
         if let Some(e) = infer_err {
-            return Err(RedactionError::Internal(format!("NER inference failed: {e}")));
+            return Err(RedactionError::Internal(e));
         }
         Ok(())
     }
