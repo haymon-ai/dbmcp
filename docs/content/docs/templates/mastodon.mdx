@@ -22,8 +22,7 @@ privacy:
   rules:
     emails:
       columns:
-        - users.email
-        - users.unconfirmed_email
+        - 'users.{email,unconfirmed_email}'
         - email_subscriptions.email
         - canonical_email_blocks.canonical_email_hash
         - fasp_providers.contact_email
@@ -33,8 +32,7 @@ privacy:
       columns:
         - webauthn_credentials.nickname
         # Public profiles (optional: published to every federated server)
-        - accounts.username
-        - accounts.display_name
+        - 'accounts.{username,display_name}'
         - account_aliases.acct
         - account_migrations.acct
         - relationship_severance_events.target_name
@@ -75,26 +73,20 @@ privacy:
         - ip_blocks.comment
         - domain_blocks.private_comment
         # Post content (optional: statuses also holds direct messages)
-        - statuses.text
-        - statuses.spoiler_text
-        - status_edits.text
-        - status_edits.spoiler_text
-        - status_edits.media_descriptions
-        - status_edits.poll_options
+        - 'statuses.{text,spoiler_text}'
+        - 'status_edits.{text,spoiler_text,media_descriptions,poll_options}'
         - media_attachments.description
         - polls.options
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - users.encrypted_password
-        - users.otp_backup_codes
+        - 'users.{encrypted_password,otp_backup_codes}'
       entity: PASSWORD_HASH
       operator: redact
     tokens:
       columns:
-        - users.reset_password_token
-        - users.confirmation_token
+        - 'users.{reset_password_token,confirmation_token}'
         - email_subscriptions.confirmation_token
         - session_activations.session_id
         - invites.code
@@ -103,19 +95,15 @@ privacy:
       operator: redact
     otp-secrets:
       columns:
-        - users.otp_secret
-        - users.sign_in_token
+        - 'users.{otp_secret,sign_in_token}'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
-        - oauth_access_tokens.token
-        - oauth_access_tokens.refresh_token
-        - oauth_access_grants.token
-        - oauth_access_grants.code_challenge
+        - 'oauth_access_tokens.{token,refresh_token}'
+        - 'oauth_access_grants.{token,code_challenge}'
         - oauth_applications.secret
-        - web_push_subscriptions.key_auth
-        - web_push_subscriptions.key_p256dh
+        - 'web_push_subscriptions.{key_auth,key_p256dh}'
         - webhooks.secret
       entity: API_KEY
       operator: redact
@@ -134,8 +122,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - admin_action_logs.human_identifier
-        - admin_action_logs.recorded_changes
+        - 'admin_action_logs.{human_identifier,recorded_changes}'
         - accounts.fields
         - bulk_import_rows.data
         - scheduled_statuses.params

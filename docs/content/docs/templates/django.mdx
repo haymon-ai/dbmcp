@@ -23,9 +23,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - auth_user.username
-        - auth_user.first_name
-        - auth_user.last_name
+        - 'auth_user.{username,first_name,last_name}'
       entity: PERSON
       operator: hash
     passwords:
@@ -41,8 +39,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - django_admin_log.object_repr
-        - django_admin_log.change_message
+        - 'django_admin_log.{object_repr,change_message}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.

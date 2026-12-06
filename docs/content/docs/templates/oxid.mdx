@@ -25,81 +25,50 @@ privacy:
         - oxpricealarm.OXEMAIL
         - oxinvitations.OXEMAIL
         # Shop operator details (optional)
-        - oxshops.OXINFOEMAIL
-        - oxshops.OXORDEREMAIL
-        - oxshops.OXOWNEREMAIL
+        - 'oxshops.{OXINFOEMAIL,OXORDEREMAIL,OXOWNEREMAIL}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - oxuser.OXFNAME
-        - oxuser.OXLNAME
-        - oxaddress.OXFNAME
-        - oxaddress.OXLNAME
-        - oxorder.OXBILLFNAME
-        - oxorder.OXBILLLNAME
-        - oxorder.OXDELFNAME
-        - oxorder.OXDELLNAME
-        - oxnewssubscribed.OXFNAME
-        - oxnewssubscribed.OXLNAME
+        - 'oxuser.{OXFNAME,OXLNAME}'
+        - 'oxaddress.{OXFNAME,OXLNAME}'
+        - 'oxorder.{OXBILLFNAME,OXBILLLNAME,OXDELFNAME,OXDELLNAME}'
+        - 'oxnewssubscribed.{OXFNAME,OXLNAME}'
         - oxrecommlists.OXAUTHOR
         - oxshops.OXSMTPUSER
         # Shop operator details (optional)
-        - oxshops.OXFNAME
-        - oxshops.OXLNAME
+        - 'oxshops.{OXFNAME,OXLNAME}'
       entity: PERSON
       operator: hash
     phones:
       columns:
-        - oxuser.OXFON
-        - oxuser.OXFAX
-        - oxuser.OXPRIVFON
-        - oxuser.OXMOBFON
-        - oxaddress.OXFON
-        - oxaddress.OXFAX
-        - oxorder.OXBILLFON
-        - oxorder.OXBILLFAX
-        - oxorder.OXDELFON
-        - oxorder.OXDELFAX
+        - 'oxuser.{OXFON,OXFAX,OXPRIVFON,OXMOBFON}'
+        - 'oxaddress.{OXFON,OXFAX}'
+        - 'oxorder.{OXBILLFON,OXBILLFAX,OXDELFON,OXDELFAX}'
         # Shop operator details (optional)
-        - oxshops.OXTELEFON
-        - oxshops.OXTELEFAX
+        - 'oxshops.{OXTELEFON,OXTELEFAX}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - oxuser.OXSTREET
-        - oxuser.OXSTREETNR
-        - oxuser.OXADDINFO
-        - oxuser.OXCITY
-        - oxaddress.OXSTREET
-        - oxaddress.OXSTREETNR
-        - oxaddress.OXADDINFO
-        - oxaddress.OXCITY
-        - oxorder.OXBILLSTREET
-        - oxorder.OXBILLSTREETNR
-        - oxorder.OXBILLADDINFO
-        - oxorder.OXBILLCITY
-        - oxorder.OXDELSTREET
-        - oxorder.OXDELSTREETNR
-        - oxorder.OXDELADDINFO
-        - oxorder.OXDELCITY
+        - 'oxuser.{OXSTREET,OXSTREETNR,OXADDINFO,OXCITY}'
+        - 'oxaddress.{OXSTREET,OXSTREETNR,OXADDINFO,OXCITY}'
+        - 'oxorder.{OXBILLSTREET,OXBILLSTREETNR,OXBILLADDINFO,OXBILLCITY,OXDELSTREET,OXDELSTREETNR}'
+        - 'oxorder.{OXDELADDINFO,OXDELCITY}'
       entity: LOCATION
       operator: hash
     postcodes:
       columns:
         - oxuser.OXZIP
         - oxaddress.OXZIP
-        - oxorder.OXBILLZIP
-        - oxorder.OXDELZIP
+        - 'oxorder.{OXBILLZIP,OXDELZIP}'
       entity: POSTCODE
       operator: hash
     companies:
       columns:
         - oxuser.OXCOMPANY
         - oxaddress.OXCOMPANY
-        - oxorder.OXBILLCOMPANY
-        - oxorder.OXDELCOMPANY
+        - 'oxorder.{OXBILLCOMPANY,OXDELCOMPANY}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -163,8 +132,7 @@ privacy:
       operator: hash
     text:
       columns:
-        - oxorder.OXREMARK
-        - oxorder.OXCARDTEXT
+        - 'oxorder.{OXREMARK,OXCARDTEXT}'
         - oxremark.OXTEXT
         # Reviews and Listmania (optional)
         - oxreviews.OXTEXT
@@ -173,8 +141,7 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - oxuser.OXPASSWORD
-        - oxuser.OXPASSSALT
+        - 'oxuser.{OXPASSWORD,OXPASSSALT}'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:

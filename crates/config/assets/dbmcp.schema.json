@@ -380,7 +380,7 @@
           ]
         },
         "rules": {
-          "description": "Column rules (YAML only; apply under rules and full): named groups of column keys ([[catalog.]schema.]table.column) with an entity and an optional operator; a segment may hold `*`, `?`, `[...]` classes and `{a,b}` alternatives, and any `*`, `?` or class refuses writes while braces alone do not; null keeps an earlier file's rules, {} clears them.",
+          "description": "Column rules (YAML only; apply under rules and full): named groups of column keys ([[catalog.]schema.]table.column) with an entity and an optional operator; a segment may hold `*`, `?`, `[...]` classes and `{a,b}` alternatives, and any `*`, `?` or class of several characters refuses writes, while braces and one-character escapes such as `[.]` do not; null keeps an earlier file's rules, {} clears them.",
           "type": [
             "object",
             "null"

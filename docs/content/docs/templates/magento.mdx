@@ -46,47 +46,22 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer_entity.firstname
-        - customer_entity.middlename
-        - customer_entity.lastname
-        - customer_address_entity.firstname
-        - customer_address_entity.middlename
-        - customer_address_entity.lastname
-        - customer_grid_flat.name
-        - customer_grid_flat.billing_firstname
-        - customer_grid_flat.billing_lastname
-        - quote.customer_firstname
-        - quote.customer_middlename
-        - quote.customer_lastname
-        - quote_address.firstname
-        - quote_address.middlename
-        - quote_address.lastname
-        - quote_payment.cc_owner
-        - quote_payment.cc_ss_owner
-        - sales_order.customer_firstname
-        - sales_order.customer_middlename
-        - sales_order.customer_lastname
-        - sales_order_address.firstname
-        - sales_order_address.middlename
-        - sales_order_address.lastname
-        - sales_order_grid.customer_name
-        - sales_order_grid.billing_name
-        - sales_order_grid.shipping_name
-        - sales_invoice_grid.customer_name
-        - sales_invoice_grid.billing_name
-        - sales_shipment_grid.customer_name
-        - sales_shipment_grid.billing_name
-        - sales_shipment_grid.shipping_name
-        - sales_creditmemo_grid.customer_name
-        - sales_creditmemo_grid.billing_name
-        - sales_order_payment.cc_owner
-        - sales_order_payment.echeck_account_name
-        - gift_message.sender
-        - gift_message.recipient
+        - 'customer_entity.{firstname,middlename,lastname}'
+        - 'customer_address_entity.{firstname,middlename,lastname}'
+        - 'customer_grid_flat.{name,billing_firstname,billing_lastname}'
+        - 'quote.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'quote_address.{firstname,middlename,lastname}'
+        - 'quote_payment.{cc_owner,cc_ss_owner}'
+        - 'sales_order.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'sales_order_address.{firstname,middlename,lastname}'
+        - 'sales_order_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_invoice_grid.{customer_name,billing_name}'
+        - 'sales_shipment_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_creditmemo_grid.{customer_name,billing_name}'
+        - 'sales_order_payment.{cc_owner,echeck_account_name}'
+        - 'gift_message.{sender,recipient}'
         - review_detail.nickname
-        - admin_user.firstname
-        - admin_user.lastname
-        - admin_user.username
+        - 'admin_user.{firstname,lastname,username}'
         - magento_login_as_customer_log.user_name
         - oauth_token_request_log.user_name
       entity: PERSON
@@ -99,36 +74,22 @@ privacy:
       operator: hash
     phones:
       columns:
-        - customer_address_entity.telephone
-        - customer_address_entity.fax
-        - customer_grid_flat.billing_telephone
-        - customer_grid_flat.billing_fax
-        - quote_address.telephone
-        - quote_address.fax
-        - sales_order_address.telephone
-        - sales_order_address.fax
+        - 'customer_address_entity.{telephone,fax}'
+        - 'customer_grid_flat.{billing_telephone,billing_fax}'
+        - 'quote_address.{telephone,fax}'
+        - 'sales_order_address.{telephone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - customer_address_entity.street
-        - customer_address_entity.city
-        - customer_grid_flat.billing_full
-        - customer_grid_flat.shipping_full
-        - customer_grid_flat.billing_street
-        - customer_grid_flat.billing_city
-        - quote_address.street
-        - quote_address.city
-        - sales_order_address.street
-        - sales_order_address.city
-        - sales_order_grid.billing_address
-        - sales_order_grid.shipping_address
-        - sales_invoice_grid.billing_address
-        - sales_invoice_grid.shipping_address
-        - sales_shipment_grid.billing_address
-        - sales_shipment_grid.shipping_address
-        - sales_creditmemo_grid.billing_address
-        - sales_creditmemo_grid.shipping_address
+        - 'customer_address_entity.{street,city}'
+        - 'customer_grid_flat.{billing_full,shipping_full,billing_street,billing_city}'
+        - 'quote_address.{street,city}'
+        - 'sales_order_address.{street,city}'
+        - 'sales_order_grid.{billing_address,shipping_address}'
+        - 'sales_invoice_grid.{billing_address,shipping_address}'
+        - 'sales_shipment_grid.{billing_address,shipping_address}'
+        - 'sales_creditmemo_grid.{billing_address,shipping_address}'
         - sales_shipment.shipping_label
       entity: LOCATION
       operator: hash
@@ -151,22 +112,18 @@ privacy:
     vat-numbers:
       columns:
         - customer_address_entity.vat_id
-        - customer_grid_flat.billing_vat_id
-        - quote_address.vat_id
-        - quote_address.validated_vat_number
+        - 'customer_grid_flat.{billing_vat_id,taxvat}'
+        - 'quote_address.{vat_id,validated_vat_number}'
         - sales_order_address.vat_id
         - customer_entity.taxvat
-        - customer_grid_flat.taxvat
         - quote.customer_taxvat
         - sales_order.customer_taxvat
       entity: VAT_NUMBER
       operator: hash
     cards:
       columns:
-        - quote_payment.cc_number_enc
-        - quote_payment.cc_last_4
-        - sales_order_payment.cc_number_enc
-        - sales_order_payment.cc_last_4
+        - 'quote_payment.{cc_number_enc,cc_last_4}'
+        - 'sales_order_payment.{cc_number_enc,cc_last_4}'
       entity: CREDIT_CARD
       operator: redact
     card-codes:
@@ -190,10 +147,8 @@ privacy:
     ip-addresses:
       columns:
         - quote.remote_ip
-        - sales_order.remote_ip
-        - sales_order.x_forwarded_for
-        - rating_option_vote.remote_ip
-        - rating_option_vote.remote_ip_long
+        - 'sales_order.{remote_ip,x_forwarded_for}'
+        - 'rating_option_vote.{remote_ip,remote_ip_long}'
         - sendfriend_log.ip
         - admin_user_session.ip
         - password_reset_request_event.ip
@@ -215,8 +170,7 @@ privacy:
         - sales_creditmemo_comment.comment
         - gift_message.message
         # Review text (optional)
-        - review_detail.title
-        - review_detail.detail
+        - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -229,8 +183,7 @@ privacy:
       operator: redact
     tokens:
       columns:
-        - customer_entity.rp_token
-        - customer_entity.confirmation
+        - 'customer_entity.{rp_token,confirmation}'
         - customer_grid_flat.confirmation
         - admin_user.rp_token
         - newsletter_subscriber.subscriber_confirm_code
@@ -244,11 +197,8 @@ privacy:
       operator: redact
     secrets:
       columns:
-        - oauth_consumer.key
-        - oauth_consumer.secret
-        - oauth_token.token
-        - oauth_token.secret
-        - oauth_token.verifier
+        - 'oauth_consumer.{key,secret}'
+        - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
         - tfa_user_config.encoded_config
         # Dotdigital (optional)
@@ -273,10 +223,8 @@ privacy:
         - customer_entity_text.value
         - customer_address_entity_varchar.value
         - customer_address_entity_text.value
-        - quote_payment.additional_information
-        - quote_payment.additional_data
-        - sales_order_payment.additional_information
-        - sales_order_payment.additional_data
+        - 'quote_payment.{additional_information,additional_data}'
+        - 'sales_order_payment.{additional_information,additional_data}'
         - sales_payment_transaction.additional_information
         - paypal_payment_transaction.additional_information
         - vault_payment_token.details
@@ -287,8 +235,7 @@ privacy:
         - captcha_log.value
         - authorization_role.role_name
         - queue_message.body
-        - magento_operation.serialized_data
-        - magento_operation.result_serialized_data
+        - 'magento_operation.{serialized_data,result_serialized_data}'
         - importexport_importdata.data
         # Dotdigital (optional)
         - email_importer.import_data
@@ -329,47 +276,22 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer_entity.firstname
-        - customer_entity.middlename
-        - customer_entity.lastname
-        - customer_address_entity.firstname
-        - customer_address_entity.middlename
-        - customer_address_entity.lastname
-        - customer_grid_flat.name
-        - customer_grid_flat.billing_firstname
-        - customer_grid_flat.billing_lastname
-        - quote.customer_firstname
-        - quote.customer_middlename
-        - quote.customer_lastname
-        - quote_address.firstname
-        - quote_address.middlename
-        - quote_address.lastname
-        - quote_payment.cc_owner
-        - quote_payment.cc_ss_owner
-        - sales_order.customer_firstname
-        - sales_order.customer_middlename
-        - sales_order.customer_lastname
-        - sales_order_address.firstname
-        - sales_order_address.middlename
-        - sales_order_address.lastname
-        - sales_order_grid.customer_name
-        - sales_order_grid.billing_name
-        - sales_order_grid.shipping_name
-        - sales_invoice_grid.customer_name
-        - sales_invoice_grid.billing_name
-        - sales_shipment_grid.customer_name
-        - sales_shipment_grid.billing_name
-        - sales_shipment_grid.shipping_name
-        - sales_creditmemo_grid.customer_name
-        - sales_creditmemo_grid.billing_name
-        - sales_order_payment.cc_owner
-        - sales_order_payment.echeck_account_name
-        - gift_message.sender
-        - gift_message.recipient
+        - 'customer_entity.{firstname,middlename,lastname}'
+        - 'customer_address_entity.{firstname,middlename,lastname}'
+        - 'customer_grid_flat.{name,billing_firstname,billing_lastname}'
+        - 'quote.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'quote_address.{firstname,middlename,lastname}'
+        - 'quote_payment.{cc_owner,cc_ss_owner}'
+        - 'sales_order.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'sales_order_address.{firstname,middlename,lastname}'
+        - 'sales_order_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_invoice_grid.{customer_name,billing_name}'
+        - 'sales_shipment_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_creditmemo_grid.{customer_name,billing_name}'
+        - 'sales_order_payment.{cc_owner,echeck_account_name}'
+        - 'gift_message.{sender,recipient}'
         - review_detail.nickname
-        - admin_user.firstname
-        - admin_user.lastname
-        - admin_user.username
+        - 'admin_user.{firstname,lastname,username}'
         - magento_login_as_customer_log.user_name
         - oauth_token_request_log.user_name
       entity: PERSON
@@ -382,36 +304,22 @@ privacy:
       operator: hash
     phones:
       columns:
-        - customer_address_entity.telephone
-        - customer_address_entity.fax
-        - customer_grid_flat.billing_telephone
-        - customer_grid_flat.billing_fax
-        - quote_address.telephone
-        - quote_address.fax
-        - sales_order_address.telephone
-        - sales_order_address.fax
+        - 'customer_address_entity.{telephone,fax}'
+        - 'customer_grid_flat.{billing_telephone,billing_fax}'
+        - 'quote_address.{telephone,fax}'
+        - 'sales_order_address.{telephone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - customer_address_entity.street
-        - customer_address_entity.city
-        - customer_grid_flat.billing_full
-        - customer_grid_flat.shipping_full
-        - customer_grid_flat.billing_street
-        - customer_grid_flat.billing_city
-        - quote_address.street
-        - quote_address.city
-        - sales_order_address.street
-        - sales_order_address.city
-        - sales_order_grid.billing_address
-        - sales_order_grid.shipping_address
-        - sales_invoice_grid.billing_address
-        - sales_invoice_grid.shipping_address
-        - sales_shipment_grid.billing_address
-        - sales_shipment_grid.shipping_address
-        - sales_creditmemo_grid.billing_address
-        - sales_creditmemo_grid.shipping_address
+        - 'customer_address_entity.{street,city}'
+        - 'customer_grid_flat.{billing_full,shipping_full,billing_street,billing_city}'
+        - 'quote_address.{street,city}'
+        - 'sales_order_address.{street,city}'
+        - 'sales_order_grid.{billing_address,shipping_address}'
+        - 'sales_invoice_grid.{billing_address,shipping_address}'
+        - 'sales_shipment_grid.{billing_address,shipping_address}'
+        - 'sales_creditmemo_grid.{billing_address,shipping_address}'
         - sales_shipment.shipping_label
       entity: LOCATION
       operator: hash
@@ -434,22 +342,18 @@ privacy:
     vat-numbers:
       columns:
         - customer_address_entity.vat_id
-        - customer_grid_flat.billing_vat_id
-        - quote_address.vat_id
-        - quote_address.validated_vat_number
+        - 'customer_grid_flat.{billing_vat_id,taxvat}'
+        - 'quote_address.{vat_id,validated_vat_number}'
         - sales_order_address.vat_id
         - customer_entity.taxvat
-        - customer_grid_flat.taxvat
         - quote.customer_taxvat
         - sales_order.customer_taxvat
       entity: VAT_NUMBER
       operator: hash
     cards:
       columns:
-        - quote_payment.cc_number_enc
-        - quote_payment.cc_last_4
-        - sales_order_payment.cc_number_enc
-        - sales_order_payment.cc_last_4
+        - 'quote_payment.{cc_number_enc,cc_last_4}'
+        - 'sales_order_payment.{cc_number_enc,cc_last_4}'
       entity: CREDIT_CARD
       operator: redact
     card-codes:
@@ -473,10 +377,8 @@ privacy:
     ip-addresses:
       columns:
         - quote.remote_ip
-        - sales_order.remote_ip
-        - sales_order.x_forwarded_for
-        - rating_option_vote.remote_ip
-        - rating_option_vote.remote_ip_long
+        - 'sales_order.{remote_ip,x_forwarded_for}'
+        - 'rating_option_vote.{remote_ip,remote_ip_long}'
         - sendfriend_log.ip
         - admin_user_session.ip
         - password_reset_request_event.ip
@@ -498,8 +400,7 @@ privacy:
         - sales_creditmemo_comment.comment
         - gift_message.message
         # Review text (optional)
-        - review_detail.title
-        - review_detail.detail
+        - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -512,8 +413,7 @@ privacy:
       operator: redact
     tokens:
       columns:
-        - customer_entity.rp_token
-        - customer_entity.confirmation
+        - 'customer_entity.{rp_token,confirmation}'
         - customer_grid_flat.confirmation
         - admin_user.rp_token
         - newsletter_subscriber.subscriber_confirm_code
@@ -528,11 +428,8 @@ privacy:
       operator: redact
     secrets:
       columns:
-        - oauth_consumer.key
-        - oauth_consumer.secret
-        - oauth_token.token
-        - oauth_token.secret
-        - oauth_token.verifier
+        - 'oauth_consumer.{key,secret}'
+        - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
         - tfa_user_config.encoded_config
         # Dotdigital (optional)
@@ -557,10 +454,8 @@ privacy:
         - customer_entity_text.value
         - customer_address_entity_varchar.value
         - customer_address_entity_text.value
-        - quote_payment.additional_information
-        - quote_payment.additional_data
-        - sales_order_payment.additional_information
-        - sales_order_payment.additional_data
+        - 'quote_payment.{additional_information,additional_data}'
+        - 'sales_order_payment.{additional_information,additional_data}'
         - sales_payment_transaction.additional_information
         - paypal_payment_transaction.additional_information
         - vault_payment_token.details
@@ -571,8 +466,7 @@ privacy:
         - captcha_log.value
         - authorization_role.role_name
         - queue_message.body
-        - magento_operation.serialized_data
-        - magento_operation.result_serialized_data
+        - 'magento_operation.{serialized_data,result_serialized_data}'
         - importexport_importdata.data
         # Dotdigital (optional)
         - email_importer.import_data
@@ -613,47 +507,22 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer_entity.firstname
-        - customer_entity.middlename
-        - customer_entity.lastname
-        - customer_address_entity.firstname
-        - customer_address_entity.middlename
-        - customer_address_entity.lastname
-        - customer_grid_flat.name
-        - customer_grid_flat.billing_firstname
-        - customer_grid_flat.billing_lastname
-        - quote.customer_firstname
-        - quote.customer_middlename
-        - quote.customer_lastname
-        - quote_address.firstname
-        - quote_address.middlename
-        - quote_address.lastname
-        - quote_payment.cc_owner
-        - quote_payment.cc_ss_owner
-        - sales_order.customer_firstname
-        - sales_order.customer_middlename
-        - sales_order.customer_lastname
-        - sales_order_address.firstname
-        - sales_order_address.middlename
-        - sales_order_address.lastname
-        - sales_order_grid.customer_name
-        - sales_order_grid.billing_name
-        - sales_order_grid.shipping_name
-        - sales_invoice_grid.customer_name
-        - sales_invoice_grid.billing_name
-        - sales_shipment_grid.customer_name
-        - sales_shipment_grid.billing_name
-        - sales_shipment_grid.shipping_name
-        - sales_creditmemo_grid.customer_name
-        - sales_creditmemo_grid.billing_name
-        - sales_order_payment.cc_owner
-        - sales_order_payment.echeck_account_name
-        - gift_message.sender
-        - gift_message.recipient
+        - 'customer_entity.{firstname,middlename,lastname}'
+        - 'customer_address_entity.{firstname,middlename,lastname}'
+        - 'customer_grid_flat.{name,billing_firstname,billing_lastname}'
+        - 'quote.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'quote_address.{firstname,middlename,lastname}'
+        - 'quote_payment.{cc_owner,cc_ss_owner}'
+        - 'sales_order.{customer_firstname,customer_middlename,customer_lastname}'
+        - 'sales_order_address.{firstname,middlename,lastname}'
+        - 'sales_order_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_invoice_grid.{customer_name,billing_name}'
+        - 'sales_shipment_grid.{customer_name,billing_name,shipping_name}'
+        - 'sales_creditmemo_grid.{customer_name,billing_name}'
+        - 'sales_order_payment.{cc_owner,echeck_account_name}'
+        - 'gift_message.{sender,recipient}'
         - review_detail.nickname
-        - admin_user.firstname
-        - admin_user.lastname
-        - admin_user.username
+        - 'admin_user.{firstname,lastname,username}'
         - magento_login_as_customer_log.user_name
         - oauth_token_request_log.user_name
       entity: PERSON
@@ -666,36 +535,22 @@ privacy:
       operator: hash
     phones:
       columns:
-        - customer_address_entity.telephone
-        - customer_address_entity.fax
-        - customer_grid_flat.billing_telephone
-        - customer_grid_flat.billing_fax
-        - quote_address.telephone
-        - quote_address.fax
-        - sales_order_address.telephone
-        - sales_order_address.fax
+        - 'customer_address_entity.{telephone,fax}'
+        - 'customer_grid_flat.{billing_telephone,billing_fax}'
+        - 'quote_address.{telephone,fax}'
+        - 'sales_order_address.{telephone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - customer_address_entity.street
-        - customer_address_entity.city
-        - customer_grid_flat.billing_full
-        - customer_grid_flat.shipping_full
-        - customer_grid_flat.billing_street
-        - customer_grid_flat.billing_city
-        - quote_address.street
-        - quote_address.city
-        - sales_order_address.street
-        - sales_order_address.city
-        - sales_order_grid.billing_address
-        - sales_order_grid.shipping_address
-        - sales_invoice_grid.billing_address
-        - sales_invoice_grid.shipping_address
-        - sales_shipment_grid.billing_address
-        - sales_shipment_grid.shipping_address
-        - sales_creditmemo_grid.billing_address
-        - sales_creditmemo_grid.shipping_address
+        - 'customer_address_entity.{street,city}'
+        - 'customer_grid_flat.{billing_full,shipping_full,billing_street,billing_city}'
+        - 'quote_address.{street,city}'
+        - 'sales_order_address.{street,city}'
+        - 'sales_order_grid.{billing_address,shipping_address}'
+        - 'sales_invoice_grid.{billing_address,shipping_address}'
+        - 'sales_shipment_grid.{billing_address,shipping_address}'
+        - 'sales_creditmemo_grid.{billing_address,shipping_address}'
         - sales_shipment.shipping_label
       entity: LOCATION
       operator: hash
@@ -718,22 +573,18 @@ privacy:
     vat-numbers:
       columns:
         - customer_address_entity.vat_id
-        - customer_grid_flat.billing_vat_id
-        - quote_address.vat_id
-        - quote_address.validated_vat_number
+        - 'customer_grid_flat.{billing_vat_id,taxvat}'
+        - 'quote_address.{vat_id,validated_vat_number}'
         - sales_order_address.vat_id
         - customer_entity.taxvat
-        - customer_grid_flat.taxvat
         - quote.customer_taxvat
         - sales_order.customer_taxvat
       entity: VAT_NUMBER
       operator: hash
     cards:
       columns:
-        - quote_payment.cc_number_enc
-        - quote_payment.cc_last_4
-        - sales_order_payment.cc_number_enc
-        - sales_order_payment.cc_last_4
+        - 'quote_payment.{cc_number_enc,cc_last_4}'
+        - 'sales_order_payment.{cc_number_enc,cc_last_4}'
       entity: CREDIT_CARD
       operator: redact
     card-codes:
@@ -757,10 +608,8 @@ privacy:
     ip-addresses:
       columns:
         - quote.remote_ip
-        - sales_order.remote_ip
-        - sales_order.x_forwarded_for
-        - rating_option_vote.remote_ip
-        - rating_option_vote.remote_ip_long
+        - 'sales_order.{remote_ip,x_forwarded_for}'
+        - 'rating_option_vote.{remote_ip,remote_ip_long}'
         - sendfriend_log.ip
         - admin_user_session.ip
         - password_reset_request_event.ip
@@ -782,8 +631,7 @@ privacy:
         - sales_creditmemo_comment.comment
         - gift_message.message
         # Review text (optional)
-        - review_detail.title
-        - review_detail.detail
+        - 'review_detail.{title,detail}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -796,8 +644,7 @@ privacy:
       operator: redact
     tokens:
       columns:
-        - customer_entity.rp_token
-        - customer_entity.confirmation
+        - 'customer_entity.{rp_token,confirmation}'
         - customer_grid_flat.confirmation
         - admin_user.rp_token
         - newsletter_subscriber.subscriber_confirm_code
@@ -812,11 +659,8 @@ privacy:
       operator: redact
     secrets:
       columns:
-        - oauth_consumer.key
-        - oauth_consumer.secret
-        - oauth_token.token
-        - oauth_token.secret
-        - oauth_token.verifier
+        - 'oauth_consumer.{key,secret}'
+        - 'oauth_token.{token,secret,verifier}'
         # Two-factor authentication (optional)
         - tfa_user_config.encoded_config
         # Dotdigital (optional)
@@ -841,10 +685,8 @@ privacy:
         - customer_entity_text.value
         - customer_address_entity_varchar.value
         - customer_address_entity_text.value
-        - quote_payment.additional_information
-        - quote_payment.additional_data
-        - sales_order_payment.additional_information
-        - sales_order_payment.additional_data
+        - 'quote_payment.{additional_information,additional_data}'
+        - 'sales_order_payment.{additional_information,additional_data}'
         - sales_payment_transaction.additional_information
         - paypal_payment_transaction.additional_information
         - vault_payment_token.details
@@ -855,8 +697,7 @@ privacy:
         - captcha_log.value
         - authorization_role.role_name
         - queue_message.body
-        - magento_operation.serialized_data
-        - magento_operation.result_serialized_data
+        - 'magento_operation.{serialized_data,result_serialized_data}'
         - importexport_importdata.data
         # Dotdigital (optional)
         - email_importer.import_data

@@ -21,54 +21,32 @@ privacy:
   rules:
     emails:
       columns:
-        - oro_user.email
-        - oro_user.email_lowercase
+        - 'oro_user.{email,email_lowercase}'
         - oro_user_email.email
-        - oro_customer_user.username
-        - oro_customer_user.email
-        - oro_customer_user.email_lowercase
+        - 'oro_customer_user.{username,email,email_lowercase}'
         - oro_customer_user_login.username
         - oro_rfp_request.email
         - oro_email_address.email
         - oro_email_address_visibility.email
         - oro_email_mailbox.email
-        - oro_email_origin.mailbox_name
-        - oro_email_origin.imap_user
+        - 'oro_email_origin.{mailbox_name,imap_user}'
         - oro_business_unit.email
         - oro_notification_recip_list.email
-        - oro_notification_mass_notif.email
-        - oro_notification_mass_notif.sender
+        - 'oro_notification_mass_notif.{email,sender}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - oro_user.username
-        - oro_user.username_lowercase
-        - oro_user.first_name
-        - oro_user.middle_name
-        - oro_user.last_name
+        - 'oro_user.{username,username_lowercase,first_name,middle_name,last_name}'
         - oro_user_login.username
         - rememberme_token.username
-        - oro_customer_user.first_name
-        - oro_customer_user.middle_name
-        - oro_customer_user.last_name
-        - oro_address.first_name
-        - oro_address.middle_name
-        - oro_address.last_name
-        - oro_customer_address.first_name
-        - oro_customer_address.middle_name
-        - oro_customer_address.last_name
-        - oro_customer_user_address.first_name
-        - oro_customer_user_address.middle_name
-        - oro_customer_user_address.last_name
-        - oro_order_address.first_name
-        - oro_order_address.middle_name
-        - oro_order_address.last_name
-        - oro_quote_address.first_name
-        - oro_quote_address.middle_name
-        - oro_quote_address.last_name
-        - oro_rfp_request.first_name
-        - oro_rfp_request.last_name
+        - 'oro_customer_user.{first_name,middle_name,last_name}'
+        - 'oro_address.{first_name,middle_name,last_name}'
+        - 'oro_customer_address.{first_name,middle_name,last_name}'
+        - 'oro_customer_user_address.{first_name,middle_name,last_name}'
+        - 'oro_order_address.{first_name,middle_name,last_name}'
+        - 'oro_quote_address.{first_name,middle_name,last_name}'
+        - 'oro_rfp_request.{first_name,last_name}'
         - oro_rfp_request_add_note.author
         - oro_email.from_name
         - oro_email_recipient.name
@@ -89,32 +67,16 @@ privacy:
         - oro_order_address.phone
         - oro_quote_address.phone
         - oro_rfp_request.phone
-        - oro_business_unit.phone
-        - oro_business_unit.fax
+        - 'oro_business_unit.{phone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - oro_address.street
-        - oro_address.street2
-        - oro_address.city
-        - oro_address.region_text
-        - oro_customer_address.street
-        - oro_customer_address.street2
-        - oro_customer_address.city
-        - oro_customer_address.region_text
-        - oro_customer_user_address.street
-        - oro_customer_user_address.street2
-        - oro_customer_user_address.city
-        - oro_customer_user_address.region_text
-        - oro_order_address.street
-        - oro_order_address.street2
-        - oro_order_address.city
-        - oro_order_address.region_text
-        - oro_quote_address.street
-        - oro_quote_address.street2
-        - oro_quote_address.city
-        - oro_quote_address.region_text
+        - 'oro_address.{street,street2,city,region_text}'
+        - 'oro_customer_address.{street,street2,city,region_text}'
+        - 'oro_customer_user_address.{street,street2,city,region_text}'
+        - 'oro_order_address.{street,street2,city,region_text}'
+        - 'oro_quote_address.{street,street2,city,region_text}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -164,37 +126,28 @@ privacy:
         - oro_checkout_line_item.comment
         - oro_shopping_list.notes
         - oro_shopping_list_line_item.notes
-        - oro_rfp_request.note
-        - oro_rfp_request.cancellation_reason
+        - 'oro_rfp_request.{note,cancellation_reason}'
         - oro_rfp_request_add_note.text
         - oro_rfp_request_product.comment
-        - oro_sale_quote_product.comment
-        - oro_sale_quote_product.comment_customer
+        - 'oro_sale_quote_product.{comment,comment_customer}'
         - oro_note.message
         - oro_comment.message
         - oro_email.subject
-        - oro_email_body.body
-        - oro_email_body.text_body
-        - oro_activity_list.subject
-        - oro_activity_list.description
+        - 'oro_email_body.{body,text_body}'
+        - 'oro_activity_list.{subject,description}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - oro_user.password
-        - oro_user.salt
-        - oro_customer_user.password
-        - oro_customer_user.salt
-        - oro_oauth2_client.secret
-        - oro_oauth2_client.salt
+        - 'oro_user.{password,salt}'
+        - 'oro_customer_user.{password,salt}'
+        - 'oro_oauth2_client.{secret,salt}'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
         - oro_email_origin.imap_password
-        - oro_integration_transport.fedex_password
-        - oro_integration_transport.ups_api_password
-        - oro_integration_transport.pp_password
+        - 'oro_integration_transport.{fedex_password,ups_api_password,pp_password}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -204,8 +157,7 @@ privacy:
         - oro_customer_user.confirmation_token
         - oro_customer_visitor.session_id
         - oro_session.id
-        - rememberme_token.series
-        - rememberme_token.value
+        - 'rememberme_token.{series,value}'
         - oro_sale_quote.guest_access_id
       entity: AUTH_TOKEN
       operator: redact
@@ -214,17 +166,10 @@ privacy:
         - oro_oauth2_access_token.identifier
         - oro_oauth2_refresh_token.identifier
         - oro_oauth2_auth_code.identifier
-        - oro_email_origin.access_token
-        - oro_email_origin.refresh_token
+        - 'oro_email_origin.{access_token,refresh_token}'
         - oro_payment_transaction.access_token
-        - oro_integration_transport.fedex_key
-        - oro_integration_transport.fedex_client_secret
-        - oro_integration_transport.fedex_access_token
-        - oro_integration_transport.ups_api_key
-        - oro_integration_transport.ups_client_secret
-        - oro_integration_transport.ups_access_token
-        - oro_integration_transport.pp_partner
-        - oro_integration_transport.pp_vendor
+        - 'oro_integration_transport.{fedex_key,fedex_client_secret,fedex_access_token,ups_api_key}'
+        - 'oro_integration_transport.{ups_client_secret,ups_access_token,pp_partner,pp_vendor}'
         - oro_integration_transport.pp_user
         - oro_user_api.api_key
         - oro_customer_user_api.api_key
@@ -242,7 +187,7 @@ privacy:
         - oro_customer_user_address.serialized_data
         - oro_order.serialized_data
         - oro_order_address.serialized_data
-        - oro_checkout.serialized_data
+        - 'oro_checkout.{serialized_data,completed_data}'
         - oro_shopping_list.serialized_data
         - oro_rfp_request.serialized_data
         - oro_sale_quote.serialized_data
@@ -250,35 +195,18 @@ privacy:
         - oro_business_unit.serialized_data
         - oro_note.serialized_data
         - oro_email.serialized_data
-        - oro_audit.object_name
-        - oro_audit.owner_description
-        - oro_audit.additional_fields
-        - oro_audit_field.old_text
-        - oro_audit_field.new_text
-        - oro_audit_field.old_array
-        - oro_audit_field.new_array
-        - oro_audit_field.old_simplearray
-        - oro_audit_field.new_simplearray
-        - oro_audit_field.old_jsonarray
-        - oro_audit_field.new_jsonarray
-        - oro_audit_field.old_object
-        - oro_audit_field.new_object
-        - oro_audit_field.collection_diffs
-        - oro_checkout.completed_data
+        - 'oro_audit.{object_name,owner_description,additional_fields}'
+        - 'oro_audit_field.{old_text,new_text,old_array,new_array,old_simplearray,new_simplearray}'
+        - 'oro_audit_field.{old_jsonarray,new_jsonarray,old_object,new_object,collection_diffs}'
         - oro_checkout_workflow_state.state_data
         - oro_workflow_item.data
         - oro_user_login.context
         - oro_customer_user_login.context
-        - oro_navigation_history.title
-        - oro_navigation_history.url
-        - oro_navigation_item.title
-        - oro_navigation_item.url
-        - oro_logger_log_entry.message
-        - oro_logger_log_entry.context
-        - oro_logger_log_entry.extra
+        - 'oro_navigation_history.{title,url}'
+        - 'oro_navigation_item.{title,url}'
+        - 'oro_logger_log_entry.{message,context,extra}'
         - oro_message_queue_job.data
-        - oro_integration_channel_status.message
-        - oro_integration_channel_status.data
+        - 'oro_integration_channel_status.{message,data}'
         - oro_email_attachment.file_name
         - oro_email_attachment_content.content
         - oro_search_index_text.value
@@ -291,12 +219,8 @@ privacy:
     mixed-content-secrets:
       columns:
         - oro_session.sess_data
-        - oro_payment_transaction.request
-        - oro_payment_transaction.response
-        - oro_payment_transaction.transaction_options
-        - oro_config_value.text_value
-        - oro_config_value.array_value
-        - oro_config_value.object_value
+        - 'oro_payment_transaction.{request,response,transaction_options}'
+        - 'oro_config_value.{text_value,array_value,object_value}'
       entity: MIXED_CONTENT
       operator: redact
 ```
@@ -309,55 +233,32 @@ privacy:
   rules:
     emails:
       columns:
-        - oro_user.email
-        - oro_user.email_lowercase
+        - 'oro_user.{email,email_lowercase}'
         - oro_user_email.email
-        - oro_customer_user.username
-        - oro_customer_user.email
-        - oro_customer_user.email_lowercase
+        - 'oro_customer_user.{username,email,email_lowercase,new_email}'
         - oro_customer_user_login.username
         - oro_rfp_request.email
         - oro_email_address.email
         - oro_email_address_visibility.email
         - oro_email_mailbox.email
-        - oro_email_origin.mailbox_name
-        - oro_email_origin.imap_user
+        - 'oro_email_origin.{mailbox_name,imap_user}'
         - oro_business_unit.email
         - oro_notification_recip_list.email
-        - oro_notification_mass_notif.email
-        - oro_notification_mass_notif.sender
-        - oro_customer_user.new_email
+        - 'oro_notification_mass_notif.{email,sender}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - oro_user.username
-        - oro_user.username_lowercase
-        - oro_user.first_name
-        - oro_user.middle_name
-        - oro_user.last_name
+        - 'oro_user.{username,username_lowercase,first_name,middle_name,last_name}'
         - oro_user_login.username
         - rememberme_token.username
-        - oro_customer_user.first_name
-        - oro_customer_user.middle_name
-        - oro_customer_user.last_name
-        - oro_address.first_name
-        - oro_address.middle_name
-        - oro_address.last_name
-        - oro_customer_address.first_name
-        - oro_customer_address.middle_name
-        - oro_customer_address.last_name
-        - oro_customer_user_address.first_name
-        - oro_customer_user_address.middle_name
-        - oro_customer_user_address.last_name
-        - oro_order_address.first_name
-        - oro_order_address.middle_name
-        - oro_order_address.last_name
-        - oro_quote_address.first_name
-        - oro_quote_address.middle_name
-        - oro_quote_address.last_name
-        - oro_rfp_request.first_name
-        - oro_rfp_request.last_name
+        - 'oro_customer_user.{first_name,middle_name,last_name}'
+        - 'oro_address.{first_name,middle_name,last_name}'
+        - 'oro_customer_address.{first_name,middle_name,last_name}'
+        - 'oro_customer_user_address.{first_name,middle_name,last_name}'
+        - 'oro_order_address.{first_name,middle_name,last_name}'
+        - 'oro_quote_address.{first_name,middle_name,last_name}'
+        - 'oro_rfp_request.{first_name,last_name}'
         - oro_rfp_request_add_note.author
         - oro_email.from_name
         - oro_email_recipient.name
@@ -379,32 +280,16 @@ privacy:
         - oro_order_address.phone
         - oro_quote_address.phone
         - oro_rfp_request.phone
-        - oro_business_unit.phone
-        - oro_business_unit.fax
+        - 'oro_business_unit.{phone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - oro_address.street
-        - oro_address.street2
-        - oro_address.city
-        - oro_address.region_text
-        - oro_customer_address.street
-        - oro_customer_address.street2
-        - oro_customer_address.city
-        - oro_customer_address.region_text
-        - oro_customer_user_address.street
-        - oro_customer_user_address.street2
-        - oro_customer_user_address.city
-        - oro_customer_user_address.region_text
-        - oro_order_address.street
-        - oro_order_address.street2
-        - oro_order_address.city
-        - oro_order_address.region_text
-        - oro_quote_address.street
-        - oro_quote_address.street2
-        - oro_quote_address.city
-        - oro_quote_address.region_text
+        - 'oro_address.{street,street2,city,region_text}'
+        - 'oro_customer_address.{street,street2,city,region_text}'
+        - 'oro_customer_user_address.{street,street2,city,region_text}'
+        - 'oro_order_address.{street,street2,city,region_text}'
+        - 'oro_quote_address.{street,street2,city,region_text}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -454,50 +339,39 @@ privacy:
         - oro_checkout_line_item.comment
         - oro_shopping_list.notes
         - oro_shopping_list_line_item.notes
-        - oro_rfp_request.note
-        - oro_rfp_request.cancellation_reason
+        - 'oro_rfp_request.{note,cancellation_reason}'
         - oro_rfp_request_add_note.text
         - oro_rfp_request_product.comment
-        - oro_sale_quote_product.comment
-        - oro_sale_quote_product.comment_customer
+        - 'oro_sale_quote_product.{comment,comment_customer}'
         - oro_note.message
         - oro_comment.message
         - oro_email.subject
-        - oro_email_body.body
-        - oro_email_body.text_body
-        - oro_activity_list.subject
-        - oro_activity_list.description
+        - 'oro_email_body.{body,text_body}'
+        - 'oro_activity_list.{subject,description}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - oro_user.password
-        - oro_user.salt
-        - oro_customer_user.password
-        - oro_customer_user.salt
-        - oro_oauth2_client.secret
-        - oro_oauth2_client.salt
+        - 'oro_user.{password,salt}'
+        - 'oro_customer_user.{password,salt}'
+        - 'oro_oauth2_client.{secret,salt}'
       entity: PASSWORD_HASH
       operator: redact
     plaintext-passwords:
       columns:
         - oro_email_origin.imap_password
-        - oro_integration_transport.fedex_password
-        - oro_integration_transport.ups_api_password
-        - oro_integration_transport.pp_password
+        - 'oro_integration_transport.{fedex_password,ups_api_password,pp_password}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
         - oro_user.confirmation_token
         - oro_user_impersonation.token
-        - oro_customer_user.confirmation_token
+        - 'oro_customer_user.{confirmation_token,new_email_verification_code}'
         - oro_customer_visitor.session_id
         - oro_session.id
-        - rememberme_token.series
-        - rememberme_token.value
+        - 'rememberme_token.{series,value}'
         - oro_sale_quote.guest_access_id
-        - oro_customer_user.new_email_verification_code
       entity: AUTH_TOKEN
       operator: redact
     secrets:
@@ -505,20 +379,12 @@ privacy:
         - oro_oauth2_access_token.identifier
         - oro_oauth2_refresh_token.identifier
         - oro_oauth2_auth_code.identifier
-        - oro_email_origin.access_token
-        - oro_email_origin.refresh_token
+        - 'oro_email_origin.{access_token,refresh_token}'
         - oro_payment_transaction.access_token
-        - oro_integration_transport.fedex_key
-        - oro_integration_transport.fedex_client_secret
-        - oro_integration_transport.fedex_access_token
-        - oro_integration_transport.ups_api_key
-        - oro_integration_transport.ups_client_secret
-        - oro_integration_transport.ups_access_token
-        - oro_integration_transport.pp_partner
-        - oro_integration_transport.pp_vendor
+        - 'oro_integration_transport.{fedex_key,fedex_client_secret,fedex_access_token,ups_api_key}'
+        - 'oro_integration_transport.{ups_client_secret,ups_access_token,pp_partner,pp_vendor}'
         - oro_integration_transport.pp_user
-        - oro_oauth2_session_transfer_token.identifier
-        - oro_oauth2_session_transfer_token.source_access_token_identifier
+        - 'oro_oauth2_session_transfer_token.{identifier,source_access_token_identifier}'
         - oro_integration_webhook_producer_settings.secret
       entity: API_KEY
       operator: redact
@@ -534,7 +400,7 @@ privacy:
         - oro_customer_user_address.serialized_data
         - oro_order.serialized_data
         - oro_order_address.serialized_data
-        - oro_checkout.serialized_data
+        - 'oro_checkout.{serialized_data,completed_data,additional_data}'
         - oro_shopping_list.serialized_data
         - oro_rfp_request.serialized_data
         - oro_sale_quote.serialized_data
@@ -542,44 +408,25 @@ privacy:
         - oro_business_unit.serialized_data
         - oro_note.serialized_data
         - oro_email.serialized_data
-        - oro_audit.object_name
-        - oro_audit.owner_description
-        - oro_audit.additional_fields
-        - oro_audit_field.old_text
-        - oro_audit_field.new_text
-        - oro_audit_field.old_array
-        - oro_audit_field.new_array
-        - oro_audit_field.old_simplearray
-        - oro_audit_field.new_simplearray
-        - oro_audit_field.old_jsonarray
-        - oro_audit_field.new_jsonarray
-        - oro_audit_field.old_object
-        - oro_audit_field.new_object
-        - oro_audit_field.collection_diffs
-        - oro_checkout.completed_data
+        - 'oro_audit.{object_name,owner_description,additional_fields}'
+        - 'oro_audit_field.{old_text,new_text,old_array,new_array,old_simplearray,new_simplearray}'
+        - 'oro_audit_field.{old_jsonarray,new_jsonarray,old_object,new_object,collection_diffs}'
+        - 'oro_audit_field.{old_json,new_json}'
         - oro_checkout_workflow_state.state_data
         - oro_workflow_item.data
         - oro_user_login.context
         - oro_customer_user_login.context
-        - oro_navigation_history.title
-        - oro_navigation_history.url
-        - oro_navigation_item.title
-        - oro_navigation_item.url
-        - oro_logger_log_entry.message
-        - oro_logger_log_entry.context
-        - oro_logger_log_entry.extra
+        - 'oro_navigation_history.{title,url}'
+        - 'oro_navigation_item.{title,url}'
+        - 'oro_logger_log_entry.{message,context,extra}'
         - oro_message_queue_job.data
-        - oro_integration_channel_status.message
-        - oro_integration_channel_status.data
+        - 'oro_integration_channel_status.{message,data}'
         - oro_email_attachment.file_name
         - oro_email_attachment_content.content
         - oro_search_index_text.value
         - oro_search_query.query
         - oro_website_search_result_history.search_term
         - oro_website_search_term_report.search_term
-        - oro_audit_field.old_json
-        - oro_audit_field.new_json
-        - oro_checkout.additional_data
         - oro_oauth2_session_transfer_token.context_data
         - oro_pdf_generator_pdf_document.pdf_document_payload
       entity: MIXED_CONTENT
@@ -588,13 +435,8 @@ privacy:
     mixed-content-secrets:
       columns:
         - oro_session.sess_data
-        - oro_payment_transaction.request
-        - oro_payment_transaction.response
-        - oro_payment_transaction.transaction_options
-        - oro_config_value.text_value
-        - oro_config_value.array_value
-        - oro_config_value.object_value
-        - oro_payment_transaction.webhook_request_logs
+        - 'oro_payment_transaction.{request,response,transaction_options,webhook_request_logs}'
+        - 'oro_config_value.{text_value,array_value,object_value}'
       entity: MIXED_CONTENT
       operator: redact
 ```

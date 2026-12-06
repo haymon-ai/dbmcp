@@ -27,7 +27,7 @@ privacy:
         - tkontakthistory.cMail
         - tproduktanfragehistory.cMail
         - tverfuegbarkeitsbenachrichtigung.cMail
-        - twiderruf.cMail   # 5.7+
+        - twiderruf.cMail  # 5.7+
         - tnewsletterempfaenger.cEmail
         - tnewsletterempfaengerhistory.cEmail
         - tnewsletterempfaengerblacklist.cMail
@@ -36,11 +36,8 @@ privacy:
         - tkuponkunde.cMail
         - tkuponflag.cEmailHash
         - tnewskommentar.cEmail
-        - temailhistory.cFromEmail
-        - temailhistory.cToEmail
-        - emails.fromMail
-        - emails.toMail
-        - emails.replyToMail
+        - 'temailhistory.{cFromEmail,cToEmail}'
+        - 'emails.{fromMail,toMail,replyToMail}'
         - temailblacklist.cEmail
         - temailblacklistblock.cEmail
         - tstatusemail.cEmail
@@ -50,39 +47,25 @@ privacy:
       operator: hash
     names:
       columns:
-        - tkunde.cVorname
-        - tkunde.cNachname
-        - tlieferadresse.cVorname
-        - tlieferadresse.cNachname
-        - tlieferadressevorlage.cVorname
-        - tlieferadressevorlage.cNachname
-        - trechnungsadresse.cVorname
-        - trechnungsadresse.cNachname
-        - tadminlogin.cLogin
-        - tadminlogin.cName
+        - 'tkunde.{cVorname,cNachname}'
+        - 'tlieferadresse.{cVorname,cNachname}'
+        - 'tlieferadressevorlage.{cVorname,cNachname}'
+        - 'trechnungsadresse.{cVorname,cNachname}'
+        - 'tadminlogin.{cLogin,cName}'
         - tsynclogin.cName
         - teinstellungenlog.cAdminname
         - ttrustedshopszertifikat.cWSUser
-        - tkontakthistory.cVorname
-        - tkontakthistory.cNachname
-        - tproduktanfragehistory.cVorname
-        - tproduktanfragehistory.cNachname
-        - tverfuegbarkeitsbenachrichtigung.cVorname
-        - tverfuegbarkeitsbenachrichtigung.cNachname
-        - tnewsletterempfaenger.cVorname
-        - tnewsletterempfaenger.cNachname
-        - tnewsletterempfaengerhistory.cVorname
-        - tnewsletterempfaengerhistory.cNachname
+        - 'tkontakthistory.{cVorname,cNachname}'
+        - 'tproduktanfragehistory.{cVorname,cNachname}'
+        - 'tverfuegbarkeitsbenachrichtigung.{cVorname,cNachname}'
+        - 'tnewsletterempfaenger.{cVorname,cNachname}'
+        - 'tnewsletterempfaengerhistory.{cVorname,cNachname}'
         - tbewertung.cName
         - tnewskommentar.cName
-        - twiderruf.cName   # 5.7+
-        - return_address.firstName
-        - return_address.lastName
-        - temailhistory.cFromName
-        - temailhistory.cToName
-        - emails.fromName
-        - emails.toName
-        - emails.replyToName
+        - twiderruf.cName  # 5.7+
+        - 'return_address.{firstName,lastName}'
+        - 'temailhistory.{cFromName,cToName}'
+        - 'emails.{fromName,toName,replyToName}'
         - tkundenkontodaten.cInhaber
         - tzahlungsinfo.cInhaber
         - tzahlungseingang.cZahler
@@ -90,51 +73,22 @@ privacy:
       operator: hash
     phones:
       columns:
-        - tkunde.cTel
-        - tkunde.cMobil
-        - tkunde.cFax
-        - tlieferadresse.cTel
-        - tlieferadresse.cMobil
-        - tlieferadresse.cFax
-        - tlieferadressevorlage.cTel
-        - tlieferadressevorlage.cMobil
-        - tlieferadressevorlage.cFax
-        - trechnungsadresse.cTel
-        - trechnungsadresse.cMobil
-        - trechnungsadresse.cFax
-        - tkontakthistory.cTel
-        - tkontakthistory.cMobil
-        - tkontakthistory.cFax
-        - tproduktanfragehistory.cTel
-        - tproduktanfragehistory.cMobil
-        - tproduktanfragehistory.cFax
-        - return_address.phone
-        - return_address.mobilePhone
-        - return_address.fax
+        - 'tkunde.{cTel,cMobil,cFax}'
+        - 'tlieferadresse.{cTel,cMobil,cFax}'
+        - 'tlieferadressevorlage.{cTel,cMobil,cFax}'
+        - 'trechnungsadresse.{cTel,cMobil,cFax}'
+        - 'tkontakthistory.{cTel,cMobil,cFax}'
+        - 'tproduktanfragehistory.{cTel,cMobil,cFax}'
+        - 'return_address.{phone,mobilePhone,fax}'
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - tkunde.cStrasse
-        - tkunde.cHausnummer
-        - tkunde.cAdressZusatz
-        - tkunde.cOrt
-        - tlieferadresse.cStrasse
-        - tlieferadresse.cHausnummer
-        - tlieferadresse.cAdressZusatz
-        - tlieferadresse.cOrt
-        - tlieferadressevorlage.cStrasse
-        - tlieferadressevorlage.cHausnummer
-        - tlieferadressevorlage.cAdressZusatz
-        - tlieferadressevorlage.cOrt
-        - trechnungsadresse.cStrasse
-        - trechnungsadresse.cHausnummer
-        - trechnungsadresse.cAdressZusatz
-        - trechnungsadresse.cOrt
-        - return_address.street
-        - return_address.houseNumber
-        - return_address.addressAdditional
-        - return_address.city
+        - 'tkunde.{cStrasse,cHausnummer,cAdressZusatz,cOrt}'
+        - 'tlieferadresse.{cStrasse,cHausnummer,cAdressZusatz,cOrt}'
+        - 'tlieferadressevorlage.{cStrasse,cHausnummer,cAdressZusatz,cOrt}'
+        - 'trechnungsadresse.{cStrasse,cHausnummer,cAdressZusatz,cOrt}'
+        - 'return_address.{street,houseNumber,addressAdditional,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -148,20 +102,15 @@ privacy:
       operator: hash
     companies:
       columns:
-        - tkunde.cFirma
-        - tkunde.cZusatz
-        - tlieferadresse.cFirma
-        - tlieferadresse.cZusatz
-        - tlieferadressevorlage.cFirma
-        - tlieferadressevorlage.cZusatz
-        - trechnungsadresse.cFirma
-        - trechnungsadresse.cZusatz
+        - 'tkunde.{cFirma,cZusatz}'
+        - 'tlieferadresse.{cFirma,cZusatz}'
+        - 'tlieferadressevorlage.{cFirma,cZusatz}'
+        - 'trechnungsadresse.{cFirma,cZusatz}'
         - tkontakthistory.cFirma
         - tproduktanfragehistory.cFirma
         - tkundenkontodaten.cBankName
         - tzahlungsinfo.cBankName
-        - return_address.companyName
-        - return_address.companyAdditional
+        - 'return_address.{companyName,companyAdditional}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -196,8 +145,7 @@ privacy:
       operator: hash
     cards:
       columns:
-        - tzahlungsinfo.cKartenNr
-        - tzahlungsinfo.cGueltigkeit
+        - 'tzahlungsinfo.{cKartenNr,cGueltigkeit}'
       entity: CREDIT_CARD
       operator: redact
     card-codes:
@@ -222,22 +170,20 @@ privacy:
     ip-addresses:
       columns:
         - tbestellung.cIP
-        - tbesucher.cIP
-        - tbesucher.cID
+        - 'tbesucher.{cIP,cID}'
         - tbesucherarchiv.cIP
         - tfsession.cIP
         - tfloodprotect.cIP
         - tkontakthistory.cIP
         - tproduktanfragehistory.cIP
         - tverfuegbarkeitsbenachrichtigung.cIP
-        - tnewsletterempfaengerhistory.cRegIp
-        - tnewsletterempfaengerhistory.cOptIp
+        - 'tnewsletterempfaengerhistory.{cRegIp,cOptIp}'
         - tredirectreferer.cIP
         - tsitemaptracker.cIP
         - tsuchanfragencache.cIP
         - tvergleichsliste.cIP
         - teinstellungenlog.cIP
-        - twiderruf.cIP   # 5.7+
+        - twiderruf.cIP  # 5.7+
         - reports.remoteIP
       entity: IP_ADDRESS
       operator: hash
@@ -253,18 +199,17 @@ privacy:
         - tkontakthistory.cNachricht
         - tproduktanfragehistory.cNachricht
         - tnewsletterempfaengerhistory.cEmailBodyHtml
-        - twiderruf.cKommentar   # 5.7+
+        - twiderruf.cKommentar  # 5.7+
         - tbestellung.cKommentar
         - rma.comment
         - rma_items.comment
-        - emails.bodyHTML
-        - emails.bodyText
+        - 'emails.{bodyHTML,bodyText}'
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
         - tkunde.cPasswort
-        - password_history.password   # 5.7+
+        - password_history.password  # 5.7+
         - tadminlogin.cPass
         - tsynclogin.cPass
       entity: PASSWORD_HASH
@@ -278,10 +223,8 @@ privacy:
       columns:
         - tadminlogin.cResetPasswordHash
         - tpasswordreset.cKey
-        - tnewsletterempfaenger.cOptCode
-        - tnewsletterempfaenger.cLoeschCode
-        - tnewsletterempfaengerhistory.cOptCode
-        - tnewsletterempfaengerhistory.cLoeschCode
+        - 'tnewsletterempfaenger.{cOptCode,cLoeschCode}'
+        - 'tnewsletterempfaengerhistory.{cOptCode,cLoeschCode}'
         - toptin.kOptinCode
         - toptinhistory.kOptinCode
         - tsession.cSessionId
@@ -305,8 +248,7 @@ privacy:
     secrets:
       columns:
         - api_keys.key
-        - tstoreauth.auth_code
-        - tstoreauth.access_token
+        - 'tstoreauth.{auth_code,access_token}'
       entity: API_KEY
       operator: redact
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
@@ -315,27 +257,19 @@ privacy:
         - tsession.cSessionData
         - tadminsession.cSessionData
         - tkundenattribut.cWert
-        - tkundendatenhistory.cJsonAlt
-        - tkundendatenhistory.cJsonNeu
-        - tanondatajournal.cDetail
-        - tanondatajournal.cMessage
+        - 'tkundendatenhistory.{cJsonAlt,cJsonNeu}'
+        - 'tanondatajournal.{cDetail,cMessage}'
         - toptin.cRefData
         - toptinhistory.cRefData
         - temailhistory.cSubject
-        - emails.subject
-        - emails.copyRecipients
-        - emails.lastError
-        - twiderruf.cMailError   # 5.7+
+        - 'emails.{subject,copyRecipients,lastError}'
+        - twiderruf.cMailError  # 5.7+
         - tbestellung.cPUIZahlungsdaten
         - tzahlungsinfo.cVerwendungszweck
-        - tzahlungslog.cLog
-        - tzahlungslog.cLogData
+        - 'tzahlungslog.{cLog,cLogData}'
         - tjtllog.cLog
-        - tadminloginattribut.cAttribValue
-        - tadminloginattribut.cAttribText
-        - tbewertung.cTitel
-        - tbewertung.cText
-        - tbewertung.cAntwort
+        - 'tadminloginattribut.{cAttribValue,cAttribText}'
+        - 'tbewertung.{cTitel,cText,cAntwort}'
         - tnewskommentar.cKommentar
         - rma_history.eventDataJson
       entity: MIXED_CONTENT
@@ -345,8 +279,7 @@ privacy:
       columns:
         - teinstellungen.cWert
         - tplugineinstellungen.cWert
-        - teinstellungenlog.cEinstellungenWertAlt
-        - teinstellungenlog.cEinstellungenWertNeu
+        - 'teinstellungenlog.{cEinstellungenWertAlt,cEinstellungenWertNeu}'
       entity: MIXED_CONTENT
       operator: redact
 ```

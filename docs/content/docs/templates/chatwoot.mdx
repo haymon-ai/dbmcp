@@ -19,9 +19,7 @@ privacy:
     emails:
       columns:
         - contacts.email
-        - users.email
-        - users.uid
-        - users.unconfirmed_email
+        - 'users.{email,uid,unconfirmed_email}'
         # Channel identifiers (optional)
         - channel_email.email
         - inboxes.email_address
@@ -30,15 +28,11 @@ privacy:
       operator: hash
     names:
       columns:
-        - contacts.name
-        - contacts.middle_name
-        - contacts.last_name
-        - users.name
-        - users.display_name
+        - 'contacts.{name,middle_name,last_name}'
+        - 'users.{name,display_name}'
         - audits.username
         # Channel identifiers (optional)
-        - channel_email.imap_login
-        - channel_email.smtp_login
+        - 'channel_email.{imap_login,smtp_login}'
       entity: PERSON
       operator: hash
     user-ids:
@@ -59,22 +53,19 @@ privacy:
     addresses:
       columns:
         - contacts.location
-        - attachments.coordinates_lat
-        - attachments.coordinates_long
+        - 'attachments.{coordinates_lat,coordinates_long}'
         - user_sessions.city
         - audits.city
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - companies.name
-        - companies.domain
+        - 'companies.{name,domain}'
       entity: ORGANIZATION
       operator: hash
     ip-addresses:
       columns:
-        - users.current_sign_in_ip
-        - users.last_sign_in_ip
+        - 'users.{current_sign_in_ip,last_sign_in_ip}'
         - user_sessions.ip_address
         - audits.remote_address
       entity: IP_ADDRESS
@@ -87,11 +78,9 @@ privacy:
     text:
       columns:
         - users.message_signature
-        - messages.content
-        - messages.processed_message_content
+        - 'messages.{content,processed_message_content}'
         - notes.content
-        - csat_survey_responses.feedback_message
-        - csat_survey_responses.csat_review_notes
+        - 'csat_survey_responses.{feedback_message,csat_review_notes}'
         - calls.transcript
         - campaign_recipients.message_content
       entity: FREE_TEXT
@@ -103,48 +92,36 @@ privacy:
       operator: redact
     plaintext-passwords:
       columns:
-        - channel_email.imap_password
-        - channel_email.smtp_password
+        - 'channel_email.{imap_password,smtp_password}'
       entity: PASSWORD
       operator: redact
     tokens:
       columns:
-        - users.reset_password_token
-        - users.confirmation_token
-        - users.pubsub_token
-        - users.tokens
+        - 'users.{reset_password_token,confirmation_token,pubsub_token,tokens}'
         - contact_inboxes.pubsub_token
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
       columns:
-        - users.otp_secret
-        - users.otp_backup_codes
+        - 'users.{otp_secret,otp_backup_codes}'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
         - access_tokens.token
-        - notification_subscriptions.identifier
-        - notification_subscriptions.subscription_attributes
+        - 'notification_subscriptions.{identifier,subscription_attributes}'
         - agent_bots.secret
         - webhooks.secret
-        - channel_api.hmac_token
-        - channel_api.secret
+        - 'channel_api.{hmac_token,secret}'
         - channel_web_widgets.hmac_token
-        - channel_facebook_pages.user_access_token
-        - channel_facebook_pages.page_access_token
+        - 'channel_facebook_pages.{user_access_token,page_access_token}'
         - channel_instagram.access_token
-        - channel_line.line_channel_secret
-        - channel_line.line_channel_token
+        - 'channel_line.{line_channel_secret,line_channel_token}'
         - channel_sms.secret
         - channel_telegram.bot_token
-        - channel_tiktok.access_token
-        - channel_tiktok.refresh_token
-        - channel_twilio_sms.auth_token
-        - channel_twilio_sms.api_key_secret
-        - channel_twitter_profiles.twitter_access_token
-        - channel_twitter_profiles.twitter_access_token_secret
+        - 'channel_tiktok.{access_token,refresh_token}'
+        - 'channel_twilio_sms.{auth_token,api_key_secret}'
+        - 'channel_twitter_profiles.{twitter_access_token,twitter_access_token_secret}'
         - channel_whatsapp.business_management_token
         - integrations_hooks.access_token
         - data_imports.access_token
@@ -155,24 +132,18 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - contacts.additional_attributes
-        - contacts.custom_attributes
-        - conversations.additional_attributes
-        - conversations.custom_attributes
-        - messages.content_attributes
-        - messages.additional_attributes
-        - companies.additional_attributes
-        - companies.custom_attributes
+        - 'contacts.{additional_attributes,custom_attributes}'
+        - 'conversations.{additional_attributes,custom_attributes}'
+        - 'messages.{content_attributes,additional_attributes}'
+        - 'companies.{additional_attributes,custom_attributes}'
         - users.custom_attributes
         - calls.meta
         - attachments.meta
         - notifications.meta
         - audits.audited_changes
-        - copilot_runs.context
-        - copilot_runs.transcript
+        - 'copilot_runs.{context,transcript}'
         - copilot_messages.message
-        - copilot_tool_calls.arguments
-        - copilot_tool_calls.result
+        - 'copilot_tool_calls.{arguments,result}'
         - captain_custom_tools.headers
         - installation_configs.serialized_value
       entity: MIXED_CONTENT

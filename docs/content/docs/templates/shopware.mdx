@@ -30,19 +30,12 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer.first_name
-        - customer.last_name
-        - customer_address.first_name
-        - customer_address.last_name
-        - order_customer.first_name
-        - order_customer.last_name
-        - order_address.first_name
-        - order_address.last_name
-        - newsletter_recipient.first_name
-        - newsletter_recipient.last_name
-        - user.username
-        - user.first_name
-        - user.last_name
+        - 'customer.{first_name,last_name}'
+        - 'customer_address.{first_name,last_name}'
+        - 'order_customer.{first_name,last_name}'
+        - 'order_address.{first_name,last_name}'
+        - 'newsletter_recipient.{first_name,last_name}'
+        - 'user.{username,first_name,last_name}'
         - product_review.external_user
         - import_export_log.username
       entity: PERSON
@@ -55,16 +48,9 @@ privacy:
       operator: hash
     addresses:
       columns:
-        - customer_address.street
-        - customer_address.additional_address_line1
-        - customer_address.additional_address_line2
-        - customer_address.city
-        - order_address.street
-        - order_address.additional_address_line1
-        - order_address.additional_address_line2
-        - order_address.city
-        - newsletter_recipient.street
-        - newsletter_recipient.city
+        - 'customer_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'order_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'newsletter_recipient.{street,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -77,11 +63,9 @@ privacy:
     companies:
       columns:
         - customer.company
-        - customer_address.company
-        - customer_address.department
+        - 'customer_address.{company,department}'
         - order_customer.company
-        - order_address.company
-        - order_address.department
+        - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -111,8 +95,7 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - customer.password
-        - customer.legacy_password
+        - 'customer.{password,legacy_password}'
         - user.password
         - user_access_key.secret_access_key
         - integration.secret_access_key
@@ -153,12 +136,8 @@ privacy:
         - order_transaction.custom_fields
         - product_review.custom_fields
         - user.custom_fields
-        - log_entry.message
-        - log_entry.context
-        - log_entry.extra
-        - webhook_event_log.request_content
-        - webhook_event_log.response_content
-        - webhook_event_log.serialized_webhook_message
+        - 'log_entry.{message,context,extra}'
+        - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
         - sales_channel_api_context.payload
         - promotion_individual_code.payload
         - enqueue.body
@@ -184,19 +163,12 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer.first_name
-        - customer.last_name
-        - customer_address.first_name
-        - customer_address.last_name
-        - order_customer.first_name
-        - order_customer.last_name
-        - order_address.first_name
-        - order_address.last_name
-        - newsletter_recipient.first_name
-        - newsletter_recipient.last_name
-        - user.username
-        - user.first_name
-        - user.last_name
+        - 'customer.{first_name,last_name}'
+        - 'customer_address.{first_name,last_name}'
+        - 'order_customer.{first_name,last_name}'
+        - 'order_address.{first_name,last_name}'
+        - 'newsletter_recipient.{first_name,last_name}'
+        - 'user.{username,first_name,last_name}'
         - product_review.external_user
         - import_export_log.username
       entity: PERSON
@@ -209,16 +181,9 @@ privacy:
       operator: hash
     addresses:
       columns:
-        - customer_address.street
-        - customer_address.additional_address_line1
-        - customer_address.additional_address_line2
-        - customer_address.city
-        - order_address.street
-        - order_address.additional_address_line1
-        - order_address.additional_address_line2
-        - order_address.city
-        - newsletter_recipient.street
-        - newsletter_recipient.city
+        - 'customer_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'order_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'newsletter_recipient.{street,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -231,11 +196,9 @@ privacy:
     companies:
       columns:
         - customer.company
-        - customer_address.company
-        - customer_address.department
+        - 'customer_address.{company,department}'
         - order_customer.company
-        - order_address.company
-        - order_address.department
+        - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -264,8 +227,7 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - customer.password
-        - customer.legacy_password
+        - 'customer.{password,legacy_password}'
         - user.password
         - user_access_key.secret_access_key
         - integration.secret_access_key
@@ -306,12 +268,8 @@ privacy:
         - order_transaction.custom_fields
         - product_review.custom_fields
         - user.custom_fields
-        - log_entry.message
-        - log_entry.context
-        - log_entry.extra
-        - webhook_event_log.request_content
-        - webhook_event_log.response_content
-        - webhook_event_log.serialized_webhook_message
+        - 'log_entry.{message,context,extra}'
+        - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
         - sales_channel_api_context.payload
         - promotion_individual_code.payload
         - messenger_messages.body
@@ -336,19 +294,12 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer.first_name
-        - customer.last_name
-        - customer_address.first_name
-        - customer_address.last_name
-        - order_customer.first_name
-        - order_customer.last_name
-        - order_address.first_name
-        - order_address.last_name
-        - newsletter_recipient.first_name
-        - newsletter_recipient.last_name
-        - user.username
-        - user.first_name
-        - user.last_name
+        - 'customer.{first_name,last_name}'
+        - 'customer_address.{first_name,last_name}'
+        - 'order_customer.{first_name,last_name}'
+        - 'order_address.{first_name,last_name}'
+        - 'newsletter_recipient.{first_name,last_name}'
+        - 'user.{username,first_name,last_name}'
         - product_review.external_user
         - import_export_log.username
       entity: PERSON
@@ -361,16 +312,9 @@ privacy:
       operator: hash
     addresses:
       columns:
-        - customer_address.street
-        - customer_address.additional_address_line1
-        - customer_address.additional_address_line2
-        - customer_address.city
-        - order_address.street
-        - order_address.additional_address_line1
-        - order_address.additional_address_line2
-        - order_address.city
-        - newsletter_recipient.street
-        - newsletter_recipient.city
+        - 'customer_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'order_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'newsletter_recipient.{street,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -383,11 +327,9 @@ privacy:
     companies:
       columns:
         - customer.company
-        - customer_address.company
-        - customer_address.department
+        - 'customer_address.{company,department}'
         - order_customer.company
-        - order_address.company
-        - order_address.department
+        - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -416,8 +358,7 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - customer.password
-        - customer.legacy_password
+        - 'customer.{password,legacy_password}'
         - user.password
         - user_access_key.secret_access_key
         - integration.secret_access_key
@@ -456,19 +397,14 @@ privacy:
         - order_address.custom_fields
         - order_delivery.custom_fields
         - order_line_item.custom_fields
-        - order_transaction.custom_fields
+        - 'order_transaction.{custom_fields,validation_data}'
         - product_review.custom_fields
         - user.custom_fields
-        - log_entry.message
-        - log_entry.context
-        - log_entry.extra
-        - webhook_event_log.request_content
-        - webhook_event_log.response_content
-        - webhook_event_log.serialized_webhook_message
+        - 'log_entry.{message,context,extra}'
+        - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
         - sales_channel_api_context.payload
         - promotion_individual_code.payload
         - messenger_messages.body
-        - order_transaction.validation_data
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -490,19 +426,12 @@ privacy:
       operator: hash
     names:
       columns:
-        - customer.first_name
-        - customer.last_name
-        - customer_address.first_name
-        - customer_address.last_name
-        - order_customer.first_name
-        - order_customer.last_name
-        - order_address.first_name
-        - order_address.last_name
-        - newsletter_recipient.first_name
-        - newsletter_recipient.last_name
-        - user.username
-        - user.first_name
-        - user.last_name
+        - 'customer.{first_name,last_name}'
+        - 'customer_address.{first_name,last_name}'
+        - 'order_customer.{first_name,last_name}'
+        - 'order_address.{first_name,last_name}'
+        - 'newsletter_recipient.{first_name,last_name}'
+        - 'user.{username,first_name,last_name}'
         - product_review.external_user
         - import_export_log.username
         - consent_state.actor
@@ -521,16 +450,9 @@ privacy:
       operator: hash
     addresses:
       columns:
-        - customer_address.street
-        - customer_address.additional_address_line1
-        - customer_address.additional_address_line2
-        - customer_address.city
-        - order_address.street
-        - order_address.additional_address_line1
-        - order_address.additional_address_line2
-        - order_address.city
-        - newsletter_recipient.street
-        - newsletter_recipient.city
+        - 'customer_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'order_address.{street,additional_address_line1,additional_address_line2,city}'
+        - 'newsletter_recipient.{street,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -543,11 +465,9 @@ privacy:
     companies:
       columns:
         - customer.company
-        - customer_address.company
-        - customer_address.department
+        - 'customer_address.{company,department}'
         - order_customer.company
-        - order_address.company
-        - order_address.department
+        - 'order_address.{company,department}'
       entity: ORGANIZATION
       operator: hash
     vat-numbers:
@@ -566,21 +486,18 @@ privacy:
       columns:
         - customer.remote_address
         - order_customer.remote_address
-        - sales_channel.maintenance_ip_whitelist
-        - sales_channel.maintenance_ip_allowlist
+        - 'sales_channel.{maintenance_ip_whitelist,maintenance_ip_allowlist}'
       entity: IP_ADDRESS
       operator: hash
     text:
       columns:
-        - order.customer_comment
-        - order.internal_comment
+        - 'order.{customer_comment,internal_comment}'
         - state_machine_history.internal_comment
       entity: FREE_TEXT
       operator: replace
     passwords:
       columns:
-        - customer.password
-        - customer.legacy_password
+        - 'customer.{password,legacy_password}'
         - user.password
         - user_access_key.secret_access_key
         - integration.secret_access_key
@@ -601,12 +518,10 @@ privacy:
     secrets:
       columns:
         - user.store_token
-        - app.app_secret
+        - 'app.{app_secret,unconfirmed_app_secrets}'
         - product_export.access_key
         - import_export_file.access_token
-        - app.unconfirmed_app_secrets
-        - deleted_apps.app_secret
-        - deleted_apps.unconfirmed_app_secrets
+        - 'deleted_apps.{app_secret,unconfirmed_app_secrets}'
         - oauth_user.token
       entity: API_KEY
       operator: redact
@@ -622,19 +537,14 @@ privacy:
         - order_address.custom_fields
         - order_delivery.custom_fields
         - order_line_item.custom_fields
-        - order_transaction.custom_fields
+        - 'order_transaction.{custom_fields,validation_data}'
         - product_review.custom_fields
         - user.custom_fields
-        - log_entry.message
-        - log_entry.context
-        - log_entry.extra
-        - webhook_event_log.request_content
-        - webhook_event_log.response_content
-        - webhook_event_log.serialized_webhook_message
+        - 'log_entry.{message,context,extra}'
+        - 'webhook_event_log.{request_content,response_content,serialized_webhook_message}'
         - sales_channel_api_context.payload
         - promotion_individual_code.payload
         - messenger_messages.body
-        - order_transaction.validation_data
         - consent_log.message
       entity: MIXED_CONTENT
       operator: replace

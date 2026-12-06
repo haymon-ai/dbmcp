@@ -27,8 +27,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - user.login
-        - user.invited_by
+        - 'user.{login,invited_by}'
         - user_token_auth.login
         - twofactor_recovery_code.login
         - access.login
@@ -48,9 +47,7 @@ privacy:
       operator: hash
     user-ids:
       columns:
-        - log_visit.idvisitor
-        - log_visit.config_id
-        - log_visit.user_id
+        - 'log_visit.{idvisitor,config_id,user_id}'
         - log_link_visit_action.idvisitor
         - log_conversion.idvisitor
         - log_conversion_item.idvisitor
@@ -65,12 +62,8 @@ privacy:
       operator: hash
     addresses:
       columns:
-        - log_visit.location_city
-        - log_visit.location_latitude
-        - log_visit.location_longitude
-        - log_conversion.location_city
-        - log_conversion.location_latitude
-        - log_conversion.location_longitude
+        - 'log_visit.{location_city,location_latitude,location_longitude}'
+        - 'log_conversion.{location_city,location_latitude,location_longitude}'
       entity: LOCATION
       operator: hash
     ip-addresses:
@@ -81,9 +74,7 @@ privacy:
       operator: hash
     passwords:
       columns:
-        - user.password
-        - user.invite_token
-        - user.invite_link_token
+        - 'user.{password,invite_token,invite_link_token}'
         - user_token_auth.password
         - session.id
       entity: PASSWORD_HASH
@@ -109,10 +100,12 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - log_visit.referer_url
-        - log_visit.referer_keyword
-        - log_conversion.url
-        - log_conversion.referer_keyword
+        - 'log_visit.{referer_url,referer_keyword}'
+        - 'log_visit.custom_dimension_{1,2,3,4,5}'
+        - 'log_visit.custom_var_{k,v}{1,2,3,4,5}'
+        - 'log_conversion.{url,referer_keyword}'
+        - 'log_conversion.custom_dimension_{1,2,3,4,5}'
+        - 'log_conversion.custom_var_{k,v}{1,2,3,4,5}'
         - log_action.name
         - tracking_failure.request_url
         - session.data
@@ -120,51 +113,8 @@ privacy:
         - plugin_setting.setting_value
         - site_setting.setting_value
         - report.parameters
-        - log_visit.custom_dimension_1
-        - log_visit.custom_dimension_2
-        - log_visit.custom_dimension_3
-        - log_visit.custom_dimension_4
-        - log_visit.custom_dimension_5
-        - log_visit.custom_var_k1
-        - log_visit.custom_var_v1
-        - log_visit.custom_var_k2
-        - log_visit.custom_var_v2
-        - log_visit.custom_var_k3
-        - log_visit.custom_var_v3
-        - log_visit.custom_var_k4
-        - log_visit.custom_var_v4
-        - log_visit.custom_var_k5
-        - log_visit.custom_var_v5
-        - log_link_visit_action.custom_dimension_1
-        - log_link_visit_action.custom_dimension_2
-        - log_link_visit_action.custom_dimension_3
-        - log_link_visit_action.custom_dimension_4
-        - log_link_visit_action.custom_dimension_5
-        - log_link_visit_action.custom_var_k1
-        - log_link_visit_action.custom_var_v1
-        - log_link_visit_action.custom_var_k2
-        - log_link_visit_action.custom_var_v2
-        - log_link_visit_action.custom_var_k3
-        - log_link_visit_action.custom_var_v3
-        - log_link_visit_action.custom_var_k4
-        - log_link_visit_action.custom_var_v4
-        - log_link_visit_action.custom_var_k5
-        - log_link_visit_action.custom_var_v5
-        - log_conversion.custom_dimension_1
-        - log_conversion.custom_dimension_2
-        - log_conversion.custom_dimension_3
-        - log_conversion.custom_dimension_4
-        - log_conversion.custom_dimension_5
-        - log_conversion.custom_var_k1
-        - log_conversion.custom_var_v1
-        - log_conversion.custom_var_k2
-        - log_conversion.custom_var_v2
-        - log_conversion.custom_var_k3
-        - log_conversion.custom_var_v3
-        - log_conversion.custom_var_k4
-        - log_conversion.custom_var_v4
-        - log_conversion.custom_var_k5
-        - log_conversion.custom_var_v5
+        - 'log_link_visit_action.custom_dimension_{1,2,3,4,5}'
+        - 'log_link_visit_action.custom_var_{k,v}{1,2,3,4,5}'
       entity: MIXED_CONTENT
       operator: replace
 ```
@@ -175,7 +125,7 @@ privacy:
 - `location_ip` is binary, so its token differs from `brute_force_log.ip_address` for the same IP; `INET6_NTOA(location_ip)` returns a placeholder.
 - `user_token_auth.password`, `invite_token`, `invite_link_token`, and `session.id` hold salted token hashes, hence `PASSWORD_HASH`. CustomAlerts' Teams webhook URLs carry a secret, hence `secrets`.
 - Optional parts: delete the CustomAlerts columns if you removed that plugin, and the `mixed-content` rule to keep those columns readable.
-- `mixed-content` lists `custom_dimension_1` to `5` and `custom_var_*`; match them to your configured dimensions.
+- `mixed-content` lists `custom_dimension_{1,2,3,4,5}` and `custom_var_{k,v}{1,2,3,4,5}`; match them to your configured dimensions. To also cover dimensions added later, replace each `custom_dimension_{1,2,3,4,5}` key with `'<table>.custom_dimension_*'`; that makes `mixed-content` a [wildcard](/privacy/rules#patterns) rule, and every write is refused while it exists.
 
 ## Trade-offs
 

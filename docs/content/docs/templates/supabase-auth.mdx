@@ -18,8 +18,7 @@ privacy:
   rules:
     emails:
       columns:
-        - auth.users.email
-        - auth.users.email_change
+        - 'auth.users.{email,email_change}'
         - auth.identities.email
         - auth.saml_relay_states.for_email
         - auth.one_time_tokens.relates_to
@@ -40,8 +39,7 @@ privacy:
       operator: hash
     phones:
       columns:
-        - auth.users.phone
-        - auth.users.phone_change
+        - 'auth.users.{phone,phone_change}'
         - auth.mfa_factors.phone
       entity: PHONE_NUMBER
       operator: hash
@@ -72,14 +70,9 @@ privacy:
       operator: redact
     tokens:
       columns:
-        - auth.users.confirmation_token
-        - auth.users.recovery_token
-        - auth.users.email_change_token_new
-        - auth.users.email_change_token_current
-        - auth.users.phone_change_token
-        - auth.users.reauthentication_token
-        - auth.one_time_tokens.token_hash
-        - auth.one_time_tokens.link_token_hash
+        - 'auth.users.{confirmation_token,recovery_token,email_change_token_new}'
+        - 'auth.users.{email_change_token_current,phone_change_token,reauthentication_token}'
+        - 'auth.one_time_tokens.{token_hash,link_token_hash}'
         - auth.flow_state.invite_token
       entity: AUTH_TOKEN
       operator: redact
@@ -91,15 +84,10 @@ privacy:
       operator: redact
     secrets:
       columns:
-        - auth.refresh_tokens.token
-        - auth.refresh_tokens.parent
+        - 'auth.refresh_tokens.{token,parent}'
         - auth.sessions.refresh_token_hmac_key
-        - auth.flow_state.auth_code
-        - auth.flow_state.code_challenge
-        - auth.flow_state.provider_access_token
-        - auth.flow_state.provider_refresh_token
-        - auth.oauth_authorizations.authorization_code
-        - auth.oauth_authorizations.code_challenge
+        - 'auth.flow_state.{auth_code,code_challenge,provider_access_token,provider_refresh_token}'
+        - 'auth.oauth_authorizations.{authorization_code,code_challenge}'
         - auth.oauth_client_states.code_verifier
         - auth.custom_oauth_providers.client_secret
         - auth.scim_tokens.token_hash
@@ -108,13 +96,11 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - auth.users.raw_user_meta_data
-        - auth.users.raw_app_meta_data
+        - 'auth.users.{raw_user_meta_data,raw_app_meta_data}'
         - auth.identities.identity_data
         - auth.audit_log_entries.payload
         - auth.scim_users.resource
-        - auth.mfa_factors.web_authn_credential
-        - auth.mfa_factors.last_webauthn_challenge_data
+        - 'auth.mfa_factors.{web_authn_credential,last_webauthn_challenge_data}'
         - auth.mfa_challenges.web_authn_session_data
         - auth.webauthn_challenges.session_data
       entity: MIXED_CONTENT

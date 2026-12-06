@@ -19,35 +19,25 @@ privacy:
   rules:
     emails:
       columns:
-        - user.email
-        - user.avatar_email
-        - email_address.email
-        - email_address.lower_email
-        - email_hash.email
-        - email_hash.hash
+        - 'user.{email,avatar_email}'
+        - 'email_address.{email,lower_email}'
+        - 'email_hash.{email,hash}'
         - external_login_user.email
         - team_invite.email
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.name
-        - user.lower_name
-        - user.full_name
-        - user.login_name
+        - 'user.{name,lower_name,full_name,login_name}'
         - user_redirect.lower_name
         - repository.owner_name
-        - external_login_user.name
-        - external_login_user.first_name
-        - external_login_user.last_name
-        - external_login_user.nick_name
+        - 'external_login_user.{name,first_name,last_name,nick_name}'
         - issue.original_author
         - comment.original_author
         - release.original_author
         - reaction.original_author
         # Gitea only
-        - audit_event.actor_name
-        - audit_event.impersonator_name
+        - 'audit_event.{actor_name,impersonator_name}'
       entity: PERSON
       operator: hash
     addresses:
@@ -79,10 +69,8 @@ privacy:
       operator: replace
     passwords:
       columns:
-        - user.passwd
-        - user.salt
-        - two_factor.scratch_hash
-        - two_factor.scratch_salt
+        - 'user.{passwd,salt}'
+        - 'two_factor.{scratch_hash,scratch_salt}'
         - oauth2_application.client_secret
       entity: PASSWORD_HASH
       operator: redact
@@ -98,30 +86,20 @@ privacy:
       operator: redact
     otp-secrets:
       columns:
-        - two_factor.secret
-        - two_factor.last_used_passcode
+        - 'two_factor.{secret,last_used_passcode}'
       entity: OTP_SECRET
       operator: redact
     secrets:
       columns:
         - user.rands
-        - access_token.token_hash
-        - access_token.token_salt
-        - access_token.token_last_eight
-        - external_login_user.access_token
-        - external_login_user.access_token_secret
-        - external_login_user.refresh_token
-        - oauth2_authorization_code.code
-        - oauth2_authorization_code.code_challenge
-        - webhook.secret
-        - webhook.header_authorization_encrypted
+        - 'access_token.{token_hash,token_salt,token_last_eight}'
+        - 'external_login_user.{access_token,access_token_secret,refresh_token}'
+        - 'oauth2_authorization_code.{code,code_challenge}'
+        - 'webhook.{secret,header_authorization_encrypted}'
         - secret.data
-        - action_runner.token_hash
-        - action_runner.token_salt
+        - 'action_runner.{token_hash,token_salt}'
         - action_runner_token.token
-        - action_task.token_hash
-        - action_task.token_salt
-        - action_task.token_last_eight
+        - 'action_task.{token_hash,token_salt,token_last_eight}'
         # Gitea only
         - deploy_key.token_hash
         # Forgejo only
@@ -132,17 +110,12 @@ privacy:
     mixed-content:
       columns:
         - user_setting.setting_value
-        - hook_task.payload_content
-        - hook_task.request_content
-        - hook_task.response_content
+        - 'hook_task.{payload_content,request_content,response_content}'
         - public_key.content
-        - gpg_key.content
-        - gpg_key.emails
+        - 'gpg_key.{content,emails}'
         - gpg_key_import.content
         # Gitea only
-        - audit_event.scope_name
-        - audit_event.message
-        - audit_event.metadata
+        - 'audit_event.{scope_name,message,metadata}'
         # Forgejo only
         - abuse_report_shadow_copy.raw_value
         - forgejo_auth_token.purpose

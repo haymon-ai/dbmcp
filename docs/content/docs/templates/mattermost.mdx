@@ -28,10 +28,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - users.username
-        - users.firstname
-        - users.lastname
-        - users.nickname
+        - 'users.{username,firstname,lastname,nickname}'
         - outgoingoauthconnections.credentialsusername
       entity: PERSON
       operator: hash
@@ -49,12 +46,9 @@ privacy:
     text:
       columns:
         # Message content (optional)
-        - posts.message
-        - posts.props
-        - drafts.message
-        - drafts.props
-        - scheduledposts.message
-        - scheduledposts.props
+        - 'posts.{message,props}'
+        - 'drafts.{message,props}'
+        - 'scheduledposts.{message,props}'
         - fileinfo.content
       entity: FREE_TEXT
       operator: replace
@@ -84,13 +78,11 @@ privacy:
     secrets:
       columns:
         - useraccesstokens.token
-        - oauthaccessdata.token
-        - oauthaccessdata.refreshtoken
+        - 'oauthaccessdata.{token,refreshtoken}'
         - oauthauthdata.code
         - oauthapps.clientsecret
         - outgoingoauthconnections.clientsecret
-        - remoteclusters.token
-        - remoteclusters.remotetoken
+        - 'remoteclusters.{token,remotetoken}'
         - commands.token
         - outgoingwebhooks.token
       entity: API_KEY
@@ -98,9 +90,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - users.props
-        - users.notifyprops
-        - users.timezone
+        - 'users.{props,notifyprops,timezone}'
         - sessions.props
         - tokens.extra
         - audits.extrainfo
@@ -124,10 +114,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - users.username
-        - users.firstname
-        - users.lastname
-        - users.nickname
+        - 'users.{username,firstname,lastname,nickname}'
         - outgoingoauthconnections.credentialsusername
       entity: PERSON
       operator: hash
@@ -145,12 +132,9 @@ privacy:
     text:
       columns:
         # Message content (optional)
-        - posts.message
-        - posts.props
-        - drafts.message
-        - drafts.props
-        - scheduledposts.message
-        - scheduledposts.props
+        - 'posts.{message,props}'
+        - 'drafts.{message,props}'
+        - 'scheduledposts.{message,props}'
         - fileinfo.content
       entity: FREE_TEXT
       operator: replace
@@ -180,13 +164,11 @@ privacy:
     secrets:
       columns:
         - useraccesstokens.token
-        - oauthaccessdata.token
-        - oauthaccessdata.refreshtoken
+        - 'oauthaccessdata.{token,refreshtoken}'
         - oauthauthdata.code
         - oauthapps.clientsecret
         - outgoingoauthconnections.clientsecret
-        - remoteclusters.token
-        - remoteclusters.remotetoken
+        - 'remoteclusters.{token,remotetoken}'
         - commands.token
         - outgoingwebhooks.token
       entity: API_KEY
@@ -194,9 +176,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - users.props
-        - users.notifyprops
-        - users.timezone
+        - 'users.{props,notifyprops,timezone}'
         - sessions.props
         - tokens.extra
         - audits.extrainfo
@@ -220,10 +200,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - users.username
-        - users.firstname
-        - users.lastname
-        - users.nickname
+        - 'users.{username,firstname,lastname,nickname}'
         - outgoingoauthconnections.credentialsusername
       entity: PERSON
       operator: hash
@@ -241,12 +218,9 @@ privacy:
     text:
       columns:
         # Message content (optional)
-        - posts.message
-        - posts.props
-        - drafts.message
-        - drafts.props
-        - scheduledposts.message
-        - scheduledposts.props
+        - 'posts.{message,props}'
+        - 'drafts.{message,props}'
+        - 'scheduledposts.{message,props}'
         - fileinfo.content
         - temporaryposts.message
         - translations.text
@@ -278,13 +252,11 @@ privacy:
     secrets:
       columns:
         - useraccesstokens.token
-        - oauthaccessdata.token
-        - oauthaccessdata.refreshtoken
+        - 'oauthaccessdata.{token,refreshtoken}'
         - oauthauthdata.code
         - oauthapps.clientsecret
         - outgoingoauthconnections.clientsecret
-        - remoteclusters.token
-        - remoteclusters.remotetoken
+        - 'remoteclusters.{token,remotetoken}'
         - commands.token
         - outgoingwebhooks.token
       entity: API_KEY
@@ -292,9 +264,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - users.props
-        - users.notifyprops
-        - users.timezone
+        - 'users.{props,notifyprops,timezone}'
         - sessions.props
         - tokens.extra
         - audits.extrainfo
@@ -318,10 +288,7 @@ privacy:
       operator: hash
     names:
       columns:
-        - users.username
-        - users.firstname
-        - users.lastname
-        - users.nickname
+        - 'users.{username,firstname,lastname,nickname}'
         - outgoingoauthconnections.credentialsusername
       entity: PERSON
       operator: hash
@@ -339,12 +306,9 @@ privacy:
     text:
       columns:
         # Message content (optional)
-        - posts.message
-        - posts.props
-        - drafts.message
-        - drafts.props
-        - scheduledposts.message
-        - scheduledposts.props
+        - 'posts.{message,props}'
+        - 'drafts.{message,props}'
+        - 'scheduledposts.{message,props}'
         - fileinfo.content
         - temporaryposts.message
         - translations.text
@@ -377,13 +341,11 @@ privacy:
     secrets:
       columns:
         - useraccesstokens.token
-        - oauthaccessdata.token
-        - oauthaccessdata.refreshtoken
+        - 'oauthaccessdata.{token,refreshtoken}'
         - oauthauthdata.code
         - oauthapps.clientsecret
         - outgoingoauthconnections.clientsecret
-        - remoteclusters.token
-        - remoteclusters.remotetoken
+        - 'remoteclusters.{token,remotetoken}'
         - commands.token
         - outgoingwebhooks.token
       entity: API_KEY
@@ -391,9 +353,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - users.props
-        - users.notifyprops
-        - users.timezone
+        - 'users.{props,notifyprops,timezone}'
         - sessions.props
         - tokens.extra
         - audits.extrainfo
@@ -417,18 +377,14 @@ privacy:
       operator: hash
     names:
       columns:
-        - users.username
-        - users.firstname
-        - users.lastname
-        - users.nickname
+        - 'users.{username,firstname,lastname,nickname}'
         - outgoingoauthconnections.credentialsusername
       entity: PERSON
       operator: hash
     user-ids:
       columns:
         - users.authdata
-        - sessions.deviceid
-        - sessions.voipdeviceid
+        - 'sessions.{deviceid,voipdeviceid}'
       entity: USER_ID
       operator: hash
     ip-addresses:
@@ -439,12 +395,9 @@ privacy:
     text:
       columns:
         # Message content (optional)
-        - posts.message
-        - posts.props
-        - drafts.message
-        - drafts.props
-        - scheduledposts.message
-        - scheduledposts.props
+        - 'posts.{message,props}'
+        - 'drafts.{message,props}'
+        - 'scheduledposts.{message,props}'
         - fileinfo.content
         - temporaryposts.message
         - translations.text
@@ -477,13 +430,11 @@ privacy:
     secrets:
       columns:
         - useraccesstokens.token
-        - oauthaccessdata.token
-        - oauthaccessdata.refreshtoken
+        - 'oauthaccessdata.{token,refreshtoken}'
         - oauthauthdata.code
         - oauthapps.clientsecret
         - outgoingoauthconnections.clientsecret
-        - remoteclusters.token
-        - remoteclusters.remotetoken
+        - 'remoteclusters.{token,remotetoken}'
         - commands.token
         - outgoingwebhooks.token
       entity: API_KEY
@@ -491,9 +442,7 @@ privacy:
     # Optional: mixed-content columns. Ruling them hides their non-personal content too; remove to keep it readable.
     mixed-content:
       columns:
-        - users.props
-        - users.notifyprops
-        - users.timezone
+        - 'users.{props,notifyprops,timezone}'
         - sessions.props
         - tokens.extra
         - audits.extrainfo

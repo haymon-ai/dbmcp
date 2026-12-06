@@ -18,8 +18,7 @@ privacy:
   rules:
     emails:
       columns:
-        - users_field_data.mail
-        - users_field_data.init
+        - 'users_field_data.{mail,init}'
         - comment_field_data.mail
         # Drupal Commerce (optional)
         - commerce_order.mail
@@ -31,27 +30,20 @@ privacy:
         - comment_field_data.name
         - comment_entity_statistics.last_comment_name
         # Drupal Commerce (optional)
-        - profile__address.address_given_name
-        - profile__address.address_additional_name
-        - profile__address.address_family_name
-        - profile_revision__address.address_given_name
-        - profile_revision__address.address_additional_name
+        - 'profile__address.{address_given_name,address_additional_name,address_family_name}'
+        - 'profile_revision__address.{address_given_name,address_additional_name}'
         - profile_revision__address.address_family_name
       entity: PERSON
       operator: hash
     addresses:
       columns:
         # Drupal Commerce (optional)
-        - profile__address.address_address_line1
-        - profile__address.address_address_line2
-        - profile__address.address_address_line3  # Address 2.0+
-        - profile__address.address_locality
+        - 'profile__address.{address_address_line1,address_address_line2,address_locality}'
         - profile__address.address_dependent_locality
-        - profile_revision__address.address_address_line1
-        - profile_revision__address.address_address_line2
-        - profile_revision__address.address_address_line3  # Address 2.0+
-        - profile_revision__address.address_locality
+        - profile__address.address_address_line3  # Address 2.0+
+        - 'profile_revision__address.{address_address_line1,address_address_line2,address_locality}'
         - profile_revision__address.address_dependent_locality
+        - profile_revision__address.address_address_line3  # Address 2.0+
       entity: LOCATION
       operator: hash
     postcodes:
@@ -78,8 +70,7 @@ privacy:
     urls:
       columns:
         - comment_field_data.homepage
-        - watchdog.location
-        - watchdog.referer
+        - 'watchdog.{location,referer}'
       entity: URL
       operator: replace
     ip-addresses:
@@ -120,8 +111,7 @@ privacy:
       columns:
         - users_data.value
         - sessions.session
-        - watchdog.message
-        - watchdog.variables
+        - 'watchdog.{message,variables}'
         - key_value_expire.value
         - queue.data
         - cache_entity.data

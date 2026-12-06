@@ -19,8 +19,7 @@ privacy:
     emails:
       columns:
         - spy_customer.email
-        - spy_sales_order.email
-        - spy_sales_order.agent_email
+        - 'spy_sales_order.{email,agent_email}'
         - spy_sales_order_address.email
         - spy_sales_order_address_history.email
         - spy_sales_reclamation.customer_email
@@ -39,29 +38,18 @@ privacy:
       operator: hash
     names:
       columns:
-        - spy_customer.first_name
-        - spy_customer.last_name
-        - spy_customer_address.first_name
-        - spy_customer_address.last_name
+        - 'spy_customer.{first_name,last_name}'
+        - 'spy_customer_address.{first_name,last_name}'
         - spy_customer_note.username
-        - spy_sales_order.first_name
-        - spy_sales_order.last_name
-        - spy_sales_order_address.first_name
-        - spy_sales_order_address.middle_name
-        - spy_sales_order_address.last_name
-        - spy_sales_order_address_history.first_name
-        - spy_sales_order_address_history.middle_name
-        - spy_sales_order_address_history.last_name
+        - 'spy_sales_order.{first_name,last_name}'
+        - 'spy_sales_order_address.{first_name,middle_name,last_name}'
+        - 'spy_sales_order_address_history.{first_name,middle_name,last_name}'
         - spy_sales_order_comment.username
         - spy_sales_reclamation.customer_name
-        - spy_user.first_name
-        - spy_user.last_name
-        - spy_company_user_invitation.first_name
-        - spy_company_user_invitation.last_name
-        - spy_merchant_profile.contact_person_first_name
-        - spy_merchant_profile.contact_person_last_name
-        - spy_merchant_registration_request.contact_person_first_name
-        - spy_merchant_registration_request.contact_person_last_name
+        - 'spy_user.{first_name,last_name}'
+        - 'spy_company_user_invitation.{first_name,last_name}'
+        - 'spy_merchant_profile.{contact_person_first_name,contact_person_last_name}'
+        - 'spy_merchant_registration_request.{contact_person_first_name,contact_person_last_name}'
         - spy_product_review.nickname
         # Spryker Eco: PunchOut Gateway and Vertex (optional)
         - spy_punchout_credential.username
@@ -78,47 +66,22 @@ privacy:
       columns:
         - spy_customer.phone
         - spy_customer_address.phone
-        - spy_sales_order_address.phone
-        - spy_sales_order_address.cell_phone
-        - spy_sales_order_address_history.phone
-        - spy_sales_order_address_history.cell_phone
+        - 'spy_sales_order_address.{phone,cell_phone}'
+        - 'spy_sales_order_address_history.{phone,cell_phone}'
         - spy_company_business_unit.phone
         - spy_company_unit_address.phone
-        - spy_merchant_profile.contact_person_phone
-        - spy_merchant_profile.public_phone
-        - spy_merchant_profile.fax_number
+        - 'spy_merchant_profile.{contact_person_phone,public_phone,fax_number}'
         - spy_merchant_registration_request.contact_person_phone
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - spy_customer_address.address1
-        - spy_customer_address.address2
-        - spy_customer_address.address3
-        - spy_customer_address.city
-        - spy_sales_order_address.address1
-        - spy_sales_order_address.address2
-        - spy_sales_order_address.address3
-        - spy_sales_order_address.city
-        - spy_sales_order_address.po_box
-        - spy_sales_order_address_history.address1
-        - spy_sales_order_address_history.address2
-        - spy_sales_order_address_history.address3
-        - spy_sales_order_address_history.city
-        - spy_sales_order_address_history.po_box
-        - spy_company_unit_address.address1
-        - spy_company_unit_address.address2
-        - spy_company_unit_address.address3
-        - spy_company_unit_address.city
-        - spy_merchant_profile_address.address1
-        - spy_merchant_profile_address.address2
-        - spy_merchant_profile_address.address3
-        - spy_merchant_profile_address.city
-        - spy_merchant_profile_address.longitude
-        - spy_merchant_profile_address.latitude
-        - spy_merchant_registration_request.address1
-        - spy_merchant_registration_request.address2
-        - spy_merchant_registration_request.city
+        - 'spy_customer_address.{address1,address2,address3,city}'
+        - 'spy_sales_order_address.{address1,address2,address3,city,po_box}'
+        - 'spy_sales_order_address_history.{address1,address2,address3,city,po_box}'
+        - 'spy_company_unit_address.{address1,address2,address3,city}'
+        - 'spy_merchant_profile_address.{address1,address2,address3,city,longitude,latitude}'
+        - 'spy_merchant_registration_request.{address1,address2,city}'
       entity: LOCATION
       operator: hash
     postcodes:
@@ -174,21 +137,16 @@ privacy:
         - spy_customer_note.message
         - spy_sales_order.cart_note
         - spy_sales_order_item.cart_note
-        - spy_sales_order_address.description
-        - spy_sales_order_address.comment
-        - spy_sales_order_address_history.description
-        - spy_sales_order_address_history.comment
+        - 'spy_sales_order_address.{description,comment}'
+        - 'spy_sales_order_address_history.{description,comment}'
         - spy_sales_order_comment.message
         - spy_sales_return_item.reason
         - spy_company_unit_address.comment
-        - spy_merchant_relation_request.request_note
-        - spy_merchant_relation_request.decision_note
+        - 'spy_merchant_relation_request.{request_note,decision_note}'
         - spy_comment.message
         - spy_shopping_list_item_note.note
-        - spy_product_review.summary
-        - spy_product_review.description
-        - spy_ssp_inquiry.subject
-        - spy_ssp_inquiry.description
+        - 'spy_product_review.{summary,description}'
+        - 'spy_ssp_inquiry.{subject,description}'
         - spy_ssp_asset.note
       entity: FREE_TEXT
       operator: replace
@@ -203,8 +161,7 @@ privacy:
       operator: redact
     tokens:
       columns:
-        - spy_customer.restore_password_key
-        - spy_customer.registration_key
+        - 'spy_customer.{restore_password_key,registration_key}'
         - spy_customer_data_change_request.verification_token
         - spy_auth_reset_password.code
         - spy_newsletter_subscriber.subscriber_key
@@ -212,8 +169,7 @@ privacy:
         - spy_company_user_invitation.hash
         - spy_resource_share.uuid
         # Spryker Eco: PunchOut Gateway and Vertex (optional)
-        - spy_punchout_session.session_token
-        - spy_punchout_session.buyer_cookie
+        - 'spy_punchout_session.{session_token,buyer_cookie}'
       entity: AUTH_TOKEN
       operator: redact
     otp-secrets:
@@ -228,8 +184,7 @@ privacy:
         - spy_oauth_refresh_token.identifier
         - spy_oauth_client.secret
         - spy_oauth_client_access_token_cache.access_token
-        - spy_vault_deposit.initial_vector
-        - spy_vault_deposit.cipher_text
+        - 'spy_vault_deposit.{initial_vector,cipher_text}'
         # Spryker Eco: PunchOut Gateway and Vertex (optional)
         - spy_vertex_api_access_token.access_token
       entity: API_KEY
@@ -240,20 +195,16 @@ privacy:
         - spy_oauth_access_token.user_identifier
         - spy_oauth_refresh_token.user_identifier
         - spy_quote.quote_data
-        - spy_quote_request_version.quote
-        - spy_quote_request_version.metadata
+        - 'spy_quote_request_version.{quote,metadata}'
         - spy_sales_order_amendment_quote.quote_data
         - spy_recurring_schedule.quote_data
         - spy_customer_data_change_request.data
-        - spy_product_review_search.data
-        - spy_product_review_search.structured_data
+        - 'spy_product_review_search.{data,structured_data}'
         - spy_merchant_storage.data
-        - spy_merchant_search.data
-        - spy_merchant_search.structured_data
+        - 'spy_merchant_search.{data,structured_data}'
         - spy_company_user_storage.data
         - spy_ai_conversation_history.original_messages
-        - spy_ai_interaction_log.prompt
-        - spy_ai_interaction_log.response
+        - 'spy_ai_interaction_log.{prompt,response}'
       entity: MIXED_CONTENT
       operator: replace
     # Keep: mixed-content columns that hold credentials.

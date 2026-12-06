@@ -26,30 +26,22 @@ privacy:
         - oauth2_system_account.email
         - oauth2_issuer.systememail
         - badge_backpack.email
-        - badge.issuercontact
+        - 'badge.{issuercontact,imageauthoremail}'
         - badge_endorsement.issueremail
-        - badge.imageauthoremail
         # Bundled activity and enrolment plugins (optional)
-        - enrol_paypal.business
-        - enrol_paypal.receiver_email
+        - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.username
-        - user.firstname
-        - user.lastname
-        - user.middlename
-        - user.alternatename
-        - user.firstnamephonetic
-        - user.lastnamephonetic
+        - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
+        - 'user.{lastnamephonetic,moodlenetprofile}'
         - tool_mfa.label
         - auth_oauth2_linked_login.username
         - oauth2_system_account.username
         - mnet_session.username
         - mnet_sso_access_control.username
         - repository_instances.username
-        - user.moodlenetprofile
         - badge.imageauthorname
       entity: PERSON
       operator: hash
@@ -60,21 +52,18 @@ privacy:
       operator: hash
     phones:
       columns:
-        - user.phone1
-        - user.phone2
+        - 'user.{phone1,phone2}'
         - sms_messages.recipientnumber
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - user.address
-        - user.city
+        - 'user.{address,city}'
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - user.institution
-        - user.department
+        - 'user.{institution,department}'
         - badge.issuername
         - badge_endorsement.issuername
       entity: ORGANIZATION
@@ -82,8 +71,7 @@ privacy:
     ip-addresses:
       columns:
         - user.lastip
-        - sessions.firstip
-        - sessions.lastip
+        - 'sessions.{firstip,lastip}'
         - log.ip
         - mnet_log.ip
         - logstore_standard_log.ip
@@ -97,42 +85,22 @@ privacy:
       operator: hash
     text:
       columns:
-        - user.description
-        - user.imagealt
+        - 'user.{description,imagealt}'
         # Messages and posts (optional)
-        - messages.subject
-        - messages.fullmessage
-        - messages.fullmessagehtml
-        - messages.smallmessage
-        - notifications.subject
-        - notifications.fullmessage
-        - notifications.fullmessagehtml
-        - notifications.smallmessage
-        - message.subject
-        - message.fullmessage
-        - message.fullmessagehtml
-        - message.smallmessage
-        - message_read.subject
-        - message_read.fullmessage
-        - message_read.fullmessagehtml
-        - message_read.smallmessage
-        - forum_posts.subject
-        - forum_posts.message
+        - 'messages.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'notifications.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'forum_posts.{subject,message}'
         - comments.content
-        - post.subject
-        - post.summary
-        - post.content
+        - 'post.{subject,summary,content}'
         - grade_grades.feedback
-        - tool_dataprivacy_request.comments
-        - tool_dataprivacy_request.dpocomment
+        - 'tool_dataprivacy_request.{comments,dpocomment}'
         - tool_policy_acceptances.note
         - sms_messages.content
-        - ai_action_generate_text.prompt
-        - ai_action_generate_text.generatedcontent
-        - ai_action_summarise_text.prompt
-        - ai_action_summarise_text.generatedcontent
-        - ai_action_generate_image.prompt
-        - ai_action_generate_image.revisedprompt
+        - 'ai_action_generate_text.{prompt,generatedcontent}'
+        - 'ai_action_summarise_text.{prompt,generatedcontent}'
+        - 'ai_action_generate_image.{prompt,revisedprompt}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -152,9 +120,7 @@ privacy:
         - quiz.password
         - quiz_overrides.password
         - lti.password
-        - bigbluebuttonbn.moderatorpass
-        - bigbluebuttonbn.viewerpass
-        - bigbluebuttonbn.guestpassword
+        - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -179,16 +145,13 @@ privacy:
     secrets:
       columns:
         - user_private_key.value
-        - external_tokens.token
-        - external_tokens.privatetoken
-        - registration_hubs.token
-        - registration_hubs.secret
+        - 'external_tokens.{token,privatetoken}'
+        - 'registration_hubs.{token,secret}'
         - oauth2_issuer.clientsecret
         - oauth2_system_account.refreshtoken
         - oauth2_access_token.token
         - oauth2_refresh_token.token
-        - badge_backpack_oauth2.token
-        - badge_backpack_oauth2.refreshtoken
+        - 'badge_backpack_oauth2.{token,refreshtoken}'
         - messageinbound_datakeys.datakey
         # Bundled activity and enrolment plugins (optional)
         - lti.servicesalt
@@ -236,26 +199,19 @@ privacy:
         - badge.issuercontact
         - badge_endorsement.issueremail
         # Bundled activity and enrolment plugins (optional)
-        - enrol_paypal.business
-        - enrol_paypal.receiver_email
+        - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.username
-        - user.firstname
-        - user.lastname
-        - user.middlename
-        - user.alternatename
-        - user.firstnamephonetic
-        - user.lastnamephonetic
+        - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
+        - 'user.{lastnamephonetic,moodlenetprofile}'
         - tool_mfa.label
         - auth_oauth2_linked_login.username
         - oauth2_system_account.username
         - mnet_session.username
         - mnet_sso_access_control.username
         - repository_instances.username
-        - user.moodlenetprofile
       entity: PERSON
       operator: hash
     user-ids:
@@ -265,21 +221,18 @@ privacy:
       operator: hash
     phones:
       columns:
-        - user.phone1
-        - user.phone2
+        - 'user.{phone1,phone2}'
         - sms_messages.recipientnumber
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - user.address
-        - user.city
+        - 'user.{address,city}'
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - user.institution
-        - user.department
+        - 'user.{institution,department}'
         - badge.issuername
         - badge_endorsement.issuername
       entity: ORGANIZATION
@@ -287,8 +240,7 @@ privacy:
     ip-addresses:
       columns:
         - user.lastip
-        - sessions.firstip
-        - sessions.lastip
+        - 'sessions.{firstip,lastip}'
         - log.ip
         - mnet_log.ip
         - logstore_standard_log.ip
@@ -300,44 +252,23 @@ privacy:
       operator: hash
     text:
       columns:
-        - user.description
-        - user.imagealt
+        - 'user.{description,imagealt}'
         # Messages and posts (optional)
-        - messages.subject
-        - messages.fullmessage
-        - messages.fullmessagehtml
-        - messages.smallmessage
-        - notifications.subject
-        - notifications.fullmessage
-        - notifications.fullmessagehtml
-        - notifications.smallmessage
-        - message.subject
-        - message.fullmessage
-        - message.fullmessagehtml
-        - message.smallmessage
-        - message_read.subject
-        - message_read.fullmessage
-        - message_read.fullmessagehtml
-        - message_read.smallmessage
-        - forum_posts.subject
-        - forum_posts.message
+        - 'messages.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'notifications.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'forum_posts.{subject,message}'
         - comments.content
-        - post.subject
-        - post.summary
-        - post.content
+        - 'post.{subject,summary,content}'
         - grade_grades.feedback
-        - tool_dataprivacy_request.comments
-        - tool_dataprivacy_request.dpocomment
+        - 'tool_dataprivacy_request.{comments,dpocomment}'
         - tool_policy_acceptances.note
         - sms_messages.content
-        - ai_action_generate_text.prompt
-        - ai_action_generate_text.generatedcontent
-        - ai_action_summarise_text.prompt
-        - ai_action_summarise_text.generatedcontent
-        - ai_action_explain_text.prompt
-        - ai_action_explain_text.generatedcontent
-        - ai_action_generate_image.prompt
-        - ai_action_generate_image.revisedprompt
+        - 'ai_action_generate_text.{prompt,generatedcontent}'
+        - 'ai_action_summarise_text.{prompt,generatedcontent}'
+        - 'ai_action_explain_text.{prompt,generatedcontent}'
+        - 'ai_action_generate_image.{prompt,revisedprompt}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -357,9 +288,7 @@ privacy:
         - quiz.password
         - quiz_overrides.password
         - lti.password
-        - bigbluebuttonbn.moderatorpass
-        - bigbluebuttonbn.viewerpass
-        - bigbluebuttonbn.guestpassword
+        - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -382,16 +311,13 @@ privacy:
     secrets:
       columns:
         - user_private_key.value
-        - external_tokens.token
-        - external_tokens.privatetoken
-        - registration_hubs.token
-        - registration_hubs.secret
+        - 'external_tokens.{token,privatetoken}'
+        - 'registration_hubs.{token,secret}'
         - oauth2_issuer.clientsecret
         - oauth2_system_account.refreshtoken
         - oauth2_access_token.token
         - oauth2_refresh_token.token
-        - badge_backpack_oauth2.token
-        - badge_backpack_oauth2.refreshtoken
+        - 'badge_backpack_oauth2.{token,refreshtoken}'
         - messageinbound_datakeys.datakey
         # Bundled activity and enrolment plugins (optional)
         - lti.servicesalt
@@ -440,26 +366,19 @@ privacy:
         - badge.issuercontact
         - badge_endorsement.issueremail
         # Bundled activity and enrolment plugins (optional)
-        - enrol_paypal.business
-        - enrol_paypal.receiver_email
+        - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.username
-        - user.firstname
-        - user.lastname
-        - user.middlename
-        - user.alternatename
-        - user.firstnamephonetic
-        - user.lastnamephonetic
+        - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
+        - 'user.{lastnamephonetic,moodlenetprofile}'
         - tool_mfa.label
         - auth_oauth2_linked_login.username
         - oauth2_system_account.username
         - mnet_session.username
         - mnet_sso_access_control.username
         - repository_instances.username
-        - user.moodlenetprofile
       entity: PERSON
       operator: hash
     user-ids:
@@ -469,21 +388,18 @@ privacy:
       operator: hash
     phones:
       columns:
-        - user.phone1
-        - user.phone2
+        - 'user.{phone1,phone2}'
         - sms_messages.recipientnumber
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - user.address
-        - user.city
+        - 'user.{address,city}'
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - user.institution
-        - user.department
+        - 'user.{institution,department}'
         - badge.issuername
         - badge_endorsement.issuername
       entity: ORGANIZATION
@@ -491,8 +407,7 @@ privacy:
     ip-addresses:
       columns:
         - user.lastip
-        - sessions.firstip
-        - sessions.lastip
+        - 'sessions.{firstip,lastip}'
         - log.ip
         - mnet_log.ip
         - logstore_standard_log.ip
@@ -504,44 +419,23 @@ privacy:
       operator: hash
     text:
       columns:
-        - user.description
-        - user.imagealt
+        - 'user.{description,imagealt}'
         # Messages and posts (optional)
-        - messages.subject
-        - messages.fullmessage
-        - messages.fullmessagehtml
-        - messages.smallmessage
-        - notifications.subject
-        - notifications.fullmessage
-        - notifications.fullmessagehtml
-        - notifications.smallmessage
-        - message.subject
-        - message.fullmessage
-        - message.fullmessagehtml
-        - message.smallmessage
-        - message_read.subject
-        - message_read.fullmessage
-        - message_read.fullmessagehtml
-        - message_read.smallmessage
-        - forum_posts.subject
-        - forum_posts.message
+        - 'messages.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'notifications.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'forum_posts.{subject,message}'
         - comments.content
-        - post.subject
-        - post.summary
-        - post.content
+        - 'post.{subject,summary,content}'
         - grade_grades.feedback
-        - tool_dataprivacy_request.comments
-        - tool_dataprivacy_request.dpocomment
+        - 'tool_dataprivacy_request.{comments,dpocomment}'
         - tool_policy_acceptances.note
         - sms_messages.content
-        - ai_action_generate_text.prompt
-        - ai_action_generate_text.generatedcontent
-        - ai_action_summarise_text.prompt
-        - ai_action_summarise_text.generatedcontent
-        - ai_action_explain_text.prompt
-        - ai_action_explain_text.generatedcontent
-        - ai_action_generate_image.prompt
-        - ai_action_generate_image.revisedprompt
+        - 'ai_action_generate_text.{prompt,generatedcontent}'
+        - 'ai_action_summarise_text.{prompt,generatedcontent}'
+        - 'ai_action_explain_text.{prompt,generatedcontent}'
+        - 'ai_action_generate_image.{prompt,revisedprompt}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -561,9 +455,7 @@ privacy:
         - quiz.password
         - quiz_overrides.password
         - lti.password
-        - bigbluebuttonbn.moderatorpass
-        - bigbluebuttonbn.viewerpass
-        - bigbluebuttonbn.guestpassword
+        - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -586,16 +478,13 @@ privacy:
     secrets:
       columns:
         - user_private_key.value
-        - external_tokens.token
-        - external_tokens.privatetoken
-        - registration_hubs.token
-        - registration_hubs.secret
+        - 'external_tokens.{token,privatetoken}'
+        - 'registration_hubs.{token,secret}'
         - oauth2_issuer.clientsecret
         - oauth2_system_account.refreshtoken
         - oauth2_access_token.token
         - oauth2_refresh_token.token
-        - badge_backpack_oauth2.token
-        - badge_backpack_oauth2.refreshtoken
+        - 'badge_backpack_oauth2.{token,refreshtoken}'
         - messageinbound_datakeys.datakey
         # Bundled activity and enrolment plugins (optional)
         - lti.servicesalt
@@ -644,18 +533,12 @@ privacy:
         - badge.issuercontact
         - badge_endorsement.issueremail
         # Bundled activity and enrolment plugins (optional)
-        - enrol_paypal.business
-        - enrol_paypal.receiver_email
+        - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.username
-        - user.firstname
-        - user.lastname
-        - user.middlename
-        - user.alternatename
-        - user.firstnamephonetic
+        - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
         - user.lastnamephonetic
         - tool_mfa.label
         - auth_oauth2_linked_login.username
@@ -672,21 +555,18 @@ privacy:
       operator: hash
     phones:
       columns:
-        - user.phone1
-        - user.phone2
+        - 'user.{phone1,phone2}'
         - sms_messages.recipientnumber
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - user.address
-        - user.city
+        - 'user.{address,city}'
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - user.institution
-        - user.department
+        - 'user.{institution,department}'
         - badge.issuername
         - badge_endorsement.issuername
       entity: ORGANIZATION
@@ -694,8 +574,7 @@ privacy:
     ip-addresses:
       columns:
         - user.lastip
-        - sessions.firstip
-        - sessions.lastip
+        - 'sessions.{firstip,lastip}'
         - log.ip
         - mnet_log.ip
         - logstore_standard_log.ip
@@ -707,44 +586,23 @@ privacy:
       operator: hash
     text:
       columns:
-        - user.description
-        - user.imagealt
+        - 'user.{description,imagealt}'
         # Messages and posts (optional)
-        - messages.subject
-        - messages.fullmessage
-        - messages.fullmessagehtml
-        - messages.smallmessage
-        - notifications.subject
-        - notifications.fullmessage
-        - notifications.fullmessagehtml
-        - notifications.smallmessage
-        - message.subject
-        - message.fullmessage
-        - message.fullmessagehtml
-        - message.smallmessage
-        - message_read.subject
-        - message_read.fullmessage
-        - message_read.fullmessagehtml
-        - message_read.smallmessage
-        - forum_posts.subject
-        - forum_posts.message
+        - 'messages.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'notifications.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'forum_posts.{subject,message}'
         - comments.content
-        - post.subject
-        - post.summary
-        - post.content
+        - 'post.{subject,summary,content}'
         - grade_grades.feedback
-        - tool_dataprivacy_request.comments
-        - tool_dataprivacy_request.dpocomment
+        - 'tool_dataprivacy_request.{comments,dpocomment}'
         - tool_policy_acceptances.note
         - sms_messages.content
-        - ai_action_generate_text.prompt
-        - ai_action_generate_text.generatedcontent
-        - ai_action_summarise_text.prompt
-        - ai_action_summarise_text.generatedcontent
-        - ai_action_explain_text.prompt
-        - ai_action_explain_text.generatedcontent
-        - ai_action_generate_image.prompt
-        - ai_action_generate_image.revisedprompt
+        - 'ai_action_generate_text.{prompt,generatedcontent}'
+        - 'ai_action_summarise_text.{prompt,generatedcontent}'
+        - 'ai_action_explain_text.{prompt,generatedcontent}'
+        - 'ai_action_generate_image.{prompt,revisedprompt}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -764,9 +622,7 @@ privacy:
         - quiz.password
         - quiz_overrides.password
         - lti.password
-        - bigbluebuttonbn.moderatorpass
-        - bigbluebuttonbn.viewerpass
-        - bigbluebuttonbn.guestpassword
+        - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -789,16 +645,13 @@ privacy:
     secrets:
       columns:
         - user_private_key.value
-        - external_tokens.token
-        - external_tokens.privatetoken
-        - registration_hubs.token
-        - registration_hubs.secret
+        - 'external_tokens.{token,privatetoken}'
+        - 'registration_hubs.{token,secret}'
         - oauth2_issuer.clientsecret
         - oauth2_system_account.refreshtoken
         - oauth2_access_token.token
         - oauth2_refresh_token.token
-        - badge_backpack_oauth2.token
-        - badge_backpack_oauth2.refreshtoken
+        - 'badge_backpack_oauth2.{token,refreshtoken}'
         - messageinbound_datakeys.datakey
         # Bundled activity and enrolment plugins (optional)
         - lti.servicesalt
@@ -847,18 +700,12 @@ privacy:
         - badge.issuercontact
         - badge_endorsement.issueremail
         # Bundled activity and enrolment plugins (optional)
-        - enrol_paypal.business
-        - enrol_paypal.receiver_email
+        - 'enrol_paypal.{business,receiver_email}'
       entity: EMAIL_ADDRESS
       operator: hash
     names:
       columns:
-        - user.username
-        - user.firstname
-        - user.lastname
-        - user.middlename
-        - user.alternatename
-        - user.firstnamephonetic
+        - 'user.{username,firstname,lastname,middlename,alternatename,firstnamephonetic}'
         - user.lastnamephonetic
         - tool_mfa.label
         - auth_oauth2_linked_login.username
@@ -875,21 +722,18 @@ privacy:
       operator: hash
     phones:
       columns:
-        - user.phone1
-        - user.phone2
+        - 'user.{phone1,phone2}'
         - sms_messages.recipientnumber
       entity: PHONE_NUMBER
       operator: hash
     addresses:
       columns:
-        - user.address
-        - user.city
+        - 'user.{address,city}'
       entity: LOCATION
       operator: hash
     companies:
       columns:
-        - user.institution
-        - user.department
+        - 'user.{institution,department}'
         - badge.issuername
         - badge_endorsement.issuername
       entity: ORGANIZATION
@@ -897,8 +741,7 @@ privacy:
     ip-addresses:
       columns:
         - user.lastip
-        - sessions.firstip
-        - sessions.lastip
+        - 'sessions.{firstip,lastip}'
         - log.ip
         - mnet_log.ip
         - logstore_standard_log.ip
@@ -911,44 +754,23 @@ privacy:
       operator: hash
     text:
       columns:
-        - user.description
-        - user.imagealt
+        - 'user.{description,imagealt}'
         # Messages and posts (optional)
-        - messages.subject
-        - messages.fullmessage
-        - messages.fullmessagehtml
-        - messages.smallmessage
-        - notifications.subject
-        - notifications.fullmessage
-        - notifications.fullmessagehtml
-        - notifications.smallmessage
-        - message.subject
-        - message.fullmessage
-        - message.fullmessagehtml
-        - message.smallmessage
-        - message_read.subject
-        - message_read.fullmessage
-        - message_read.fullmessagehtml
-        - message_read.smallmessage
-        - forum_posts.subject
-        - forum_posts.message
+        - 'messages.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'notifications.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'message_read.{subject,fullmessage,fullmessagehtml,smallmessage}'
+        - 'forum_posts.{subject,message}'
         - comments.content
-        - post.subject
-        - post.summary
-        - post.content
+        - 'post.{subject,summary,content}'
         - grade_grades.feedback
-        - tool_dataprivacy_request.comments
-        - tool_dataprivacy_request.dpocomment
+        - 'tool_dataprivacy_request.{comments,dpocomment}'
         - tool_policy_acceptances.note
         - sms_messages.content
-        - ai_action_generate_text.prompt
-        - ai_action_generate_text.generatedcontent
-        - ai_action_summarise_text.prompt
-        - ai_action_summarise_text.generatedcontent
-        - ai_action_explain_text.prompt
-        - ai_action_explain_text.generatedcontent
-        - ai_action_generate_image.prompt
-        - ai_action_generate_image.revisedprompt
+        - 'ai_action_generate_text.{prompt,generatedcontent}'
+        - 'ai_action_summarise_text.{prompt,generatedcontent}'
+        - 'ai_action_explain_text.{prompt,generatedcontent}'
+        - 'ai_action_generate_image.{prompt,revisedprompt}'
       entity: FREE_TEXT
       operator: replace
     passwords:
@@ -968,9 +790,7 @@ privacy:
         - quiz.password
         - quiz_overrides.password
         - lti.password
-        - bigbluebuttonbn.moderatorpass
-        - bigbluebuttonbn.viewerpass
-        - bigbluebuttonbn.guestpassword
+        - 'bigbluebuttonbn.{moderatorpass,viewerpass,guestpassword}'
       entity: PASSWORD
       operator: redact
     tokens:
@@ -993,23 +813,19 @@ privacy:
     secrets:
       columns:
         - user_private_key.value
-        - external_tokens.token
-        - external_tokens.privatetoken
-        - registration_hubs.token
-        - registration_hubs.secret
+        - 'external_tokens.{token,privatetoken}'
+        - 'registration_hubs.{token,secret}'
         - oauth2_issuer.clientsecret
         - oauth2_system_account.refreshtoken
         - oauth2_access_token.token
         - oauth2_refresh_token.token
-        - badge_backpack_oauth2.token
-        - badge_backpack_oauth2.refreshtoken
+        - 'badge_backpack_oauth2.{token,refreshtoken}'
         - messageinbound_datakeys.datakey
         - rest_api_tokens.token
         - oauth2_server_client_secrets.secret
         - oauth2_server_client_access_tokens.identifier
         - oauth2_server_client_auth_codes.identifier
-        - oauth2_server_client_refresh_tokens.identifier
-        - oauth2_server_client_refresh_tokens.accesstokenidentifier
+        - 'oauth2_server_client_refresh_tokens.{identifier,accesstokenidentifier}'
         # Bundled activity and enrolment plugins (optional)
         - lti.servicesalt
         - lti_tool_proxies.secret

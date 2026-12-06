@@ -51,6 +51,8 @@ Every page has the same sections:
 - **Not covered:** personal data the template leaves out, and why.
 - **Sources:** the schema files, pinned.
 
+Keys group a table's columns in braces: `'customer_entity.{firstname,lastname}'` stands for `customer_entity.firstname` and `customer_entity.lastname`. Braces keep each key exact ([Patterns](/privacy/rules#patterns)), so they refuse no write a list of single keys would allow; templates use no `*`, `?`, or classes, which would make a rule a wildcard. To drop a column, delete its name from the braces; when one name is left, remove the braces (`customer_entity.firstname`), since braces with one alternative stop startup.
+
 A template may list keys for columns your version or modules lack: they match nothing and are accepted at startup. Where a page records when a key appeared, a YAML comment says so (`# 5.7+`, `# 9.1 only`).
 
 ## Conventions
