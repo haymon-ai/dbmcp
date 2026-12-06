@@ -1024,7 +1024,6 @@ mod tests {
     /// Tests against the seeded database; `#[ignore]`d outside `./tests/run.sh` and CI.
     mod db {
         use super::*;
-        use std::assert_matches;
 
         /// Connects to the seeded `app` database that `./tests/run.sh` starts.
         async fn seeded() -> sqlx::MySqlConnection {
@@ -1078,9 +1077,7 @@ mod tests {
                 .err()
                 .expect("mismatch refuses");
             assert_matches!(
-                stop, Stop::Refused(Refusal::BackendMismatch(BackendMismatch { configured: c, server: s })) if c == configured && s == server,
-                "{stop:?}"
-            );
+                stop, Stop::Refused(Refusal::BackendMismatch(BackendMismatch { configured: c, server: s })) if c == configured && s == server);
         }
     }
 }

@@ -435,7 +435,7 @@ mod tests {
             let text = stop.to_string();
             let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert_matches!(error, SqlError::Withheld(_), "{error:?}");
+            assert_matches!(error, SqlError::Withheld(_));
             assert_eq!(error.to_string(), text);
         }
     }
@@ -464,9 +464,7 @@ mod tests {
             let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
             assert_matches!(
-                error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate,
-                "{error:?}"
-            );
+                error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate);
         }
     }
 
@@ -490,7 +488,7 @@ mod tests {
             .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
             .await
             .expect_err("unchecked rows are refused");
-        assert_matches!(error, SqlError::Redaction(_), "{error:?}");
+        assert_matches!(error, SqlError::Redaction(_));
         assert_eq!(error.kind(), None);
     }
 }

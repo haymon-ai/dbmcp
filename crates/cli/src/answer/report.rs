@@ -110,7 +110,7 @@ impl Report {
 
 /// Builds the standalone first line, at most [`FIRST_LINE`] characters.
 fn first_line(class: &str, problems: &[String]) -> String {
-    let first = problems.first().map_or("", String::as_str);
+    let first = problems.first().map_or_default(String::as_str);
     let more = match problems.len() {
         0 | 1 => String::new(),
         n => format!(" (+{} more)", n - 1),
@@ -138,7 +138,7 @@ fn arguments(error: &clap::Error) -> String {
         _ => None,
     };
     let flag = context(ContextKind::InvalidArg).and_then(flag_name);
-    let quoted = flag.map_or_else(String::new, |flag| format!(" '{flag}'"));
+    let quoted = flag.map_or_default(|flag| format!(" '{flag}'"));
     let mut line = match error.kind() {
         Clap::UnknownArgument if flag.is_none() => {
             "unexpected argument found; dbmcp takes no positional arguments".to_owned()

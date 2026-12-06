@@ -48,8 +48,6 @@ pub(crate) enum ErrorKind {
     Arguments(clap::Error),
 
     /// MCP transport failed to initialize.
-    ///
-    /// Boxed: rmcp's error is several hundred bytes.
     #[error("transport error: {0}")]
     Transport(Box<rmcp::service::ServerInitializeError>),
 

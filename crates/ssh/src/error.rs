@@ -77,7 +77,7 @@ pub enum SshError {
     Connect {
         /// `host:port` of the SSH server.
         target: String,
-        /// Underlying SSH error, boxed to keep `SshError` small.
+        /// Underlying SSH error.
         #[source]
         source: Box<russh::Error>,
     },
@@ -107,7 +107,7 @@ pub enum SshError {
         user: String,
         /// `host:port` of the SSH server.
         target: String,
-        /// Underlying SSH error, boxed to keep `SshError` small.
+        /// Underlying SSH error.
         #[source]
         source: Box<russh::Error>,
     },
@@ -214,7 +214,7 @@ pub enum SshError {
     ChannelOpen {
         /// `host:port` of the database as seen from the SSH server.
         target: String,
-        /// Underlying SSH error, boxed to keep `SshError` small.
+        /// Underlying SSH error.
         #[source]
         source: Box<russh::Error>,
     },

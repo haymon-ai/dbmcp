@@ -489,7 +489,7 @@ impl<'c> Ctx<'c> {
     fn output_name(&self, expr: &Expr) -> String {
         match expr {
             Expr::Identifier(id) => self.dialect.normalize(id),
-            Expr::CompoundIdentifier(parts) => parts.last().map_or_else(String::new, |id| self.dialect.normalize(id)),
+            Expr::CompoundIdentifier(parts) => parts.last().map_or_default(|id| self.dialect.normalize(id)),
             other => other.to_string(),
         }
     }

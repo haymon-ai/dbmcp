@@ -390,7 +390,7 @@ mod tests {
             })
             .await;
         let err = result.expect_err("should fail");
-        assert_matches!(err, SqlError::Query(ref m) if *m == message, "{err:?}");
+        assert_matches!(err, SqlError::Query(ref m) if *m == message);
     }
 
     #[tokio::test]
@@ -411,7 +411,7 @@ mod tests {
                 })
                 .await;
             let err = result.expect_err("should fail");
-            assert_matches!(err, SqlError::Connection(ref m) if *m == message, "{err:?}");
+            assert_matches!(err, SqlError::Connection(ref m) if *m == message);
             assert_eq!(err.to_string(), format!("Database error: {message}"));
         }
     }

@@ -68,7 +68,6 @@ impl Tunnel {
             Some(path) => {
                 // Key derivation (bcrypt-pbkdf, PBKDF2) is CPU-bound.
                 let (path, passphrase) = (path.clone(), config.key_passphrase.clone());
-                #[allow(clippy::result_large_err)]
                 let key = tokio::task::spawn_blocking(move || {
                     key::warn_if_key_exposed(&path);
                     key::load_private_key(&path, passphrase.as_ref().map(ExposeSecret::expose_secret))
@@ -949,7 +948,7 @@ mod tests {
         let err = Tunnel::start(&config, "127.0.0.1", 5432)
             .await
             .expect_err("port in use");
-        assert_matches!(err, SshError::Bind { .. }, "{err:?}");
+        assert_matches!(err, SshError::Bind { .. });
     }
 
     #[tokio::test]
@@ -1049,7 +1048,7 @@ mod tests {
         let err = Tunnel::start(&key_config(ssh, "openssh_ed25519_enc", Some("wrong")), "db", 5432)
             .await
             .expect_err("wrong passphrase");
-        assert_matches!(err, SshError::KeyDecrypt { .. }, "{err:?}");
+        assert_matches!(err, SshError::KeyDecrypt { .. });
         assert_eq!(server.sessions.load(Ordering::SeqCst), 0, "fails before connecting");
     }
 
@@ -1060,7 +1059,7 @@ mod tests {
             ..ssh_config(SocketAddr::from((Ipv4Addr::LOCALHOST, 22)))
         };
         let err = Tunnel::start(&config, "db", 5432).await.expect_err("no credentials");
-        assert_matches!(err, SshError::MissingCredentials, "{err:?}");
+        assert_matches!(err, SshError::MissingCredentials);
     }
 
     /// Returns a config verifying host keys against `known_hosts` under `mode`.
@@ -1094,7 +1093,7 @@ mod tests {
             .await
             .expect_err("unknown host");
 
-        assert_matches!(err, SshError::HostKeyUnknown { .. }, "{err:?}");
+        assert_matches!(err, SshError::HostKeyUnknown { .. });
         let fingerprint = known_hosts::fingerprint(host_key().public_key());
         assert_eq!(
             err.to_string(),
@@ -1178,7 +1177,7 @@ mod tests {
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::No))
             .await
             .expect_err("password withheld");
-        assert_matches!(err, SshError::AuthRejected { .. }, "{err:?}");
+        assert_matches!(err, SshError::AuthRejected { .. });
         assert!(server.attempts().is_empty(), "{:?}", server.attempts());
 
         let config = ssh::Config {
@@ -1281,7 +1280,7 @@ mod tests {
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::AcceptNew))
             .await
             .expect_err("ed25519 offered for a host recorded as ecdsa");
-        assert_matches!(err, SshError::HostKeyChanged { line: 1, .. }, "{err:?}");
+        assert_matches!(err, SshError::HostKeyChanged { line: 1, .. });
         assert_eq!(std::fs::read_to_string(&path).expect("read"), seeded, "nothing learned");
     }
 
@@ -1329,7 +1328,7 @@ mod tests {
         let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
 
         let err = tunnel.inner.connect().await.map(drop).expect_err("unknown host");
-        assert_matches!(err, SshError::HostKeyUnknown { .. }, "{err:?}");
+        assert_matches!(err, SshError::HostKeyUnknown { .. });
 
         std::fs::write(&path, known_hosts_line(ssh, host_key().public_key())).expect("seed");
         tunnel.inner.connect().await.expect("recorded host connects");
@@ -1424,7 +1423,7 @@ mod tests {
             .expect("tunnel starts");
 
         let err = tunnel.inner.session().await.map(drop).expect_err("silent server");
-        assert_matches!(err, SshError::Timeout { secs: 10, .. }, "{err:?}");
+        assert_matches!(err, SshError::Timeout { secs: 10, .. });
         assert_eq!(tunnel.last_error().get(), Some(err.to_string()));
     }
 

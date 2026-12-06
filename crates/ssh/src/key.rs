@@ -40,7 +40,6 @@ const PBES2_OID: &[u8] = &[0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01,
 /// - [`SshError::KeyEncrypted`] when the key is encrypted and no passphrase is set.
 /// - [`SshError::KeyDecrypt`] when decryption with the passphrase fails.
 /// - [`SshError::KeyParse`] when an unencrypted key cannot be parsed.
-#[allow(clippy::result_large_err)]
 pub(crate) fn load_private_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
     let text = std::fs::read_to_string(path).map_err(|source| SshError::KeyRead {
         path: path.to_owned(),
@@ -174,7 +173,6 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
     }
 
-    #[allow(clippy::result_large_err)]
     fn load(name: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
         load_private_key(&fixture(name), passphrase)
     }
@@ -263,13 +261,13 @@ mod tests {
     #[test]
     fn missing_file_is_a_read_error() {
         let err = load("does_not_exist", None).expect_err("missing");
-        assert_matches!(err, SshError::KeyRead { .. }, "{err:?}");
+        assert_matches!(err, SshError::KeyRead { .. });
     }
 
     #[test]
     fn garbage_is_a_parse_error() {
         let err = load("openssh_ed25519.pub", Some(PASSPHRASE)).expect_err("public key");
-        assert_matches!(err, SshError::KeyParse { .. }, "{err:?}");
+        assert_matches!(err, SshError::KeyParse { .. });
     }
 
     #[cfg(unix)]

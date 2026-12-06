@@ -336,7 +336,7 @@ mod tests {
         let refused = planned
             .redact(&redactor(&config), names(1), vec![vec![json!("123-45-6789")]])
             .await;
-        assert_matches!(refused, Err(RedactionError::Internal(_)), "{refused:?}");
+        assert_matches!(refused, Err(RedactionError::Internal(_)));
         let empty = planned.redact(&redactor(&config), names(1), Vec::new()).await;
         assert_eq!(empty.expect("no rows to check"), Vec::<Value>::new());
     }
@@ -382,7 +382,7 @@ mod tests {
                 vec![vec![json!("Seq Scan")]],
             )
             .await;
-        assert_matches!(refused, Err(RedactionError::Internal(_)), "{refused:?}");
+        assert_matches!(refused, Err(RedactionError::Internal(_)));
     }
 
     #[test]

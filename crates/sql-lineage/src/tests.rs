@@ -754,7 +754,7 @@ fn nesting_resolves_up_to_the_parser_recursion_limit() {
         .expect("no stack overflow");
     let lineage = lineage.expect("analyze");
     assert_eq!(columns(&lineage), vec![col("id", &["users.id"])]);
-    assert_matches!(result, Err(LineageError::Parse(_)), "{result:?}");
+    assert_matches!(result, Err(LineageError::Parse(_)));
 }
 
 #[test]
@@ -1341,7 +1341,7 @@ fn subscripted_qualified_column_binds_the_column() {
     .expect("analyze");
     assert_eq!(names(&lineage.columns[0].sources), vec!["orders.tags"]);
     let result = analyze("SELECT o.nosuch[1] FROM orders o", Dialect::Postgres, &catalog);
-    assert_matches!(result, Err(LineageError::ColumnNotFound { .. }), "{result:?}");
+    assert_matches!(result, Err(LineageError::ColumnNotFound { .. }));
 }
 
 #[test]
@@ -1858,7 +1858,7 @@ fn ctas_with_column_definitions_is_unsupported() {
         Dialect::Postgres,
         &Catalog::new(),
     );
-    assert_matches!(result, Err(LineageError::Unsupported(_)), "{result:?}");
+    assert_matches!(result, Err(LineageError::Unsupported(_)));
     for dialect in [Dialect::Postgres, Dialect::Mysql] {
         assert_unsupported(
             "CREATE TABLE t2 (uid INT, mail TEXT) AS SELECT id, email FROM users",
@@ -2582,7 +2582,7 @@ fn insert_select_star_without_column_list_maps_by_catalog_order() {
 #[test]
 fn insert_value_count_must_match_target_columns() {
     let result = on("INSERT INTO archive SELECT id, email FROM users", Dialect::Postgres);
-    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }), "{result:?}");
+    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }));
 }
 
 #[test]
@@ -2694,7 +2694,7 @@ fn mysql_multi_table_update_writes_the_assigned_table() {
         "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.email = 1, o.total = 2",
         Dialect::Mysql,
     );
-    assert_matches!(result, Err(LineageError::Unsupported(_)), "{result:?}");
+    assert_matches!(result, Err(LineageError::Unsupported(_)));
 }
 
 #[test]
@@ -2780,7 +2780,7 @@ fn writes_through_views_and_derived_tables_are_rejected() {
 #[test]
 fn insert_column_list_shorter_than_select_errors() {
     let result = pg("INSERT INTO users (id) SELECT id, user_id FROM orders");
-    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }), "{result:?}");
+    assert_matches!(result, Err(LineageError::ColumnCountMismatch { .. }));
 }
 
 #[test]
