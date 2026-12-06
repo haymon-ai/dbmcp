@@ -15,9 +15,9 @@ use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
 use crate::choices;
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::node::{self, Node};
+use crate::registry;
 use dbmcp_miniglob::{Segment, fold, parse};
 use dbmcp_types::privacy::Entity;
 use dbmcp_types::{database, privacy};
@@ -153,8 +153,8 @@ pub(crate) fn resolve(
                     items: list(&incomplete),
                     backend,
                 })
-                .involving(&[env::PRIVACY_RULES, env::DB_BACKEND])
-                .missing(&[env::DB_NAME]),
+                .involving(&[registry::PRIVACY_RULES, registry::DB_BACKEND])
+                .missing(&[registry::DB_NAME]),
             );
         }
         if !foreign.is_empty() {
@@ -170,8 +170,8 @@ pub(crate) fn resolve(
                     backend,
                 })
                 .involving(match backend {
-                    database::Backend::Postgres => &[env::PRIVACY_RULES, env::DB_BACKEND, env::DB_NAME],
-                    _ => &[env::PRIVACY_RULES, env::DB_BACKEND],
+                    database::Backend::Postgres => &[registry::PRIVACY_RULES, registry::DB_BACKEND, registry::DB_NAME],
+                    _ => &[registry::PRIVACY_RULES, registry::DB_BACKEND],
                 }),
             );
         }
@@ -242,7 +242,7 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
                     other: first.name.clone(),
                 }
             };
-            errors.push(Diagnostic::new(error).involving(&[env::PRIVACY_RULES]));
+            errors.push(Diagnostic::new(error).involving(&[registry::PRIVACY_RULES]));
         }
         for &own in item {
             holding.entry(&keys[own]).or_insert(at);
@@ -305,7 +305,7 @@ fn rule(name: &str, node: &Node) -> Result<Rule, String> {
 fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
     let items = match node {
         Node::Seq(items) => items,
-        Node::Unsupported(tag) => return Err(env::unsupported_tag(tag)),
+        Node::Unsupported(tag) => return Err(registry::unsupported_tag(tag)),
         other => return Err(unexpected("sequence", other)),
     };
     if items.is_empty() {
@@ -323,7 +323,7 @@ fn key(node: &Node) -> Result<Vec<Key>, String> {
     let text = match node {
         Node::Str(text) => text,
         // An unquoted `!`, `[`, `{` or `?` key is YAML syntax; a local tag may be the key itself.
-        Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(env::unsupported_tag(tag)),
+        Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(registry::unsupported_tag(tag)),
         Node::Unsupported(_) => return Err("YAML tag; quote keys that start with !".into()),
         Node::Seq(_) | Node::Map(_) => {
             return Err(format!(
@@ -352,7 +352,7 @@ fn entity(node: &Node) -> Result<Entity, String> {
         Node::Str(text) => text
             .parse()
             .map_err(|_| "unknown entity type; see the data types page".into()),
-        Node::Unsupported(tag) => Err(env::unsupported_tag(tag)),
+        Node::Unsupported(tag) => Err(registry::unsupported_tag(tag)),
         other => Err(unexpected("string", other)),
     }
 }
@@ -365,7 +365,7 @@ fn operator(node: &Node) -> Result<Option<privacy::Operator>, String> {
             .iter()
             .find(|(name, _)| name == text)
             .map(|&(_, operator)| Some(operator))
-            .ok_or_else(|| format!("expected one of {}", env::PRIVACY_OPERATOR_NAMES.join(", "))),
+            .ok_or_else(|| format!("expected one of {}", registry::PRIVACY_OPERATOR_NAMES.join(", "))),
         other => Err(unexpected("string", other)),
     }
 }
@@ -373,7 +373,7 @@ fn operator(node: &Node) -> Result<Option<privacy::Operator>, String> {
 /// Renders the reason for a node of the wrong type.
 fn unexpected(expected: &str, found: &Node) -> String {
     match found {
-        Node::Unsupported(tag) => env::unsupported_tag(tag),
+        Node::Unsupported(tag) => registry::unsupported_tag(tag),
         other => format!("expected {expected}, found {}", other.kind()),
     }
 }

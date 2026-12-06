@@ -987,6 +987,7 @@ name = "dbmcp-config"
 version = "0.23.0"
 dependencies = [
  "boon",
+ "dbmcp-env",
  "dbmcp-miniglob",
  "dbmcp-types",
  "http",
@@ -999,6 +1000,14 @@ dependencies = [
  "tempfile",
  "thiserror",
  "url",
+]
+
+[[package]]
+name = "dbmcp-env"
+version = "0.23.0"
+dependencies = [
+ "indexmap",
+ "thiserror",
 ]
 
 [[package]]

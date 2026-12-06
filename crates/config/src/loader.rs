@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::choices;
-use crate::env::{self, Kind, SETTINGS, Setting, Value};
 use crate::error::{ConfigError, Diagnostic, LoadError, LoadErrorKind, duplicates};
 use crate::options::LoadOptions;
+use crate::registry::{self, Kind, SETTINGS, Setting, Value};
 use crate::rules::{self, Rule};
 use crate::settings::{self, Settings};
 use crate::source::Source;
@@ -184,34 +184,36 @@ impl Resolver<'_> {
     /// settings checked in every telemetry mode.
     fn build(&self) -> Result<(Config, LogLevel), Vec<Diagnostic>> {
         let transport = self
-            .enumeration(env::TRANSPORT, choices::TRANSPORT)
+            .enumeration(registry::TRANSPORT, choices::TRANSPORT)
             .unwrap_or(Transport::Stdio);
-        let log_level = self.enumeration(env::LOG_LEVEL, choices::LOG_LEVEL).unwrap_or_default();
+        let log_level = self
+            .enumeration(registry::LOG_LEVEL, choices::LOG_LEVEL)
+            .unwrap_or_default();
         let database = self.database();
         let http = (transport == Transport::Http).then(|| self.http());
         let operator = self
-            .enumeration(env::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
+            .enumeration(registry::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
             .unwrap_or(privacy::Config::DEFAULT_OPERATOR);
         let (column_rules, rule_errors) = match rules::resolve(self.rules(), &database, operator) {
             Ok(column_rules) => (column_rules, Vec::new()),
             Err(errors) => (Vec::new(), errors),
         };
         let mode = self
-            .enumeration(env::PRIVACY_MODE, choices::PRIVACY_MODE)
+            .enumeration(registry::PRIVACY_MODE, choices::PRIVACY_MODE)
             .unwrap_or(privacy::Mode::DEFAULT);
-        let categories = self.enum_list(env::PRIVACY_CATEGORIES, choices::PRIVACY_CATEGORY);
+        let categories = self.enum_list(registry::PRIVACY_CATEGORIES, choices::PRIVACY_CATEGORY);
         let mut category_errors = Vec::new();
         if let Some(list) = &categories {
             if list.is_empty() {
                 category_errors.push(
-                    Diagnostic::new(ConfigError::EmptyList(env::PRIVACY_CATEGORIES.path))
-                        .involving(&[env::PRIVACY_CATEGORIES]),
+                    Diagnostic::new(ConfigError::EmptyList(registry::PRIVACY_CATEGORIES.path))
+                        .involving(&[registry::PRIVACY_CATEGORIES]),
                 );
             }
-            category_errors.extend(duplicates(env::PRIVACY_CATEGORIES, list));
+            category_errors.extend(duplicates(registry::PRIVACY_CATEGORIES, list));
         }
         let privacy = (mode != privacy::Mode::None).then(|| self.privacy(mode, operator, categories, column_rules));
-        let key_error = self.string(env::PRIVACY_KEY).and_then(|key| {
+        let key_error = self.string(registry::PRIVACY_KEY).and_then(|key| {
             if key.trim().is_empty() {
                 Some(ConfigError::EmptyPrivacyKey)
             } else if key.len() < privacy::Config::MIN_KEY_BYTES {
@@ -225,7 +227,7 @@ impl Resolver<'_> {
             .copied()
             .filter(|setting| setting.path.starts_with("ssh.") && self.is_set(*setting))
             .collect();
-        let ssh = ssh_set.contains(&env::SSH_HOST).then(|| self.ssh());
+        let ssh = ssh_set.contains(&registry::SSH_HOST).then(|| self.ssh());
         let missing_ssh_host = ssh.is_none() && !ssh_set.is_empty();
         let (telemetry, telemetry_errors) = self.telemetry();
 
@@ -243,11 +245,11 @@ impl Resolver<'_> {
             diagnostics.push(
                 Diagnostic::new(ConfigError::MissingSshHost)
                     .involving(&ssh_set)
-                    .missing(&[env::SSH_HOST]),
+                    .missing(&[registry::SSH_HOST]),
             );
         }
         if let Some(error) = key_error {
-            diagnostics.push(Diagnostic::new(error).involving(&[env::PRIVACY_KEY]));
+            diagnostics.push(Diagnostic::new(error).involving(&[registry::PRIVACY_KEY]));
         }
         diagnostics.extend(rule_errors);
         diagnostics.extend(telemetry_errors);
@@ -259,16 +261,16 @@ impl Resolver<'_> {
 
     fn database(&self) -> database::Config {
         let backend = self
-            .enumeration(env::DB_BACKEND, choices::DB_BACKEND)
+            .enumeration(registry::DB_BACKEND, choices::DB_BACKEND)
             .unwrap_or(database::Config::DEFAULT_BACKEND);
         let name = self
-            .string(env::DB_NAME)
-            .map(|name| match self.settings.source(env::DB_NAME) {
+            .string(registry::DB_NAME)
+            .map(|name| match self.settings.source(registry::DB_NAME) {
                 Some(Source::File { path, .. } | Source::EnvFile { path, .. })
                     if backend == database::Backend::Sqlite && !name.is_empty() && name != ":memory:" =>
                 {
                     let dir = path.parent().unwrap_or(Path::new(""));
-                    env::resolve_in_file(Path::new(&name), dir, self.home)
+                    registry::resolve_in_file(Path::new(&name), dir, self.home)
                         .display()
                         .to_string()
                 }
@@ -276,44 +278,44 @@ impl Resolver<'_> {
             });
         let path_string = |setting| self.path(setting).map(|p| p.display().to_string());
         let query_timeout = self
-            .int(env::DB_QUERY_TIMEOUT)
+            .int(registry::DB_QUERY_TIMEOUT)
             .unwrap_or(database::Config::DEFAULT_QUERY_TIMEOUT_SECS);
         database::Config {
             backend,
             host: self
-                .string(env::DB_HOST)
+                .string(registry::DB_HOST)
                 .unwrap_or_else(|| database::Config::DEFAULT_HOST.into()),
-            port: self.int(env::DB_PORT).unwrap_or_else(|| backend.default_port()),
+            port: self.int(registry::DB_PORT).unwrap_or_else(|| backend.default_port()),
             user: self
-                .string(env::DB_USER)
+                .string(registry::DB_USER)
                 .unwrap_or_else(|| backend.default_user().into()),
-            password: self.string(env::DB_PASSWORD).map(Into::into),
+            password: self.string(registry::DB_PASSWORD).map(Into::into),
             name,
-            charset: self.string(env::DB_CHARSET),
-            ssl: self.bool(env::DB_SSL).unwrap_or(database::Config::DEFAULT_SSL),
-            ssl_ca: path_string(env::DB_SSL_CA),
-            ssl_cert: path_string(env::DB_SSL_CERT),
-            ssl_key: path_string(env::DB_SSL_KEY),
+            charset: self.string(registry::DB_CHARSET),
+            ssl: self.bool(registry::DB_SSL).unwrap_or(database::Config::DEFAULT_SSL),
+            ssl_ca: path_string(registry::DB_SSL_CA),
+            ssl_cert: path_string(registry::DB_SSL_CERT),
+            ssl_key: path_string(registry::DB_SSL_KEY),
             ssl_verify_cert: self
-                .bool(env::DB_SSL_VERIFY_CERT)
+                .bool(registry::DB_SSL_VERIFY_CERT)
                 .unwrap_or(database::Config::DEFAULT_SSL_VERIFY_CERT),
             read_only: self
-                .bool(env::DB_READ_ONLY)
+                .bool(registry::DB_READ_ONLY)
                 .unwrap_or(database::Config::DEFAULT_READ_ONLY),
             max_pool_size: self
-                .int(env::DB_MAX_POOL_SIZE)
+                .int(registry::DB_MAX_POOL_SIZE)
                 .unwrap_or(database::Config::DEFAULT_MAX_POOL_SIZE),
-            connection_timeout: self.int(env::DB_CONNECTION_TIMEOUT),
+            connection_timeout: self.int(registry::DB_CONNECTION_TIMEOUT),
             query_timeout,
-            max_query_timeout: self.int(env::DB_MAX_QUERY_TIMEOUT).unwrap_or(query_timeout),
+            max_query_timeout: self.int(registry::DB_MAX_QUERY_TIMEOUT).unwrap_or(query_timeout),
             page_size: self
-                .int(env::DB_PAGE_SIZE)
+                .int(registry::DB_PAGE_SIZE)
                 .unwrap_or(database::Config::DEFAULT_PAGE_SIZE),
             max_cell_chars: self
-                .int(env::DB_MAX_CELL_CHARS)
+                .int(registry::DB_MAX_CELL_CHARS)
                 .unwrap_or(database::Config::DEFAULT_MAX_CELL_CHARS),
             max_response_chars: self
-                .int(env::DB_MAX_RESPONSE_CHARS)
+                .int(registry::DB_MAX_RESPONSE_CHARS)
                 .unwrap_or(database::Config::DEFAULT_MAX_RESPONSE_CHARS),
         }
     }
@@ -321,23 +323,23 @@ impl Resolver<'_> {
     fn http(&self) -> http::Config {
         http::Config {
             host: self
-                .string(env::HTTP_HOST)
+                .string(registry::HTTP_HOST)
                 .unwrap_or_else(|| http::Config::DEFAULT_HOST.into()),
-            port: self.int(env::HTTP_PORT).unwrap_or(http::Config::DEFAULT_PORT),
+            port: self.int(registry::HTTP_PORT).unwrap_or(http::Config::DEFAULT_PORT),
             allowed_origins: self
-                .list(env::HTTP_ALLOWED_ORIGINS)
+                .list(registry::HTTP_ALLOWED_ORIGINS)
                 .unwrap_or_else(http::Config::default_allowed_origins),
             allowed_hosts: self
-                .list(env::HTTP_ALLOWED_HOSTS)
+                .list(registry::HTTP_ALLOWED_HOSTS)
                 .unwrap_or_else(http::Config::default_allowed_hosts),
-            auth_token: self.string(env::HTTP_AUTH_TOKEN).map(Into::into),
-            allow_unauthenticated: self.bool(env::HTTP_ALLOW_UNAUTHENTICATED).unwrap_or(false),
+            auth_token: self.string(registry::HTTP_AUTH_TOKEN).map(Into::into),
+            allow_unauthenticated: self.bool(registry::HTTP_ALLOW_UNAUTHENTICATED).unwrap_or(false),
         }
     }
 
     /// Returns the winning `privacy.rules` value; unset is no rules.
     fn rules(&self) -> &[Rule] {
-        match self.settings.get(env::PRIVACY_RULES) {
+        match self.settings.get(registry::PRIVACY_RULES) {
             None => &[],
             Some(Value::Rules(rules)) => rules,
             Some(_) => unreachable!("privacy.rules is not a rules setting"),
@@ -357,16 +359,18 @@ impl Resolver<'_> {
         privacy::Config {
             mode,
             operator,
-            key: hashing.then(|| self.string(env::PRIVACY_KEY).map(Into::into)).flatten(),
+            key: hashing
+                .then(|| self.string(registry::PRIVACY_KEY).map(Into::into))
+                .flatten(),
             rules: privacy::Rules::new(rules),
             categories,
-            model: self.path(env::PRIVACY_MODEL),
+            model: self.path(registry::PRIVACY_MODEL),
         }
     }
 
     /// Warns when telemetry settings are set but `telemetry.mode` is not.
     fn telemetry_warning(&self) -> Option<String> {
-        if self.is_set(env::TELEMETRY_MODE) {
+        if self.is_set(registry::TELEMETRY_MODE) {
             return None;
         }
         let set: Vec<&str> = SETTINGS
@@ -392,16 +396,16 @@ impl Resolver<'_> {
     fn telemetry(&self) -> (Result<telemetry::Config, telemetry::Off>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
-            .string(env::TELEMETRY_ENDPOINT)
+            .string(registry::TELEMETRY_ENDPOINT)
             .filter(|endpoint| !endpoint.is_empty())
             .map(|base| {
                 validate::telemetry::metrics_url(&base).unwrap_or_else(|error| {
-                    errors.push(Diagnostic::new(error).involving(&[env::TELEMETRY_ENDPOINT]));
+                    errors.push(Diagnostic::new(error).involving(&[registry::TELEMETRY_ENDPOINT]));
                     base
                 })
             });
-        let headers = self.map(env::TELEMETRY_HEADERS).unwrap_or_default();
-        let resource_attributes = self.map(env::TELEMETRY_RESOURCE_ATTRIBUTES).unwrap_or_default();
+        let headers = self.map(registry::TELEMETRY_HEADERS).unwrap_or_default();
+        let resource_attributes = self.map(registry::TELEMETRY_RESOURCE_ATTRIBUTES).unwrap_or_default();
         errors.extend(
             validate::telemetry(&headers, &resource_attributes)
                 .err()
@@ -409,12 +413,12 @@ impl Resolver<'_> {
                 .flatten(),
         );
 
-        let do_not_track = self.environment.get(env::DO_NOT_TRACK_VAR).is_some_and(|value| {
+        let do_not_track = self.environment.get(registry::DO_NOT_TRACK_VAR).is_some_and(|value| {
             let value = value.trim();
             value == "1" || value.eq_ignore_ascii_case("true")
         });
         let sink = match self
-            .enumeration(env::TELEMETRY_MODE, choices::TELEMETRY_MODE)
+            .enumeration(registry::TELEMETRY_MODE, choices::TELEMETRY_MODE)
             .unwrap_or(telemetry::Mode::DEFAULT)
         {
             telemetry::Mode::Otlp if do_not_track && user_endpoint.is_none() => {
@@ -426,7 +430,7 @@ impl Resolver<'_> {
         };
         let channel = self
             .environment
-            .get(env::INSTALL_CHANNEL_VAR)
+            .get(registry::INSTALL_CHANNEL_VAR)
             .filter(|value| !value.is_empty())
             .map_or(telemetry::Channel::Direct, |value| {
                 choices::INSTALL_CHANNEL
@@ -438,7 +442,7 @@ impl Resolver<'_> {
             Some(endpoint) => telemetry::Destination::Own {
                 endpoint,
                 headers: headers.into_iter().map(|(name, value)| (name, value.into())).collect(),
-                ssl_ca: self.path(env::TELEMETRY_SSL_CA).filter(|path| !path.is_empty()),
+                ssl_ca: self.path(registry::TELEMETRY_SSL_CA).filter(|path| !path.is_empty()),
                 resource_attributes,
             },
             None => telemetry::Destination::Default,
@@ -453,23 +457,26 @@ impl Resolver<'_> {
 
     fn ssh(&self) -> ssh::Config {
         ssh::Config {
-            host: self.string(env::SSH_HOST).unwrap_or_default(),
-            port: self.int(env::SSH_PORT).unwrap_or(ssh::Config::DEFAULT_PORT),
-            user: self.string(env::SSH_USER).unwrap_or_default(),
-            password: self.string(env::SSH_PASSWORD).map(Into::into),
-            key: self.path(env::SSH_KEY),
-            key_passphrase: self.string(env::SSH_KEY_PASSPHRASE).map(Into::into),
+            host: self.string(registry::SSH_HOST).unwrap_or_default(),
+            port: self.int(registry::SSH_PORT).unwrap_or(ssh::Config::DEFAULT_PORT),
+            user: self.string(registry::SSH_USER).unwrap_or_default(),
+            password: self.string(registry::SSH_PASSWORD).map(Into::into),
+            key: self.path(registry::SSH_KEY),
+            key_passphrase: self.string(registry::SSH_KEY_PASSPHRASE).map(Into::into),
             known_hosts: self
-                .path(env::SSH_KNOWN_HOSTS)
+                .path(registry::SSH_KNOWN_HOSTS)
                 .or_else(|| self.home.map(|home| home.join(".ssh").join("known_hosts"))),
             strict_host_key_checking: self
-                .enumeration(env::SSH_STRICT_HOST_KEY_CHECKING, choices::STRICT_HOST_KEY_CHECKING)
+                .enumeration(
+                    registry::SSH_STRICT_HOST_KEY_CHECKING,
+                    choices::STRICT_HOST_KEY_CHECKING,
+                )
                 .unwrap_or(ssh::Config::DEFAULT_STRICT_HOST_KEY_CHECKING),
             keepalive_interval: Duration::from_secs(
-                self.int(env::SSH_KEEPALIVE_INTERVAL)
+                self.int(registry::SSH_KEEPALIVE_INTERVAL)
                     .unwrap_or(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
             ),
-            local_port: self.int(env::SSH_LOCAL_PORT),
+            local_port: self.int(registry::SSH_LOCAL_PORT),
         }
     }
 }
@@ -1507,14 +1514,14 @@ mod tests {
             panic!("one diagnostic: {error}");
         };
         assert_matches!(diagnostic.error, ConfigError::MissingSshHost);
-        assert_eq!(diagnostic.missing, [env::SSH_HOST]);
+        assert_eq!(diagnostic.missing, [registry::SSH_HOST]);
         let file = fixture.dir.path().join("dbmcp.yaml");
         assert_eq!(
             diagnostic.involved,
             [
-                (env::SSH_PORT, Some(Source::Env("DBMCP_SSH_PORT"))),
+                (registry::SSH_PORT, Some(Source::Env("DBMCP_SSH_PORT"))),
                 (
-                    env::SSH_USER,
+                    registry::SSH_USER,
                     Some(Source::File {
                         path: file.clone(),
                         line: 2,

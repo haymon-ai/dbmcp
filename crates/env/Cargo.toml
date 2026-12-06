@@ -1,0 +1,16 @@
+[package]
+name = "dbmcp-env"
+description = "Env files, Compose-style ${} substitution, and the process env stacked above them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+indexmap = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

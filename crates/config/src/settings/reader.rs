@@ -14,36 +14,36 @@
 //! Path values come out resolved: config and env file paths against their
 //! own file's directory. Every failure is an [`InputError`]; when there are
 //! none, [`Settings`] holds each setting's winning value and its
-//! [`Source`]: the env layers' setting view (see [`EnvLayers::candidates`])
+//! [`Source`]: the env layers' setting view (see [`layers::candidates`])
 //! > the last config file setting it.
 //!
 //! A set, removed `DBMCP_PII_*` name (see [`RENAMED`]) is an
 //! [`InputError`] naming its replacement.
 //!
-//! [`Kind`]: crate::env::Kind
+//! [`Kind`]: crate::registry::Kind
 //! [`files`]: super::files
 
 use std::collections::HashMap;
 use std::path::Path;
 
+use dbmcp_env::Layers;
 use dbmcp_types::Transport;
 
 use super::files::ConfigFiles;
-use super::layers::EnvLayers;
 use super::pick::FileKind;
 use super::{layers, pick};
 use crate::choices;
-use crate::env::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
 use crate::options::LoadOptions;
+use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::source::Source;
 
 impl InputError {
     /// Orders errors by config file, then env file, then process env.
     ///
     /// Files rank by their position in `files` or `layers`.
-    fn order(&self, files: &ConfigFiles, layers: &EnvLayers<'_>) -> (u8, usize, u64, u64, &str) {
+    fn order(&self, files: &ConfigFiles, layers: &Layers<'_>) -> (u8, usize, u64, u64, &str) {
         match &self.from {
             Source::File { path, line, column } => (0, files.position(path).unwrap_or(0), *line, *column, &self.path),
             Source::EnvFile { path, line, .. } => (1, layers.position(path).unwrap_or(0), *line as u64, 0, &self.path),
@@ -94,8 +94,8 @@ fn first_transport<'a>(mut values: impl Iterator<Item = Raw<'a>>, home: Option<&
     transport_of(&value)
 }
 
-fn env_values<'a>(layers: &'a EnvLayers<'_>, env: &'static str) -> impl Iterator<Item = (Raw<'a>, Source, bool)> {
-    layers.candidates(env).map(|(text, dir, source, eligible)| {
+fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<Item = (Raw<'a>, Source, bool)> {
+    layers::candidates(layers, env).map(|(text, dir, source, eligible)| {
         let raw = dir.map_or(Raw::Text(text), |dir| Raw::EnvFile { text, dir });
         (raw, source, eligible)
     })
@@ -128,11 +128,10 @@ pub(crate) fn read(
         home,
     );
     let env_files = pick::files(FileKind::Env, &options.env_files, env_list, working_dir, home)?;
-    let layers = EnvLayers::read(&options.environment, env_files, warnings)?;
+    let layers = layers::read(&options.environment, env_files, warnings)?;
     let eligible = env_values(&layers, transport_env).filter(|(.., eligible)| *eligible);
     *transport = first_transport(eligible.map(|(raw, ..)| raw), home);
-    let config_list = layers
-        .candidates(CONFIG_FILE_VAR)
+    let config_list = layers::candidates(&layers, CONFIG_FILE_VAR)
         .find(|(.., eligible)| *eligible)
         // A list from an env file resolves against that file's directory.
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
@@ -157,7 +156,7 @@ pub(crate) fn read(
 /// from any source, sorted by [`InputError::order`], beside the winners of the valid values.
 fn check(
     files: &ConfigFiles,
-    layers: &EnvLayers<'_>,
+    layers: &Layers<'_>,
     home: Option<&Path>,
 ) -> Result<Settings, (Vec<InputError>, Settings)> {
     let mut errors = files.structure().to_vec();
@@ -189,7 +188,7 @@ fn check(
     // A removed `DBMCP_PII_*` name names its replacement instead of being ignored.
     for &(old, setting) in RENAMED {
         let new = setting.env.unwrap_or(setting.path);
-        errors.extend(layers.candidates(old).map(|(.., source, _)| InputError {
+        errors.extend(layers::candidates(layers, old).map(|(.., source, _)| InputError {
             from: source,
             path: setting.path.to_owned(),
             reason: format!("replaced by {new}"),
@@ -211,7 +210,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::env;
+    use crate::registry;
 
     /// Inputs for [`check`]; the files are written to a scratch directory.
     struct Inputs {
@@ -306,13 +305,16 @@ mod tests {
             .env("DBMCP_DB_HOST", "process")
             .env("DBMCP_DB_USER", "");
         let settings = inputs.check().expect("valid");
-        assert_eq!(settings.get(env::DB_HOST), Some(&Value::Text("process".into())));
-        assert_eq!(settings.source(env::DB_HOST), Some(&Source::Env("DBMCP_DB_HOST")));
-        assert_eq!(settings.get(env::DB_USER), Some(&Value::Text("file".into())));
-        assert_matches!(settings.source(env::DB_USER), Some(Source::EnvFile { line: 2, .. }));
-        assert_eq!(settings.get(env::DB_PORT), Some(&Value::Int(1111)));
-        assert_eq!(settings.source(env::DB_PORT), Some(&inputs.file(4, 9)));
-        assert_eq!(settings.get(env::DB_NAME), None);
+        assert_eq!(settings.get(registry::DB_HOST), Some(&Value::Text("process".into())));
+        assert_eq!(settings.source(registry::DB_HOST), Some(&Source::Env("DBMCP_DB_HOST")));
+        assert_eq!(settings.get(registry::DB_USER), Some(&Value::Text("file".into())));
+        assert_matches!(
+            settings.source(registry::DB_USER),
+            Some(Source::EnvFile { line: 2, .. })
+        );
+        assert_eq!(settings.get(registry::DB_PORT), Some(&Value::Int(1111)));
+        assert_eq!(settings.source(registry::DB_PORT), Some(&inputs.file(4, 9)));
+        assert_eq!(settings.get(registry::DB_NAME), None);
     }
 
     #[test]
@@ -321,8 +323,12 @@ mod tests {
             .yaml("database:\n  port: \"\"\n  charset: \"\"\nssh:\n")
             .check()
             .expect("valid");
-        assert_eq!(settings.get(env::DB_PORT), None, "empty text at an integer is unset");
-        assert_eq!(settings.get(env::DB_CHARSET), Some(&Value::Text(String::new())));
+        assert_eq!(
+            settings.get(registry::DB_PORT),
+            None,
+            "empty text at an integer is unset"
+        );
+        assert_eq!(settings.get(registry::DB_CHARSET), Some(&Value::Text(String::new())));
         assert!(settings.sources().keys().all(|path| *path == "database.charset"));
     }
 

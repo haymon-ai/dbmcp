@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::env::Setting;
+use crate::registry::Setting;
 use crate::source::Source;
 use dbmcp_types::{Transport, database};
 
@@ -422,7 +422,7 @@ pub(crate) struct InputError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env;
+    use crate::registry;
 
     fn env_source(name: &'static str) -> Source {
         Source::Env(name)
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn single_missing_setting_names_env_and_key() {
-        let diagnostic = Diagnostic::new(ConfigError::MissingSqliteDbName).missing(&[env::DB_NAME]);
+        let diagnostic = Diagnostic::new(ConfigError::MissingSqliteDbName).missing(&[registry::DB_NAME]);
         assert_eq!(
             diagnostic.to_string(),
             "database.name (file path) is required for sqlite; set DBMCP_DB_NAME or database.name in the config file"
@@ -445,7 +445,8 @@ mod tests {
 
     #[test]
     fn several_missing_settings_list_every_route() {
-        let diagnostic = Diagnostic::new(ConfigError::MissingSshAuth).missing(&[env::SSH_PASSWORD, env::SSH_KEY]);
+        let diagnostic =
+            Diagnostic::new(ConfigError::MissingSshAuth).missing(&[registry::SSH_PASSWORD, registry::SSH_KEY]);
         assert!(
             diagnostic
                 .to_string()
@@ -455,7 +456,7 @@ mod tests {
 
     #[test]
     fn one_involved_source_renders_as_from() {
-        let mut diagnostic = Diagnostic::new(ConfigError::EmptyHttpHost).involving(&[env::HTTP_HOST]);
+        let mut diagnostic = Diagnostic::new(ConfigError::EmptyHttpHost).involving(&[registry::HTTP_HOST]);
         diagnostic.attach_sources(&HashMap::from([("http.host", env_source("DBMCP_HTTP_HOST"))]));
         assert_eq!(
             diagnostic.to_string(),
@@ -466,7 +467,7 @@ mod tests {
     #[test]
     fn several_involved_sources_are_listed_per_setting() {
         let mut diagnostic =
-            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[env::SSH_HOST, env::DB_BACKEND]);
+            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[registry::SSH_HOST, registry::DB_BACKEND]);
         diagnostic.attach_sources(&HashMap::from([
             ("ssh.host", env_source("DBMCP_SSH_HOST")),
             ("database.backend", env_source("DBMCP_DB_BACKEND")),
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     fn involved_settings_without_a_source_are_skipped() {
         let mut diagnostic =
-            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[env::SSH_HOST, env::DB_BACKEND]);
+            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[registry::SSH_HOST, registry::DB_BACKEND]);
         diagnostic.attach_sources(&HashMap::from([("ssh.host", env_source("DBMCP_SSH_HOST"))]));
         assert!(diagnostic.to_string().ends_with("(ssh.host from DBMCP_SSH_HOST)"));
     }
@@ -489,7 +490,9 @@ mod tests {
     #[test]
     fn attach_keeps_sources_already_known() {
         let mut diagnostic = Diagnostic::new(ConfigError::EmptyHttpHost);
-        diagnostic.involved.push((env::HTTP_HOST, Some(env_source("FIRST"))));
+        diagnostic
+            .involved
+            .push((registry::HTTP_HOST, Some(env_source("FIRST"))));
         diagnostic.attach_sources(&HashMap::from([("http.host", env_source("SECOND"))]));
         assert!(diagnostic.to_string().ends_with("(from FIRST)"));
     }
@@ -497,7 +500,7 @@ mod tests {
     #[test]
     fn duplicates_report_each_repeat_once() {
         let list = ["a", "b", "a", "a"];
-        let found: Vec<String> = duplicates(env::HTTP_ALLOWED_HOSTS, &list)
+        let found: Vec<String> = duplicates(registry::HTTP_ALLOWED_HOSTS, &list)
             .map(|d| d.error.to_string())
             .collect();
         assert_eq!(found, ["http.allowed_hosts: duplicate entry 'a'"; 2]);

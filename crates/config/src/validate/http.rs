@@ -2,8 +2,8 @@
 
 use dbmcp_types::http;
 
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, duplicates, into_result};
+use crate::registry;
 use secrecy::ExposeSecret;
 
 /// Validates the `http` section.
@@ -25,14 +25,14 @@ use secrecy::ExposeSecret;
 pub(crate) fn http(config: &http::Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     if config.host.trim().is_empty() {
-        errors.push(Diagnostic::new(ConfigError::EmptyHttpHost).involving(&[env::HTTP_HOST]));
+        errors.push(Diagnostic::new(ConfigError::EmptyHttpHost).involving(&[registry::HTTP_HOST]));
     }
     if config
         .auth_token
         .as_ref()
         .is_some_and(|t| t.expose_secret().trim().is_empty())
     {
-        errors.push(Diagnostic::new(ConfigError::EmptyHttpAuthToken).involving(&[env::HTTP_AUTH_TOKEN]));
+        errors.push(Diagnostic::new(ConfigError::EmptyHttpAuthToken).involving(&[registry::HTTP_AUTH_TOKEN]));
     }
     if !config.host.trim().is_empty()
         && !config.is_loopback()
@@ -41,8 +41,8 @@ pub(crate) fn http(config: &http::Config) -> Result<(), Vec<Diagnostic>> {
     {
         errors.push(
             Diagnostic::new(ConfigError::UnauthenticatedNonLoopbackBind(config.host.clone()))
-                .involving(&[env::HTTP_HOST])
-                .missing(&[env::HTTP_AUTH_TOKEN, env::HTTP_ALLOW_UNAUTHENTICATED]),
+                .involving(&[registry::HTTP_HOST])
+                .missing(&[registry::HTTP_AUTH_TOKEN, registry::HTTP_ALLOW_UNAUTHENTICATED]),
         );
     }
     errors.extend(
@@ -52,16 +52,17 @@ pub(crate) fn http(config: &http::Config) -> Result<(), Vec<Diagnostic>> {
             .filter(|entry| !http::is_valid_origin(entry))
             .map(|entry| {
                 Diagnostic::new(ConfigError::InvalidAllowedOrigin(entry.clone()))
-                    .involving(&[env::HTTP_ALLOWED_ORIGINS])
+                    .involving(&[registry::HTTP_ALLOWED_ORIGINS])
             }),
     );
     if config.allowed_hosts.is_empty() {
         errors.push(
-            Diagnostic::new(ConfigError::EmptyList(env::HTTP_ALLOWED_HOSTS.path)).involving(&[env::HTTP_ALLOWED_HOSTS]),
+            Diagnostic::new(ConfigError::EmptyList(registry::HTTP_ALLOWED_HOSTS.path))
+                .involving(&[registry::HTTP_ALLOWED_HOSTS]),
         );
     }
-    errors.extend(duplicates(env::HTTP_ALLOWED_ORIGINS, &config.allowed_origins));
-    errors.extend(duplicates(env::HTTP_ALLOWED_HOSTS, &config.allowed_hosts));
+    errors.extend(duplicates(registry::HTTP_ALLOWED_ORIGINS, &config.allowed_origins));
+    errors.extend(duplicates(registry::HTTP_ALLOWED_HOSTS, &config.allowed_hosts));
     into_result(errors)
 }
 

@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 boon = { workspace = true }
+dbmcp-env = { workspace = true }
 dbmcp-miniglob = { workspace = true }
 dbmcp-types = { workspace = true }
 http = { workspace = true }

@@ -9,7 +9,7 @@
 //! their [`Kind`] instead. Errors are rendered here, value-free; `boon`'s own
 //! messages echo values and are never shown.
 //!
-//! [`Kind`]: crate::env::Kind
+//! [`Kind`]: crate::registry::Kind
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -18,9 +18,9 @@ use std::sync::LazyLock;
 use boon::{Compiler, ErrorKind, InstanceToken, SchemaIndex, Schemas, Type, Types, ValidationError};
 use serde_json::{Map, Value};
 
-use crate::env::{SETTINGS, unsupported_tag};
 use crate::error::InputError;
 use crate::node::{Node, SpannedNode};
+use crate::registry::{SETTINGS, unsupported_tag};
 use crate::source::Source;
 
 /// The schema's `$id`, also where editors fetch it from.
@@ -30,7 +30,7 @@ pub(crate) const URL: &str =
 /// The schema text.
 pub(crate) const SCHEMA: &str = include_str!("../assets/dbmcp.schema.json");
 
-/// Keywords that check a setting's value; [`Kind`](crate::env::Kind) owns these rules.
+/// Keywords that check a setting's value; [`Kind`](crate::registry::Kind) owns these rules.
 ///
 /// `additionalProperties` is a value keyword only on a leaf (the `privacy.rules`
 /// map); on a section it is structure, and sections are never stripped.
@@ -224,8 +224,8 @@ fn expected_keys(keys: &[&str]) -> Vec<&'static str> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::env::{self, Kind};
     use crate::node;
+    use crate::registry::{self, Kind};
 
     pub(crate) fn document() -> Value {
         serde_json::from_str(SCHEMA).expect("valid JSON")
@@ -310,7 +310,7 @@ pub(crate) mod tests {
                     assert_eq!(rule["required"], serde_json::json!(["columns", "entity"]), "{path}");
                     assert_eq!(
                         rule["properties"]["operator"]["enum"],
-                        nullable(&env::PRIVACY_OPERATOR_NAMES),
+                        nullable(&registry::PRIVACY_OPERATOR_NAMES),
                         "{path}"
                     );
                 }

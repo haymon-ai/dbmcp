@@ -5,8 +5,9 @@
 //! every value and sorted by key path. Casting to each setting's type
 //! happens afterwards, in `settings::check`.
 
+use dbmcp_env::Lookup;
+
 use crate::node::{Node, SpannedNode};
-use crate::template::{self, Lookup};
 
 /// Messages from one interpolation pass, each `line:column: path: text`.
 #[derive(Debug, Default)]
@@ -40,7 +41,7 @@ fn walk(
     match &mut node.value {
         Node::Str(text) => {
             let mut unset = Vec::new();
-            match template::substitute(text, lookup, &mut unset) {
+            match dbmcp_env::substitute(text, lookup, &mut unset) {
                 Ok(value) => *text = value,
                 Err(error) => errors.push((path.to_owned(), format!("{at}: {path}: {error}"))),
             }
