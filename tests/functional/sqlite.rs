@@ -2189,6 +2189,7 @@ async fn http_readyz_fails_when_database_missing() {
 
 /// Sends `signal` to `child`.
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "`kill` has no safe wrapper in libc")]
 fn send_signal(child: &tokio::process::Child, signal: libc::c_int) {
     let pid = libc::pid_t::try_from(child.id().expect("child still running")).expect("pid fits pid_t");
     // SAFETY: `kill` takes plain integers and only signals the child this test owns.
@@ -2321,6 +2322,7 @@ fn assert_exit_preview_with_tool_calls(stderr: &str) {
 
 /// Makes the child start with `signal` at `disposition`, whatever the runner's is.
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "`pre_exec` and `signal` are unsafe")]
 fn signal_starts_as(command: &mut tokio::process::Command, signal: libc::c_int, disposition: libc::sighandler_t) {
     // SAFETY: the hook only calls `signal`, which is async-signal-safe.
     unsafe {

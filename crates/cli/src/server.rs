@@ -2,8 +2,8 @@
 //!
 //! [`serve`] starts the SSH tunnel when configured, maps the configured
 //! [`Backend`] onto the matching handler, and serves it over the
-//! selected transport until shutdown. [`shutdown_signal`] resolves on the
-//! first shutdown signal; the same signal again exits at once.
+//! selected transport until the first shutdown signal from
+//! [`dbmcp_shutdown::signal`].
 
 use std::borrow::Cow;
 use std::io::Write as _;
@@ -140,7 +140,7 @@ async fn run<H: ToolHandler>(
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
-    let signal = shutdown_signal();
+    let signal = dbmcp_shutdown::signal();
     let result = match config.transport {
         Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {
@@ -194,168 +194,6 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
             | ErrorKind::Arguments(_)
             | ErrorKind::Config(_),
         ) => ExitReason::Other,
-    }
-}
-
-/// Installs the shutdown signal handlers and returns a future resolving on the first.
-///
-/// On Unix it listens for `SIGINT`, `SIGTERM`, and `SIGHUP`, each unless
-/// ignored at startup (e.g. under `nohup`). Once the first signal arrives,
-/// the same signal again exits the process at once with `128 + signal`,
-/// skipping the rest of the shutdown; a different signal is ignored.
-///
-/// # Panics
-///
-/// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
-#[cfg(unix)]
-fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
-    use tokio::signal::unix::SignalKind;
-
-    let mut listeners: Vec<Listener> = [
-        (SignalKind::interrupt(), "SIGINT"),
-        (SignalKind::terminate(), "SIGTERM"),
-        (SignalKind::hangup(), "SIGHUP"),
-    ]
-    .into_iter()
-    .filter_map(|(kind, name)| Listener::install(kind, name))
-    .collect();
-    async move {
-        let first = next_signal(&mut listeners).await;
-        let (name, number) = (first.name, first.number);
-        info!("{name} received, shutting down...");
-        tokio::spawn(async move {
-            loop {
-                let next = next_signal(&mut listeners).await;
-                if next.number == number {
-                    warn!("{name} received again, exiting at once");
-                    std::process::exit(128 + number);
-                }
-                info!("{} received during shutdown, ignored", next.name);
-            }
-        });
-    }
-}
-
-/// One installed Unix signal handler.
-#[cfg(unix)]
-struct Listener {
-    signal: tokio::signal::unix::Signal,
-    name: &'static str,
-    number: i32,
-}
-
-#[cfg(unix)]
-impl Listener {
-    /// Installs a handler for `kind`, unless `kind` was ignored at startup.
-    fn install(kind: tokio::signal::unix::SignalKind, name: &'static str) -> Option<Self> {
-        let number = kind.as_raw_value();
-        // Read before installing the handler, which would replace it.
-        if ignored(number) {
-            return None;
-        }
-        let signal = tokio::signal::unix::signal(kind)
-            .unwrap_or_else(|error| panic!("failed to install {name} handler: {error}"));
-        Some(Self { signal, name, number })
-    }
-}
-
-/// Resolves on the next signal any of `listeners` receives; never without one.
-#[cfg(unix)]
-async fn next_signal(listeners: &mut [Listener]) -> &Listener {
-    let index = std::future::poll_fn(|cx| {
-        listeners
-            .iter_mut()
-            .position(|listener| listener.signal.poll_recv(cx).is_ready())
-            .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
-    })
-    .await;
-    &listeners[index]
-}
-
-/// Returns whether `signal`'s inherited disposition is `SIG_IGN`.
-#[cfg(unix)]
-fn ignored(signal: libc::c_int) -> bool {
-    let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
-    // SAFETY: with a null new action, `sigaction` only writes the current
-    // disposition into `old`, which is valid for writes. Should the call
-    // fail, `old` stays all zeroes, a valid `sigaction` reading `SIG_DFL`.
-    let old = unsafe {
-        libc::sigaction(signal, std::ptr::null(), old.as_mut_ptr());
-        old.assume_init()
-    };
-    old.sa_sigaction == libc::SIG_IGN
-}
-
-/// Installs the console event handlers and returns a future resolving on the first.
-///
-/// It listens for Ctrl-C, Ctrl-Break,
-/// a closing console window, logoff, and system shutdown; Windows ends the
-/// process about 5 seconds after a close, logoff, or shutdown event. Once
-/// the first event arrives, the same event again exits the process at once
-/// with code 1, skipping the rest of the shutdown; a different one is ignored.
-///
-/// # Panics
-///
-/// Panics if a handler cannot be installed, e.g. outside a Tokio runtime.
-#[cfg(not(unix))]
-fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
-    use tokio::signal::windows;
-
-    let mut events = ConsoleEvents {
-        ctrl_c: windows::ctrl_c().expect("failed to install Ctrl-C handler"),
-        ctrl_break: windows::ctrl_break().expect("failed to install Ctrl-Break handler"),
-        close: windows::ctrl_close().expect("failed to install console close handler"),
-        logoff: windows::ctrl_logoff().expect("failed to install logoff handler"),
-        shutdown: windows::ctrl_shutdown().expect("failed to install system shutdown handler"),
-    };
-    async move {
-        let first = events.next().await;
-        info!("{first} received, shutting down...");
-        tokio::spawn(async move {
-            loop {
-                let next = events.next().await;
-                if next == first {
-                    warn!("{first} received again, exiting at once");
-                    std::process::exit(1);
-                }
-                info!("{next} received during shutdown, ignored");
-            }
-        });
-    }
-}
-
-/// The installed Windows console event handlers.
-#[cfg(not(unix))]
-struct ConsoleEvents {
-    ctrl_c: tokio::signal::windows::CtrlC,
-    ctrl_break: tokio::signal::windows::CtrlBreak,
-    close: tokio::signal::windows::CtrlClose,
-    logoff: tokio::signal::windows::CtrlLogoff,
-    shutdown: tokio::signal::windows::CtrlShutdown,
-}
-
-#[cfg(not(unix))]
-impl ConsoleEvents {
-    /// Resolves on the next console event, naming it.
-    async fn next(&mut self) -> &'static str {
-        std::future::poll_fn(|cx| {
-            use std::task::Poll;
-
-            if self.ctrl_c.poll_recv(cx).is_ready() {
-                Poll::Ready("Ctrl-C")
-            } else if self.ctrl_break.poll_recv(cx).is_ready() {
-                Poll::Ready("Ctrl-Break")
-            } else if self.close.poll_recv(cx).is_ready() {
-                Poll::Ready("console close")
-            } else if self.logoff.poll_recv(cx).is_ready() {
-                Poll::Ready("logoff")
-            } else if self.shutdown.poll_recv(cx).is_ready() {
-                Poll::Ready("system shutdown")
-            } else {
-                Poll::Pending
-            }
-        })
-        .await
     }
 }
 
