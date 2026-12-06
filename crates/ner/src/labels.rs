@@ -21,8 +21,7 @@ pub(crate) fn parse_id2label(raw: &str) -> Result<Vec<String>, Error> {
 }
 
 /// Splits a BIO label into its core and a begin flag; `"O"` yields `None`.
-#[must_use]
-pub fn split_bio(label: &str) -> Option<(&str, bool)> {
+pub(crate) fn split_bio(label: &str) -> Option<(&str, bool)> {
     if let Some(core) = label.strip_prefix("B-") {
         Some((core, true))
     } else {

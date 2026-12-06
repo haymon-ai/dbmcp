@@ -33,18 +33,7 @@ pub enum AnalyzerBuildError {
 }
 
 /// Errors raised while loading or running the NER engine.
-///
-/// All variants are returned, never panicked — the release profile uses
-/// `panic = "abort"`, so callers rely on `Result` for fail-closed behaviour.
-#[derive(Debug, Error)]
-pub enum NerError {
-    /// The model directory, tokenizer, or weights could not be opened.
-    #[error("NER model load failed: {0}")]
-    Load(String),
-    /// A tokenization or model forward-pass step failed.
-    #[error("NER inference failed: {0}")]
-    Inference(String),
-}
+pub use dbmcp_ner::Error as NerError;
 
 /// Why redacting values or result cells failed.
 #[derive(Debug, Error)]

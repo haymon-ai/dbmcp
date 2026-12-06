@@ -1,12 +1,12 @@
 //! The error type for loading and running a model.
 
 /// Why loading or running a model failed.
+///
+/// Callers rely on this `Result` to fail closed: the release profile aborts on panic.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The model directory, tokenizer, or weights could not be opened.
     #[error("NER model load failed: {0}")]
     Load(String),
-    /// A tokenization or model forward-pass step failed.
     #[error("NER inference failed: {0}")]
     Inference(String),
 }

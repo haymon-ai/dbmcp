@@ -1,9 +1,4 @@
 //! Optional ML/NER recognizer pass on top of [`dbmcp_ner`].
-//!
-//! The model-agnostic engine lives in `dbmcp-ner`; this module maps label
-//! cores to [`Entity`], refuses a model with no supported label, applies the
-//! category filter, drops code-like spans, and merges overlapping window
-//! spans via `crate::overlap::resolve`.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -17,7 +12,7 @@ use crate::validation::ValidationOutcome;
 /// Recognizer name stamped on every NER-produced [`RecognizerResult`].
 const RECOGNIZER_NAME: &str = "BertNerRecognizer";
 
-/// Entities the decoder can emit; drives the default allow-set and load gate.
+/// Entities [`entity_for_core`] can produce; the default allow-set.
 pub(crate) const NER_ENTITIES: &[Entity] = &[
     Entity::Person,
     Entity::Location,
@@ -25,13 +20,6 @@ pub(crate) const NER_ENTITIES: &[Entity] = &[
     Entity::Nrp,
     Entity::Facility,
 ];
-
-/// Reports whether any BIO label maps to a supported NER entity.
-fn has_supported_entity(labels: &[String]) -> bool {
-    labels
-        .iter()
-        .any(|label| dbmcp_ner::split_bio(label).is_some_and(|(core, _)| entity_for_core(core).is_some()))
-}
 
 /// Maps a label core (without the `B-`/`I-` prefix) to a built-in entity.
 ///
@@ -114,16 +102,6 @@ fn span_to_result(span: dbmcp_ner::Span<Entity>) -> Option<RecognizerResult> {
     })
 }
 
-/// Returns the message inside `error`, without its variant prefix.
-///
-/// [`NerError`] adds the same prefix again, so passing the full text would
-/// print it twice.
-fn message(error: dbmcp_ner::Error) -> String {
-    match error {
-        dbmcp_ner::Error::Load(message) | dbmcp_ner::Error::Inference(message) => message,
-    }
-}
-
 /// A loaded NER model with dbmcp's threshold and category filter.
 #[derive(Debug)]
 pub struct NerEngine {
@@ -142,8 +120,8 @@ impl NerEngine {
     /// Returns [`NerError::Load`] when the model fails to load or exposes no
     /// supported NER label.
     pub fn load(model_dir: &Path, threshold: Score) -> Result<Self, NerError> {
-        let model = dbmcp_ner::Model::load(model_dir).map_err(|e| NerError::Load(message(e)))?;
-        if !has_supported_entity(model.labels()) {
+        let model = dbmcp_ner::Model::load(model_dir)?;
+        if !model.label_cores().any(|core| entity_for_core(core).is_some()) {
             return Err(NerError::Load("model exposes no supported NER label".to_owned()));
         }
         Ok(Self {
@@ -174,26 +152,18 @@ impl NerEngine {
     /// Returns [`NerError::Inference`] on a tokenization or forward-pass failure.
     pub fn analyze_batch(&self, texts: &[&str]) -> Result<Vec<Vec<RecognizerResult>>, NerError> {
         let map = |core: &str| entity_for_core(core).filter(|entity| self.allowed.contains(entity));
-        let batches = self
-            .model
-            .analyze_batch(texts, map, self.threshold.as_f32())
-            .map_err(|e| NerError::Inference(message(e)))?;
-        // Drop code-like spans, then merge overflow-window dupes per text. Dropping
-        // first keeps a code-like span from claiming bytes another span covers.
+        let batches = self.model.analyze_batch(texts, map, self.threshold.as_f32())?;
+        // Drop code-like spans before the merge, so they claim no bytes another span covers.
         Ok(batches
             .into_iter()
             .zip(texts)
             .map(|(spans, text)| {
-                let results: Vec<RecognizerResult> = spans
+                let results = spans
                     .into_iter()
                     .filter(|span| !code_like(text, span.start, span.end, span.label))
                     .filter_map(span_to_result)
                     .collect();
-                if results.is_empty() {
-                    results
-                } else {
-                    crate::overlap::resolve(text, results)
-                }
+                crate::overlap::resolve(text, results)
             })
             .collect())
     }
@@ -224,32 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn has_supported_entity_detects_targets() {
-        assert!(has_supported_entity(&[
-            "O".to_owned(),
-            "B-PER".to_owned(),
-            "I-LOC".to_owned()
-        ]));
-    }
-
-    #[test]
-    fn has_supported_entity_accepts_org_only_model() {
-        // A CoNLL model lacking PER/LOC but exposing ORG must still load.
-        assert!(has_supported_entity(&["O".to_owned(), "B-ORG".to_owned()]));
-    }
-
-    #[test]
-    fn has_supported_entity_false_without_targets() {
-        assert!(!has_supported_entity(&[
-            "O".to_owned(),
-            "B-MISC".to_owned(),
-            "B-DATE".to_owned()
-        ]));
-    }
-
-    #[test]
-    fn ner_entities_match_decoder_mapping() {
-        // Every advertised NER entity must be reachable through entity_for_core.
+    fn ner_entities_match_entity_for_core() {
         for &entity in NER_ENTITIES {
             let core = match entity {
                 Entity::Person => "PER",

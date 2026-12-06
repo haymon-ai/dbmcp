@@ -3,11 +3,8 @@
 /// One decoded entity span; `start..end` are byte offsets into its text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Span<L> {
-    /// The caller's label for the span.
     pub label: L,
-    /// Byte offset of the first byte.
     pub start: usize,
-    /// Byte offset one past the last byte.
     pub end: usize,
     /// Highest token probability inside the span.
     pub score: f32,
@@ -31,7 +28,6 @@ fn softmax_argmax(logits: &[f32]) -> (usize, f32) {
     (best, prob)
 }
 
-/// One token's decoded BIO tag with its byte span and confidence.
 #[derive(Debug, Clone, Copy)]
 struct TokenTag<L> {
     label: Option<L>,
@@ -80,8 +76,6 @@ fn aggregate_words<L: Copy>(tags: &[TokenTag<L>], word_ids: &[Option<u32>]) -> V
 }
 
 /// Merges contiguous BIO tags into spans, keeping those at or above `threshold`.
-///
-/// A span's score is the highest token probability it contains.
 fn decode_spans<L: Copy + PartialEq>(tags: &[TokenTag<L>], threshold: f32) -> Vec<Span<L>> {
     let mut spans = Vec::new();
     let mut open: Option<Span<L>> = None;
@@ -111,7 +105,6 @@ fn decode_spans<L: Copy + PartialEq>(tags: &[TokenTag<L>], threshold: f32) -> Ve
     spans
 }
 
-/// Pushes an open span onto `spans` when it is non-empty and meets `threshold`.
 fn flush<L>(spans: &mut Vec<Span<L>>, open: Option<Span<L>>, threshold: f32) {
     if let Some(span) = open
         && span.end > span.start
@@ -121,14 +114,14 @@ fn flush<L>(spans: &mut Vec<Span<L>>, open: Option<Span<L>>, threshold: f32) {
     }
 }
 
-/// Decodes one row of logits (`real_len × num_labels`, row-major) into spans.
+/// Decodes one row of logits (`tokens × labels.len()`, row-major) into spans.
 pub(crate) fn decode_row<L: Copy + PartialEq>(
     logit_rows: &[f32],
-    num_labels: usize,
     labels: &[(Option<L>, bool)],
     enc: &tokenizers::Encoding,
     threshold: f32,
 ) -> Vec<Span<L>> {
+    let num_labels = labels.len();
     let offsets = enc.get_offsets();
     let word_ids = enc.get_word_ids();
     let mut tags = Vec::with_capacity(word_ids.len());

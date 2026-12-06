@@ -110,10 +110,11 @@ impl Model {
         })
     }
 
-    /// The model's labels in `id2label` order, e.g. `["O", "B-PER", "I-PER"]`.
-    #[must_use]
-    pub fn labels(&self) -> &[String] {
-        &self.labels
+    /// The label cores of the model's BIO labels, e.g. `PER` for `B-PER`.
+    pub fn label_cores(&self) -> impl Iterator<Item = &str> {
+        self.labels
+            .iter()
+            .filter_map(|label| split_bio(label).map(|(core, _)| core))
     }
 
     /// Runs NER over many texts in batched forward passes.
@@ -132,7 +133,7 @@ impl Model {
         map: impl Fn(&str) -> Option<L>,
         threshold: f32,
     ) -> Result<Vec<Vec<Span<L>>>, Error> {
-        let mut results: Vec<Vec<Span<L>>> = (0..texts.len()).map(|_| Vec::new()).collect();
+        let mut results = vec![Vec::new(); texts.len()];
         let tags: Vec<(Option<L>, bool)> = self
             .labels
             .iter()
@@ -176,16 +177,8 @@ impl Model {
         results: &mut [Vec<Span<L>>],
     ) -> Result<(), Error> {
         let batch = chunk.len();
-        let num_labels = self.labels.len();
-        let max_len = chunk
-            .iter()
-            .map(|w| w.enc.get_ids().len())
-            .max()
-            .unwrap_or(0)
-            .min(MAX_SEQ_LEN);
-        if batch == 0 || max_len == 0 {
-            return Ok(());
-        }
+        let num_labels = tags.len();
+        let max_len = chunk.iter().map(|w| w.enc.get_ids().len()).max().unwrap_or(0);
 
         let mut input_ids = vec![self.pad_id; batch * max_len];
         let mut attention = vec![0_i64; batch * max_len];
@@ -197,15 +190,12 @@ impl Model {
         for (r, w) in chunk.iter().enumerate() {
             let ids = w.enc.get_ids();
             let mask = w.enc.get_attention_mask();
+            let tti = w.enc.get_type_ids();
             let base = r * max_len;
-            let real = ids.len().min(max_len);
-            for t in 0..real {
+            for t in 0..ids.len() {
                 input_ids[base + t] = i64::from(ids[t]);
                 attention[base + t] = i64::from(mask[t]);
-            }
-            if self.needs_token_type_ids {
-                let tti = w.enc.get_type_ids();
-                for t in 0..real {
+                if self.needs_token_type_ids {
                     type_ids[base + t] = i64::from(tti[t]);
                 }
             }
@@ -251,12 +241,11 @@ impl Model {
 
         let row_stride = max_len * num_labels;
         for (r, w) in chunk.iter().enumerate() {
-            let real = w.enc.get_ids().len().min(max_len);
             let start = r * row_stride;
-            let Some(row_logits) = logits.get(start..start + real * num_labels) else {
-                continue;
-            };
-            results[w.src].extend(decode_row(row_logits, num_labels, tags, &w.enc, threshold));
+            let row_logits = logits
+                .get(start..start + w.enc.get_ids().len() * num_labels)
+                .ok_or_else(|| Error::Inference("logits row out of range".to_owned()))?;
+            results[w.src].extend(decode_row(row_logits, tags, &w.enc, threshold));
         }
         Ok(())
     }
