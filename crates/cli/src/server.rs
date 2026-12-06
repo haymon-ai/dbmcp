@@ -12,6 +12,7 @@ use std::time::Duration;
 use dbmcp_mysql::MysqlHandler;
 use dbmcp_postgres::PostgresHandler;
 use dbmcp_server::{ErrorContext, Server, ToolHandler};
+use dbmcp_shutdown::signal;
 use dbmcp_sql::support;
 use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
@@ -140,7 +141,7 @@ async fn run<H: ToolHandler>(
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
-    let signal = dbmcp_shutdown::signal();
+    let signal = signal();
     let result = match config.transport {
         Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {

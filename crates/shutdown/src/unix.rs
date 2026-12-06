@@ -9,8 +9,11 @@ use tracing::{info, warn};
 /// the same signal again exits the process at once with `128 + signal`,
 /// skipping the rest of the shutdown; a different signal is ignored.
 ///
-/// Call it before the server accepts a client, so a signal never takes the
-/// OS default once a client can talk to the server.
+/// Call it once per process, before the server accepts a client, so a
+/// signal never takes the OS default once a client can talk to the server.
+/// Dropping the future before the first signal restores the default action
+/// for every signal it handles, so a later signal ends the process as if no
+/// handler was ever installed.
 ///
 /// # Panics
 ///
@@ -43,7 +46,7 @@ pub fn signal() -> impl Future<Output = ()> + Send + 'static {
     }
 }
 
-/// One installed Unix signal handler.
+/// One installed Unix signal handler; dropping it restores `SIG_DFL`.
 struct Listener {
     signal: tokio::signal::unix::Signal,
     name: &'static str,
@@ -55,12 +58,19 @@ impl Listener {
     fn install(kind: tokio::signal::unix::SignalKind, name: &'static str) -> Option<Self> {
         let number = kind.as_raw_value();
         // Read before installing the handler, which would replace it.
-        if ignored(number) {
+        if disposition(number, false) == libc::SIG_IGN {
             return None;
         }
         let signal = tokio::signal::unix::signal(kind)
             .unwrap_or_else(|error| panic!("failed to install {name} handler: {error}"));
         Some(Self { signal, name, number })
+    }
+}
+
+impl Drop for Listener {
+    /// Restores `SIG_DFL`, so the signal is no longer caught and thrown away.
+    fn drop(&mut self) {
+        disposition(self.number, true);
     }
 }
 
@@ -76,16 +86,19 @@ async fn next_signal(listeners: &mut [Listener]) -> &Listener {
     &listeners[index]
 }
 
-/// Returns whether `signal`'s inherited disposition is `SIG_IGN`.
-#[allow(unsafe_code, reason = "reads the inherited disposition with `sigaction`; see SAFETY")]
-fn ignored(signal: libc::c_int) -> bool {
+/// Returns `signal`'s disposition, first setting it to `SIG_DFL` if `reset`.
+#[allow(unsafe_code, reason = "reads and sets the disposition with `sigaction`; see SAFETY")]
+fn disposition(signal: libc::c_int, reset: bool) -> libc::sighandler_t {
+    let default = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
     let mut old = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
-    // SAFETY: with a null new action, `sigaction` only writes the current
-    // disposition into `old`, which is valid for writes. Should the call
-    // fail, `old` stays all zeroes, a valid `sigaction` reading `SIG_DFL`.
+    let new = if reset { default.as_ptr() } else { std::ptr::null() };
+    // SAFETY: an all-zero `sigaction` is valid and reads `SIG_DFL` with no
+    // flags and an empty mask; `sigaction` reads `new` only if it is not
+    // null, and writes the previous disposition into `old`, which is valid
+    // for writes. Should the call fail, `old` stays all zeroes, `SIG_DFL`.
     let old = unsafe {
-        libc::sigaction(signal, std::ptr::null(), old.as_mut_ptr());
+        libc::sigaction(signal, new, old.as_mut_ptr());
         old.assume_init()
     };
-    old.sa_sigaction == libc::SIG_IGN
+    old.sa_sigaction
 }
