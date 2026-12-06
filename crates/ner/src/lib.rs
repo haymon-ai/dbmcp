@@ -394,12 +394,20 @@ impl Model {
                 .lock()
                 .map_err(|_| Error::Inference("session lock poisoned".to_owned()))?;
             let outputs = session.run(inputs).map_err(|e| Error::Inference(format!("run: {e}")))?;
+            // Fail closed: a model that yields no usable logits must fail the
+            // call, not return no spans.
             let Some(output) = outputs.values().next() else {
-                return Ok(());
+                return Err(Error::Inference("model has no outputs".to_owned()));
             };
-            let (_shape, logits) = output
+            let (shape, logits) = output
                 .try_extract_tensor::<f32>()
                 .map_err(|e| Error::Inference(format!("extract logits: {e}")))?;
+            let labels = i64::try_from(num_labels).map_err(|_| Error::Inference("too many labels".to_owned()))?;
+            if **shape != [bdim, sdim, labels] {
+                return Err(Error::Inference(format!(
+                    "logits shape {shape:?}, expected [{bdim}, {sdim}, {labels}]"
+                )));
+            }
             logits.to_vec()
         };
 

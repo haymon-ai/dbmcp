@@ -114,6 +114,16 @@ fn span_to_result(span: dbmcp_ner::Span<Entity>) -> Option<RecognizerResult> {
     })
 }
 
+/// Returns the message inside `error`, without its variant prefix.
+///
+/// [`NerError`] adds the same prefix again, so passing the full text would
+/// print it twice.
+fn message(error: dbmcp_ner::Error) -> String {
+    match error {
+        dbmcp_ner::Error::Load(message) | dbmcp_ner::Error::Inference(message) => message,
+    }
+}
+
 /// A loaded NER model with dbmcp's threshold and category filter.
 #[derive(Debug)]
 pub struct NerEngine {
@@ -132,7 +142,7 @@ impl NerEngine {
     /// Returns [`NerError::Load`] when the model fails to load or exposes no
     /// supported NER label.
     pub fn load(model_dir: &Path, threshold: Score) -> Result<Self, NerError> {
-        let model = dbmcp_ner::Model::load(model_dir).map_err(|e| NerError::Load(e.to_string()))?;
+        let model = dbmcp_ner::Model::load(model_dir).map_err(|e| NerError::Load(message(e)))?;
         if !has_supported_entity(model.labels()) {
             return Err(NerError::Load("model exposes no supported NER label".to_owned()));
         }
@@ -167,7 +177,7 @@ impl NerEngine {
         let batches = self
             .model
             .analyze_batch(texts, map, self.threshold.as_f32())
-            .map_err(|e| NerError::Inference(e.to_string()))?;
+            .map_err(|e| NerError::Inference(message(e)))?;
         // Drop code-like spans, then merge overflow-window dupes per text. Dropping
         // first keeps a code-like span from claiming bytes another span covers.
         Ok(batches
