@@ -5,7 +5,7 @@
 [![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
 
-Env files, Compose-style `${}` substitution, and the process env stacked above them, part of [dbmcp](https://dbmcp.haymon.ai).
+Env files, `${}` substitution, and the process env stacked above them, part of [dbmcp](https://dbmcp.haymon.ai).
 
 ## What you get
 

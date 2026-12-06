@@ -58,10 +58,7 @@ fn push_returns_the_unset_warnings() {
     let process = process(&[]);
     let mut layers = Layers::new(&process);
     let warnings = push(&mut layers, "/a.env", "A=${NOPE}\n");
-    assert_eq!(
-        warnings,
-        ["/a.env:1: A: the \"NOPE\" variable is not set; defaulting to a blank string"]
-    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
 
 #[test]

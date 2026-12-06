@@ -34,7 +34,7 @@ Errors are reported per line without echoing the file's contents (for example `l
 
 ## Multiple env files
 
-Repeat `--env-file` (or list several files in `DBMCP_ENV_FILE`) to layer env files, the way `docker compose --env-file a --env-file b` does:
+Repeat `--env-file` (or list several files in `DBMCP_ENV_FILE`) to layer env files:
 
 ```bash
 dbmcp --env-file /srv/dbmcp/base.env --env-file /srv/dbmcp/local.env

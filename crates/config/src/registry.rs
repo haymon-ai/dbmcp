@@ -23,7 +23,7 @@ use dbmcp_types::database;
 /// Env var naming the YAML config files; a loader input, not a setting.
 pub const CONFIG_FILE_VAR: &str = "DBMCP_CONFIG_FILE";
 
-/// Env var naming the dotenv files; a loader input, not a setting.
+/// Env var naming the env files; a loader input, not a setting.
 pub const ENV_FILE_VAR: &str = "DBMCP_ENV_FILE";
 
 /// Env var naming the install channel; read by the loader, not a setting.

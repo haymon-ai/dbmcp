@@ -1,9 +1,4 @@
 //! The process env stacked above env files, in list order.
-//!
-//! Each pushed file's `${}` and bare `KEY` lines see the process env, then
-//! the file's own earlier lines, then the files pushed before it.
-//! [`Layers::var`] reads a name as a shell would: an empty value is still a
-//! value, which is what makes `${VAR-default}` differ from `${VAR:-default}`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -57,7 +52,8 @@ impl<'a> Layers<'a> {
 
     /// Returns `name` from the process env, else from the last env file setting it.
     ///
-    /// An empty value is returned as such, not skipped.
+    /// An empty value is returned as such, not skipped, so `${VAR-default}`
+    /// and `${VAR:-default}` differ.
     #[must_use]
     pub fn var(&self, name: &str) -> Option<String> {
         self.process

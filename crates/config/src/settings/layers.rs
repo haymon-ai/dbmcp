@@ -1,13 +1,9 @@
 //! The env layers' dbmcp side: reading the picked env files and the setting view.
 //!
-//! [`read`] stacks the env files [`read`](super::read) picked onto a
-//! [`dbmcp_env::Layers`], in order, stopping at the first file that cannot
-//! be read or parsed. The layers' variable view ([`Layers::var`]) reads a
-//! name as a shell would; an empty value is still a value.
-//!
-//! The setting view ([`candidates`]) reads a `DBMCP_*` name differently: an
-//! empty value is unset, so a non-empty process value wins, else the last
-//! env file setting the name decides it, and an empty value there clears it.
+//! Unlike [`Layers::var`], the setting view ([`candidates`]) reads a
+//! `DBMCP_*` name with an empty value as unset, so a non-empty process value
+//! wins, else the last env file setting the name decides it, and an empty
+//! value there clears it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,10 +29,11 @@ pub(super) fn read<'a>(
     let mut layers = Layers::new(process);
     for file in files {
         let (path, text) = file?;
-        let parsed = layers
-            .push(&path, &text)
-            .map_err(|errors| LoadErrorKind::EnvFile { path, errors })?;
-        warnings.extend(parsed);
+        warnings.extend(
+            layers
+                .push(&path, &text)
+                .map_err(|errors| LoadErrorKind::EnvFile { path, errors })?,
+        );
     }
     Ok(layers)
 }

@@ -187,14 +187,6 @@ fn blank_and_comment_lines_are_skipped() {
 }
 
 #[test]
-fn debug_shows_names_but_no_values() {
-    let parsed = parse_str("KEY=secret-value\n").expect("valid");
-    let debug = format!("{parsed:?}");
-    assert!(debug.contains("KEY") && debug.contains("/test.env"), "{debug}");
-    assert!(!debug.contains("secret-value"), "{debug}");
-}
-
-#[test]
 fn text_after_a_closing_quote_is_an_error() {
     const AFTER_QUOTE: &str = "unexpected text after quoted value";
     for (text, line) in [

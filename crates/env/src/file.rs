@@ -1,14 +1,11 @@
 //! Env file parser.
 //!
-//! Supports `#` comment lines, `KEY=VAL` or
-//! `KEY: VAL`, an optional `export ` prefix, a bare `KEY` that inherits
-//! the process value, unquoted values cut at ` #` and trimmed, single quotes
-//! literal, double quotes with shell escapes, multi-line quoted values (only
-//! blanks and a `#` comment may follow the closing quote on its line), and
-//! `${}` expansion of unquoted and double-quoted values against the process
-//! env first, then earlier keys of the same file, then earlier env files.
-//! Errors are collected per line and never echo a value; a failed
-//! `${VAR:?reason}` shows its reason as written.
+//! Supports `#` comment lines, `KEY=VAL` or `KEY: VAL`, an optional
+//! `export ` prefix, a bare `KEY` that inherits a value, unquoted values cut
+//! at ` #` and trimmed, single quotes literal, double quotes with shell
+//! escapes, and multi-line quoted values (only blanks and a `#` comment may
+//! follow the closing quote on its line). Unquoted and double-quoted values
+//! get `${}` expansion. Errors are collected per line and never echo a value.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,7 +61,6 @@ impl EnvFile {
 /// A parsed env file plus the `${}` warnings it produced.
 #[derive(Debug)]
 pub struct Parsed {
-    /// The keys and values the file sets.
     pub file: EnvFile,
     /// One `path:line: KEY: …` message per unset `${}` reference.
     pub warnings: Vec<String>,
@@ -122,17 +118,16 @@ pub fn parse(
             continue;
         }
         let value_start = value_start + leading_space(&text[value_start..]);
-        let (raw, expand, end) = match extract_value(&text[value_start..]) {
-            Ok((raw, expand, len)) => (raw, expand, value_start + len),
+        let (raw, quote, end) = match extract_value(&text[value_start..]) {
+            Ok((raw, quote, len)) => (raw, quote, value_start + len),
             Err(reason) => {
                 errors.push(format!("line {line}: {reason}"));
                 break;
             }
         };
         pos = end;
-        if text[value_start..].starts_with(['"', '\'']) {
-            // Only blanks and a comment may follow a closing quote on its line.
-            let line_end = text[end..].find('\n').map_or(text.len(), |n| end + n);
+        if quote.is_some() {
+            let line_end = line_end(text, end);
             let rest = text[end..line_end].trim_start_matches(is_space);
             if !rest.is_empty() && !rest.starts_with('#') {
                 errors.push(format!("line {line}: unexpected text after quoted value"));
@@ -140,7 +135,9 @@ pub fn parse(
                 continue;
             }
         }
-        let value = if expand {
+        let value = if quote == Some(b'\'') {
+            raw
+        } else {
             let mut unset = Vec::new();
             match template::substitute(&raw, &lookup, &mut unset) {
                 Ok(value) => {
@@ -152,8 +149,6 @@ pub fn parse(
                     continue;
                 }
             }
-        } else {
-            raw
         };
         entries.insert(key.to_owned(), (value, line));
     }
@@ -189,8 +184,12 @@ fn statement_start(text: &str, mut pos: usize) -> Option<usize> {
     }
 }
 
+fn line_end(text: &str, pos: usize) -> usize {
+    text[pos..].find('\n').map_or(text.len(), |n| pos + n)
+}
+
 fn next_line(text: &str, pos: usize) -> usize {
-    text[pos..].find('\n').map_or(text.len(), |n| pos + n + 1)
+    (line_end(text, pos) + 1).min(text.len())
 }
 
 fn line_of(text: &str, pos: usize) -> usize {
@@ -238,16 +237,16 @@ fn leading_space(text: &str) -> usize {
     text.len() - text.trim_start_matches(is_space).len()
 }
 
-/// Reads one value; returns the raw text, whether it gets `${}`
-/// expansion, and the number of bytes consumed.
-fn extract_value(src: &str) -> Result<(String, bool, usize), &'static str> {
+/// Reads one value; returns the raw text, its quote byte if quoted, and the
+/// number of bytes consumed.
+fn extract_value(src: &str) -> Result<(String, Option<u8>, usize), &'static str> {
     let Some(&quote @ (b'"' | b'\'')) = src.as_bytes().first() else {
         let (line, consumed) = match src.find('\n') {
             Some(n) => (&src[..n], n + 1),
             None => (src, src.len()),
         };
         let value = line.split_once(" #").map_or(line, |(value, _)| value);
-        return Ok((value.trim_end().to_owned(), true, consumed));
+        return Ok((value.trim_end().to_owned(), None, consumed));
     };
     let bytes = src.as_bytes();
     let mut chars = Vec::new();
@@ -271,11 +270,8 @@ fn extract_value(src: &str) -> Result<(String, bool, usize), &'static str> {
             continue;
         }
         let value = String::from_utf8(chars).expect("splits only at ASCII bytes");
-        return Ok(if quote == b'"' {
-            (expand_escapes(&value), true, i + 1)
-        } else {
-            (value, false, i + 1)
-        });
+        let value = if quote == b'"' { expand_escapes(&value) } else { value };
+        return Ok((value, Some(quote), i + 1));
     }
     Err("unterminated quoted value")
 }
