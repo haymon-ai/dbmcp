@@ -2,8 +2,8 @@
 
 use dbmcp_types::database;
 
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
+use crate::registry;
 
 /// Validates the `database` section.
 ///
@@ -20,13 +20,13 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
     if config.backend == database::Backend::Sqlite && config.name.as_deref().unwrap_or_default().is_empty() {
         errors.push(
             Diagnostic::new(ConfigError::MissingSqliteDbName)
-                .involving(&[env::DB_BACKEND])
-                .missing(&[env::DB_NAME]),
+                .involving(&[registry::DB_BACKEND])
+                .missing(&[registry::DB_NAME]),
         );
     }
 
     if config.max_query_timeout > 0 {
-        let involving = &[env::DB_QUERY_TIMEOUT, env::DB_MAX_QUERY_TIMEOUT];
+        let involving = &[registry::DB_QUERY_TIMEOUT, registry::DB_MAX_QUERY_TIMEOUT];
         if config.query_timeout == 0 {
             errors.push(Diagnostic::new(ConfigError::MaxQueryTimeoutWithoutTimeout).involving(involving));
         } else if config.max_query_timeout < config.query_timeout {
@@ -42,9 +42,9 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
 
     if config.ssl {
         for (setting, path) in [
-            (env::DB_SSL_CA, &config.ssl_ca),
-            (env::DB_SSL_CERT, &config.ssl_cert),
-            (env::DB_SSL_KEY, &config.ssl_key),
+            (registry::DB_SSL_CA, &config.ssl_ca),
+            (registry::DB_SSL_CERT, &config.ssl_cert),
+            (registry::DB_SSL_KEY, &config.ssl_key),
         ] {
             if let Some(path) = path
                 && !std::path::Path::new(path).exists()

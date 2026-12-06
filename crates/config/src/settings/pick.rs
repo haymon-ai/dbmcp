@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexSet;
 
-use crate::env;
 use crate::error::LoadErrorKind;
+use crate::registry;
 
 /// The kind of file a pick names.
 #[derive(Debug, Clone, Copy)]
@@ -82,7 +82,7 @@ pub(super) fn files(
     let paths: IndexSet<PathBuf> = raw
         .into_iter()
         .rev()
-        .map(|raw| env::resolve_in_file(raw, base, home))
+        .map(|raw| registry::resolve_in_file(raw, base, home))
         .collect();
     Ok(paths.into_iter().rev().map(move |path| {
         let text = read_file(&path, kind.noun(), &origin)?;

@@ -21,6 +21,7 @@ DBMCP_CONFIG_FILE=/srv/dbmcp.yaml     # may name the config files
 
 - Unquoted values end at ` #` (space, hash) and are trimmed.
 - Single-quoted values are taken literally; double-quoted values support escapes such as `\n` and `\"`.
+- After a closing quote, only blanks and a `#` comment may follow on the same line. Other text, such as a second `KEY=VAL`, is an error.
 - Unquoted and double-quoted values expand `${}` against the process environment, then keys defined earlier in the same file, then earlier env files.
 - A bare `KEY` with no value takes its value from the process environment, else from an earlier line or an earlier env file; if none sets it, the line is skipped.
 
@@ -33,7 +34,7 @@ Errors are reported per line without echoing the file's contents (for example `l
 
 ## Multiple env files
 
-Repeat `--env-file` (or list several files in `DBMCP_ENV_FILE`) to layer env files, the way `docker compose --env-file a --env-file b` does:
+Repeat `--env-file` (or list several files in `DBMCP_ENV_FILE`) to layer env files:
 
 ```bash
 dbmcp --env-file /srv/dbmcp/base.env --env-file /srv/dbmcp/local.env

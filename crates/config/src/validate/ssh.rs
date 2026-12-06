@@ -2,8 +2,8 @@
 
 use dbmcp_types::ssh;
 
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
+use crate::registry;
 
 /// Validates the `ssh` section.
 ///
@@ -20,39 +20,42 @@ pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
 
     if config.host.is_empty() {
-        errors.push(Diagnostic::new(ConfigError::EmptySshHost).involving(&[env::SSH_HOST]));
+        errors.push(Diagnostic::new(ConfigError::EmptySshHost).involving(&[registry::SSH_HOST]));
     }
     if config.user.is_empty() {
         errors.push(
             Diagnostic::new(ConfigError::MissingSshUser)
-                .involving(&[env::SSH_HOST])
-                .missing(&[env::SSH_USER]),
+                .involving(&[registry::SSH_HOST])
+                .missing(&[registry::SSH_USER]),
         );
     }
     if config.password.is_none() && config.key.is_none() {
         errors.push(
             Diagnostic::new(ConfigError::MissingSshAuth)
-                .involving(&[env::SSH_HOST])
-                .missing(&[env::SSH_PASSWORD, env::SSH_KEY]),
+                .involving(&[registry::SSH_HOST])
+                .missing(&[registry::SSH_PASSWORD, registry::SSH_KEY]),
         );
     }
     if let Some(key) = &config.key
         && !key.is_file()
     {
         errors.push(
-            Diagnostic::new(ConfigError::FileNotFound(env::SSH_KEY.path, key.display().to_string()))
-                .involving(&[env::SSH_KEY]),
+            Diagnostic::new(ConfigError::FileNotFound(
+                registry::SSH_KEY.path,
+                key.display().to_string(),
+            ))
+            .involving(&[registry::SSH_KEY]),
         );
     }
     if config.key_passphrase.is_some() && config.key.is_none() {
         errors.push(
             Diagnostic::new(ConfigError::SshKeyPassphraseWithoutKey)
-                .involving(&[env::SSH_KEY_PASSPHRASE])
-                .missing(&[env::SSH_KEY]),
+                .involving(&[registry::SSH_KEY_PASSPHRASE])
+                .missing(&[registry::SSH_KEY]),
         );
     }
     if config.known_hosts.is_none() && config.strict_host_key_checking != ssh::StrictHostKeyChecking::No {
-        errors.push(Diagnostic::new(ConfigError::MissingSshKnownHosts).missing(&[env::SSH_KNOWN_HOSTS]));
+        errors.push(Diagnostic::new(ConfigError::MissingSshKnownHosts).missing(&[registry::SSH_KNOWN_HOSTS]));
     }
 
     into_result(errors)

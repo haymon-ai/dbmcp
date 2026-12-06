@@ -11,18 +11,16 @@
 //! the loader, so consumers access plain values directly.
 
 mod choices;
-mod dotenv;
-mod env;
 mod error;
 mod interpolate;
 mod loader;
 mod node;
 mod options;
+mod registry;
 mod rules;
 mod schema;
 mod settings;
 mod source;
-mod template;
 mod validate;
 
 pub use error::LoadError;

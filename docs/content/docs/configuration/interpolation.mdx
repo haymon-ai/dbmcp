@@ -16,7 +16,7 @@ Every string **value** in the config file is `${}`-interpolated before it is cas
 | `${VAR?message}` | Error if `VAR` is unset |
 | `$$` | A literal `$` |
 
-Defaults, alternates, and error messages can nest further references (`${A:-${B:-fallback}}`). A `$` followed by anything other than a name, `{`, or `$` stays literal; a malformed `${` is an error (`invalid interpolation format; escape a literal $ as $$`).
+Defaults and alternates can nest further references (`${A:-${B:-fallback}}`). An error message is shown as written: a `${}` in it is not substituted, so it can never show the value of another variable. A `$` followed by anything other than a name, `{`, or `$` stays literal; a malformed `${` is an error (`invalid interpolation format; escape a literal $ as $$`).
 
 Variables are looked up in the process environment first, then in the last env file that sets them. Any name works, not only `DBMCP_*`, so an MCP client's `env` block or the env file can feed values such as `DB_PASSWORD` into the YAML.
 

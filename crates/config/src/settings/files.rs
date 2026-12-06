@@ -13,15 +13,15 @@
 
 use std::path::{Path, PathBuf};
 
+use dbmcp_env::Lookup;
 use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 
-use crate::env::Raw;
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
 use crate::node::{self, Node, SpannedNode};
+use crate::registry::Raw;
 use crate::schema;
 use crate::source::Source;
-use crate::template::Lookup;
 
 /// The interpolated config files in list order, plus the stopping file's structure errors.
 #[derive(Debug, Default)]

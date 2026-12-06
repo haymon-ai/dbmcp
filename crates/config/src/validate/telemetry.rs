@@ -10,8 +10,8 @@ use url::Url;
 
 use dbmcp_types::telemetry::CLIENT_HEADERS;
 
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
+use crate::registry;
 
 /// Resource attribute key prefix dbmcp owns.
 const RESERVED_ATTRIBUTE_PREFIX: &str = "dbmcp.";
@@ -65,7 +65,7 @@ pub(crate) fn telemetry(
         .iter()
         .filter(|reserved| headers.keys().any(|name| name.eq_ignore_ascii_case(reserved)))
         .map(|reserved| {
-            Diagnostic::new(ConfigError::ReservedTelemetryHeader(reserved)).involving(&[env::TELEMETRY_HEADERS])
+            Diagnostic::new(ConfigError::ReservedTelemetryHeader(reserved)).involving(&[registry::TELEMETRY_HEADERS])
         })
         .collect();
     let mut seen = std::collections::BTreeSet::new();
@@ -74,14 +74,15 @@ pub(crate) fn telemetry(
             || HeaderValue::from_str(value).is_err()
             || !seen.insert(name.to_ascii_lowercase())
     }) {
-        errors.push(Diagnostic::new(ConfigError::InvalidTelemetryHeader).involving(&[env::TELEMETRY_HEADERS]));
+        errors.push(Diagnostic::new(ConfigError::InvalidTelemetryHeader).involving(&[registry::TELEMETRY_HEADERS]));
     }
     if resource_attributes
         .keys()
         .any(|key| key.starts_with(RESERVED_ATTRIBUTE_PREFIX))
     {
         errors.push(
-            Diagnostic::new(ConfigError::ReservedTelemetryAttribute).involving(&[env::TELEMETRY_RESOURCE_ATTRIBUTES]),
+            Diagnostic::new(ConfigError::ReservedTelemetryAttribute)
+                .involving(&[registry::TELEMETRY_RESOURCE_ATTRIBUTES]),
         );
     }
     into_result(errors)

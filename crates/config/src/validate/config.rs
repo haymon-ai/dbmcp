@@ -1,7 +1,7 @@
 //! Validation of the composed config.
 
-use crate::env;
 use crate::error::{ConfigError, Diagnostic, into_result};
+use crate::registry;
 use dbmcp_types::{Config, database};
 
 /// Validates every section and the rules spanning sections.
@@ -19,8 +19,10 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     }
     if let Some(section) = &config.ssh {
         if config.database.backend == database::Backend::Sqlite {
-            errors
-                .push(Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[env::SSH_HOST, env::DB_BACKEND]));
+            errors.push(
+                Diagnostic::new(ConfigError::SshSqliteUnsupported)
+                    .involving(&[registry::SSH_HOST, registry::DB_BACKEND]),
+            );
         }
         errors.extend(super::ssh(section).err().into_iter().flatten());
     }

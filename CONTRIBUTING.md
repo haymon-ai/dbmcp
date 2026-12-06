@@ -69,7 +69,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 ### Adding a Setting
 
-Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/env.rs`, where its `Kind` checks and casts the value; `settings::read` (`crates/config/src/settings/reader.rs`) reads it from every source, and `crates/config/src/loader.rs` applies defaults and activation rules.
+Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/registry.rs`, where its `Kind` checks and casts the value; `settings::read` (`crates/config/src/settings/reader.rs`) reads it from every source, and `crates/config/src/loader.rs` applies defaults and activation rules.
 
 - **YAML key**: the Rust field name in its section (`database.read_only`, `privacy.model`).
 - **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`, `TELEMETRY_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
