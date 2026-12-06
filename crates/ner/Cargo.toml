@@ -1,0 +1,19 @@
+[package]
+name = "dbmcp-ner"
+description = "Named entity recognition for dbmcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ort = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokenizers = { workspace = true }
+
+[lints]
+workspace = true
