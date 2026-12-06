@@ -32,6 +32,7 @@ dbmcp-policy = { path = "crates/policy", version = "0.23.0" }
 dbmcp-postgres = { path = "crates/postgres", version = "0.23.0" }
 dbmcp-privacy = { path = "crates/privacy", version = "0.23.0" }
 dbmcp-server = { path = "crates/server", version = "0.23.0" }
+dbmcp-shutdown = { path = "crates/shutdown", version = "0.23.0" }
 dbmcp-sql = { path = "crates/sql", version = "0.23.0" }
 dbmcp-sql-lineage = { path = "crates/sql-lineage", version = "0.23.0" }
 dbmcp-sqlite = { path = "crates/sqlite", version = "0.23.0" }
@@ -141,6 +142,7 @@ missing_debug_implementations = "warn"
 redundant_imports = "warn"
 redundant_lifetimes = "warn"
 trivial_numeric_casts = "warn"
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "warn"
 unused_lifetimes = "warn"
 

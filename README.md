@@ -292,6 +292,7 @@ This is a Cargo workspace with the following crates:
 | `dbmcp-server` | `crates/server/` | Shared MCP tool implementations and server info |
 | `dbmcp-truncate` | `crates/truncate/` | Character caps that fit JSON values into a char budget |
 | `dbmcp-miniglob` | `crates/miniglob/` | Case-folding glob matching for dotted name keys |
+| `dbmcp-shutdown` | `crates/shutdown/` | Shutdown signal; the same signal again exits at once |
 | `dbmcp-mysql` | `crates/mysql/` | MySQL/MariaDB backend handler and operations |
 | `dbmcp-postgres` | `crates/postgres/` | PostgreSQL backend handler and operations |
 | `dbmcp-sqlite` | `crates/sqlite/` | SQLite backend handler and operations |

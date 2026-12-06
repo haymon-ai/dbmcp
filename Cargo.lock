@@ -962,12 +962,12 @@ dependencies = [
  "dbmcp-mysql",
  "dbmcp-postgres",
  "dbmcp-server",
+ "dbmcp-shutdown",
  "dbmcp-sql",
  "dbmcp-sqlite",
  "dbmcp-ssh",
  "dbmcp-telemetry",
  "dbmcp-types",
- "libc",
  "rmcp",
  "secrecy",
  "serde_json",
@@ -1114,6 +1114,15 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "dbmcp-shutdown"
+version = "0.23.0"
+dependencies = [
+ "libc",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
