@@ -5294,6 +5294,39 @@ async fn column_rules_refuse_unknown_functions_and_denied_relations() {
 }
 
 #[tokio::test]
+async fn column_rules_refuse_status_counters_and_session_variables() {
+    let backend = ruled_backend(None, 100);
+    for query in [
+        "SHOW SESSION STATUS LIKE 'Handler_read_rnd_next'",
+        "SHOW GLOBAL STATUS",
+        "SHOW VARIABLES LIKE 'last_insert_id'",
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        assert!(
+            refusal.contains("column policy: this SHOW form is denied"),
+            "{query}: {refusal}"
+        );
+    }
+    for (query, relation) in [
+        (
+            "SELECT * FROM performance_schema.session_status",
+            "performance_schema.session_status",
+        ),
+        (
+            "SELECT * FROM information_schema.SESSION_VARIABLES",
+            "information_schema.SESSION_VARIABLES",
+        ),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        let expected = format!("column policy: relation \"{relation}\" is denied");
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+    ruled_read(&backend, "SHOW GLOBAL VARIABLES LIKE 'max_connections'")
+        .await
+        .expect("global variables");
+}
+
+#[tokio::test]
 async fn column_rules_refuse_index_and_optimizer_hints() {
     let backend = ruled_backend(None, 100);
     for query in [

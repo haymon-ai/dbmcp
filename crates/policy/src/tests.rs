@@ -453,6 +453,16 @@ fn denied_relations_reject_per_backend() {
             "performance_schema",
             "replication_applier_status_by_worker",
         ),
+        (Dialect::Mariadb, "information_schema", "SESSION_STATUS"),
+        (Dialect::Mariadb, "information_schema", "GLOBAL_STATUS"),
+        (Dialect::Mariadb, "information_schema", "SESSION_VARIABLES"),
+        (Dialect::Mariadb, "information_schema", "SYSTEM_VARIABLES"),
+        (Dialect::Mysql, "performance_schema", "session_status"),
+        (Dialect::Mysql, "performance_schema", "global_status"),
+        (Dialect::Mysql, "performance_schema", "status_by_thread"),
+        (Dialect::Mariadb, "performance_schema", "status_by_account"),
+        (Dialect::Mysql, "performance_schema", "session_variables"),
+        (Dialect::Mysql, "performance_schema", "variables_by_thread"),
         (Dialect::Sqlite, "main", "sqlite_stat1"),
         (Dialect::Sqlite, "main", "sqlite_stat4"),
         (Dialect::Sqlite, "main", "sqlite_dbpage"),
@@ -489,6 +499,15 @@ fn ordinary_relations_pass() {
             RelationId::new("def", "performance_schema", "events_waits_current"),
         ),
         (Dialect::Mysql, RelationId::new("def", "shop", "mysql")),
+        // Global values only, the same for every statement of the session.
+        (
+            Dialect::Mariadb,
+            RelationId::new("def", "information_schema", "GLOBAL_VARIABLES"),
+        ),
+        (
+            Dialect::Mysql,
+            RelationId::new("def", "performance_schema", "global_variables"),
+        ),
         (Dialect::Sqlite, RelationId::new("main", "main", "users")),
     ];
     for (dialect, id) in allowed {
@@ -555,7 +574,6 @@ fn analyzed_schema_show_forms_pass() {
         ("SHOW PROCEDURE STATUS", Dialect::Mysql),
         ("SHOW FUNCTION STATUS", Dialect::Mysql),
         ("SHOW GLOBAL VARIABLES LIKE 'max%'", Dialect::Mysql),
-        ("SHOW SESSION STATUS", Dialect::Mariadb),
         ("SHOW CHARACTER SET", Dialect::Mysql),
         ("SHOW COLLATION", Dialect::Mysql),
         ("SHOW STORAGE ENGINES", Dialect::Mariadb),
@@ -605,6 +623,11 @@ fn analyzed_value_show_forms_reject() {
         ("SHOW `TABLES`", Dialect::Mysql),
         ("SHOW TABLE foo", Dialect::Mysql),
         ("SHOW FUNCTION xyz", Dialect::Mysql),
+        ("SHOW STATUS LIKE 'Handler%'", Dialect::Mysql),
+        ("SHOW GLOBAL STATUS", Dialect::Mysql),
+        ("SHOW SESSION STATUS", Dialect::Mariadb),
+        ("SHOW VARIABLES LIKE 'last_insert_id'", Dialect::Mysql),
+        ("SHOW SESSION VARIABLES", Dialect::Mariadb),
     ];
     for (sql, dialect) in cases {
         let lineage = analyze(sql, dialect, &Catalog::new()).expect(sql);

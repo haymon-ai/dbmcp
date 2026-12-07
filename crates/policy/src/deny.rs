@@ -58,6 +58,16 @@ const MYSQL: &[(&str, Name)] = &[
     // Replication errors quote row values.
     ("performance_schema", Name::Prefix("replication_applier_status")),
     ("information_schema", Name::Is("slave_status")),
+    // Status counters grow with the work a statement does, and session
+    // variables such as `warning_count` and `last_insert_id` change with its
+    // result, both readable inside the statement.
+    ("information_schema", Name::Is("session_status")),
+    ("information_schema", Name::Is("global_status")),
+    ("information_schema", Name::Is("session_variables")),
+    ("information_schema", Name::Is("system_variables")),
+    ("performance_schema", Name::Contains("status")),
+    ("performance_schema", Name::Is("session_variables")),
+    ("performance_schema", Name::Is("variables_by_thread")),
     ("sys", Name::Contains("statement")),
     ("sys", Name::Contains("processlist")),
     ("sys", Name::Contains("session")),
@@ -96,7 +106,7 @@ pub(crate) fn names(dialect: Dialect, names: &[(WrittenName, RelationRef)]) -> R
 ///
 /// Every `SQLite` virtual table is denied. Every `PostgreSQL` `SHOW` reads
 /// a setting; `MySQL` and `MariaDB` allow the listed [`Show`] forms that
-/// replay no values.
+/// replay no values and read no status counters or session variables.
 ///
 /// # Errors
 ///
@@ -120,7 +130,9 @@ pub(crate) fn lineage(dialect: Dialect, lineage: &Lineage) -> Result<(), Rejecti
     };
     let denied = match dialect {
         Dialect::Postgres => true,
-        Dialect::Mysql | Dialect::Mariadb => *show == Show::Unsupported || show.replays_values(),
+        Dialect::Mysql | Dialect::Mariadb => {
+            matches!(show, Show::Unsupported | Show::Status | Show::Variables) || show.replays_values()
+        }
         Dialect::Sqlite => false,
     };
     if denied {

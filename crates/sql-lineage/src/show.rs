@@ -50,8 +50,10 @@ pub enum Show {
     FunctionCode,
     /// `SHOW PROCEDURE CODE`.
     ProcedureCode,
-    /// `SHOW [GLOBAL | SESSION] VARIABLES`.
+    /// `SHOW [SESSION] VARIABLES`.
     Variables,
+    /// `SHOW GLOBAL VARIABLES`.
+    GlobalVariables,
     /// `SHOW [GLOBAL | SESSION] STATUS`.
     Status,
     /// `SHOW CHARSET` or `CHARACTER SET`.
@@ -109,6 +111,7 @@ impl Show {
             | Self::FunctionCode
             | Self::ProcedureCode
             | Self::Variables
+            | Self::GlobalVariables
             | Self::Status
             | Self::Charset
             | Self::Collation
@@ -144,7 +147,8 @@ impl Show {
             ["PROCEDURE", "STATUS", ..] => Self::ProcedureStatus,
             ["FUNCTION", "CODE", ..] => Self::FunctionCode,
             ["PROCEDURE", "CODE", ..] => Self::ProcedureCode,
-            ["VARIABLES", ..] | ["GLOBAL" | "SESSION", "VARIABLES", ..] => Self::Variables,
+            ["VARIABLES", ..] | ["SESSION", "VARIABLES", ..] => Self::Variables,
+            ["GLOBAL", "VARIABLES", ..] => Self::GlobalVariables,
             ["STATUS", ..] | ["GLOBAL" | "SESSION", "STATUS", ..] => Self::Status,
             ["CHARSET", ..] | ["CHARACTER", "SET", ..] => Self::Charset,
             ["COLLATION", ..] => Self::Collation,
