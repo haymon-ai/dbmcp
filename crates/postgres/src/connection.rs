@@ -201,11 +201,11 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
     if let Some(timeout) = config.connection_timeout {
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
     }
-    let backend = config.backend;
+    let kind = config.backend;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
         let checked = Arc::clone(&checked);
         Box::pin(async move {
-            check_version(conn, &checked, backend, rules).await;
+            check_version(conn, &checked, kind, rules).await;
             Ok(())
         })
     });

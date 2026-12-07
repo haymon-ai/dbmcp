@@ -294,9 +294,9 @@ This is a Cargo workspace with the following crates:
 | `dbmcp-truncate` | `crates/truncate/` | Character caps that fit JSON values into a char budget |
 | `dbmcp-miniglob` | `crates/miniglob/` | Case-folding glob matching for dotted name keys |
 | `dbmcp-shutdown` | `crates/shutdown/` | Shutdown signal; the same signal again exits at once |
-| `dbmcp-mysql` | `crates/mysql/` | MySQL/MariaDB backend handler and operations |
-| `dbmcp-postgres` | `crates/postgres/` | PostgreSQL backend handler and operations |
-| `dbmcp-sqlite` | `crates/sqlite/` | SQLite backend handler and operations |
+| `dbmcp-mysql` | `crates/mysql/` | MySQL/MariaDB backend and operations |
+| `dbmcp-postgres` | `crates/postgres/` | PostgreSQL backend and operations |
+| `dbmcp-sqlite` | `crates/sqlite/` | SQLite backend and operations |
 | `dbmcp-ner` | `crates/ner/` | Named entity recognition over ONNX Runtime |
 | `dbmcp-privacy` | `crates/privacy/` | Sensitive-data detection and anonymisation of query output |
 | `dbmcp-policy` | `crates/policy/` | Column-rule planning and fail-closed enforcement for `privacy.rules` |

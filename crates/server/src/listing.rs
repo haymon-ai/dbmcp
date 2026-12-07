@@ -11,7 +11,7 @@
 //! errors surface as serde errors, which rmcp reports as a tool result
 //! with `isError: true` when parsing tool arguments.
 //!
-//! Handlers page their results through two entry points: [`paginate`]
+//! Backends page their results through two entry points: [`paginate`]
 //! for any row type, and [`list_objects`] for the brief/detailed `objects`
 //! tool. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
 //! `OFFSET`, then trim the one-row lookahead and derive the next cursor.

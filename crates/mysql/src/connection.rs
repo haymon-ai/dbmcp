@@ -148,7 +148,7 @@ impl MysqlConnection {
             pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
         }
         let read_only = config.read_only;
-        let backend = config.backend;
+        let kind = config.backend;
         let rules = self.rules;
         pool_ops = pool_ops.after_connect(move |conn, _meta| {
             let checked = Arc::clone(&checked);
@@ -156,7 +156,7 @@ impl MysqlConnection {
                 if read_only {
                     queries::session::read_only(&mut *conn).await?;
                 }
-                check_version(conn, &checked, backend, rules).await;
+                check_version(conn, &checked, kind, rules).await;
                 Ok(())
             })
         });

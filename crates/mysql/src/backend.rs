@@ -201,7 +201,7 @@ mod tests {
         .expect("backend builds in test")
     }
 
-    /// Handler whose config pins a specific database name.
+    /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> MysqlBackend {
         MysqlBackend::new(
             &database::Config {
@@ -291,7 +291,7 @@ mod tests {
     async fn hint_guards_run_whatever_the_backend() {
         use dbmcp_sql::SqlError;
 
-        for backend in [
+        for kind in [
             database::Backend::Mysql,
             database::Backend::Mariadb,
             database::Backend::Postgres,
@@ -299,7 +299,7 @@ mod tests {
         ] {
             let backend = MysqlBackend::new(
                 &database::Config {
-                    backend,
+                    backend: kind,
                     read_only: false,
                     ..base_config()
                 },
@@ -313,7 +313,7 @@ mod tests {
             assert_matches!(
                 write,
                 ToolError::Sql(SqlError::UnreadableCharacter),
-                "{backend:?}: {write}"
+                "{kind:?}: {write}"
             );
             let explain = backend
                 .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
@@ -322,7 +322,7 @@ mod tests {
             assert_matches!(
                 explain,
                 ToolError::Sql(SqlError::ExecutableCommentBlocked),
-                "{backend:?}: {explain}"
+                "{kind:?}: {explain}"
             );
         }
     }

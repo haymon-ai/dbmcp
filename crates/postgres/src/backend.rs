@@ -193,7 +193,7 @@ mod tests {
         .expect("backend builds in test")
     }
 
-    /// Handler whose config pins a specific database name.
+    /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> PostgresBackend {
         PostgresBackend::new(
             &database::Config {

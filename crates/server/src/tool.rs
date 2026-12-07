@@ -934,7 +934,7 @@ mod tests {
         assert_eq!(unmarked.data, None);
     }
 
-    /// Server with rmcp's default backends, to own a test peer.
+    /// Server with rmcp's default handlers, to own a test peer.
     struct Bare;
 
     impl rmcp::ServerHandler for Bare {}
