@@ -5,6 +5,7 @@ use sqlparser::ast::{Ident, ObjectName};
 use super::{mariadb, mysql, postgres, sqlite};
 use crate::dialect::Dialect;
 use crate::error::LineageError;
+use crate::model::{Builtin, Withheld};
 use crate::resolve::idents;
 
 /// Returns the dialect's built-in function names.
@@ -26,6 +27,16 @@ const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
+/// Returns the dialect's built-ins refused by name.
+const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
+    match dialect {
+        Dialect::Postgres => postgres::WITHHELD,
+        Dialect::Mysql => mysql::WITHHELD,
+        Dialect::Mariadb => mariadb::WITHHELD,
+        Dialect::Sqlite => sqlite::WITHHELD,
+    }
+}
+
 /// Returns a function or type name part case-folded the way the server resolves it.
 fn fold(dialect: Dialect, ident: &Ident) -> String {
     match dialect {
@@ -34,37 +45,53 @@ fn fold(dialect: Dialect, ident: &Ident) -> String {
     }
 }
 
-/// Resolves a called function to its recorded name, known flag, and set-returning flag.
+/// Resolves a called function to its recorded name, its class, and its set-returning flag.
 ///
-/// Known when the dialect lists the unqualified (or, on `PostgreSQL`,
-/// `pg_catalog.`-qualified) name. Matching is by name only, so a same-named
-/// user function is still reported known.
+/// Classed by the table that lists the unqualified (or, on `PostgreSQL`,
+/// `pg_catalog.`-qualified) name, [`Builtin::Unlisted`] when none does.
+/// Matching is by name only, so a same-named user function is classed as
+/// the built-in.
 ///
 /// # Errors
 ///
 /// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
-pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, bool, bool), LineageError> {
-    let (recorded, rows) = lookup(dialect, name, set_returning(dialect))?;
-    let (_, scalar) = lookup(dialect, name, names(dialect))?;
-    Ok((recorded, rows || scalar, rows))
+pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Builtin, bool), LineageError> {
+    let (recorded, bare) = folded(dialect, name)?;
+    let bare = bare.as_deref();
+    let rows = bare.is_some_and(|bare| set_returning(dialect).contains(&bare));
+    let builtin = if rows || bare.is_some_and(|bare| names(dialect).contains(&bare)) {
+        Builtin::Listed
+    } else if let Some(&(_, reason)) = withheld(dialect).iter().find(|(listed, _)| Some(*listed) == bare) {
+        Builtin::Withheld(reason)
+    } else {
+        Builtin::Unlisted
+    };
+    Ok((recorded, builtin, rows))
 }
 
 /// Looks up a written name in `table`, returning its recorded name and whether it is listed.
-///
-/// Listed when `table` holds the unqualified (or, on `PostgreSQL`,
-/// `pg_catalog.`-qualified) name, folded per dialect.
 ///
 /// # Errors
 ///
 /// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn lookup(dialect: Dialect, name: &ObjectName, table: &[&str]) -> Result<(String, bool), LineageError> {
-    let parts: Vec<String> = idents(name)?.iter().map(|p| fold(dialect, p)).collect();
-    let listed = match parts.as_slice() {
-        [name] => table.contains(&name.as_str()),
-        [schema, name] if dialect == Dialect::Postgres && schema == "pg_catalog" => table.contains(&name.as_str()),
-        _ => false,
+    let (recorded, bare) = folded(dialect, name)?;
+    Ok((recorded, bare.is_some_and(|bare| table.contains(&bare.as_str()))))
+}
+
+/// Folds a written name per dialect into its recorded name and the name the tables list.
+///
+/// The listed name is the unqualified (or, on `PostgreSQL`,
+/// `pg_catalog.`-qualified) name; `None` for any other qualified name.
+fn folded(dialect: Dialect, name: &ObjectName) -> Result<(String, Option<String>), LineageError> {
+    let mut parts: Vec<String> = idents(name)?.iter().map(|p| fold(dialect, p)).collect();
+    let recorded = parts.join(".");
+    let bare = match parts.as_slice() {
+        [_] => parts.pop(),
+        [schema, _] if dialect == Dialect::Postgres && schema == "pg_catalog" => parts.pop(),
+        _ => None,
     };
-    Ok((parts.join("."), listed))
+    Ok((recorded, bare))
 }
 
 /// Returns the `OUT` column names of a called `PostgreSQL` built-in that returns a record.
@@ -95,7 +122,9 @@ mod tests {
     #[test]
     fn names_are_lowercase_and_unique_per_dialect() {
         for dialect in DIALECTS {
-            let mut names = [names(dialect), set_returning(dialect)].concat();
+            let withheld = withheld(dialect).iter().map(|(name, _)| *name);
+            let mut names: Vec<_> = [names(dialect), set_returning(dialect)].concat();
+            names.extend(withheld);
             for name in &names {
                 assert_eq!(*name, name.to_lowercase(), "{dialect:?}: {name}");
             }
@@ -211,8 +240,8 @@ mod tests {
 
     /// Resolves a name written as `parts`, returning its recorded name and verdict.
     fn call(dialect: Dialect, parts: &[Ident]) -> (String, bool) {
-        let (name, known, _) = resolve(dialect, &ObjectName::from(parts.to_vec())).expect("resolve");
-        (name, known)
+        let (name, builtin, _) = resolve(dialect, &ObjectName::from(parts.to_vec())).expect("resolve");
+        (name, builtin == Builtin::Listed)
     }
 
     #[test]

@@ -35,8 +35,8 @@ use std::collections::BTreeMap;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Origin,
-    Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, StatementKind, Step, WrittenName, admit,
-    settle,
+    Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, StatementKind, Step, Variable,
+    WrittenName, admit, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
@@ -156,34 +156,65 @@ impl Probe {
     ///
     /// Session settings (`sql_mode` flags, multibyte client charsets) change
     /// how quotes and escapes lex; the parser reads user and system variables
-    /// (`@x`, `@@x`) as column names. Executable comments and characters the
+    /// (`@x`, `@@x`) as column names, and the host part of an account name
+    /// (`'u'@'h'`) after a quoted user. Executable comments and characters the
     /// tokenizer cannot read are refused before analysis, by
     /// [`validate_single_statement`].
-    fn mismatch(&self, sql: &str) -> Option<String> {
+    fn mismatch(&self, sql: &str) -> Option<Mismatch> {
         if let Some(mode) = LEXICAL_MODES.iter().find(|flag| {
             self.sql_mode
                 .split(',')
                 .any(|set| set.trim().eq_ignore_ascii_case(flag))
         }) {
-            return Some(format!("sql_mode {mode} is set"));
+            return Some(Mismatch::Lexical(format!("sql_mode {mode} is set")));
         }
         if LEXICAL_CHARSETS
             .iter()
             .any(|unsafe_charset| self.charset.eq_ignore_ascii_case(unsafe_charset))
         {
-            return Some(format!("client charset {}", self.charset));
+            return Some(Mismatch::Lexical(format!("client charset {}", self.charset)));
         }
         // A tokenizer error fails `analyze` too, which parses with the same dialect.
         let dialect = if self.mariadb { Dialect::Mariadb } else { Dialect::Mysql };
         let tokens = Tokenizer::new(dialect.parser(), sql).tokenize().ok()?;
-        tokens
-            .iter()
-            .any(|token| match token {
-                Token::Word(word) => word.quote_style.is_none() && word.value.starts_with('@'),
-                Token::AtSign => true,
-                _ => false,
-            })
-            .then(|| "user or system variable".into())
+        let mut tokens = tokens.iter().filter(|token| !matches!(token, Token::Whitespace(_)));
+        let mut previous = None;
+        let mut account = false;
+        while let Some(token) = tokens.next() {
+            let name = match token {
+                Token::Word(word) if word.quote_style.is_none() && word.value.starts_with('@') => word.value.as_str(),
+                Token::AtSign => "@",
+                _ => {
+                    previous = Some(token);
+                    continue;
+                }
+            };
+            // After a quoted user name, `@` separates the host of an account (`'u'@'h'`), not a variable.
+            if previous.take().is_some_and(quoted) {
+                account = true;
+                if matches!(token, Token::AtSign) {
+                    tokens.next();
+                }
+                continue;
+            }
+            let mut name = name.to_owned();
+            // A bare `@` or `@@` takes the next token as its name, as in `@'x'`.
+            if name.trim_start_matches('@').is_empty() {
+                name.push_str(&tokens.next().map_or_default(ToString::to_string));
+            }
+            let system = name.starts_with("@@");
+            // The server reads `@@scope.name` as one variable, whitespace and comments around the dot included.
+            if system
+                && let mut rest = tokens.clone()
+                && let Some(Token::Period) = rest.next()
+                && let Some(part @ Token::Word(_)) = rest.next()
+            {
+                name = format!("{name}.{part}");
+            }
+            let kind = if system { Variable::System } else { Variable::User };
+            return Some(Mismatch::Variable(kind, name));
+        }
+        account.then(|| Mismatch::Lexical("account name".into()))
     }
 
     /// Returns whether table and database names compare as written.
@@ -489,6 +520,22 @@ fn origins(columns: &[MySqlColumn], probe: &Probe, owners: &[Owner]) -> Vec<(usi
     origins
 }
 
+/// Returns whether `token` is a quoted string or name, as an account's user part can be.
+fn quoted(token: &Token) -> bool {
+    match token {
+        Token::SingleQuotedString(_) | Token::DoubleQuotedString(_) => true,
+        Token::Word(word) => word.quote_style.is_some(),
+        _ => false,
+    }
+}
+
+/// Why the server would read a statement unlike the parser.
+#[derive(Debug, PartialEq, Eq)]
+enum Mismatch {
+    Lexical(String),
+    Variable(Variable, String),
+}
+
 /// Analyzes `sql`, fetching missing relations for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes.
 ///
 /// Also returns the session probe and the relations it described.
@@ -502,8 +549,10 @@ async fn resolve(
     let mut analysis = Analysis::new(sql, backend);
     analysis.connected_to(probe.database.clone());
     analysis.creates_in(probe.database.as_deref().map(|database| probe.created(database)));
-    if let Some(reason) = probe.mismatch(sql) {
-        analysis.mismatch(reason);
+    match probe.mismatch(sql) {
+        Some(Mismatch::Lexical(reason)) => analysis.mismatch(reason),
+        Some(Mismatch::Variable(kind, name)) => analysis.variable(kind, name),
+        None => {}
     }
     let mut owners = Vec::new();
     let resolved = async {
@@ -794,8 +843,8 @@ mod tests {
         let mode = |sql_mode| session(sql_mode, "utf8mb4").mismatch("SELECT 1");
         assert_eq!(mode("STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION"), None);
         assert_eq!(
-            mode("STRICT_TRANS_TABLES,ANSI_QUOTES").as_deref(),
-            Some("sql_mode ANSI_QUOTES is set")
+            mode("STRICT_TRANS_TABLES,ANSI_QUOTES"),
+            Some(Mismatch::Lexical("sql_mode ANSI_QUOTES is set".into()))
         );
         // `sql_mode = ANSI` reads back expanded.
         assert!(mode("REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ONLY_FULL_GROUP_BY,ANSI").is_some());
@@ -812,12 +861,33 @@ mod tests {
     }
 
     #[test]
-    fn variables_mismatch_the_parser() {
+    fn variables_are_reported_as_written() {
         let sql = |sql| probe(0).mismatch(sql);
-        assert!(sql("SELECT @x := ssn AS a FROM users").is_some());
-        assert!(sql("SELECT @@version").is_some());
-        assert!(sql("SELECT @'x'").is_some());
+        let variable = |kind, name: &str| Some(Mismatch::Variable(kind, name.into()));
+        assert_eq!(sql("SELECT @x := ssn AS a FROM users"), variable(Variable::User, "@x"));
+        assert_eq!(sql("SELECT @@version"), variable(Variable::System, "@@version"));
+        assert_eq!(
+            sql("SELECT @@session /* c */ . warning_count"),
+            variable(Variable::System, "@@session.warning_count")
+        );
+        assert_eq!(sql("SELECT @'x'"), variable(Variable::User, "@'x'"));
+        assert_eq!(sql("SELECT @`x`"), variable(Variable::User, "@`x`"));
         assert_eq!(sql("SELECT `@x`, '@x' /* plain */ FROM t"), None);
+    }
+
+    #[test]
+    fn account_names_are_not_variables() {
+        let sql = |sql| probe(0).mismatch(sql);
+        let account = Some(Mismatch::Lexical("account name".into()));
+        assert_eq!(sql("SHOW GRANTS FOR 'root'@'localhost'"), account);
+        assert_eq!(sql("SHOW GRANTS FOR 'root'@localhost"), account);
+        assert_eq!(sql("SHOW GRANTS FOR `root`@`h`"), account);
+        assert_eq!(sql("CREATE DEFINER='app'@'%' VIEW v AS SELECT 1"), account);
+        assert_eq!(sql("SHOW GRANTS FOR root@localhost"), None);
+        assert_eq!(
+            sql("CREATE DEFINER='app'@'%' VIEW v AS SELECT @x"),
+            Some(Mismatch::Variable(Variable::User, "@x".into()))
+        );
     }
 
     fn found(kind: &str, body: Option<&str>) -> Found {

@@ -79,12 +79,13 @@ mod relation;
 mod tests;
 
 pub use dbmcp_sql_lineage::{
-    Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, WrittenName,
+    Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, Withheld,
+    WrittenName,
 };
 
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
 pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
-pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit};
+pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit, Variable};
 pub use self::planned::Planned;
 pub use self::relation::RelationRef;

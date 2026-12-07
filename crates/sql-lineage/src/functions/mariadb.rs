@@ -2,6 +2,8 @@
 //!
 //! Seeded from the `MariaDB` 11.8 function reference and `mysql.help_topic`.
 
+use crate::model::Withheld;
+
 /// The `MariaDB` built-in function names, lowercase.
 pub(super) const NAMES: &[&str] = &[
     // String.
@@ -260,4 +262,23 @@ pub(super) const NAMES: &[&str] = &[
     "percentile_disc",
     "rank",
     "row_number",
+];
+
+/// Built-ins refused by name, with the reason, lowercase.
+pub(super) const WITHHELD: &[(&str, Withheld)] = &[
+    ("connection_id", Withheld::State),
+    ("current_role", Withheld::State),
+    ("current_user", Withheld::State),
+    ("database", Withheld::State),
+    ("found_rows", Withheld::State),
+    ("last_insert_id", Withheld::State),
+    ("lastval", Withheld::State),
+    ("row_count", Withheld::State),
+    ("schema", Withheld::State),
+    ("session_user", Withheld::State),
+    ("system_user", Withheld::State),
+    ("user", Withheld::State),
+    ("version", Withheld::State),
+    ("benchmark", Withheld::Delay),
+    ("sleep", Withheld::Delay),
 ];

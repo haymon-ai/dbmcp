@@ -474,8 +474,8 @@ impl Ctx<'_> {
         if !matches!(parameters, FunctionArguments::None) {
             return Err(unsupported("parametric function"));
         }
-        let (name, known, rows) = functions::resolve(self.dialect, name)?;
-        self.call(name, known);
+        let (name, builtin, rows) = functions::resolve(self.dialect, name)?;
+        self.call(name, builtin);
         // Collect a set-returning call's arguments apart, so they can be referenced alone.
         let mut own = Sources::new();
         let outer = acc;

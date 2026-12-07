@@ -2,9 +2,10 @@
 //!
 //! Left out on purpose: built-ins that run SQL text, read relations, files or
 //! settings, report session state, quote arguments in errors, or have side
-//! effects. Calls the parser models as their own expressions (`cast`,
-//! `extract`, `trim`, …) never reach the lookup; a cast's target type
-//! resolves against [`crate::types`] instead.
+//! effects. Those that only report state outside the statement or delay it
+//! sit in each dialect's `WITHHELD` table, so a refusal can name them. Calls the parser models
+//! as their own expressions (`cast`, `extract`, `trim`, …) never reach the
+//! lookup; a cast's target type resolves against [`crate::types`] instead.
 
 mod mariadb;
 mod mysql;

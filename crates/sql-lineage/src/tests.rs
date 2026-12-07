@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::{
-    Catalog, CatalogColumn, Composite, CompositeField, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage,
-    LineageError, NamePart, Origin, Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind,
+    Builtin, Catalog, CatalogColumn, Composite, CompositeField, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage,
+    LineageError, NamePart, Origin, Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind, Withheld,
     WrittenName, analyze,
 };
 
@@ -371,7 +371,7 @@ fn relations_and_functions_are_recorded() {
     assert_eq!(used, vec!["users"]);
     let function = lineage.functions.first().expect("function");
     assert_eq!(function.name, "lower");
-    assert!(function.known);
+    assert_eq!(function.builtin, Builtin::Listed);
 }
 
 #[test]
@@ -387,9 +387,8 @@ fn known_and_unknown_functions_both_carry_argument_sources() {
             col("public.lower(id)", &["users.id"]),
         ]
     );
-    let known: Vec<_> = lineage.functions.iter().map(|f| (f.name.as_str(), f.known)).collect();
     assert_eq!(
-        known,
+        functions(&lineage),
         vec![
             ("leak", false),
             ("lower", true),
@@ -399,9 +398,111 @@ fn known_and_unknown_functions_both_carry_argument_sources() {
     );
 }
 
+#[test]
+fn built_ins_that_read_state_or_time_are_classified_apart() {
+    let cases: &[(&str, Dialect, &str, Builtin)] = &[
+        (
+            "SELECT LAST_INSERT_ID()",
+            Dialect::Mysql,
+            "last_insert_id",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT ROW_COUNT()",
+            Dialect::Mysql,
+            "row_count",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT FOUND_ROWS()",
+            Dialect::Mariadb,
+            "found_rows",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT SLEEP(1)",
+            Dialect::Mysql,
+            "sleep",
+            Builtin::Withheld(Withheld::Delay),
+        ),
+        (
+            "SELECT BENCHMARK(1, 1)",
+            Dialect::Mariadb,
+            "benchmark",
+            Builtin::Withheld(Withheld::Delay),
+        ),
+        (
+            "SELECT current_setting('x')",
+            Dialect::Postgres,
+            "current_setting",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT changes()",
+            Dialect::Sqlite,
+            "changes",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT last_insert_rowid()",
+            Dialect::Sqlite,
+            "last_insert_rowid",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT CONNECTION_ID()",
+            Dialect::Mysql,
+            "connection_id",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT VERSION()",
+            Dialect::Mariadb,
+            "version",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT lastval()",
+            Dialect::Mariadb,
+            "lastval",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT pg_backend_pid()",
+            Dialect::Postgres,
+            "pg_backend_pid",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT current_database()",
+            Dialect::Postgres,
+            "current_database",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT sqlite_version()",
+            Dialect::Sqlite,
+            "sqlite_version",
+            Builtin::Withheld(Withheld::State),
+        ),
+        ("SELECT lower('a')", Dialect::Mysql, "lower", Builtin::Listed),
+        ("SELECT leak(1)", Dialect::Mysql, "leak", Builtin::Unlisted),
+        ("SELECT changes()", Dialect::Mysql, "changes", Builtin::Unlisted),
+    ];
+    for (sql, dialect, name, builtin) in cases {
+        let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
+        let function = lineage.functions.first().expect("function");
+        assert_eq!((function.name.as_str(), function.builtin), (*name, *builtin), "{sql}");
+    }
+}
+
 /// Renders recorded functions as sorted `(name, known)` pairs.
 fn functions(lineage: &Lineage) -> Vec<(&str, bool)> {
-    lineage.functions.iter().map(|f| (f.name.as_str(), f.known)).collect()
+    lineage
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f.builtin == Builtin::Listed))
+        .collect()
 }
 
 #[test]
@@ -508,7 +609,7 @@ fn value_exposing_built_ins_are_unknown() {
         let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
         let function = lineage.functions.first().expect("function");
         assert_eq!(function.name, *name, "{sql}");
-        assert!(!function.known, "{sql}");
+        assert_ne!(function.builtin, Builtin::Listed, "{sql}");
     }
 }
 

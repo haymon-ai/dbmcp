@@ -1,7 +1,7 @@
 //! Why the planner refused a statement, or a result did not fit its plan.
 
 use dbmcp_privacy::ShapeError;
-use dbmcp_sql_lineage::LineageError;
+use dbmcp_sql_lineage::{LineageError, Withheld};
 use dbmcp_types::privacy::Gate;
 use thiserror::Error;
 
@@ -13,8 +13,9 @@ pub const CATALOG_PASSES: usize = 16;
 
 /// A statement the column policy refuses to run, one variant per gate.
 ///
-/// Messages start with `column policy:` and name only the gate and catalog
-/// identifiers (columns, roles, functions, relations, views), never a rule.
+/// Messages start with `column policy:` and name only the gate, catalog
+/// identifiers (columns, roles, functions, relations, views), and SQL
+/// variables as written ([`Rejection::Variable`]), never a rule.
 /// Identifiers render as Rust string literals (`{:?}`): quoted, with control,
 /// invisible, and bidirectional characters, quotes, and backslashes escaped.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -27,6 +28,28 @@ pub enum Rejection {
     #[error("column policy: function {name:?} is not a known built-in")]
     UnknownFunction {
         /// The function name, case-folded per dialect.
+        name: String,
+    },
+
+    /// A built-in left out of the dialect's tables on purpose, for `reason`.
+    #[error("column policy: function {name:?} is refused while column rules exist ({})", .reason.as_str())]
+    WithheldFunction {
+        /// The function name, case-folded per dialect.
+        name: String,
+        /// Why the built-in is left out.
+        reason: Withheld,
+    },
+
+    /// A user or system variable, which the parser reads as a column name.
+    #[error(
+        "column policy: {} {name:?} is refused while column rules exist{}",
+        .kind.as_str(),
+        if matches!(.kind, Variable::User) { " (it carries values between statements)" } else { "" }
+    )]
+    Variable {
+        /// User or system variable.
+        kind: Variable,
+        /// The variable as written, scope included.
         name: String,
     },
 
@@ -200,8 +223,9 @@ impl Rejection {
     pub const fn gate(&self) -> Gate {
         match self {
             Self::Lineage(_) | Self::CatalogPasses => Gate::Lineage,
-            Self::UnknownFunction { .. } => Gate::Function,
+            Self::UnknownFunction { .. } | Self::WithheldFunction { .. } => Gate::Function,
             Self::UnknownType { .. } => Gate::Type,
+            Self::Variable { .. } => Gate::Variable,
             Self::DeniedRelation { .. } => Gate::Relation,
             Self::DeniedStatement => Gate::Statement,
             Self::Explain { .. } => Gate::Explain,
@@ -232,6 +256,8 @@ impl Rejection {
             | Self::Conflict { .. }
             | Self::WildcardWrite => false,
             Self::UnknownFunction { .. }
+            | Self::WithheldFunction { .. }
+            | Self::Variable { .. }
             | Self::UnknownType { .. }
             | Self::DeniedRelation { .. }
             | Self::Explain { .. }
@@ -255,6 +281,26 @@ impl Rejection {
             tracing::info!(target: "dbmcp::policy", gate, "column policy: statement refused");
         }
         self
+    }
+}
+
+/// The kind of variable a statement reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variable {
+    /// A user variable (`@x`).
+    User,
+    /// A system variable (`@@x`).
+    System,
+}
+
+impl Variable {
+    /// The kind as the refusal names it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user variable",
+            Self::System => "system variable",
+        }
     }
 }
 

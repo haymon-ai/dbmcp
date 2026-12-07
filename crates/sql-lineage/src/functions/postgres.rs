@@ -4,6 +4,8 @@
 //! parser reports as functions (`coalesce`, `row`, `current_date`, …) are
 //! listed too.
 
+use crate::model::Withheld;
+
 /// The `PostgreSQL` built-in function names, lowercase.
 pub(super) const NAMES: &[&str] = &[
     // Mathematical.
@@ -321,4 +323,30 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
     ("json_each_text", &["key", "value"]),
     ("jsonb_each", &["key", "value"]),
     ("jsonb_each_text", &["key", "value"]),
+];
+
+/// Built-ins refused by name, with the reason, lowercase.
+pub(super) const WITHHELD: &[(&str, Withheld)] = &[
+    ("current_catalog", Withheld::State),
+    ("current_database", Withheld::State),
+    ("current_role", Withheld::State),
+    ("current_schema", Withheld::State),
+    ("current_schemas", Withheld::State),
+    ("current_setting", Withheld::State),
+    ("current_user", Withheld::State),
+    ("currval", Withheld::State),
+    ("inet_client_addr", Withheld::State),
+    ("inet_client_port", Withheld::State),
+    ("inet_server_addr", Withheld::State),
+    ("inet_server_port", Withheld::State),
+    ("lastval", Withheld::State),
+    ("pg_backend_pid", Withheld::State),
+    ("pg_conf_load_time", Withheld::State),
+    ("pg_postmaster_start_time", Withheld::State),
+    ("session_user", Withheld::State),
+    ("user", Withheld::State),
+    ("version", Withheld::State),
+    ("pg_sleep", Withheld::Delay),
+    ("pg_sleep_for", Withheld::Delay),
+    ("pg_sleep_until", Withheld::Delay),
 ];

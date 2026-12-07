@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dbmcp_miniglob::{eq_folded, fold};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
-    Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
+    Builtin, Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
 };
 use dbmcp_types::privacy::{self, ColumnRule};
 
@@ -66,12 +66,19 @@ pub(crate) fn touches_ruled(lineage: &Lineage, config: &privacy::Config, names: 
     ruled_relation(lineage, config, names).is_some()
 }
 
-/// Refuses a called function or cast target type missing from the dialect's tables.
+/// Refuses a called function or cast target type the dialect's tables do not list.
 fn built_ins(lineage: &Lineage) -> Result<(), Rejection> {
-    if let Some(function) = lineage.functions.iter().find(|function| !function.known) {
-        return Err(Rejection::UnknownFunction {
+    if let Some(rejection) = lineage.functions.iter().find_map(|function| match function.builtin {
+        Builtin::Listed => None,
+        Builtin::Withheld(reason) => Some(Rejection::WithheldFunction {
             name: function.name.clone(),
-        });
+            reason,
+        }),
+        Builtin::Unlisted => Some(Rejection::UnknownFunction {
+            name: function.name.clone(),
+        }),
+    }) {
+        return Err(rejection);
     }
     if let Some(cast) = lineage.types.iter().find(|cast| !cast.known) {
         return Err(Rejection::UnknownType {

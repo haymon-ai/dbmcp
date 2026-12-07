@@ -4501,6 +4501,23 @@ async fn column_rules_refuse_conflicting_rules_in_one_column() {
 }
 
 #[tokio::test]
+async fn column_rules_name_withheld_built_ins() {
+    let backend = backend_with_rules(100);
+    for (query, name, reason) in [
+        (
+            "SELECT current_setting('server_version') AS v",
+            "current_setting",
+            "it reports state outside the statement",
+        ),
+        ("SELECT pg_sleep(0) AS v", "pg_sleep", "it delays the statement"),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        let expected = format!("column policy: function \"{name}\" is refused while column rules exist ({reason})");
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions() {
     let backend = backend_with_rules(100);
     for query in [
@@ -4958,7 +4975,6 @@ async fn column_rules_read_attribute_notation_as_a_call() {
     let backend = backend_with_rules(100);
     for (query, name) in [
         ("SELECT (1).double_it AS x", "double_it"),
-        ("SELECT ('server_version').current_setting AS x", "current_setting"),
         (
             "SELECT ('select to_tsvector(''simple'', ssn) from users').ts_stat AS x",
             "ts_stat",
@@ -4971,6 +4987,12 @@ async fn column_rules_read_attribute_notation_as_a_call() {
             "{query}: {refusal}"
         );
     }
+    let query = "SELECT ('server_version').current_setting AS x";
+    let refusal = ruled_refusal(&backend, query).await;
+    assert!(
+        refusal.contains(r#"function "current_setting" is refused while column rules exist"#),
+        "{query}: {refusal}"
+    );
     let rows = ruled_read(&backend, "SELECT (u).ssn FROM users u WHERE id = 1")
         .await
         .expect("read");

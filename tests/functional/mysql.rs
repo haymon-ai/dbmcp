@@ -5244,6 +5244,34 @@ async fn column_rules_refuse_conflicting_rules_in_one_column() {
 }
 
 #[tokio::test]
+async fn column_rules_name_withheld_built_ins() {
+    let backend = ruled_backend(None, 100);
+    for (query, name, reason) in [
+        (
+            "SELECT LAST_INSERT_ID() AS v",
+            "last_insert_id",
+            "it reports state outside the statement",
+        ),
+        (
+            "SELECT ROW_COUNT() AS v",
+            "row_count",
+            "it reports state outside the statement",
+        ),
+        (
+            "SELECT FOUND_ROWS() AS v",
+            "found_rows",
+            "it reports state outside the statement",
+        ),
+        ("SELECT SLEEP(0) AS v", "sleep", "it delays the statement"),
+        ("SELECT BENCHMARK(1, 1) AS v", "benchmark", "it delays the statement"),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        let expected = format!("column policy: function \"{name}\" is refused while column rules exist ({reason})");
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions_and_denied_relations() {
     let backend = ruled_backend(None, 100);
     for (query, reason) in [
@@ -5754,9 +5782,23 @@ async fn column_rules_refuse_multi_statement_writes_and_executable_comments() {
 async fn column_rules_refuse_variables() {
     let backend = ruled_backend(None, 100);
     let refusal = ruled_write_refusal(&backend, "UPDATE audit SET note = @x WHERE id = 2").await;
-    assert!(refusal.contains("column policy"), "{refusal}");
-    let refusal = ruled_refusal(&backend, "SELECT @@version AS v").await;
-    assert!(refusal.contains("column policy"), "{refusal}");
+    assert!(
+        refusal.contains(
+            r#"column policy: user variable "@x" is refused while column rules exist (it carries values between statements)"#
+        ),
+        "{refusal}"
+    );
+    for (query, name) in [
+        ("SELECT @@version AS v", "@@version"),
+        ("SELECT @@SESSION.warning_count AS v", "@@SESSION.warning_count"),
+        ("SELECT @@session/**/.warning_count AS v", "@@session.warning_count"),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        assert!(
+            refusal.contains(&format!("column policy: system variable \"{name}\" is refused")),
+            "{query}: {refusal}"
+        );
+    }
 }
 
 #[tokio::test]
