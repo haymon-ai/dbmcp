@@ -556,11 +556,9 @@ fn quoted_keyword_names_a_column() {
     assert_eq!(columns(&lineage), [col("current_user", &["t.current_user"])]);
 }
 
-/// A statement, its expected output columns with their sources, and its expected references.
-type Case<'a> = (&'a str, &'a [(&'a str, &'a [&'a str])], &'a [(&'a str, Role)]);
-
 #[test]
 fn system_variables_carry_no_sources() {
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a [&'a str])], &'a [(&'a str, Role)]);
     let cases: &[Case<'_>] = &[
         ("SELECT @@version", &[("@@version", &[])], &[]),
         ("SELECT @@GLOBAL.version AS v", &[("v", &[])], &[]),

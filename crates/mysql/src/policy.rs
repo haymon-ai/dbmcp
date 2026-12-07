@@ -65,12 +65,10 @@ const LEXICAL_MODES: &[&str] = &["ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"];
 /// Client charsets whose multibyte characters may end in a `\` byte, hiding an escape.
 const LEXICAL_CHARSETS: &[&str] = &["big5", "cp932", "gb18030", "gbk", "sjis"];
 
-/// System variables that the server holds only per session.
+/// System variables held only per session on a supported `MySQL` or `MariaDB` version.
 ///
-/// The list joins both servers: a name is on it when it is session-only on
-/// one Supported `MySQL` or `MariaDB` version. They report state outside the statement, such as earlier statements'
-/// results (`warning_count`, `last_insert_id`), so column rules refuse them.
-/// A functional test checks the list against the server.
+/// They report state outside the statement (`warning_count`, `last_insert_id`),
+/// so column rules refuse them. A functional test checks the list against the server.
 const SESSION_ONLY_VARIABLES: &[&str] = &[
     "default_master_connection",
     "error_count",
@@ -197,11 +195,9 @@ impl Probe {
     /// Session settings (`sql_mode` flags, multibyte client charsets) change
     /// how quotes and escapes lex; the parser reads user variables (`@x`) as
     /// column names, and the host part of an account name (`'u'@'h'`) after a
-    /// quoted user. A system variable (`@@x`) is reported as a variable when a
-    /// name part is on [`SESSION_ONLY_VARIABLES`], and as a lexical mismatch
-    /// when a name part is not a plain name; lineage reads the others as values
-    /// from no column. Executable comments and characters the
-    /// tokenizer cannot read are refused before analysis, by
+    /// quoted user. A system variable (`@@x`) is reported when a name part is on
+    /// [`SESSION_ONLY_VARIABLES`] or is not [`plain`]. Executable comments and
+    /// characters the tokenizer cannot read are refused before analysis, by
     /// [`validate_single_statement`].
     fn mismatch(&self, sql: &str) -> Option<Mismatch> {
         if let Some(mode) = LEXICAL_MODES.iter().find(|flag| {
@@ -241,20 +237,19 @@ impl Probe {
                 continue;
             }
             let mut name = name.to_owned();
-            let mut parts = vec![name.trim_start_matches('@').to_owned()];
+            let mut first = name.trim_start_matches('@').to_owned();
             // A bare `@` or `@@` takes the next token as its name, as in `@'x'`.
-            if parts[0].is_empty() {
+            if first.is_empty() {
                 let next = tokens.next();
                 name.push_str(&next.map_or_default(ToString::to_string));
-                parts[0] = next.map_or_default(unquoted);
+                first = next.map_or_default(unquoted);
             }
+            let mut parts = vec![first];
             if !name.starts_with("@@") {
                 return Some(Mismatch::Variable(Variable::User, name));
             }
-            // The server reads `@@scope.name` and `@@scope.component.name` as one variable,
-            // whitespace and comments around each dot included. A part after a dot can
-            // also be a string (`@@session.'warning_count'`); any other token keeps its
-            // quotes or symbols and so fails `plain`.
+            // The server reads `@@scope[.component].name` as one variable, comments around
+            // each dot included; a part after a dot can be a string (`@@session.'x'`).
             loop {
                 let mut rest = tokens.clone();
                 let (Some(Token::Period), Some(part)) = (rest.next(), rest.next()) else {
@@ -270,7 +265,7 @@ impl Probe {
             if parts.iter().any(|part| !plain(part)) {
                 return Some(Mismatch::Lexical(format!("system variable name {name}")));
             }
-            // Checking the scope too is harmless: no scope keyword is on the list.
+            // Scope keywords are never on the list.
             if parts.iter().any(|part| session_only(part)) {
                 return Some(Mismatch::Variable(Variable::System, name));
             }
@@ -584,8 +579,7 @@ fn origins(columns: &[MySqlColumn], probe: &Probe, owners: &[Owner]) -> Vec<(usi
 
 /// Returns whether a system variable name part is a plain name.
 ///
-/// sqlparser keeps quote characters inside a `@@` word that the server ends
-/// at the quote, so a part with any other character can hide what the server reads.
+/// sqlparser keeps quote characters inside a `@@` word, which the server ends at the quote.
 fn plain(part: &str) -> bool {
     !part.is_empty()
         && part
@@ -600,7 +594,7 @@ fn session_only(part: &str) -> bool {
         .any(|variable| part.eq_ignore_ascii_case(variable))
 }
 
-/// Returns a name token's value without its quotes.
+/// Returns a word's value without quotes, or any other token as written.
 fn unquoted(token: &Token) -> String {
     match token {
         Token::Word(word) => word.value.clone(),
@@ -995,7 +989,6 @@ mod tests {
 
     #[test]
     fn string_name_parts_after_a_scope_are_read_as_names() {
-        // The server reads the name after a scope as an identifier or a string.
         let sql = |sql| probe(0).mismatch(sql);
         let system = |name: &str| Some(Mismatch::Variable(Variable::System, name.into()));
         assert_eq!(

@@ -5874,12 +5874,9 @@ async fn session_only_variables() -> Vec<String> {
              WHERE VARIABLE_NAME NOT IN (SELECT VARIABLE_NAME FROM performance_schema.global_variables)"
         }
     };
-    let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(query.into(), None, None, None)
+    let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    collect_all_paged_read_query(&backend, query)
         .await
-        .expect("session-only variables");
-    response
-        .rows
         .iter()
         .map(|row| row["n"].as_str().expect("variable name is text").to_lowercase())
         .collect()
@@ -5897,7 +5894,7 @@ async fn column_rules_refuse_variables() {
     );
     let names = session_only_variables().await;
     assert!(names.iter().any(|name| name == "warning_count"), "{names:?}");
-    let mut cases: Vec<(String, String)> = names
+    let cases = names
         .iter()
         .flat_map(|name| {
             [
@@ -5905,15 +5902,13 @@ async fn column_rules_refuse_variables() {
                 (format!("SELECT @@SESSION.{name} AS v"), format!("@@SESSION.{name}")),
             ]
         })
-        .collect();
-    cases.push((
-        "SELECT @@session/**/.warning_count AS v".into(),
-        "@@session.warning_count".into(),
-    ));
-    cases.push((
-        "SELECT @@session.'warning_count' AS v".into(),
-        "@@session.'warning_count'".into(),
-    ));
+        .chain(
+            [
+                ("SELECT @@session/**/.warning_count AS v", "@@session.warning_count"),
+                ("SELECT @@session.'warning_count' AS v", "@@session.'warning_count'"),
+            ]
+            .map(|(query, name)| (query.to_owned(), name.to_owned())),
+        );
     for (query, name) in cases {
         let refusal = ruled_refusal(&backend, &query).await;
         assert!(

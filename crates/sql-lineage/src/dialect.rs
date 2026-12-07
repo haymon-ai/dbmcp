@@ -87,11 +87,8 @@ impl Dialect {
         }
     }
 
-    /// Returns whether a name whose first part is `first` reads a system variable.
-    ///
-    /// `MySQL` and `MariaDB` read an unquoted `@@name`, `@@scope.name` or
-    /// `@@scope.component.name` as a system variable; sqlparser reads it as a
-    /// column. Quoted, it names a column.
+    /// Returns whether a name whose first part is `first` is a `MySQL`/`MariaDB`
+    /// system variable (unquoted `@@…`), which sqlparser reads as a column.
     pub(crate) fn system_variable(self, first: &Ident) -> bool {
         matches!(self, Self::Mysql | Self::Mariadb) && first.quote_style.is_none() && first.value.starts_with("@@")
     }
