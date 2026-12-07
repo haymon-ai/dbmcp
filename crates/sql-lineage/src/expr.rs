@@ -9,7 +9,7 @@
 
 use sqlparser::ast::{
     AccessExpr, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList,
-    FunctionArguments, InTarget, ObjectName, Query, Subscript, WindowFrameBound, WindowSpec, WindowType,
+    FunctionArguments, Ident, InTarget, ObjectName, Query, Subscript, WindowFrameBound, WindowSpec, WindowType,
 };
 
 use std::sync::Arc;
@@ -652,20 +652,14 @@ fn attribute_call(root: &Expr, chain: &[AccessExpr], at: usize) -> Result<Expr, 
             access_chain: before.to_vec(),
         }
     };
-    let call = Expr::Function(Function {
-        name: ObjectName::from(vec![name.clone()]),
-        uses_odbc_syntax: false,
-        parameters: FunctionArguments::None,
-        args: FunctionArguments::List(FunctionArgumentList {
+    let call = call(
+        name.clone(),
+        FunctionArguments::List(FunctionArgumentList {
             duplicate_treatment: None,
             args: vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(arg))],
             clauses: Vec::new(),
         }),
-        filter: None,
-        null_treatment: None,
-        over: None,
-        within_group: Vec::new(),
-    });
+    );
     Ok(if after.is_empty() {
         call
     } else {
@@ -673,5 +667,19 @@ fn attribute_call(root: &Expr, chain: &[AccessExpr], at: usize) -> Result<Expr, 
             root: Box::new(call),
             access_chain: after.to_vec(),
         }
+    })
+}
+
+/// Returns a plain call of the unqualified function `name` with `args`.
+pub(crate) fn call(name: Ident, args: FunctionArguments) -> Expr {
+    Expr::Function(Function {
+        name: ObjectName::from(vec![name]),
+        uses_odbc_syntax: false,
+        parameters: FunctionArguments::None,
+        args,
+        filter: None,
+        null_treatment: None,
+        over: None,
+        within_group: Vec::new(),
     })
 }

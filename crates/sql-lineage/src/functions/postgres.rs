@@ -326,9 +326,6 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
 ];
 
 /// Built-ins that report the server or the connection, lowercase.
-///
-/// Listed only when the name is written unquoted: a quoted name can call
-/// a same-named user function where the built-in is grammar only.
 pub(super) const SESSION: &[&str] = &[
     "current_catalog",
     "current_database",
@@ -346,9 +343,7 @@ pub(super) const SESSION: &[&str] = &[
     "version",
 ];
 
-/// Built-ins the server calls without parentheses that sqlparser reads as names.
-///
-/// Lowercase reserved words, so an unquoted one never names a column.
+/// Built-ins the server also calls without parentheses, lowercase.
 pub(super) const KEYWORDS: &[&str] = &["current_role", "current_schema"];
 
 /// Built-ins refused by name, with the reason, lowercase.

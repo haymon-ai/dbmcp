@@ -466,30 +466,31 @@ fn built_ins_that_read_state_or_time_are_classified_apart() {
     }
 }
 
+/// Returns the class of each recorded function.
+fn builtins(lineage: &Lineage) -> Vec<Builtin> {
+    lineage.functions.iter().map(|f| f.builtin).collect()
+}
+
 #[test]
 fn session_information_built_ins_are_listed() {
-    let cases: &[(Dialect, &str)] = &[
-        (Dialect::Mysql, "SELECT VERSION()"),
-        (Dialect::Mysql, "SELECT DATABASE()"),
-        (Dialect::Mysql, "SELECT SCHEMA()"),
-        (Dialect::Mysql, "SELECT CONNECTION_ID()"),
-        (Dialect::Mysql, "SELECT CURRENT_USER()"),
-        (Dialect::Mysql, "SELECT CURRENT_USER"),
-        (Dialect::Mysql, "SELECT CURRENT_ROLE()"),
-        (Dialect::Mysql, "SELECT USER()"),
-        (Dialect::Mysql, "SELECT SESSION_USER()"),
-        (Dialect::Mysql, "SELECT SYSTEM_USER()"),
-        (Dialect::Mariadb, "SELECT VERSION()"),
-        (Dialect::Mariadb, "SELECT DATABASE()"),
-        (Dialect::Mariadb, "SELECT SCHEMA()"),
-        (Dialect::Mariadb, "SELECT CONNECTION_ID()"),
-        (Dialect::Mariadb, "SELECT CURRENT_USER()"),
-        (Dialect::Mariadb, "SELECT CURRENT_USER"),
-        (Dialect::Mariadb, "SELECT CURRENT_ROLE()"),
+    let mysql = [
+        "SELECT VERSION()",
+        "SELECT DATABASE()",
+        "SELECT SCHEMA()",
+        "SELECT CONNECTION_ID()",
+        "SELECT CURRENT_USER()",
+        "SELECT CURRENT_USER",
+        "SELECT CURRENT_ROLE()",
+        "SELECT USER()",
+        "SELECT SESSION_USER()",
+        "SELECT SYSTEM_USER()",
+    ];
+    let mut cases: Vec<(Dialect, &str)> = [Dialect::Mysql, Dialect::Mariadb]
+        .into_iter()
+        .flat_map(|dialect| mysql.map(|sql| (dialect, sql)))
+        .collect();
+    cases.extend([
         (Dialect::Mariadb, "SELECT CURRENT_ROLE"),
-        (Dialect::Mariadb, "SELECT USER()"),
-        (Dialect::Mariadb, "SELECT SESSION_USER()"),
-        (Dialect::Mariadb, "SELECT SYSTEM_USER()"),
         (Dialect::Postgres, "SELECT version()"),
         (Dialect::Postgres, "SELECT current_database()"),
         (Dialect::Postgres, "SELECT current_catalog"),
@@ -507,11 +508,10 @@ fn session_information_built_ins_are_listed() {
         (Dialect::Postgres, "SELECT inet_server_port()"),
         (Dialect::Sqlite, "SELECT sqlite_version()"),
         (Dialect::Sqlite, "SELECT sqlite_source_id()"),
-    ];
+    ]);
     for (dialect, sql) in cases {
-        let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
-        let builtins: Vec<_> = lineage.functions.iter().map(|f| f.builtin).collect();
-        assert_eq!(builtins, [Builtin::Listed], "{dialect:?}: {sql}");
+        let lineage = analyze(sql, dialect, &fixture()).expect(sql);
+        assert_eq!(builtins(&lineage), [Builtin::Listed], "{dialect:?}: {sql}");
     }
 }
 
@@ -526,8 +526,7 @@ fn bare_keyword_calls_in_view_bodies_are_listed() {
     for (dialect, body) in cases {
         let catalog = with_view(fixture(), None, "v", &["r"], body);
         let lineage = analyze("SELECT r FROM v", dialect, &catalog).expect(body);
-        let builtins: Vec<_> = lineage.functions.iter().map(|f| f.builtin).collect();
-        assert_eq!(builtins, [Builtin::Listed], "{dialect:?}: {body}");
+        assert_eq!(builtins(&lineage), [Builtin::Listed], "{dialect:?}: {body}");
     }
 }
 
@@ -545,8 +544,7 @@ fn quoted_session_information_names_are_unknown() {
     ];
     for (dialect, sql) in cases {
         let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
-        let builtins: Vec<_> = lineage.functions.iter().map(|f| f.builtin).collect();
-        assert_eq!(builtins, [Builtin::Unlisted], "{dialect:?}: {sql}");
+        assert_eq!(builtins(&lineage), [Builtin::Unlisted], "{dialect:?}: {sql}");
     }
 }
 

@@ -2,12 +2,12 @@
 
 use core::ops::ControlFlow;
 
-use sqlparser::ast::{Expr, Function, FunctionArguments, Ident, ObjectName, Statement, visit_expressions_mut};
+use sqlparser::ast::{Expr, FunctionArguments, Ident, Statement, visit_expressions_mut};
 use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError};
 
-use crate::functions;
+use crate::{expr, functions};
 
 /// The database dialect a statement is written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,16 +34,7 @@ impl Dialect {
             if let Expr::Identifier(id) = expr
                 && functions::keyword_call(self, id)
             {
-                *expr = Expr::Function(Function {
-                    name: ObjectName::from(vec![id.clone()]),
-                    uses_odbc_syntax: false,
-                    parameters: FunctionArguments::None,
-                    args: FunctionArguments::None,
-                    filter: None,
-                    null_treatment: None,
-                    over: None,
-                    within_group: Vec::new(),
-                });
+                *expr = expr::call(id.clone(), FunctionArguments::None);
             }
             ControlFlow::Continue(())
         });

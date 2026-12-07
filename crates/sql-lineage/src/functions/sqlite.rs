@@ -111,9 +111,6 @@ pub(super) const NAMES: &[&str] = &[
 pub(super) const SET_RETURNING: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
 /// Built-ins that report the server or the connection, lowercase.
-///
-/// Listed only when the name is written unquoted: a quoted name can call
-/// a same-named user function where the built-in is grammar only.
 pub(super) const SESSION: &[&str] = &["sqlite_source_id", "sqlite_version"];
 
 /// Built-ins refused by name, with the reason, lowercase.

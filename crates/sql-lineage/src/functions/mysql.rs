@@ -244,9 +244,6 @@ pub(super) const NAMES: &[&str] = &[
 ];
 
 /// Built-ins that report the server or the connection, lowercase.
-///
-/// Listed only when the name is written unquoted: a quoted name can call
-/// a same-named user function where the built-in is grammar only.
 pub(super) const SESSION: &[&str] = &[
     "connection_id",
     "current_role",
@@ -259,9 +256,7 @@ pub(super) const SESSION: &[&str] = &[
     "version",
 ];
 
-/// Built-ins the server also calls when written without parentheses, lowercase.
-///
-/// Reserved words, so an unquoted one never names a column.
+/// Built-ins the server also calls without parentheses, lowercase.
 pub(super) const KEYWORDS: &[&str] = &["current_user"];
 
 /// Built-ins refused by name, with the reason, lowercase.
