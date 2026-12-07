@@ -251,11 +251,8 @@ impl Ctx<'_> {
 
     /// Adds the sources of a field access or subscript chain.
     ///
-    /// On `PostgreSQL`, `x.name` is a field only when `x` provably has a
-    /// field `name` (see [`Ctx::shape`]); the server then picks the field
-    /// over any function. Every other `x.name` is the call `name(x)`, which
-    /// the built-in function gate decides. Kept out of [`Ctx::expr_inner`]
-    /// so its locals do not grow every recursion frame.
+    /// On `PostgreSQL`, an unproven `x.name` is checked as the call `name(x)`.
+    /// Kept out of [`Ctx::expr_inner`] so its locals do not grow every recursion frame.
     fn field_access(
         &mut self,
         root: &Expr,
@@ -267,7 +264,7 @@ impl Ctx<'_> {
         let rooted = self.rooted(root, access_chain, level, clause)?;
         if let Steps::Call(at) = steps(self.dialect, rooted.shape.as_deref(), rooted.rest)? {
             if self.dialect != Dialect::Postgres {
-                // An unbound root reports first.
+                // Report an unbound root before the unsupported access.
                 if rooted.sources.is_none() {
                     self.expr(root, level, clause, acc)?;
                 }
@@ -361,11 +358,7 @@ impl Ctx<'_> {
         }
         match expr {
             Expr::Nested(inner) => self.shape(inner, level, clause),
-            Expr::Identifier(id) => level.bind_column(clause, &[], id).ok()?.2,
-            Expr::CompoundIdentifier(parts) => {
-                let (name, qualifier) = parts.split_last()?;
-                level.bind_column(clause, qualifier, name).ok()?.2
-            }
+            Expr::Identifier(_) | Expr::CompoundIdentifier(_) => self.rooted(expr, &[], level, clause).ok()?.shape,
             Expr::Tuple(items) => Some(self.row(items.iter(), level, clause)),
             Expr::Function(function) => self.call_shape(function, level, clause),
             Expr::CompoundFieldAccess { root, access_chain } => {
@@ -585,9 +578,7 @@ impl Ctx<'_> {
 
 /// What the root of a field access chain binds.
 struct Rooted<'a> {
-    /// The value's sources, when the root bound from the catalog.
-    ///
-    /// `None` when the root expression is walked instead.
+    /// The value's sources when the root bound from the catalog; `None` walks the root instead.
     sources: Option<Sources>,
     /// The bound value's proven composite type.
     shape: Option<Arc<Composite>>,

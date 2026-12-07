@@ -60,46 +60,18 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
 /// whether an array level was crossed. The walk starts only for a domain or
 /// an array, so a plain type costs one `pg_type` lookup.
 macro_rules! composite_of_attribute {
-    ($alias:literal) => {
-        concat!(
-            "LEFT JOIN pg_type AS ",
-            $alias,
-            "o ON ",
-            $alias,
-            "o.oid = a.atttypid \
-             LEFT JOIN LATERAL (SELECT ",
-            $alias,
-            "o.typrelid AS relid, false AS arr \
-               WHERE ",
-            $alias,
-            "o.typtype = 'c' \
-             UNION ALL (WITH RECURSIVE r(oid, arr, n) AS ( \
-               SELECT CASE WHEN ",
-            $alias,
-            "o.typtype = 'd' THEN ",
-            $alias,
-            "o.typbasetype \
-                 ELSE ",
-            $alias,
-            "o.typelem END, ",
-            $alias,
-            "o.typtype <> 'd', 1 \
-               WHERE ",
-            $alias,
-            "o.typtype = 'd' OR (",
-            $alias,
-            "o.typlen = -1 AND ",
-            $alias,
-            "o.typelem <> 0) \
-               UNION ALL SELECT CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.typelem END, \
-                 r.arr OR t.typtype <> 'd', r.n + 1 \
-               FROM r JOIN pg_type AS t ON t.oid = r.oid \
-               WHERE r.n < 16 AND (t.typtype = 'd' OR (t.typlen = -1 AND t.typelem <> 0 AND NOT r.arr))) \
-             SELECT t.typrelid, r.arr FROM r JOIN pg_type AS t ON t.oid = r.oid \
-             WHERE t.typtype = 'c')) AS ",
-            $alias,
-            " ON true "
-        )
+    () => {
+        "LEFT JOIN pg_type AS tyo ON tyo.oid = a.atttypid \
+         LEFT JOIN LATERAL (SELECT tyo.typrelid AS relid, false AS arr WHERE tyo.typtype = 'c' \
+         UNION ALL (WITH RECURSIVE r(oid, arr, n) AS ( \
+           SELECT CASE WHEN tyo.typtype = 'd' THEN tyo.typbasetype ELSE tyo.typelem END, tyo.typtype <> 'd', 1 \
+           WHERE tyo.typtype = 'd' OR (tyo.typlen = -1 AND tyo.typelem <> 0) \
+           UNION ALL SELECT CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.typelem END, \
+             r.arr OR t.typtype <> 'd', r.n + 1 \
+           FROM r JOIN pg_type AS t ON t.oid = r.oid \
+           WHERE r.n < 16 AND (t.typtype = 'd' OR (t.typlen = -1 AND t.typelem <> 0 AND NOT r.arr))) \
+         SELECT t.typrelid, r.arr FROM r JOIN pg_type AS t ON t.oid = r.oid \
+         WHERE t.typtype = 'c')) AS ty ON true "
     };
 }
 
@@ -164,7 +136,7 @@ const RESOLVE: &str = concat!(
                AND NOT d.attisdropped \
              LEFT JOIN pg_type AS t ON t.oid = d.atttypid) AS f \
            ",
-    composite_of_attribute!("ty"),
+    composite_of_attribute!(),
     " \
            WHERE a.attrelid = c.oid AND a.attnum <> 0 AND NOT a.attisdropped) AS cols ON true \
      LEFT JOIN LATERAL (WITH RECURSIVE \
@@ -283,9 +255,7 @@ pub(crate) async fn resolve(
         .collect()
 }
 
-/// The composite facts of one [`RESOLVE`] row, after [`Writes`].
-///
-/// Per column: its composite type's relation OID, and whether it is an array of it.
+/// Per column of one [`RESOLVE`] row, after [`Writes`]: its composite type's relation OID and array flag.
 pub(crate) type Shapes = (Vec<Option<i64>>, Vec<bool>);
 
 /// Reads the [`Writes`] columns of one [`RESOLVE`] row.
@@ -306,27 +276,25 @@ fn writes(row: &PgRow) -> Result<Writes, sqlx::Error> {
 
 /// Reads the fields of each composite type in `$1`, transitively.
 ///
-/// `$1` holds relation OIDs; the walk also reads every composite type a
-/// field reaches. Per field that is not dropped, in attribute order: the owning type's
-/// relation OID, the field name, and the field's own composite type and
-/// array flag (see `composite_of_attribute`). `UNION` ends the walk on
-/// types already reached.
+/// `$1` holds relation OIDs. Per field that is not dropped, in attribute
+/// order: the owning type's relation OID, the field name, and the field's
+/// own composite type and array flag (see `composite_of_attribute`).
 const FIELDS: &str = concat!(
     "WITH RECURSIVE walk(relid) AS (SELECT unnest($1::int8[])::oid \
        UNION SELECT ty.relid FROM walk \
        JOIN pg_attribute AS a ON a.attrelid = walk.relid AND a.attnum > 0 AND NOT a.attisdropped ",
-    composite_of_attribute!("ty"),
+    composite_of_attribute!(),
     "WHERE ty.relid IS NOT NULL) \
      SELECT walk.relid::int8, a.attname::text, ty.relid::int8, coalesce(ty.arr, false) FROM walk \
      JOIN pg_attribute AS a ON a.attrelid = walk.relid AND a.attnum > 0 AND NOT a.attisdropped ",
-    composite_of_attribute!("ty"),
+    composite_of_attribute!(),
     "ORDER BY walk.relid, a.attnum"
 );
 
 /// One [`FIELDS`] row: owner, field name, the field's composite type, array flag.
 pub(crate) type Field = (i64, String, Option<i64>, bool);
 
-/// Reads the fields of each composite type of `relids`, transitively.
+/// Runs [`FIELDS`] for `relids`.
 ///
 /// # Errors
 ///

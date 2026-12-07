@@ -368,14 +368,14 @@ async fn fetch(
         .map(|(_, reference)| (reference.schema.as_deref(), reference.name.as_str()))
         .collect();
     let rows = queries::policy::resolve(&mut *conn, &references).await?;
-    let relids: BTreeSet<i64> = rows
+    let relids: Vec<i64> = rows
         .iter()
         .flat_map(|(_, _, (composites, _))| composites.iter().flatten().copied())
         .collect();
     let mut composites = if relids.is_empty() {
         Composites::default()
     } else {
-        Composites::new(queries::policy::fields(&mut *conn, relids.into_iter().collect()).await?)
+        Composites::new(queries::policy::fields(&mut *conn, relids).await?)
     };
     let mut entries = Vec::new();
     for ((name, reference), (row, writes, shapes)) in names.into_iter().zip(rows) {

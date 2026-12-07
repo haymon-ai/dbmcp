@@ -126,9 +126,7 @@ impl CatalogColumn {
 
 /// A `PostgreSQL` composite type, or an array of one, as a value's type.
 ///
-/// Domains are already resolved to their base types. The fields are the
-/// type's attributes that are not dropped; a list with fields missing only
-/// makes more field selections read as calls.
+/// Domains are resolved to their base types; `fields` omits dropped attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composite {
     /// Whether the value is an array of the composite type.
