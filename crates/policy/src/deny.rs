@@ -3,14 +3,14 @@
 //! They expose values outside the columns lineage tracks: column statistics,
 //! statement text of other sessions, locked key values, binary logs, raw
 //! pages, large objects, server settings and state, work counters, table
-//! checksums and sizes, and `SQLite` virtual and shadow tables. `MySQL`
+//! checksums, and `SQLite` virtual and shadow tables. `MySQL`
 //! `SHOW` forms are allowlisted instead. Names compare ASCII
 //! case-insensitively.
 
 use dbmcp_sql_lineage::{Dialect, Lineage, RelationKind, Show, SourceRef, StatementKind, WrittenName};
 
 use crate::error::Rejection;
-use crate::plan::relation_name;
+use crate::plan::{column_name, relation_name};
 use crate::relation::RelationRef;
 
 /// How a deny entry matches a relation name.
@@ -49,38 +49,28 @@ const MYSQL: &[(&str, Name)] = &[
     ("information_schema", Name::Prefix("innodb_")),
     // Replication errors quote row values.
     ("information_schema", Name::Is("slave_status")),
-    // Status counters grow with the work a statement does, and session
-    // variables such as `warning_count` and `last_insert_id` change with its
-    // result, both readable inside the statement.
+    // Counters of the work of a statement, and session variables that follow its result.
     ("information_schema", Name::Is("session_status")),
     ("information_schema", Name::Is("global_status")),
     ("information_schema", Name::Is("session_variables")),
     ("information_schema", Name::Is("system_variables")),
     ("information_schema", Name::Is("profiling")),
-    // `MariaDB` `userstat` and plugin counters of rows read and query times.
+    // `MariaDB` `userstat` and plugin counters.
     ("information_schema", Name::Is("table_statistics")),
     ("information_schema", Name::Is("index_statistics")),
     ("information_schema", Name::Is("user_statistics")),
     ("information_schema", Name::Is("client_statistics")),
     ("information_schema", Name::Prefix("query_response_time")),
     ("information_schema", Name::Prefix("thread_pool_")),
-    // Statement text, locks, and counters of waits, stages, and row reads:
-    // nearly every table measures work, so the schema is denied whole, and
-    // `sys` with it, whose views read it.
+    // Nearly every table quotes statements or counts work; `sys` views read them.
     ("performance_schema", Name::Any),
     ("sys", Name::Any),
     ("mysql", Name::Any),
 ];
 
-/// `MySQL` and `MariaDB` columns denied, by schema and relation.
-///
-/// Exact for `MyISAM` and Aria tables: the live checksum of the row data, and
-/// sizes that follow the lengths of the stored values.
-const MYSQL_COLUMNS: &[(&str, &[&str], &[&str])] = &[(
-    "information_schema",
-    &["tables", "partitions"],
-    &["checksum", "avg_row_length", "data_length", "index_length", "data_free"],
-)];
+/// `information_schema.TABLES` and `PARTITIONS` columns that track `MyISAM`
+/// and Aria row data exactly.
+const TABLE_SIZE_COLUMNS: &[&str] = &["checksum", "avg_row_length", "data_length", "index_length", "data_free"];
 
 /// `SQLite` relations denied in any schema, besides every virtual table.
 const SQLITE: &[&str] = &[
@@ -109,12 +99,11 @@ pub(crate) fn names(dialect: Dialect, names: &[(WrittenName, RelationRef)]) -> R
     })
 }
 
-/// Rejects a denied relation in `lineage`, then a denied column, then a denied `SHOW` form.
+/// Rejects a denied relation, column, or `SHOW` form in `lineage`.
 ///
 /// Every `SQLite` virtual table is denied. Every `PostgreSQL` `SHOW` reads
 /// a setting; `MySQL` and `MariaDB` allow the listed [`Show`] forms that
-/// replay no values and read no status counters, session variables, or
-/// table checksums and sizes.
+/// neither replay values nor follow row data.
 ///
 /// # Errors
 ///
@@ -140,7 +129,7 @@ pub(crate) fn lineage(dialect: Dialect, lineage: &Lineage) -> Result<(), Rejecti
             .find(|source| denied_column(source))
     {
         return Err(Rejection::DeniedColumn {
-            column: format!("{}.{}.{}", source.relation.schema, source.relation.name, source.column),
+            column: column_name(source),
         });
     }
     let mut statement = &lineage.statement;
@@ -150,30 +139,27 @@ pub(crate) fn lineage(dialect: Dialect, lineage: &Lineage) -> Result<(), Rejecti
     let StatementKind::Show(show) = statement else {
         return Ok(());
     };
-    let denied = match dialect {
-        Dialect::Postgres => true,
-        Dialect::Mysql | Dialect::Mariadb if *show == Show::Variables => return Err(Rejection::SessionVariables),
-        Dialect::Mysql | Dialect::Mariadb => {
-            matches!(show, Show::Unsupported | Show::Status | Show::TableStatus) || show.replays_values()
+    match dialect {
+        Dialect::Mysql | Dialect::Mariadb if *show == Show::Variables => Err(Rejection::SessionVariables),
+        Dialect::Postgres => Err(Rejection::DeniedStatement),
+        Dialect::Mysql | Dialect::Mariadb
+            if *show == Show::Unsupported || show.replays_values() || show.follows_row_data() =>
+        {
+            Err(Rejection::DeniedStatement)
         }
-        Dialect::Sqlite => false,
-    };
-    if denied {
-        Err(Rejection::DeniedStatement)
-    } else {
-        Ok(())
+        Dialect::Mysql | Dialect::Mariadb | Dialect::Sqlite => Ok(()),
     }
 }
 
-/// Reports whether [`MYSQL_COLUMNS`] names `source`.
+/// Reports whether `source` is one of the [`TABLE_SIZE_COLUMNS`].
 fn denied_column(source: &SourceRef) -> bool {
-    MYSQL_COLUMNS.iter().any(|(schema, relations, columns)| {
-        source.relation.schema.eq_ignore_ascii_case(schema)
-            && relations
-                .iter()
-                .any(|name| source.relation.name.eq_ignore_ascii_case(name))
-            && columns.iter().any(|column| source.column.eq_ignore_ascii_case(column))
-    })
+    source.relation.schema.eq_ignore_ascii_case("information_schema")
+        && ["tables", "partitions"]
+            .iter()
+            .any(|name| source.relation.name.eq_ignore_ascii_case(name))
+        && TABLE_SIZE_COLUMNS
+            .iter()
+            .any(|column| source.column.eq_ignore_ascii_case(column))
 }
 
 /// Reports whether the deny tables name `schema.name` on `dialect`.

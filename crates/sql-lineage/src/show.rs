@@ -11,8 +11,7 @@ use crate::dialect::Dialect;
 /// A `SHOW` form, named by the keywords that start it.
 ///
 /// Every listed form except `WARNINGS`, `ERRORS`, and `Unsupported` lists
-/// schema objects, definitions, settings, or counters, never row values;
-/// `TABLE STATUS` also shows checksums and sizes computed from the row data.
+/// schema objects, definitions, settings, or counters, never row values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     /// `SHOW DATABASES` or `SCHEMAS`.
@@ -114,6 +113,44 @@ impl Show {
             | Self::Variables
             | Self::GlobalVariables
             | Self::Status
+            | Self::Charset
+            | Self::Collation
+            | Self::Engines
+            | Self::Plugins
+            | Self::Privileges
+            | Self::Unsupported => false,
+        }
+    }
+
+    /// Returns whether the form shows values that follow row data.
+    ///
+    /// Status counters grow with the work of a statement, session variables
+    /// such as `last_insert_id` keep an earlier result, and `TABLE STATUS`
+    /// shows checksums and sizes of the stored rows.
+    #[must_use]
+    pub const fn follows_row_data(self) -> bool {
+        match self {
+            Self::Variables | Self::Status | Self::TableStatus => true,
+            Self::Databases
+            | Self::Tables
+            | Self::OpenTables
+            | Self::Columns
+            | Self::Index
+            | Self::CreateTable
+            | Self::CreateView
+            | Self::CreateTrigger
+            | Self::CreateFunction
+            | Self::CreateProcedure
+            | Self::CreateEvent
+            | Self::Triggers
+            | Self::Events
+            | Self::FunctionStatus
+            | Self::ProcedureStatus
+            | Self::FunctionCode
+            | Self::ProcedureCode
+            | Self::GlobalVariables
+            | Self::Warnings
+            | Self::Errors
             | Self::Charset
             | Self::Collation
             | Self::Engines

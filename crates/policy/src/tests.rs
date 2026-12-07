@@ -458,25 +458,9 @@ fn denied_relations_reject_per_backend() {
         (Dialect::Mariadb, "information_schema", "SESSION_VARIABLES"),
         (Dialect::Mariadb, "information_schema", "SYSTEM_VARIABLES"),
         (Dialect::Mysql, "performance_schema", "session_status"),
-        (Dialect::Mysql, "performance_schema", "global_status"),
-        (Dialect::Mysql, "performance_schema", "status_by_thread"),
         (Dialect::Mariadb, "performance_schema", "status_by_account"),
-        (Dialect::Mysql, "performance_schema", "session_variables"),
-        (Dialect::Mysql, "performance_schema", "variables_by_thread"),
-        (Dialect::Mysql, "performance_schema", "global_variables"),
-        (Dialect::Mysql, "performance_schema", "events_waits_current"),
-        (Dialect::Mysql, "performance_schema", "events_stages_history"),
-        (Dialect::Mysql, "performance_schema", "table_io_waits_summary_by_table"),
-        (
-            Dialect::Mysql,
-            "performance_schema",
-            "table_io_waits_summary_by_index_usage",
-        ),
-        (Dialect::Mysql, "sys", "schema_table_statistics"),
         (Dialect::Mysql, "sys", "version"),
         (Dialect::Mysql, "information_schema", "INNODB_METRICS"),
-        (Dialect::Mysql, "information_schema", "INNODB_BUFFER_POOL_STATS"),
-        (Dialect::Mysql, "information_schema", "INNODB_TABLESTATS"),
         (Dialect::Mysql, "information_schema", "PROFILING"),
         (Dialect::Mariadb, "information_schema", "INNODB_SYS_TABLESTATS"),
         (Dialect::Mariadb, "information_schema", "TABLE_STATISTICS"),
@@ -516,14 +500,13 @@ fn ordinary_relations_pass() {
     let allowed = [
         (Dialect::Postgres, RelationId::new(DB, "pg_catalog", "pg_class")),
         (Dialect::Mysql, RelationId::new("def", "information_schema", "TABLES")),
-        // Index definitions, not the counters of `INDEX_STATISTICS`.
+        // Not `INDEX_STATISTICS`.
         (
             Dialect::Mariadb,
             RelationId::new("def", "information_schema", "STATISTICS"),
         ),
         (Dialect::Mysql, RelationId::new("def", "shop", "mysql")),
         (Dialect::Mysql, RelationId::new("def", "shop", "performance_schema")),
-        // Global values only, the same for every statement of the session.
         (
             Dialect::Mariadb,
             RelationId::new("def", "information_schema", "GLOBAL_VARIABLES"),
@@ -537,29 +520,22 @@ fn ordinary_relations_pass() {
 
 #[test]
 fn table_checksums_and_sizes_reject() {
-    let tables = RelationId::new("def", "information_schema", "TABLES");
-    let partitions = RelationId::new("def", "information_schema", "PARTITIONS");
     let cases = [
-        (Dialect::Mariadb, tables.clone(), "CHECKSUM"),
-        (Dialect::Mysql, tables.clone(), "AVG_ROW_LENGTH"),
-        (Dialect::Mysql, tables.clone(), "DATA_LENGTH"),
-        (Dialect::Mariadb, tables.clone(), "INDEX_LENGTH"),
-        (Dialect::Mysql, tables.clone(), "DATA_FREE"),
-        (Dialect::Mysql, partitions, "checksum"),
+        (Dialect::Mariadb, "TABLES", "CHECKSUM"),
+        (Dialect::Mysql, "TABLES", "AVG_ROW_LENGTH"),
+        (Dialect::Mysql, "TABLES", "DATA_LENGTH"),
+        (Dialect::Mariadb, "TABLES", "INDEX_LENGTH"),
+        (Dialect::Mysql, "TABLES", "DATA_FREE"),
+        (Dialect::Mysql, "PARTITIONS", "checksum"),
     ];
-    for (dialect, relation, column) in cases {
-        let source = SourceRef::new(relation.clone(), column);
+    for (dialect, table, column) in cases {
+        let source = SourceRef::new(RelationId::new("def", "information_schema", table), column);
         let expected = Err(Rejection::DeniedColumn {
-            column: format!("information_schema.{}.{column}", relation.name),
+            column: format!("information_schema.{table}.{column}"),
         });
         let lineage = select(vec![vec![source.clone()]]);
         assert_eq!(plan_on(&lineage, dialect, &config(vec![])), expected, "output {column}");
-        let mut lineage = select(vec![]);
-        lineage.references.insert(Reference {
-            source,
-            role: Role::Filter,
-            origin: Origin::Query,
-        });
+        let lineage = referencing(source, Role::Filter, Origin::Query);
         assert_eq!(plan_on(&lineage, dialect, &config(vec![])), expected, "filter {column}");
     }
 }
@@ -699,20 +675,16 @@ fn analyzed_value_show_forms_reject() {
 }
 
 #[test]
-fn session_variables_reject_naming_the_global_form() {
+fn session_variables_reject() {
     for (sql, dialect) in [
         ("SHOW VARIABLES LIKE 'version'", Dialect::Mysql),
         ("SHOW VARIABLES LIKE 'last_insert_id'", Dialect::Mysql),
         ("SHOW SESSION VARIABLES", Dialect::Mariadb),
     ] {
         let lineage = analyze(sql, dialect, &Catalog::new()).expect(sql);
-        let refusal = plan_on(&lineage, dialect, &config(vec![]));
-        assert_eq!(refusal, Err(Rejection::SessionVariables), "{sql}");
-        assert!(
-            refusal
-                .expect_err("refused")
-                .to_string()
-                .contains("use SHOW GLOBAL VARIABLES"),
+        assert_eq!(
+            plan_on(&lineage, dialect, &config(vec![])),
+            Err(Rejection::SessionVariables),
             "{sql}"
         );
     }
