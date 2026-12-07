@@ -242,7 +242,20 @@ pub(super) const NAMES: &[&str] = &[
 ];
 
 /// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
-pub(super) const STATEFUL: &[&str] = &["found_rows", "last_insert_id", "row_count"];
+pub(super) const STATEFUL: &[&str] = &[
+    "connection_id",
+    "current_role",
+    "current_user",
+    "database",
+    "found_rows",
+    "last_insert_id",
+    "row_count",
+    "schema",
+    "session_user",
+    "system_user",
+    "user",
+    "version",
+];
 
 /// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
 pub(super) const DELAYING: &[&str] = &["benchmark", "sleep"];

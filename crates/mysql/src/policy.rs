@@ -156,7 +156,8 @@ impl Probe {
     ///
     /// Session settings (`sql_mode` flags, multibyte client charsets) change
     /// how quotes and escapes lex; the parser reads user and system variables
-    /// (`@x`, `@@x`) as column names. Executable comments and characters the
+    /// (`@x`, `@@x`) as column names, and the host part of an account name
+    /// (`'u'@'h'`) after a quoted user. Executable comments and characters the
     /// tokenizer cannot read are refused before analysis, by
     /// [`validate_single_statement`].
     fn mismatch(&self, sql: &str) -> Option<Mismatch> {
@@ -177,12 +178,29 @@ impl Probe {
         let dialect = if self.mariadb { Dialect::Mariadb } else { Dialect::Mysql };
         let tokens = Tokenizer::new(dialect.parser(), sql).tokenize().ok()?;
         let mut tokens = tokens.iter().filter(|token| !matches!(token, Token::Whitespace(_)));
+        let mut previous = None;
+        let mut account = false;
         while let Some(token) = tokens.next() {
             let mut name = match token {
                 Token::Word(word) if word.quote_style.is_none() && word.value.starts_with('@') => word.value.clone(),
-                Token::AtSign => format!("@{}", tokens.next().map_or_default(ToString::to_string)),
-                _ => continue,
+                Token::AtSign => "@".to_owned(),
+                _ => {
+                    previous = Some(token);
+                    continue;
+                }
             };
+            // After a quoted user name, `@` separates the host of an account (`'u'@'h'`), not a variable.
+            if previous.take().is_some_and(quoted) {
+                account = true;
+                if matches!(token, Token::AtSign) {
+                    tokens.next();
+                }
+                continue;
+            }
+            // A bare `@` or `@@` takes the next token as its name, as in `@'x'`.
+            if name.trim_start_matches('@').is_empty() {
+                name.push_str(&tokens.next().map_or_default(ToString::to_string));
+            }
             // The server reads `@@scope.name` as one variable, whitespace and comments around the dot included.
             if name.starts_with("@@")
                 && let mut rest = tokens.clone()
@@ -198,7 +216,7 @@ impl Probe {
             };
             return Some(Mismatch::Variable(kind, name));
         }
-        None
+        account.then(|| Mismatch::Lexical("account name".into()))
     }
 
     /// Returns whether table and database names compare as written.
@@ -502,6 +520,15 @@ fn origins(columns: &[MySqlColumn], probe: &Probe, owners: &[Owner]) -> Vec<(usi
         origins.push((position, owner.id.clone(), Some(name.clone())));
     }
     origins
+}
+
+/// Returns whether `token` is a quoted string or name, as an account's user part can be.
+fn quoted(token: &Token) -> bool {
+    match token {
+        Token::SingleQuotedString(_) | Token::DoubleQuotedString(_) => true,
+        Token::Word(word) => word.quote_style.is_some(),
+        _ => false,
+    }
 }
 
 /// Why the server would read a statement unlike the parser.
@@ -848,7 +875,23 @@ mod tests {
             variable(Variable::System, "@@session.warning_count")
         );
         assert_eq!(sql("SELECT @'x'"), variable(Variable::User, "@'x'"));
+        assert_eq!(sql("SELECT @`x`"), variable(Variable::User, "@`x`"));
         assert_eq!(sql("SELECT `@x`, '@x' /* plain */ FROM t"), None);
+    }
+
+    #[test]
+    fn account_names_are_not_variables() {
+        let sql = |sql| probe(0).mismatch(sql);
+        let account = Some(Mismatch::Lexical("account name".into()));
+        assert_eq!(sql("SHOW GRANTS FOR 'root'@'localhost'"), account);
+        assert_eq!(sql("SHOW GRANTS FOR 'root'@localhost"), account);
+        assert_eq!(sql("SHOW GRANTS FOR `root`@`h`"), account);
+        assert_eq!(sql("CREATE DEFINER='app'@'%' VIEW v AS SELECT 1"), account);
+        assert_eq!(sql("SHOW GRANTS FOR root@localhost"), None);
+        assert_eq!(
+            sql("CREATE DEFINER='app'@'%' VIEW v AS SELECT @x"),
+            Some(Mismatch::Variable(Variable::User, "@x".into()))
+        );
     }
 
     fn found(kind: &str, body: Option<&str>) -> Found {

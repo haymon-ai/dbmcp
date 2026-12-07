@@ -13,8 +13,9 @@ pub const CATALOG_PASSES: usize = 16;
 
 /// A statement the column policy refuses to run, one variant per gate.
 ///
-/// Messages start with `column policy:` and name only the gate and catalog
-/// identifiers (columns, roles, functions, relations, views), never a rule.
+/// Messages start with `column policy:` and name only the gate, catalog
+/// identifiers (columns, roles, functions, relations, views), and SQL
+/// variables as written ([`Rejection::Variable`]), never a rule.
 /// Identifiers render as Rust string literals (`{:?}`): quoted, with control,
 /// invisible, and bidirectional characters, quotes, and backslashes escaped.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

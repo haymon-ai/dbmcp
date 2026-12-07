@@ -11,7 +11,7 @@ use std::convert::Infallible;
 pub enum Gate {
     /// The statement could not be analyzed.
     Lineage,
-    /// The statement calls an unknown function.
+    /// The statement calls an unknown function, or a built-in withheld on purpose.
     Function,
     /// The statement casts to an unknown type.
     Type,

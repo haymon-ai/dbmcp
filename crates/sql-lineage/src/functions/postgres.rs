@@ -324,7 +324,27 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
 ];
 
 /// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
-pub(super) const STATEFUL: &[&str] = &["current_setting"];
+pub(super) const STATEFUL: &[&str] = &[
+    "current_catalog",
+    "current_database",
+    "current_role",
+    "current_schema",
+    "current_schemas",
+    "current_setting",
+    "current_user",
+    "currval",
+    "inet_client_addr",
+    "inet_client_port",
+    "inet_server_addr",
+    "inet_server_port",
+    "lastval",
+    "pg_backend_pid",
+    "pg_conf_load_time",
+    "pg_postmaster_start_time",
+    "session_user",
+    "user",
+    "version",
+];
 
 /// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
 pub(super) const DELAYING: &[&str] = &["pg_sleep", "pg_sleep_for", "pg_sleep_until"];
