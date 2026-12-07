@@ -1,7 +1,7 @@
 //! `PostgreSQL` connection: pool cache, pool initialization, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every backend pool concern from [`PostgresBackend`](crate::PostgresBackend),
+//! Hides every pool concern from [`PostgresBackend`](crate::PostgresBackend),
 //! which composes one [`PostgresConnection`] as a field.
 
 use std::sync::Arc;
@@ -201,11 +201,11 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
     if let Some(timeout) = config.connection_timeout {
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
     }
-    let kind = config.backend;
+    let backend = config.backend;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
         let checked = Arc::clone(&checked);
         Box::pin(async move {
-            check_version(conn, &checked, kind, rules).await;
+            check_version(conn, &checked, backend, rules).await;
             Ok(())
         })
     });

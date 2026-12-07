@@ -1,7 +1,7 @@
 //! `MySQL`/`MariaDB` connection: pool cache, pool initialization, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every backend pool concern from [`MysqlBackend`](crate::MysqlBackend),
+//! Hides every pool concern from [`MysqlBackend`](crate::MysqlBackend),
 //! which composes one [`MysqlConnection`] as a field.
 
 use std::sync::Arc;
@@ -148,7 +148,7 @@ impl MysqlConnection {
             pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
         }
         let read_only = config.read_only;
-        let kind = config.backend;
+        let backend = config.backend;
         let rules = self.rules;
         pool_ops = pool_ops.after_connect(move |conn, _meta| {
             let checked = Arc::clone(&checked);
@@ -156,7 +156,7 @@ impl MysqlConnection {
                 if read_only {
                     queries::session::read_only(&mut *conn).await?;
                 }
-                check_version(conn, &checked, kind, rules).await;
+                check_version(conn, &checked, backend, rules).await;
                 Ok(())
             })
         });

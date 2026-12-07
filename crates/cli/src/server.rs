@@ -1,9 +1,9 @@
 //! Server construction and process lifecycle helpers.
 //!
 //! [`serve`] starts the SSH tunnel when configured, maps the configured
-//! [`database::Backend`] onto the matching backend, and serves it over the
-//! selected transport until the first shutdown signal from
-//! [`dbmcp_shutdown::signal`].
+//! [`database::Backend`] onto its `MysqlBackend`, `PostgresBackend` or
+//! `SqliteBackend`, and serves it over the selected transport until the first
+//! shutdown signal from [`dbmcp_shutdown::signal`].
 
 use std::borrow::Cow;
 use std::io::Write as _;

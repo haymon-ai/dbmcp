@@ -15,6 +15,6 @@ MySQL / MariaDB backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy fir
 - Single-statement enforcement in `read` / `explain` (parse level)
 - Parameterised queries everywhere — user values never touch SQL strings
 - Sensitive-data redaction on by default for the output and errors of `read`, `write`, and `explain`
-- MariaDB compatible — same backend
+- MariaDB compatible — served by the same `MysqlBackend`
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

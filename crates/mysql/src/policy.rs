@@ -311,11 +311,11 @@ impl MysqlBackend {
         // expands executable comments the server may skip.
         validate_single_statement(sql, self.dialect())?;
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
-        let kind = self.config.backend;
+        let backend = self.config.backend;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, async |conn| {
-                Stop::split(run(conn, policy, kind, sql, access, &mut |row| window.push(row)).await)
+                Stop::split(run(conn, policy, backend, sql, access, &mut |row| window.push(row)).await)
             })
             .await;
         Ok(admitted.finish(ran, window).await?)
@@ -326,18 +326,18 @@ impl MysqlBackend {
 async fn run<'c>(
     conn: &mut sqlx::MySqlConnection,
     config: &'c privacy::Config,
-    kind: database::Backend,
+    backend: database::Backend,
     sql: &str,
     access: Access,
     sink: &mut (impl FnMut(Value) + Send),
 ) -> Result<Run<'c>, Stop> {
-    let (analyzed, probe, owners) = resolve(&mut *conn, kind, sql).await?;
+    let (analyzed, probe, owners) = resolve(&mut *conn, backend, sql).await?;
     let mut planned = analyzed.plan(config)?;
     if !rolls_back(analyzed.statement(), analyzed.target(), &owners) {
         return Err(Stop::Refused(Refusal::Unrollable));
     }
     // The prune reads only format version 1 plans.
-    let pins = kind == database::Backend::Mysql && planned.prunes();
+    let pins = backend == database::Backend::Mysql && planned.prunes();
     if pins {
         queries::policy::explain_format(&mut *conn, true).await?;
     }
