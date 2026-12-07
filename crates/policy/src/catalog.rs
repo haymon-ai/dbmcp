@@ -7,6 +7,7 @@
 //! one; when it cannot know a fact it states the value that refuses (`true`).
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use dbmcp_sql_lineage as lineage;
 use dbmcp_sql_lineage::{RelationId, RelationKind, SourceRef};
@@ -68,11 +69,8 @@ pub struct CatalogColumn {
     pub generated: bool,
     /// Whether an `UPDATE` sets the column itself (`ON UPDATE CURRENT_TIMESTAMP`).
     pub on_update: bool,
-    /// The column's `PostgreSQL` composite type, after domains and array elements.
-    ///
-    /// `None` where the type is not composite or the backend has none;
-    /// lineage then reads `(col).name` as the call `name(col)`.
-    pub composite: Option<lineage::Composite>,
+    /// See [`lineage::CatalogColumn::composite`].
+    pub composite: Option<Arc<lineage::Composite>>,
 }
 
 /// One referential action edge from a parent column to a child column.

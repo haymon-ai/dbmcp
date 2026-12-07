@@ -4996,7 +4996,7 @@ async fn column_rules_read_proven_composite_fields_as_fields() {
         ("SELECT (items[1]).city AS x FROM policy_composite", "Graz"),
         ("SELECT items[1].zip AS x FROM policy_composite", "8010"),
         ("SELECT (jsonb_each('{\"k\": 1}')).key AS x", "k"),
-        ("SELECT (ROW(1, 'two')).f2 AS x", "two"),
+        ("SELECT (ROW(1, 'two'::text)).f2 AS x", "two"),
     ] {
         let rows = ruled_read(&backend, query).await.expect(query);
         assert_eq!(rows[0]["x"], expected, "{query}: {}", rows[0]);

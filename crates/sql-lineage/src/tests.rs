@@ -2,6 +2,7 @@
 
 use std::assert_matches;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::{
     Catalog, CatalogColumn, Composite, CompositeField, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage,
@@ -1343,7 +1344,7 @@ fn composites() -> Catalog {
         fields: vec![
             CompositeField {
                 name: "home".to_string(),
-                composite: Some(addr(false)),
+                composite: Some(Arc::new(addr(false))),
             },
             CompositeField::new("tag"),
         ],

@@ -265,8 +265,7 @@ impl Ctx<'_> {
         acc: &mut Sources,
     ) -> Result<(), LineageError> {
         let rooted = self.rooted(root, access_chain, level, clause)?;
-        let shape = rooted.shape.as_deref().map(|c| (c.array, c.fields.as_slice()));
-        if let Steps::Call(at) = steps(self.dialect, shape, rooted.rest)? {
+        if let Steps::Call(at) = steps(self.dialect, rooted.shape.as_deref(), rooted.rest)? {
             if self.dialect != Dialect::Postgres {
                 // An unbound root reports first.
                 if rooted.sources.is_none() {
@@ -370,8 +369,7 @@ impl Ctx<'_> {
             Expr::Function(function) => self.call_shape(function, level, clause),
             Expr::CompoundFieldAccess { root, access_chain } => {
                 let rooted = self.rooted(root, access_chain, level, clause).ok()?;
-                let shape = rooted.shape.as_deref().map(|c| (c.array, c.fields.as_slice()));
-                match steps(self.dialect, shape, rooted.rest).ok()? {
+                match steps(self.dialect, rooted.shape.as_deref(), rooted.rest).ok()? {
                     Steps::Proven(Some((array, fields))) => Some(Arc::new(Composite {
                         array,
                         fields: fields.to_vec(),
@@ -425,7 +423,7 @@ impl Ctx<'_> {
             .enumerate()
             .map(|(i, item)| CompositeField {
                 name: format!("f{}", i + 1),
-                composite: self.shape(item, level, clause).map(Arc::unwrap_or_clone),
+                composite: self.shape(item, level, clause),
             })
             .collect();
         Arc::new(Composite { array: false, fields })
@@ -604,7 +602,7 @@ enum Steps<'s> {
     Call(usize),
 }
 
-/// Applies `chain` to a value whose proven type is `shape` (array flag and fields).
+/// Applies `chain` to a value whose proven type is `shape`.
 ///
 /// A name is a field only on a proven composite that is not an array and
 /// has a field of that name. A run of subscripts on a proven array is one
@@ -613,11 +611,8 @@ enum Steps<'s> {
 ///
 /// # Errors
 /// [`LineageError::Unsupported`] for a field that is not a plain name.
-fn steps<'s>(
-    dialect: Dialect,
-    mut shape: Option<(bool, &'s [CompositeField])>,
-    chain: &[AccessExpr],
-) -> Result<Steps<'s>, LineageError> {
+fn steps<'s>(dialect: Dialect, shape: Option<&'s Composite>, chain: &[AccessExpr]) -> Result<Steps<'s>, LineageError> {
+    let mut shape = shape.map(|c| (c.array, c.fields.as_slice()));
     let mut at = 0;
     while let Some(access) = chain.get(at) {
         match access {
@@ -633,15 +628,12 @@ fn steps<'s>(
             }
             AccessExpr::Dot(_) => return Err(unsupported("composite field access")),
             AccessExpr::Subscript(_) => {
-                let run = chain[at..]
-                    .iter()
-                    .take_while(|access| matches!(access, AccessExpr::Subscript(_)))
-                    .count();
-                let slice = chain[at..at + run]
-                    .iter()
-                    .any(|access| matches!(access, AccessExpr::Subscript(Subscript::Slice { .. })));
+                let mut slice = false;
+                while let Some(AccessExpr::Subscript(subscript)) = chain.get(at) {
+                    slice |= matches!(subscript, Subscript::Slice { .. });
+                    at += 1;
+                }
                 shape = shape.filter(|&(array, _)| array).map(|(_, fields)| (slice, fields));
-                at += run;
             }
         }
     }

@@ -69,7 +69,7 @@ pub(crate) fn lookup(dialect: Dialect, name: &ObjectName, table: &[&str]) -> Res
 
 /// Returns the `OUT` column names of a called `PostgreSQL` built-in that returns a record.
 ///
-/// `None` for any other function or dialect. Matching is by name only, as in [`resolve`].
+/// `None` for any other function or dialect. Matching is as in [`lookup`].
 ///
 /// # Errors
 ///
@@ -78,16 +78,12 @@ pub(crate) fn record(dialect: Dialect, name: &ObjectName) -> Result<Option<&'sta
     if dialect != Dialect::Postgres {
         return Ok(None);
     }
-    let parts: Vec<String> = idents(name)?.iter().map(|p| fold(dialect, p)).collect();
-    let name = match parts.as_slice() {
-        [name] => name,
-        [schema, name] if schema == "pg_catalog" => name,
-        _ => return Ok(None),
-    };
-    Ok(postgres::RECORDS
-        .iter()
-        .find(|(listed, _)| listed == name)
-        .map(|&(_, fields)| fields))
+    for &(listed, fields) in postgres::RECORDS {
+        if lookup(dialect, name, &[listed])?.1 {
+            return Ok(Some(fields));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

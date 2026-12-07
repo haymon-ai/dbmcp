@@ -54,10 +54,10 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
 
 /// SQL for a `LATERAL` join resolving attribute `a`'s type to a composite type.
 ///
-/// The join yields `relid` and `arr`. It follows domains to their base types and at most one array level to
-/// its element type (`typlen = -1` with a `typelem`). `relid` is the
-/// composite type's relation OID, `NULL` when the type is not composite;
-/// `arr` is whether an array level was crossed.
+/// It follows domains to their base types and at most one array level to
+/// its element type (`typlen = -1` with a `typelem`). It yields `relid`, the
+/// composite type's relation OID (`NULL` when not composite), and `arr`,
+/// whether an array level was crossed.
 macro_rules! composite_of_attribute {
     ($alias:literal) => {
         concat!(

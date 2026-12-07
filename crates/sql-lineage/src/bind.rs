@@ -933,13 +933,10 @@ impl Level<'_> {
 
     /// Binds the field `name` of a `PostgreSQL` whole-row reference, as `(t).name` or `(t.*).name`.
     ///
-    /// Returns the sources and composite type of the relation's column
-    /// `name`. `None` when `row` is not a whole-row reference (`(t)` where
-    /// `t` binds a column, or no relation answers), the relation has no
-    /// column `name`, or the dialect has no whole-row values; the server
-    /// then reads the form as the call `name(t)`. A relation the catalog
-    /// lacks binds every name, with no sources; analysis then fails on the
-    /// missing name anyway.
+    /// `None` when `row` is not a whole-row reference (`(t)` where `t` binds
+    /// a column, or no relation answers) or the relation has no column
+    /// `name`; the server then reads the form as the call `name(t)`. A
+    /// relation the catalog lacks binds every name, with no sources.
     ///
     /// # Errors
     /// [`LineageError::AmbiguousColumn`] when several relations or columns answer.
@@ -951,7 +948,7 @@ impl Level<'_> {
             return Ok(None);
         };
         let qualifier = match row.as_ref() {
-            Expr::Identifier(id) => match self.input(&[], id) {
+            Expr::Identifier(id) => match self.input_col(&[], id) {
                 Err(LineageError::ColumnNotFound { .. }) => vec![id.clone()],
                 Err(err) => return Err(err),
                 Ok(_) => return Ok(None),

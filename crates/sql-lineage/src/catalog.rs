@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::model::{Origin, RelationId, RelationKind};
 
@@ -91,11 +92,8 @@ pub struct CatalogColumn {
     pub name: String,
     /// Whether `*` expands to this column.
     pub star_visible: bool,
-    /// The column's `PostgreSQL` composite type, if it has one.
-    ///
-    /// `None` when the type is not composite or is not known; `(col).name`
-    /// is then read as the call `name(col)`.
-    pub composite: Option<Composite>,
+    /// The column's `PostgreSQL` composite type; `None` reads `(col).name` as the call `name(col)`.
+    pub composite: Option<Arc<Composite>>,
 }
 
 impl CatalogColumn {
@@ -120,7 +118,7 @@ impl CatalogColumn {
     #[must_use]
     pub fn with_composite(self, composite: Composite) -> Self {
         Self {
-            composite: Some(composite),
+            composite: Some(Arc::new(composite)),
             ..self
         }
     }
@@ -145,7 +143,7 @@ pub struct CompositeField {
     /// The field's actual name.
     pub name: String,
     /// The field's own composite type, if it has one.
-    pub composite: Option<Composite>,
+    pub composite: Option<Arc<Composite>>,
 }
 
 impl CompositeField {

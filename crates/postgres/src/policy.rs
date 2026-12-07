@@ -28,6 +28,7 @@
 //! classes, `COMMIT` included, are replaced by a generic message.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Composite, CompositeField, Enforced, Entry,
@@ -371,17 +372,14 @@ async fn fetch(
         .iter()
         .flat_map(|(_, _, (composites, _))| composites.iter().flatten().copied())
         .collect();
-    let fields = if relids.is_empty() {
-        Fields::new()
+    let mut composites = if relids.is_empty() {
+        Composites::default()
     } else {
-        fields_by_type(queries::policy::fields(&mut *conn, relids.into_iter().collect()).await?)
+        Composites::new(queries::policy::fields(&mut *conn, relids.into_iter().collect()).await?)
     };
     let mut entries = Vec::new();
     for ((name, reference), (row, writes, shapes)) in names.into_iter().zip(rows) {
-        let mut entry = entry(probe, &name, &reference, &row, writes);
-        if let Entry::Resolved(relation) = &mut entry {
-            shape(&mut relation.columns, &shapes, &fields);
-        }
+        let entry = entry(probe, &name, &reference, &row, writes, &shapes, &mut composites);
         let (_, _, _, oid, body, names, numbers, ..) = row;
         if let (Entry::Resolved(relation), Some(oid)) = (&entry, oid.and_then(|oid| u32::try_from(oid).ok())) {
             owners.entry(oid).or_insert_with(|| Owner {
@@ -396,54 +394,50 @@ async fn fetch(
     Ok(entries)
 }
 
-/// The deepest composite type nesting [`composite`] builds; deeper fields stay unproven.
+/// The deepest composite type nesting [`Composites::get`] builds; deeper fields stay unproven.
 const MAX_COMPOSITE_DEPTH: usize = 8;
 
-/// The fields of each composite type, by relation OID.
-///
-/// Per field: its name, its own composite type, and its array flag.
-type Fields = HashMap<i64, Vec<(String, Option<i64>, bool)>>;
-
-/// Groups [`queries::policy::fields`] rows by their owning type.
-fn fields_by_type(rows: Vec<Field>) -> Fields {
-    let mut fields = Fields::new();
-    for (owner, name, composite, array) in rows {
-        fields.entry(owner).or_default().push((name, composite, array));
-    }
-    fields
+/// The composite types [`queries::policy::fields`] read, each built once and shared.
+#[derive(Default)]
+struct Composites {
+    /// The field rows of each type, by relation OID.
+    fields: HashMap<i64, Vec<Field>>,
+    /// The types built so far, by relation OID and array flag.
+    built: HashMap<(i64, bool), Arc<Composite>>,
 }
 
-/// Sets each column's composite type from the row's `shapes`.
-///
-/// `shapes` holds the per-column type OIDs and array flags.
-///
-/// A column the arrays do not reach keeps no composite type (fail closed:
-/// its field selections read as calls).
-fn shape(columns: &mut [CatalogColumn], shapes: &Shapes, fields: &Fields) {
-    let (composites, arrays) = shapes;
-    for (index, column) in columns.iter_mut().enumerate() {
-        if let (Some(&Some(relid)), Some(&array)) = (composites.get(index), arrays.get(index)) {
-            column.composite = composite(relid, array, fields, MAX_COMPOSITE_DEPTH);
+impl Composites {
+    fn new(rows: Vec<Field>) -> Self {
+        let mut fields: HashMap<i64, Vec<Field>> = HashMap::new();
+        for row in rows {
+            fields.entry(row.0).or_default().push(row);
+        }
+        Self {
+            fields,
+            built: HashMap::new(),
         }
     }
-}
 
-/// Builds the composite type with relation OID `relid`, as an array of it when `array`.
-///
-/// `None` when `fields` lacks the type or the nesting exceeds `depth`.
-fn composite(relid: i64, array: bool, fields: &Fields, depth: usize) -> Option<Composite> {
-    let depth = depth.checked_sub(1)?;
-    let own = fields.get(&relid)?;
-    Some(Composite {
-        array,
-        fields: own
-            .iter()
-            .map(|(name, inner, array)| CompositeField {
-                name: name.clone(),
-                composite: inner.and_then(|inner| composite(inner, *array, fields, depth)),
+    /// Returns the composite type with relation OID `relid`, as an array of it when `array`.
+    ///
+    /// `None` when the rows lack the type or the nesting exceeds `depth`.
+    fn get(&mut self, relid: i64, array: bool, depth: usize) -> Option<Arc<Composite>> {
+        if let Some(built) = self.built.get(&(relid, array)) {
+            return Some(Arc::clone(built));
+        }
+        let depth = depth.checked_sub(1)?;
+        let rows = self.fields.get(&relid)?.clone();
+        let fields = rows
+            .into_iter()
+            .map(|(_, name, inner, array)| CompositeField {
+                name,
+                composite: inner.and_then(|inner| self.get(inner, array, depth)),
             })
-            .collect(),
-    })
+            .collect();
+        let built = Arc::new(Composite { array, fields });
+        self.built.insert((relid, array), Arc::clone(&built));
+        Some(built)
+    }
 }
 
 /// Reads whether a relation has triggers, and its cascades, from `writes`.
@@ -496,7 +490,15 @@ fn triggers_and_cascades(probe: &Probe, writes: Writes) -> (bool, Vec<Cascade>) 
 }
 
 /// Builds the catalog entry of one resolved row.
-fn entry(probe: &Probe, name: &WrittenName, reference: &RelationRef, row: &Resolved, writes: Writes) -> Entry {
+fn entry(
+    probe: &Probe,
+    name: &WrittenName,
+    reference: &RelationRef,
+    row: &Resolved,
+    writes: Writes,
+    (types, arrays): &Shapes,
+    composites: &mut Composites,
+) -> Entry {
     let (schema, relname, relkind, _, body, columns, numbers, schema_exists, .., defaults, generated) = row;
     let (Some(schema), Some(relname), Some(relkind)) = (schema, relname, relkind) else {
         return vacant(probe, name, reference, *schema_exists);
@@ -524,7 +526,11 @@ fn entry(probe: &Probe, name: &WrittenName, reference: &RelationRef, row: &Resol
                 generated: fact(generated),
                 // `PostgreSQL` has no on-update columns.
                 on_update: false,
-                composite: None,
+                // A column the arrays do not reach has no composite type (fail closed).
+                composite: match (types.get(index), arrays.get(index)) {
+                    (Some(&Some(relid)), Some(&array)) => composites.get(relid, array, MAX_COMPOSITE_DEPTH),
+                    _ => None,
+                },
             }
         })
         .collect();
@@ -888,6 +894,8 @@ mod tests {
             &reference(None, "r"),
             row,
             Writes::default(),
+            &Shapes::default(),
+            &mut Composites::default(),
         ) {
             Entry::Resolved(relation) => Some(relation),
             _ => None,
@@ -993,7 +1001,9 @@ mod tests {
                 &name,
                 &reference(None, "n"),
                 &row,
-                Writes::default()
+                Writes::default(),
+                &Shapes::default(),
+                &mut Composites::default(),
             ),
             Entry::Vacant(RelationId::new(DB, "public", "n"))
         );
@@ -1141,31 +1151,19 @@ mod tests {
             tx.rollback().await.expect("rollback");
             let addr = |array| Composite {
                 array,
-                fields: vec![
-                    CompositeField {
-                        name: "city".into(),
-                        composite: None,
-                    },
-                    CompositeField {
-                        name: "zip".into(),
-                        composite: None,
-                    },
-                ],
+                fields: vec![CompositeField::new("city"), CompositeField::new("zip")],
             };
             let loc = Composite {
                 array: false,
                 fields: vec![
                     CompositeField {
                         name: "home".into(),
-                        composite: Some(addr(false)),
+                        composite: Some(Arc::new(addr(false))),
                     },
-                    CompositeField {
-                        name: "tag".into(),
-                        composite: None,
-                    },
+                    CompositeField::new("tag"),
                     CompositeField {
                         name: "more".into(),
-                        composite: Some(addr(true)),
+                        composite: Some(Arc::new(addr(true))),
                     },
                 ],
             };
@@ -1173,7 +1171,7 @@ mod tests {
                 .columns
                 .into_iter()
                 .filter(|column| column.star_visible)
-                .map(|column| (column.name, column.composite))
+                .map(|column| (column.name, column.composite.map(Arc::unwrap_or_clone)))
                 .collect();
             assert_eq!(
                 shapes,
