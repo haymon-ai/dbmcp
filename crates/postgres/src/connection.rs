@@ -52,14 +52,7 @@ impl PostgresConnection {
             config.max_pool_size
         );
 
-        let pools = Cache::builder()
-            .max_capacity(POOL_CACHE_CAPACITY)
-            .eviction_listener(|_key, pool: PgPool, _cause| {
-                tokio::spawn(async move {
-                    pool.close().await;
-                });
-            })
-            .build();
+        let pools = Cache::new(POOL_CACHE_CAPACITY);
 
         Self {
             config: config.clone(),
@@ -78,7 +71,7 @@ impl PostgresConnection {
             .unwrap_or(&self.config.user)
     }
 
-    /// Evicts the cached pool for `name`, closing its connections.
+    /// Evicts the cached pool for `name`; it closes when its last handle drops.
     ///
     /// Idempotent — does nothing if the pool was not cached.
     pub(crate) async fn invalidate(&self, name: &str) {
@@ -301,6 +294,23 @@ mod tests {
         assert_eq!(connection.pools.entry_count(), 1);
         first.close().await;
         assert!(second.is_closed(), "second lookup should return the same pool");
+    }
+
+    #[tokio::test]
+    async fn new_database_pool_stays_open_when_the_cache_is_full_of_hot_pools() {
+        let connection = PostgresConnection::new(&base_config(), false);
+        for _ in 0..5 {
+            for i in 0..POOL_CACHE_CAPACITY {
+                connection.pool(Some(&format!("hot_{i}"))).await;
+            }
+            connection.pools.run_pending_tasks().await;
+        }
+
+        let pool = connection.pool(Some("new")).await;
+        connection.pools.run_pending_tasks().await;
+        tokio::task::yield_now().await;
+
+        assert!(!pool.is_closed(), "a pool just handed out must not be closed");
     }
 
     #[tokio::test]
