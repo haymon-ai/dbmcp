@@ -181,9 +181,9 @@ impl Probe {
         let mut previous = None;
         let mut account = false;
         while let Some(token) = tokens.next() {
-            let mut name = match token {
-                Token::Word(word) if word.quote_style.is_none() && word.value.starts_with('@') => word.value.clone(),
-                Token::AtSign => "@".to_owned(),
+            let name = match token {
+                Token::Word(word) if word.quote_style.is_none() && word.value.starts_with('@') => word.value.as_str(),
+                Token::AtSign => "@",
                 _ => {
                     previous = Some(token);
                     continue;
@@ -197,23 +197,21 @@ impl Probe {
                 }
                 continue;
             }
+            let mut name = name.to_owned();
             // A bare `@` or `@@` takes the next token as its name, as in `@'x'`.
             if name.trim_start_matches('@').is_empty() {
                 name.push_str(&tokens.next().map_or_default(ToString::to_string));
             }
+            let system = name.starts_with("@@");
             // The server reads `@@scope.name` as one variable, whitespace and comments around the dot included.
-            if name.starts_with("@@")
+            if system
                 && let mut rest = tokens.clone()
                 && let Some(Token::Period) = rest.next()
                 && let Some(part @ Token::Word(_)) = rest.next()
             {
                 name = format!("{name}.{part}");
             }
-            let kind = if name.starts_with("@@") {
-                Variable::System
-            } else {
-                Variable::User
-            };
+            let kind = if system { Variable::System } else { Variable::User };
             return Some(Mismatch::Variable(kind, name));
         }
         account.then(|| Mismatch::Lexical("account name".into()))
@@ -534,9 +532,7 @@ fn quoted(token: &Token) -> bool {
 /// Why the server would read a statement unlike the parser.
 #[derive(Debug, PartialEq, Eq)]
 enum Mismatch {
-    /// A session setting changes how quotes and escapes lex.
     Lexical(String),
-    /// A user or system variable, as written, which the parser reads as a column name.
     Variable(Variable, String),
 }
 

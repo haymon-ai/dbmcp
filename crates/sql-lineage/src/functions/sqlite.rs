@@ -3,6 +3,8 @@
 //! Seeded from `pragma_function_list` on the bundled `SQLite` 3.51.3, which
 //! has no math or percentile functions.
 
+use crate::model::Withheld;
+
 /// The `SQLite` built-in function names, lowercase.
 pub(super) const NAMES: &[&str] = &[
     // Core.
@@ -108,16 +110,13 @@ pub(super) const NAMES: &[&str] = &[
 /// The `SQLite` built-in table-valued functions, lowercase.
 pub(super) const SET_RETURNING: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
-/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
-pub(super) const STATEFUL: &[&str] = &[
-    "changes",
-    "last_insert_rowid",
-    "sqlite_compileoption_get",
-    "sqlite_compileoption_used",
-    "sqlite_source_id",
-    "sqlite_version",
-    "total_changes",
+/// Built-ins refused by name, with the reason, lowercase.
+pub(super) const WITHHELD: &[(&str, Withheld)] = &[
+    ("changes", Withheld::State),
+    ("last_insert_rowid", Withheld::State),
+    ("sqlite_compileoption_get", Withheld::State),
+    ("sqlite_compileoption_used", Withheld::State),
+    ("sqlite_source_id", Withheld::State),
+    ("sqlite_version", Withheld::State),
+    ("total_changes", Withheld::State),
 ];
-
-/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
-pub(super) const DELAYING: &[&str] = &[];

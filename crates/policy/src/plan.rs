@@ -11,7 +11,7 @@ use dbmcp_types::privacy::{self, ColumnRule};
 
 use crate::catalog::{Cascade, CascadeAction, CatalogColumn, Family, Member};
 use crate::deny;
-use crate::error::{Rejection, Withheld};
+use crate::error::Rejection;
 
 /// Plans a statement's output columns under `config`'s column rules.
 ///
@@ -68,23 +68,17 @@ pub(crate) fn touches_ruled(lineage: &Lineage, config: &privacy::Config, names: 
 
 /// Refuses a called function or cast target type the dialect's tables do not list.
 fn built_ins(lineage: &Lineage) -> Result<(), Rejection> {
-    if let Some(function) = lineage
-        .functions
-        .iter()
-        .find(|function| function.builtin != Builtin::Listed)
-    {
-        let name = function.name.clone();
-        return Err(match function.builtin {
-            Builtin::Stateful => Rejection::WithheldFunction {
-                name,
-                reason: Withheld::State,
-            },
-            Builtin::Delaying => Rejection::WithheldFunction {
-                name,
-                reason: Withheld::Delay,
-            },
-            Builtin::Listed | Builtin::Unlisted => Rejection::UnknownFunction { name },
-        });
+    if let Some(rejection) = lineage.functions.iter().find_map(|function| match function.builtin {
+        Builtin::Listed => None,
+        Builtin::Withheld(reason) => Some(Rejection::WithheldFunction {
+            name: function.name.clone(),
+            reason,
+        }),
+        Builtin::Unlisted => Some(Rejection::UnknownFunction {
+            name: function.name.clone(),
+        }),
+    }) {
+        return Err(rejection);
     }
     if let Some(cast) = lineage.types.iter().find(|cast| !cast.known) {
         return Err(Rejection::UnknownType {

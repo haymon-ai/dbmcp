@@ -4,6 +4,8 @@
 //! parser reports as functions (`coalesce`, `row`, `current_date`, …) are
 //! listed too.
 
+use crate::model::Withheld;
+
 /// The `PostgreSQL` built-in function names, lowercase.
 pub(super) const NAMES: &[&str] = &[
     // Mathematical.
@@ -323,28 +325,28 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
     ("jsonb_each_text", &["key", "value"]),
 ];
 
-/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
-pub(super) const STATEFUL: &[&str] = &[
-    "current_catalog",
-    "current_database",
-    "current_role",
-    "current_schema",
-    "current_schemas",
-    "current_setting",
-    "current_user",
-    "currval",
-    "inet_client_addr",
-    "inet_client_port",
-    "inet_server_addr",
-    "inet_server_port",
-    "lastval",
-    "pg_backend_pid",
-    "pg_conf_load_time",
-    "pg_postmaster_start_time",
-    "session_user",
-    "user",
-    "version",
+/// Built-ins refused by name, with the reason, lowercase.
+pub(super) const WITHHELD: &[(&str, Withheld)] = &[
+    ("current_catalog", Withheld::State),
+    ("current_database", Withheld::State),
+    ("current_role", Withheld::State),
+    ("current_schema", Withheld::State),
+    ("current_schemas", Withheld::State),
+    ("current_setting", Withheld::State),
+    ("current_user", Withheld::State),
+    ("currval", Withheld::State),
+    ("inet_client_addr", Withheld::State),
+    ("inet_client_port", Withheld::State),
+    ("inet_server_addr", Withheld::State),
+    ("inet_server_port", Withheld::State),
+    ("lastval", Withheld::State),
+    ("pg_backend_pid", Withheld::State),
+    ("pg_conf_load_time", Withheld::State),
+    ("pg_postmaster_start_time", Withheld::State),
+    ("session_user", Withheld::State),
+    ("user", Withheld::State),
+    ("version", Withheld::State),
+    ("pg_sleep", Withheld::Delay),
+    ("pg_sleep_for", Withheld::Delay),
+    ("pg_sleep_until", Withheld::Delay),
 ];
-
-/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
-pub(super) const DELAYING: &[&str] = &["pg_sleep", "pg_sleep_for", "pg_sleep_until"];

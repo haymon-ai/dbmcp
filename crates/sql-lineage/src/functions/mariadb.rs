@@ -2,6 +2,8 @@
 //!
 //! Seeded from the `MariaDB` 11.8 function reference and `mysql.help_topic`.
 
+use crate::model::Withheld;
+
 /// The `MariaDB` built-in function names, lowercase.
 pub(super) const NAMES: &[&str] = &[
     // String.
@@ -262,22 +264,21 @@ pub(super) const NAMES: &[&str] = &[
     "row_number",
 ];
 
-/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
-pub(super) const STATEFUL: &[&str] = &[
-    "connection_id",
-    "current_role",
-    "current_user",
-    "database",
-    "found_rows",
-    "last_insert_id",
-    "lastval",
-    "row_count",
-    "schema",
-    "session_user",
-    "system_user",
-    "user",
-    "version",
+/// Built-ins refused by name, with the reason, lowercase.
+pub(super) const WITHHELD: &[(&str, Withheld)] = &[
+    ("connection_id", Withheld::State),
+    ("current_role", Withheld::State),
+    ("current_user", Withheld::State),
+    ("database", Withheld::State),
+    ("found_rows", Withheld::State),
+    ("last_insert_id", Withheld::State),
+    ("lastval", Withheld::State),
+    ("row_count", Withheld::State),
+    ("schema", Withheld::State),
+    ("session_user", Withheld::State),
+    ("system_user", Withheld::State),
+    ("user", Withheld::State),
+    ("version", Withheld::State),
+    ("benchmark", Withheld::Delay),
+    ("sleep", Withheld::Delay),
 ];
-
-/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
-pub(super) const DELAYING: &[&str] = &["benchmark", "sleep"];

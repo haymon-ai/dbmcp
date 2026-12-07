@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     Builtin, Catalog, CatalogColumn, Composite, CompositeField, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage,
-    LineageError, NamePart, Origin, Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind,
+    LineageError, NamePart, Origin, Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind, Withheld,
     WrittenName, analyze,
 };
 
@@ -387,13 +387,8 @@ fn known_and_unknown_functions_both_carry_argument_sources() {
             col("public.lower(id)", &["users.id"]),
         ]
     );
-    let known: Vec<_> = lineage
-        .functions
-        .iter()
-        .map(|f| (f.name.as_str(), f.builtin == Builtin::Listed))
-        .collect();
     assert_eq!(
-        known,
+        functions(&lineage),
         vec![
             ("leak", false),
             ("lower", true),
@@ -410,55 +405,85 @@ fn built_ins_that_read_state_or_time_are_classified_apart() {
             "SELECT LAST_INSERT_ID()",
             Dialect::Mysql,
             "last_insert_id",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
-        ("SELECT ROW_COUNT()", Dialect::Mysql, "row_count", Builtin::Stateful),
-        ("SELECT FOUND_ROWS()", Dialect::Mariadb, "found_rows", Builtin::Stateful),
-        ("SELECT SLEEP(1)", Dialect::Mysql, "sleep", Builtin::Delaying),
+        (
+            "SELECT ROW_COUNT()",
+            Dialect::Mysql,
+            "row_count",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT FOUND_ROWS()",
+            Dialect::Mariadb,
+            "found_rows",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT SLEEP(1)",
+            Dialect::Mysql,
+            "sleep",
+            Builtin::Withheld(Withheld::Delay),
+        ),
         (
             "SELECT BENCHMARK(1, 1)",
             Dialect::Mariadb,
             "benchmark",
-            Builtin::Delaying,
+            Builtin::Withheld(Withheld::Delay),
         ),
         (
             "SELECT current_setting('x')",
             Dialect::Postgres,
             "current_setting",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
-        ("SELECT changes()", Dialect::Sqlite, "changes", Builtin::Stateful),
+        (
+            "SELECT changes()",
+            Dialect::Sqlite,
+            "changes",
+            Builtin::Withheld(Withheld::State),
+        ),
         (
             "SELECT last_insert_rowid()",
             Dialect::Sqlite,
             "last_insert_rowid",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
         (
             "SELECT CONNECTION_ID()",
             Dialect::Mysql,
             "connection_id",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
-        ("SELECT VERSION()", Dialect::Mariadb, "version", Builtin::Stateful),
-        ("SELECT lastval()", Dialect::Mariadb, "lastval", Builtin::Stateful),
+        (
+            "SELECT VERSION()",
+            Dialect::Mariadb,
+            "version",
+            Builtin::Withheld(Withheld::State),
+        ),
+        (
+            "SELECT lastval()",
+            Dialect::Mariadb,
+            "lastval",
+            Builtin::Withheld(Withheld::State),
+        ),
         (
             "SELECT pg_backend_pid()",
             Dialect::Postgres,
             "pg_backend_pid",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
         (
             "SELECT current_database()",
             Dialect::Postgres,
             "current_database",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
         (
             "SELECT sqlite_version()",
             Dialect::Sqlite,
             "sqlite_version",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
         ),
         ("SELECT lower('a')", Dialect::Mysql, "lower", Builtin::Listed),
         ("SELECT leak(1)", Dialect::Mysql, "leak", Builtin::Unlisted),

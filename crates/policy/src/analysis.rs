@@ -127,7 +127,7 @@ impl<'a> Analysis<'a> {
     /// class otherwise.
     /// Each rejection is logged.
     pub fn step(&mut self, entries: Vec<(WrittenName, Entry)>) -> Result<Step, Rejection> {
-        if let Some((kind, name)) = self.variable.clone() {
+        if let Some((kind, name)) = self.variable.take() {
             return Err(Rejection::Variable { kind, name }.logged());
         }
         for (name, entry) in entries {

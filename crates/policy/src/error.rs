@@ -1,7 +1,7 @@
 //! Why the planner refused a statement, or a result did not fit its plan.
 
 use dbmcp_privacy::ShapeError;
-use dbmcp_sql_lineage::LineageError;
+use dbmcp_sql_lineage::{LineageError, Withheld};
 use dbmcp_types::privacy::Gate;
 use thiserror::Error;
 
@@ -284,26 +284,6 @@ impl Rejection {
     }
 }
 
-/// Why a built-in is left out of the dialect's tables while column rules exist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Withheld {
-    /// It reports state outside the statement.
-    State,
-    /// It delays the statement, so its duration can carry a value.
-    Delay,
-}
-
-impl Withheld {
-    /// Describes the reason in a few words.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::State => "it reports state outside the statement",
-            Self::Delay => "it delays the statement",
-        }
-    }
-}
-
 /// The kind of variable a statement reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variable {
@@ -314,7 +294,7 @@ pub enum Variable {
 }
 
 impl Variable {
-    /// Names the kind in a few words.
+    /// The kind as the refusal names it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

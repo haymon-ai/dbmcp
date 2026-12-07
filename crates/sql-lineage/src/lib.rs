@@ -73,6 +73,6 @@ pub use crate::error::LineageError;
 pub use crate::explain::ExplainForm;
 pub use crate::model::{
     Builtin, Flow, FunctionUse, Lineage, Origin, OutputColumn, Reference, RelationId, RelationKind, RelationUse, Role,
-    SourceRef, StatementKind, TargetColumn, TypeUse,
+    SourceRef, StatementKind, TargetColumn, TypeUse, Withheld,
 };
 pub use crate::show::Show;

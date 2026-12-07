@@ -346,12 +346,12 @@ fn withheld_built_ins_reject_with_their_reason() {
     let cases = [
         (
             "last_insert_id",
-            Builtin::Stateful,
+            Builtin::Withheld(Withheld::State),
             r#"column policy: function "last_insert_id" is refused while column rules exist (it reports state outside the statement)"#,
         ),
         (
             "sleep",
-            Builtin::Delaying,
+            Builtin::Withheld(Withheld::Delay),
             r#"column policy: function "sleep" is refused while column rules exist (it delays the statement)"#,
         ),
     ];
