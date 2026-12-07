@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
-use dbmcp_sql::SqlError;
 use dbmcp_sql::support::{self, Line, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
@@ -53,14 +52,7 @@ impl PostgresConnection {
             config.max_pool_size
         );
 
-        let pools = Cache::builder()
-            .max_capacity(POOL_CACHE_CAPACITY)
-            .eviction_listener(|_key, pool: PgPool, _cause| {
-                tokio::spawn(async move {
-                    pool.close().await;
-                });
-            })
-            .build();
+        let pools = Cache::new(POOL_CACHE_CAPACITY);
 
         Self {
             config: config.clone(),
@@ -79,7 +71,7 @@ impl PostgresConnection {
             .unwrap_or(&self.config.user)
     }
 
-    /// Evicts the cached pool for `name`, closing its connections.
+    /// Evicts the cached pool for `name`; it closes when its last handle drops.
     ///
     /// Idempotent — does nothing if the pool was not cached.
     pub(crate) async fn invalidate(&self, name: &str) {
@@ -99,24 +91,17 @@ impl PostgresConnection {
 impl Connection for PostgresConnection {
     type DB = sqlx::Postgres;
 
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
+    async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB> {
         let database = match target {
             Some(name) if !name.is_empty() => name,
             _ => self.default_database_name(),
         };
 
-        if let Some(pool) = self.pools.get(database).await {
-            return Ok(pool);
-        }
-
-        let pool = self
-            .pools
-            .get_with(database.to_owned(), async {
+        self.pools
+            .get_with_by_ref(database, async {
                 create_lazy_pool(&self.config, database, Arc::clone(&self.checked), self.rules)
             })
-            .await;
-
-        Ok(pool)
+            .await
     }
 
     fn query_timeout(&self) -> u64 {
@@ -293,10 +278,39 @@ mod tests {
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pools() {
         let connection = PostgresConnection::new(&base_config(), false);
-        connection.pool(Some("a")).await.expect("pool a");
-        connection.pool(Some("b")).await.expect("pool b");
+        connection.pool(Some("a")).await;
+        connection.pool(Some("b")).await;
         connection.shutdown().await;
         connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn repeated_lookup_reuses_the_cached_pool() {
+        let connection = PostgresConnection::new(&base_config(), false);
+        let first = connection.pool(Some("a")).await;
+        let second = connection.pool(Some("a")).await;
+        connection.pools.run_pending_tasks().await;
+
+        assert_eq!(connection.pools.entry_count(), 1);
+        first.close().await;
+        assert!(second.is_closed(), "second lookup should return the same pool");
+    }
+
+    #[tokio::test]
+    async fn new_database_pool_stays_open_when_the_cache_is_full_of_hot_pools() {
+        let connection = PostgresConnection::new(&base_config(), false);
+        for _ in 0..5 {
+            for i in 0..POOL_CACHE_CAPACITY {
+                connection.pool(Some(&format!("hot_{i}"))).await;
+            }
+            connection.pools.run_pending_tasks().await;
+        }
+
+        let pool = connection.pool(Some("new")).await;
+        connection.pools.run_pending_tasks().await;
+        tokio::task::yield_now().await;
+
+        assert!(!pool.is_closed(), "a pool just handed out must not be closed");
     }
 
     #[tokio::test]
@@ -307,7 +321,7 @@ mod tests {
         // oldest so the cached count stays at or below POOL_CACHE_CAPACITY.
         for i in 0..=POOL_CACHE_CAPACITY {
             let name = format!("db_{i}");
-            connection.pool(Some(&name)).await.expect("pool should succeed");
+            connection.pool(Some(&name)).await;
         }
         connection.pools.run_pending_tasks().await;
 
