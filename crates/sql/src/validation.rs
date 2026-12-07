@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use dbmcp_sql_lineage::{Dialect, Show};
 use sqlparser::ast::{AccessExpr, Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
 use sqlparser::parser::Parser;
-use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError, Whitespace};
+use sqlparser::tokenizer::{Token, TokenizerError, Whitespace};
 
 /// Classifies a validated read-only statement for pagination dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,28 +183,22 @@ fn has_hints(dialect: Dialect) -> bool {
 }
 
 /// Reports whether `sql` holds tokens the server reads otherwise than the parser.
-///
-/// On `MySQL`/`MariaDB`, see [`is_unreadable`]. On `PostgreSQL`, a
-/// Unicode-escaped identifier (`U&"…"`): the parser keeps its escapes
-/// (`\0070`) undecoded, so the name it checks is not the one the server
-/// runs. The server reads `U&"` only with no space between, so `u & "x"`
-/// stays the `&` operator.
 fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
-    let tokens = match dialect {
-        Dialect::Mysql | Dialect::Mariadb => return Ok(tokenize(sql, dialect)?.iter().any(is_unreadable)),
-        Dialect::Postgres if sql.contains('&') => tokenize(sql, dialect)?,
-        Dialect::Postgres | Dialect::Sqlite => return Ok(false),
-    };
-    Ok(tokens.windows(3).any(|tokens| match tokens {
-        [Token::Word(u), Token::Ampersand, Token::Word(name)] => {
-            u.quote_style.is_none() && u.value.eq_ignore_ascii_case("u") && name.quote_style == Some('"')
-        }
-        _ => false,
-    }))
+    match dialect {
+        Dialect::Mysql | Dialect::Mariadb => Ok(dialect.tokenize(sql)?.iter().any(is_unreadable)),
+        // The server reads `U&"` only with no space between.
+        Dialect::Postgres if sql.contains("&\"") => Ok(dialect.tokenize(sql)?.windows(3).any(is_unicode_ident)),
+        Dialect::Postgres | Dialect::Sqlite => Ok(false),
+    }
 }
 
-fn tokenize(sql: &str, dialect: Dialect) -> Result<Vec<Token>, TokenizerError> {
-    Tokenizer::new(dialect.parser(), sql).tokenize()
+/// Reports whether `tokens` start a `PostgreSQL` Unicode-escaped identifier (`U&"…"`).
+///
+/// The parser leaves its escapes undecoded, so the name it checks is not the
+/// one the server runs.
+fn is_unicode_ident(tokens: &[Token]) -> bool {
+    matches!(tokens, [Token::Word(u), Token::Ampersand, Token::Word(name)]
+        if u.quote_style.is_none() && u.value.eq_ignore_ascii_case("u") && name.quote_style == Some('"'))
 }
 
 /// Reports whether `token` holds text the `MySQL` server reads otherwise.
@@ -314,33 +308,27 @@ const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
 
 /// Check for dangerous function calls like `LOAD_FILE()` in the AST.
 fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), SqlError> {
-    let mut function_rows = FunctionRows(Vec::new());
-    if dialect == Dialect::Postgres {
-        let _ = stmt.visit(&mut function_rows);
+    let function_rows = (dialect == Dialect::Postgres).then(|| {
+        let mut rows = FunctionRows(Vec::new());
+        let _ = stmt.visit(&mut rows);
+        rows.0
+    });
+    match stmt.visit(&mut DangerousFunctionChecker { function_rows }) {
+        ControlFlow::Break(err) => Err(err),
+        ControlFlow::Continue(()) => Ok(()),
     }
-    let mut checker = DangerousFunctionChecker {
-        found: None,
-        dialect,
-        function_rows: function_rows.0,
-    };
-    let _ = stmt.visit(&mut checker);
-    if let Some(err) = checker.found {
-        return Err(err);
-    }
-    Ok(())
 }
 
 /// Returns the error for a call to `name` if it is a dangerous function.
 fn dangerous_function(name: &ObjectName) -> Option<SqlError> {
     // Match the last segment so quoting (`LOAD_FILE`) or schema prefixes (pg_catalog.) don't evade it.
     let last = name.0.last()?;
-    let func = last
-        .as_ident()
-        .map_or_else(|| last.to_string(), |ident| ident.value.clone());
-    dangerous_name(&func)
+    match last.as_ident() {
+        Some(ident) => dangerous_name(&ident.value),
+        None => dangerous_name(&last.to_string()),
+    }
 }
 
-/// Returns the error for a call to `func` if it is a dangerous function.
 fn dangerous_name(func: &str) -> Option<SqlError> {
     let func = func.to_ascii_lowercase();
     if func == "load_file" {
@@ -353,52 +341,37 @@ fn dangerous_name(func: &str) -> Option<SqlError> {
     blocked.then_some(SqlError::DangerousFunctionBlocked(func))
 }
 
-struct DangerousFunctionChecker {
-    found: Option<SqlError>,
-    dialect: Dialect,
-    function_rows: Vec<Ident>,
+/// Stops a visit with `found`, if any.
+fn stop(found: Option<SqlError>) -> ControlFlow<SqlError> {
+    found.map_or(ControlFlow::Continue(()), ControlFlow::Break)
 }
 
-impl DangerousFunctionChecker {
-    fn stop(&mut self, found: Option<SqlError>) -> ControlFlow<()> {
-        match found {
-            Some(err) => {
-                self.found = Some(err);
-                ControlFlow::Break(())
-            }
-            None => ControlFlow::Continue(()),
-        }
-    }
+struct DangerousFunctionChecker {
+    /// Names of function calls in `FROM`; `Some` only on `PostgreSQL`.
+    function_rows: Option<Vec<String>>,
 }
 
 impl Visitor for DangerousFunctionChecker {
-    type Break = ();
+    type Break = SqlError;
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Function(Function { name, .. }) => self.stop(dangerous_function(name)),
-            // `PostgreSQL` attribute notation: `(x).name` is the call `name(x)`
-            // unless `x` has a field `name`, which this check cannot know.
-            Expr::CompoundFieldAccess { access_chain, .. } if self.dialect == Dialect::Postgres => {
-                for access in access_chain {
-                    if let AccessExpr::Dot(Expr::Identifier(name)) = access {
-                        self.stop(dangerous_name(&name.value))?;
-                    }
-                }
-                ControlFlow::Continue(())
+            Expr::Function(Function { name, .. }) => stop(dangerous_function(name)),
+            // `PostgreSQL` attribute notation: `(x).name` calls `name(x)` unless `x` has a field `name`.
+            Expr::CompoundFieldAccess { access_chain, .. } if self.function_rows.is_some() => {
+                stop(access_chain.iter().find_map(|access| match access {
+                    AccessExpr::Dot(Expr::Identifier(name)) => dangerous_name(&name.value),
+                    _ => None,
+                }))
             }
-            // `rel.name` is the call `name(rel)` when `rel` has no column
-            // `name`. Its argument is a scalar only when `rel` is a function in
-            // `FROM`; any other whole row is a composite, which no blocked
-            // function takes.
+            // `rel.name` calls `name(rel)`; only the row of a function in `FROM`
+            // is a scalar that a blocked function takes.
             Expr::CompoundIdentifier(parts)
                 if let [row, name] = parts.as_slice()
-                    && self
-                        .function_rows
-                        .iter()
-                        .any(|f| f.value.eq_ignore_ascii_case(&row.value)) =>
+                    && let Some(rows) = &self.function_rows
+                    && rows.iter().any(|f| f.eq_ignore_ascii_case(&row.value)) =>
             {
-                self.stop(dangerous_name(&name.value))
+                stop(dangerous_name(&name.value))
             }
             _ => ControlFlow::Continue(()),
         }
@@ -410,17 +383,15 @@ impl Visitor for DangerousFunctionChecker {
             TableFactor::Table {
                 name, args: Some(_), ..
             }
-            | TableFactor::Function { name, .. } => self.stop(dangerous_function(name)),
+            | TableFactor::Function { name, .. } => stop(dangerous_function(name)),
             _ => ControlFlow::Continue(()),
         }
     }
 }
 
-/// Collects the names a statement's function calls in `FROM` go by.
-///
-/// The alias, else the function's own name (`FROM unnest(…)` is `unnest`).
-/// Collected from the whole statement, so scoping is over-approximated.
-struct FunctionRows(Vec<Ident>);
+/// Collects the names of a statement's function calls in `FROM`: the alias,
+/// else the function's own name. Scoping is over-approximated.
+struct FunctionRows(Vec<String>);
 
 impl Visitor for FunctionRows {
     type Break = ();
@@ -433,14 +404,24 @@ impl Visitor for FunctionRows {
                 args: Some(_),
                 ..
             }
-            | TableFactor::Function { name, alias, .. } => {
-                (alias, name.0.last().and_then(|part| part.as_ident()).cloned())
-            }
-            TableFactor::UNNEST { alias, .. } => (alias, Some(Ident::new("unnest"))),
+            | TableFactor::Function { name, alias, .. } => (
+                alias,
+                name.0
+                    .last()
+                    .and_then(|part| part.as_ident())
+                    .map(|ident| ident.value.as_str()),
+            ),
+            TableFactor::UNNEST { alias, .. } => (alias, Some("unnest")),
             TableFactor::TableFunction { alias, .. } => (alias, None),
             _ => return ControlFlow::Continue(()),
         };
-        self.0.extend(alias.as_ref().map(|alias| alias.name.clone()).or(name));
+        self.0.extend(
+            alias
+                .as_ref()
+                .map(|alias| alias.name.value.as_str())
+                .or(name)
+                .map(str::to_owned),
+        );
         ControlFlow::Continue(())
     }
 }

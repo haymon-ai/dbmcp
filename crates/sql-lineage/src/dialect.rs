@@ -23,8 +23,12 @@ impl Dialect {
         Parser::parse_sql(self.parser(), sql)
     }
 
-    /// Tokenizes `sql` as [`Dialect::parse`] reads it.
-    pub(crate) fn tokenize(self, sql: &str) -> Result<Vec<Token>, TokenizerError> {
+    /// Tokenizes `sql` as the parser reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TokenizerError`] if `sql` holds a token that cannot be read.
+    pub fn tokenize(self, sql: &str) -> Result<Vec<Token>, TokenizerError> {
         Tokenizer::new(self.parser(), sql).tokenize()
     }
 
