@@ -7,6 +7,7 @@
 //! one; when it cannot know a fact it states the value that refuses (`true`).
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use dbmcp_sql_lineage as lineage;
 use dbmcp_sql_lineage::{RelationId, RelationKind, SourceRef};
@@ -68,6 +69,8 @@ pub struct CatalogColumn {
     pub generated: bool,
     /// Whether an `UPDATE` sets the column itself (`ON UPDATE CURRENT_TIMESTAMP`).
     pub on_update: bool,
+    /// See [`lineage::CatalogColumn::composite`].
+    pub composite: Option<Arc<lineage::Composite>>,
 }
 
 /// One referential action edge from a parent column to a child column.
@@ -141,12 +144,10 @@ impl Relation {
         let columns = self
             .columns
             .iter()
-            .map(|column| {
-                if column.star_visible {
-                    lineage::CatalogColumn::new(&column.name)
-                } else {
-                    lineage::CatalogColumn::hidden(&column.name)
-                }
+            .map(|column| lineage::CatalogColumn {
+                name: column.name.clone(),
+                star_visible: column.star_visible,
+                composite: column.composite.clone(),
             })
             .collect();
         lineage::Relation {

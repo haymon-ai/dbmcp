@@ -78,7 +78,9 @@ mod relation;
 #[cfg(test)]
 mod tests;
 
-pub use dbmcp_sql_lineage::{NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, WrittenName};
+pub use dbmcp_sql_lineage::{
+    Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, WrittenName,
+};
 
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};

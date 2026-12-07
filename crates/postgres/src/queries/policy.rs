@@ -52,6 +52,29 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
     sqlx::query_as(PROBE).fetch_one(conn).await
 }
 
+/// SQL for the joins resolving attribute `a`'s type to a composite type.
+///
+/// It follows domains to their base types and at most one array level to
+/// its element type (`typlen = -1` with a `typelem`). It yields `relid`, the
+/// composite type's relation OID (`NULL` when not composite), and `arr`,
+/// whether an array level was crossed. The walk starts only for a domain or
+/// an array, so a plain type costs one `pg_type` lookup.
+macro_rules! composite_of_attribute {
+    () => {
+        "LEFT JOIN pg_type AS tyo ON tyo.oid = a.atttypid \
+         LEFT JOIN LATERAL (SELECT tyo.typrelid AS relid, false AS arr WHERE tyo.typtype = 'c' \
+         UNION ALL (WITH RECURSIVE r(oid, arr, n) AS ( \
+           SELECT CASE WHEN tyo.typtype = 'd' THEN tyo.typbasetype ELSE tyo.typelem END, tyo.typtype <> 'd', 1 \
+           WHERE tyo.typtype = 'd' OR (tyo.typlen = -1 AND tyo.typelem <> 0) \
+           UNION ALL SELECT CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.typelem END, \
+             r.arr OR t.typtype <> 'd', r.n + 1 \
+           FROM r JOIN pg_type AS t ON t.oid = r.oid \
+           WHERE r.n < 16 AND (t.typtype = 'd' OR (t.typlen = -1 AND t.typelem <> 0 AND NOT r.arr))) \
+         SELECT t.typrelid, r.arr FROM r JOIN pg_type AS t ON t.oid = r.oid \
+         WHERE t.typtype = 'c')) AS ty ON true "
+    };
+}
+
 /// Resolves each `to_regclass` input of `$1`, with its explicit schema in `$2`.
 ///
 /// Per name, in order: schema, name, `relkind`, OID, view body, column names
@@ -70,6 +93,9 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
 /// each OR-ed over the relation and every descendant by column name: a
 /// row written through the relation may land in any of them.
 ///
+/// After the write facts, per column, its composite type's relation OID
+/// (see `composite_of_attribute`) and whether the column is an array of it.
+///
 /// Then whether the relation or a descendant has a user trigger (enabled
 /// or not) or a non-`SELECT` rule, and the referential actions below them:
 /// per edge, the parent's schema, table, and column, the child's, the
@@ -79,7 +105,8 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
 /// starts at every edge whose parent is the relation or a descendant; below
 /// each reached child table come all its edges, the closure
 /// [`Relation::cascades`](dbmcp_policy::Relation::cascades) asks for. `UNION` ends it on cycles.
-const RESOLVE: &str = "SELECT s.nspname::text, c.relname::text, c.relkind::text, c.oid::int8, \
+const RESOLVE: &str = concat!(
+    "SELECT s.nspname::text, c.relname::text, c.relkind::text, c.oid::int8, \
      CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END, \
      coalesce(cols.names, '{}'), coalesce(cols.numbers, '{}'), \
      to_regnamespace(n.schema) IS NOT NULL, \
@@ -89,7 +116,7 @@ const RESOLVE: &str = "SELECT s.nspname::text, c.relname::text, c.relkind::text,
      coalesce(fk.triggers, true), coalesce(fk.parent_schemas, '{}'), coalesce(fk.parent_names, '{}'), \
      coalesce(fk.parent_columns, '{}'), coalesce(fk.child_schemas, '{}'), coalesce(fk.child_names, '{}'), \
      coalesce(fk.child_columns, '{}'), coalesce(fk.actions, '{}'), coalesce(fk.deletes, '{}'), \
-     coalesce(fk.child_triggers, '{}') \
+     coalesce(fk.child_triggers, '{}'), coalesce(cols.composites, '{}'), coalesce(cols.arrays, '{}') \
      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS n(name, schema, ord) \
      LEFT JOIN pg_class AS c ON c.oid = to_regclass(n.name) \
      LEFT JOIN pg_namespace AS s ON s.oid = c.relnamespace \
@@ -98,7 +125,9 @@ const RESOLVE: &str = "SELECT s.nspname::text, c.relname::text, c.relkind::text,
            SELECT array_agg(a.attname::text ORDER BY a.attnum < 0, a.attnum) AS names, \
            array_agg(a.attnum ORDER BY a.attnum < 0, a.attnum) AS numbers, \
            array_agg(f.fills ORDER BY a.attnum < 0, a.attnum) AS defaults, \
-           array_agg(f.generated ORDER BY a.attnum < 0, a.attnum) AS generated \
+           array_agg(f.generated ORDER BY a.attnum < 0, a.attnum) AS generated, \
+           array_agg(ty.relid::int8 ORDER BY a.attnum < 0, a.attnum) AS composites, \
+           array_agg(coalesce(ty.arr, false) ORDER BY a.attnum < 0, a.attnum) AS arrays \
            FROM pg_attribute AS a \
            CROSS JOIN LATERAL (SELECT coalesce(bool_or(d.atthasdef OR d.attidentity <> '' \
                  OR (t.typtype = 'd' AND t.typdefaultbin IS NOT NULL)), false) AS fills, \
@@ -106,6 +135,9 @@ const RESOLVE: &str = "SELECT s.nspname::text, c.relname::text, c.relkind::text,
              FROM down JOIN pg_attribute AS d ON d.attrelid = down.oid AND d.attname = a.attname \
                AND NOT d.attisdropped \
              LEFT JOIN pg_type AS t ON t.oid = d.atttypid) AS f \
+           ",
+    composite_of_attribute!(),
+    " \
            WHERE a.attrelid = c.oid AND a.attnum <> 0 AND NOT a.attisdropped) AS cols ON true \
      LEFT JOIN LATERAL (WITH RECURSIVE \
            down(oid) AS (SELECT c.oid UNION SELECT i.inhrelid FROM pg_inherits AS i JOIN down ON i.inhparent = down.oid), \
@@ -149,7 +181,8 @@ const RESOLVE: &str = "SELECT s.nspname::text, c.relname::text, c.relkind::text,
            JOIN pg_attribute AS pa ON pa.attrelid = w.parent AND pa.attnum = w.pcol \
            JOIN pg_class AS cc ON cc.oid = w.child JOIN pg_namespace AS cs ON cs.oid = cc.relnamespace \
            JOIN pg_attribute AS ca ON ca.attrelid = w.child AND ca.attnum = w.ccol) AS fk ON true \
-     ORDER BY n.ord";
+     ORDER BY n.ord"
+);
 
 /// The first 16 columns of one [`RESOLVE`] row; [`Writes`] holds the rest.
 pub(crate) type Resolved = (
@@ -202,7 +235,7 @@ fn regclass(schema: Option<&str>, name: &str) -> String {
 pub(crate) async fn resolve(
     conn: &mut sqlx::PgConnection,
     names: &[(Option<&str>, &str)],
-) -> Result<Vec<(Resolved, Writes)>, sqlx::Error> {
+) -> Result<Vec<(Resolved, Writes, Shapes)>, sqlx::Error> {
     let regclasses: Vec<String> = names.iter().map(|&(schema, name)| regclass(schema, name)).collect();
     let schemas: Vec<Option<String>> = names
         .iter()
@@ -216,10 +249,14 @@ pub(crate) async fn resolve(
     rows.iter()
         .map(|row| {
             let writes = writes(row)?;
-            Ok((Resolved::from_row(row)?, writes))
+            let shapes = (row.try_get(26)?, row.try_get(27)?);
+            Ok((Resolved::from_row(row)?, writes, shapes))
         })
         .collect()
 }
+
+/// Per column of one [`RESOLVE`] row, after [`Writes`]: its composite type's relation OID and array flag.
+pub(crate) type Shapes = (Vec<Option<i64>>, Vec<bool>);
 
 /// Reads the [`Writes`] columns of one [`RESOLVE`] row.
 fn writes(row: &PgRow) -> Result<Writes, sqlx::Error> {
@@ -235,6 +272,35 @@ fn writes(row: &PgRow) -> Result<Writes, sqlx::Error> {
         row.try_get(24)?,
         row.try_get(25)?,
     ))
+}
+
+/// Reads the fields of each composite type in `$1`, transitively.
+///
+/// `$1` holds relation OIDs. Per field that is not dropped, in attribute
+/// order: the owning type's relation OID, the field name, and the field's
+/// own composite type and array flag (see `composite_of_attribute`).
+const FIELDS: &str = concat!(
+    "WITH RECURSIVE walk(relid) AS (SELECT unnest($1::int8[])::oid \
+       UNION SELECT ty.relid FROM walk \
+       JOIN pg_attribute AS a ON a.attrelid = walk.relid AND a.attnum > 0 AND NOT a.attisdropped ",
+    composite_of_attribute!(),
+    "WHERE ty.relid IS NOT NULL) \
+     SELECT walk.relid::int8, a.attname::text, ty.relid::int8, coalesce(ty.arr, false) FROM walk \
+     JOIN pg_attribute AS a ON a.attrelid = walk.relid AND a.attnum > 0 AND NOT a.attisdropped ",
+    composite_of_attribute!(),
+    "ORDER BY walk.relid, a.attnum"
+);
+
+/// One [`FIELDS`] row: owner, field name, the field's composite type, array flag.
+pub(crate) type Field = (i64, String, Option<i64>, bool);
+
+/// Runs [`FIELDS`] for `relids`.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed query.
+pub(crate) async fn fields(conn: &mut sqlx::PgConnection, relids: Vec<i64>) -> Result<Vec<Field>, sqlx::Error> {
+    sqlx::query_as(FIELDS).bind(relids).fetch_all(conn).await
 }
 
 /// Re-reads the inheritance closure of each relation OID in `$1`, in order.

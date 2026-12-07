@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::model::{Origin, RelationId, RelationKind};
 
@@ -91,6 +92,8 @@ pub struct CatalogColumn {
     pub name: String,
     /// Whether `*` expands to this column.
     pub star_visible: bool,
+    /// The column's `PostgreSQL` composite type; `None` reads `(col).name` as the call `name(col)`.
+    pub composite: Option<Arc<Composite>>,
 }
 
 impl CatalogColumn {
@@ -99,6 +102,7 @@ impl CatalogColumn {
         Self {
             name: name.into(),
             star_visible: true,
+            composite: None,
         }
     }
 
@@ -107,6 +111,45 @@ impl CatalogColumn {
         Self {
             star_visible: false,
             ..Self::new(name)
+        }
+    }
+
+    /// Sets the column's composite type.
+    #[must_use]
+    pub fn with_composite(self, composite: Composite) -> Self {
+        Self {
+            composite: Some(Arc::new(composite)),
+            ..self
+        }
+    }
+}
+
+/// A `PostgreSQL` composite type, or an array of one, as a value's type.
+///
+/// Domains are resolved to their base types; `fields` omits dropped attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composite {
+    /// Whether the value is an array of the composite type.
+    pub array: bool,
+    /// The fields in attribute order.
+    pub fields: Vec<CompositeField>,
+}
+
+/// A field of a [`Composite`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompositeField {
+    /// The field's actual name.
+    pub name: String,
+    /// The field's own composite type, if it has one.
+    pub composite: Option<Arc<Composite>>,
+}
+
+impl CompositeField {
+    /// Creates a field that is not composite.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            composite: None,
         }
     }
 }

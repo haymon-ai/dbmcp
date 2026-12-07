@@ -28,11 +28,12 @@
 //! classes, `COMMIT` included, are replaced by a generic message.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use dbmcp_policy::{
-    Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Member,
-    Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, StatementKind, Step, WrittenName,
-    admit, settle,
+    Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Composite, CompositeField, Enforced, Entry,
+    Executed, Family, Member, Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef,
+    StatementKind, Step, WrittenName, admit, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_truncate::Window;
@@ -45,7 +46,7 @@ use crate::PostgresBackend;
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
 use crate::queries;
-use crate::queries::policy::{Resolved, Writes};
+use crate::queries::policy::{Field, Resolved, Shapes, Writes};
 
 /// `SQLSTATE` codes whose messages name schema objects, states, or fixed limits, never values.
 ///
@@ -367,9 +368,18 @@ async fn fetch(
         .map(|(_, reference)| (reference.schema.as_deref(), reference.name.as_str()))
         .collect();
     let rows = queries::policy::resolve(&mut *conn, &references).await?;
+    let relids: Vec<i64> = rows
+        .iter()
+        .flat_map(|(_, _, (composites, _))| composites.iter().flatten().copied())
+        .collect();
+    let mut composites = if relids.is_empty() {
+        Composites::default()
+    } else {
+        Composites::new(queries::policy::fields(&mut *conn, relids).await?)
+    };
     let mut entries = Vec::new();
-    for ((name, reference), (row, writes)) in names.into_iter().zip(rows) {
-        let entry = entry(probe, &name, &reference, &row, writes);
+    for ((name, reference), (row, writes, shapes)) in names.into_iter().zip(rows) {
+        let entry = entry(probe, &name, &reference, &row, writes, &shapes, &mut composites);
         let (_, _, _, oid, body, names, numbers, ..) = row;
         if let (Entry::Resolved(relation), Some(oid)) = (&entry, oid.and_then(|oid| u32::try_from(oid).ok())) {
             owners.entry(oid).or_insert_with(|| Owner {
@@ -382,6 +392,52 @@ async fn fetch(
         entries.push((name, entry));
     }
     Ok(entries)
+}
+
+/// The deepest composite type nesting [`Composites::get`] builds; deeper fields stay unproven.
+const MAX_COMPOSITE_DEPTH: usize = 8;
+
+/// The composite types [`queries::policy::fields`] read, each built once and shared.
+#[derive(Default)]
+struct Composites {
+    /// The field rows of each type, by relation OID.
+    fields: HashMap<i64, Vec<Field>>,
+    /// The types built so far, by relation OID and array flag.
+    built: HashMap<(i64, bool), Arc<Composite>>,
+}
+
+impl Composites {
+    fn new(rows: Vec<Field>) -> Self {
+        let mut fields: HashMap<i64, Vec<Field>> = HashMap::new();
+        for row in rows {
+            fields.entry(row.0).or_default().push(row);
+        }
+        Self {
+            fields,
+            built: HashMap::new(),
+        }
+    }
+
+    /// Returns the composite type with relation OID `relid`, as an array of it when `array`.
+    ///
+    /// `None` when the rows lack the type or the nesting exceeds `depth`.
+    fn get(&mut self, relid: i64, array: bool, depth: usize) -> Option<Arc<Composite>> {
+        if let Some(built) = self.built.get(&(relid, array)) {
+            return Some(Arc::clone(built));
+        }
+        let depth = depth.checked_sub(1)?;
+        let rows = self.fields.get(&relid)?.clone();
+        let fields = rows
+            .into_iter()
+            .map(|(_, name, inner, array)| CompositeField {
+                name,
+                composite: inner.and_then(|inner| self.get(inner, array, depth)),
+            })
+            .collect();
+        let built = Arc::new(Composite { array, fields });
+        self.built.insert((relid, array), Arc::clone(&built));
+        Some(built)
+    }
 }
 
 /// Reads whether a relation has triggers, and its cascades, from `writes`.
@@ -434,7 +490,15 @@ fn triggers_and_cascades(probe: &Probe, writes: Writes) -> (bool, Vec<Cascade>) 
 }
 
 /// Builds the catalog entry of one resolved row.
-fn entry(probe: &Probe, name: &WrittenName, reference: &RelationRef, row: &Resolved, writes: Writes) -> Entry {
+fn entry(
+    probe: &Probe,
+    name: &WrittenName,
+    reference: &RelationRef,
+    row: &Resolved,
+    writes: Writes,
+    (types, arrays): &Shapes,
+    composites: &mut Composites,
+) -> Entry {
     let (schema, relname, relkind, _, body, columns, numbers, schema_exists, .., defaults, generated) = row;
     let (Some(schema), Some(relname), Some(relkind)) = (schema, relname, relkind) else {
         return vacant(probe, name, reference, *schema_exists);
@@ -462,6 +526,11 @@ fn entry(probe: &Probe, name: &WrittenName, reference: &RelationRef, row: &Resol
                 generated: fact(generated),
                 // `PostgreSQL` has no on-update columns.
                 on_update: false,
+                // A column the arrays do not reach has no composite type (fail closed).
+                composite: match (types.get(index), arrays.get(index)) {
+                    (Some(&Some(relid)), Some(&array)) => composites.get(relid, array, MAX_COMPOSITE_DEPTH),
+                    _ => None,
+                },
             }
         })
         .collect();
@@ -825,6 +894,8 @@ mod tests {
             &reference(None, "r"),
             row,
             Writes::default(),
+            &Shapes::default(),
+            &mut Composites::default(),
         ) {
             Entry::Resolved(relation) => Some(relation),
             _ => None,
@@ -864,6 +935,7 @@ mod tests {
                     default: true,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 },
                 CatalogColumn {
                     name: "ctid".into(),
@@ -871,6 +943,7 @@ mod tests {
                     default: false,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 }
             ]
         );
@@ -928,7 +1001,9 @@ mod tests {
                 &name,
                 &reference(None, "n"),
                 &row,
-                Writes::default()
+                Writes::default(),
+                &Shapes::default(),
+                &mut Composites::default(),
             ),
             Entry::Vacant(RelationId::new(DB, "public", "n"))
         );
@@ -1050,6 +1125,65 @@ mod tests {
                     fact("d", true, true),
                     fact("id", false, false),
                     fact("email", true, false),
+                ]
+            );
+        }
+
+        #[tokio::test]
+        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
+        async fn resolve_reads_composite_types_through_domains_and_arrays() {
+            let mut conn = seeded().await;
+            let mut tx = sqlx::Connection::begin(&mut conn).await.expect("begin");
+            sqlx::raw_sql(SqlStr::from_static(
+                "CREATE TYPE shape_addr AS (city text, gone int, zip text); \
+                 ALTER TYPE shape_addr DROP ATTRIBUTE gone; \
+                 CREATE DOMAIN shape_daddr AS shape_addr; \
+                 CREATE DOMAIN shape_ddaddr AS shape_daddr; \
+                 CREATE DOMAIN shape_arr AS shape_daddr[]; \
+                 CREATE TYPE shape_loc AS (home shape_addr, tag text, more shape_addr[]); \
+                 CREATE TABLE shape_t (id int, a shape_addr, d shape_ddaddr, items shape_addr[], \
+                   arr shape_arr, l shape_loc, j jsonb, tags text[])",
+            ))
+            .execute(&mut *tx)
+            .await
+            .expect("setup");
+            let relation = seeded_relation(&mut tx, "shape_t").await;
+            tx.rollback().await.expect("rollback");
+            let addr = |array| Composite {
+                array,
+                fields: vec![CompositeField::new("city"), CompositeField::new("zip")],
+            };
+            let loc = Composite {
+                array: false,
+                fields: vec![
+                    CompositeField {
+                        name: "home".into(),
+                        composite: Some(Arc::new(addr(false))),
+                    },
+                    CompositeField::new("tag"),
+                    CompositeField {
+                        name: "more".into(),
+                        composite: Some(Arc::new(addr(true))),
+                    },
+                ],
+            };
+            let shapes: Vec<(String, Option<Composite>)> = relation
+                .columns
+                .into_iter()
+                .filter(|column| column.star_visible)
+                .map(|column| (column.name, column.composite.map(Arc::unwrap_or_clone)))
+                .collect();
+            assert_eq!(
+                shapes,
+                [
+                    ("id".to_owned(), None),
+                    ("a".to_owned(), Some(addr(false))),
+                    ("d".to_owned(), Some(addr(false))),
+                    ("items".to_owned(), Some(addr(true))),
+                    ("arr".to_owned(), Some(addr(true))),
+                    ("l".to_owned(), Some(loc)),
+                    ("j".to_owned(), None),
+                    ("tags".to_owned(), None),
                 ]
             );
         }

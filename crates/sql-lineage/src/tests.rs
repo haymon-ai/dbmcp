@@ -2,10 +2,12 @@
 
 use std::assert_matches;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::{
-    Catalog, CatalogColumn, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage, LineageError, NamePart, Origin,
-    Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind, WrittenName, analyze,
+    Catalog, CatalogColumn, Composite, CompositeField, Dialect, Entry, ExplainForm, Flow, Lexical, Lineage,
+    LineageError, NamePart, Origin, Relation, RelationId, RelationKind, Role, Show, SourceRef, StatementKind,
+    WrittenName, analyze,
 };
 
 /// Builds a relation in schema `public`; a leading `~` marks a star-invisible column.
@@ -1291,7 +1293,6 @@ const ALL_USERS: &[&str] = &["users.email", "users.id", "users.secret", "users.s
 fn postgres_whole_row_references_cover_every_column() {
     for sql in [
         "SELECT row_to_json(u) FROM users u",
-        "SELECT (u).ssn FROM users u",
         "SELECT f(u.*) FROM users u",
         "SELECT ROW(u.*) FROM users u",
         "SELECT users FROM users",
@@ -1306,10 +1307,173 @@ fn postgres_whole_row_references_cover_every_column() {
 }
 
 #[test]
+fn postgres_attribute_notation_on_a_value_is_a_function_call() {
+    for (sql, name) in [
+        ("SELECT (1).fi", "fi"),
+        ("SELECT ('select 1').ts_stat", "ts_stat"),
+        ("SELECT ('server_version').current_setting", "current_setting"),
+    ] {
+        let lineage = pg(sql).expect(sql);
+        assert_eq!(functions(&lineage), vec![(name, false)], "{sql}");
+    }
+}
+
+#[test]
+fn postgres_attribute_notation_on_a_whole_row_prefers_its_column() {
+    let lineage = pg("SELECT (u).ssn FROM users u").expect("analyze");
+    assert_eq!(names(&lineage.columns[0].sources), vec!["users.ssn"]);
+    assert_eq!(functions(&lineage), vec![]);
+    let lineage = pg("SELECT (u).fx FROM users u").expect("analyze");
+    assert_eq!(names(&lineage.columns[0].sources), ALL_USERS);
+    assert_eq!(functions(&lineage), vec![("fx", false)]);
+}
+
+/// The composite type `addr (city, zip)`, as a value or an array.
+fn addr(array: bool) -> Composite {
+    Composite {
+        array,
+        fields: vec![CompositeField::new("city"), CompositeField::new("zip")],
+    }
+}
+
+/// The fixture plus `people (id, addr addr, items addr[], loc loc)`, where `loc` is `(home addr, tag)`.
+fn composites() -> Catalog {
+    let mut catalog = fixture();
+    let loc = Composite {
+        array: false,
+        fields: vec![
+            CompositeField {
+                name: "home".to_string(),
+                composite: Some(Arc::new(addr(false))),
+            },
+            CompositeField::new("tag"),
+        ],
+    };
+    let mut people = relation("people", RelationKind::Table, &["id"]);
+    people.columns.extend([
+        CatalogColumn::new("addr").with_composite(addr(false)),
+        CatalogColumn::new("items").with_composite(addr(true)),
+        CatalogColumn::new("loc").with_composite(loc),
+    ]);
+    catalog.insert(
+        WrittenName::query(vec![NamePart::bare("people")]),
+        Entry::Resolved(people),
+    );
+    catalog
+}
+
+#[test]
+fn postgres_proven_composite_fields_are_fields() {
+    let catalog = composites();
+    for (sql, source) in [
+        ("SELECT (addr).city FROM people", "people.addr"),
+        ("SELECT (p.addr).city FROM people p", "people.addr"),
+        ("SELECT (\"addr\").\"zip\" FROM people", "people.addr"),
+        ("SELECT (items[1]).city FROM people", "people.items"),
+        ("SELECT items[1].city FROM people", "people.items"),
+        ("SELECT p.items[1].city FROM people p", "people.items"),
+        ("SELECT (loc).home.city FROM people", "people.loc"),
+        ("SELECT ((loc).home).zip FROM people", "people.loc"),
+        ("SELECT (p).addr.city FROM people p", "people.addr"),
+        ("SELECT (p.*).addr FROM people p", "people.addr"),
+    ] {
+        let lineage = analyze(sql, Dialect::Postgres, &catalog).expect(sql);
+        assert_eq!(names(&lineage.columns[0].sources), vec![source], "{sql}");
+        assert_eq!(functions(&lineage), vec![], "{sql}");
+    }
+}
+
+#[test]
+fn postgres_row_constructors_and_record_built_ins_have_fields() {
+    for (sql, sources, called) in [
+        (
+            "SELECT (ROW(id, email)).f2 FROM users",
+            &["users.email", "users.id"][..],
+            vec![("row", true)],
+        ),
+        (
+            "SELECT ((id, email)).f1 FROM users",
+            &["users.email", "users.id"],
+            vec![],
+        ),
+        (
+            "SELECT (ROW(ROW(ssn))).f1.f1 FROM users",
+            &["users.ssn"],
+            vec![("row", true)],
+        ),
+        (
+            "SELECT (jsonb_each(to_jsonb(email))).key FROM users",
+            &["users.email"],
+            vec![("jsonb_each", true), ("to_jsonb", true)],
+        ),
+        (
+            "SELECT (pg_catalog.json_each_text(email::json)).value FROM users",
+            &["users.email"],
+            vec![("pg_catalog.json_each_text", true)],
+        ),
+    ] {
+        let lineage = pg(sql).expect(sql);
+        assert_eq!(names(&lineage.columns[0].sources), sources, "{sql}");
+        assert_eq!(functions(&lineage), called, "{sql}");
+    }
+}
+
+#[test]
+fn postgres_unproven_fields_are_function_calls() {
+    let catalog = composites();
+    for (sql, name) in [
+        // Not a field of the proven type.
+        ("SELECT (addr).fx FROM people", "fx"),
+        ("SELECT (loc).home.fx FROM people", "fx"),
+        // An array, not a composite.
+        ("SELECT (items).city FROM people", "city"),
+        ("SELECT (items[1:2]).city FROM people", "city"),
+        // Not composite, or of unknown type.
+        ("SELECT (id).city FROM people", "city"),
+        ("SELECT (s.addr).city FROM (SELECT addr FROM people) s", "city"),
+        ("SELECT (ROW(id)).f2 FROM people", "f2"),
+        ("SELECT (ROW(p.*)).f1 FROM people p", "f1"),
+        ("SELECT (jsonb_each('{}')).fx", "fx"),
+        ("SELECT (json_populate_record(NULL::people, '{}')).id", "id"),
+        ("SELECT (users.email).city FROM users", "city"),
+    ] {
+        let lineage = analyze(sql, Dialect::Postgres, &catalog).expect(sql);
+        assert!(
+            functions(&lineage).contains(&(name, false)),
+            "{sql}: {:?}",
+            functions(&lineage)
+        );
+    }
+    // A known built-in stays a call on a composite without that field.
+    let lineage = analyze("SELECT (addr).row_to_json FROM people", Dialect::Postgres, &catalog).expect("analyze");
+    assert_eq!(functions(&lineage), vec![("row_to_json", true)]);
+    assert_eq!(names(&lineage.columns[0].sources), vec!["people.addr"]);
+}
+
+#[test]
+fn postgres_chains_after_a_field_continue() {
+    let lineage = pg("SELECT (u).email.lower FROM users u").expect("analyze");
+    assert_eq!(names(&lineage.columns[0].sources), vec!["users.email"]);
+    assert_eq!(functions(&lineage), vec![("lower", true)]);
+    let lineage = pg("SELECT ('X').lower.upper").expect("analyze");
+    assert_eq!(functions(&lineage), vec![("lower", true), ("upper", true)]);
+    let lineage = analyze(
+        "SELECT tags[1].leak FROM t",
+        Dialect::Postgres,
+        &catalog(&[("t", &["tags"])]),
+    )
+    .expect("analyze");
+    assert_eq!(functions(&lineage), vec![("leak", false)]);
+}
+
+#[test]
 fn postgres_column_name_wins_over_relation_name() {
     let catalog = catalog(&[("t", &["t", "x"])]);
     let lineage = analyze("SELECT row_to_json(t) FROM t", Dialect::Postgres, &catalog).expect("analyze");
     assert_eq!(names(&lineage.columns[0].sources), vec!["t.t"]);
+    let lineage = analyze("SELECT (t).x FROM t", Dialect::Postgres, &catalog).expect("analyze");
+    assert_eq!(names(&lineage.columns[0].sources), vec!["t.t"]);
+    assert_eq!(functions(&lineage), vec![("x", false)]);
 }
 
 #[test]
