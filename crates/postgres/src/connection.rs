@@ -104,12 +104,8 @@ impl Connection for PostgresConnection {
             _ => self.default_database_name(),
         };
 
-        if let Some(pool) = self.pools.get(database).await {
-            return pool;
-        }
-
         self.pools
-            .get_with(database.to_owned(), async {
+            .get_with_by_ref(database, async {
                 create_lazy_pool(&self.config, database, Arc::clone(&self.checked), self.rules)
             })
             .await
@@ -293,6 +289,18 @@ mod tests {
         connection.pool(Some("b")).await;
         connection.shutdown().await;
         connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn repeated_lookup_reuses_the_cached_pool() {
+        let connection = PostgresConnection::new(&base_config(), false);
+        let first = connection.pool(Some("a")).await;
+        let second = connection.pool(Some("a")).await;
+        connection.pools.run_pending_tasks().await;
+
+        assert_eq!(connection.pools.entry_count(), 1);
+        first.close().await;
+        assert!(second.is_closed(), "second lookup should return the same pool");
     }
 
     #[tokio::test]
