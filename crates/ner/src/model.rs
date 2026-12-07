@@ -250,3 +250,34 @@ impl Model {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyze(case: &str) -> Result<Vec<Vec<Span<()>>>, Error> {
+        let model = Model::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(case))?;
+        model.analyze_batch(&["alice"], |core| (core == "PER").then_some(()), 0.5)
+    }
+
+    #[test]
+    fn matching_logits_decode() {
+        let spans = analyze("matching").expect("a model with one logit per label runs");
+        assert_eq!(spans, vec![Vec::new()]);
+    }
+
+    #[test]
+    fn extra_logit_class_fails_the_call() {
+        let err = analyze("extra_class").expect_err("logits wider than id2label must fail the call");
+        assert!(
+            matches!(&err, Error::Inference(msg) if msg.contains("logits shape")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn model_without_outputs_fails_the_call() {
+        let err = analyze("no_outputs").expect_err("a model with no outputs must fail the call");
+        assert!(matches!(&err, Error::Inference(_)), "{err}");
+    }
+}
