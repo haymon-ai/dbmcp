@@ -250,3 +250,41 @@ impl Model {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyze(case: &str) -> Result<Vec<Vec<Span<()>>>, Error> {
+        let model = Model::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(case))?;
+        model.analyze_batch(&["alice"], |core| (core == "PER").then_some(()), 0.5)
+    }
+
+    #[test]
+    fn matching_logits_decode() {
+        let spans = analyze("matching").expect("a model with one logit per label runs");
+        let found: Vec<Vec<_>> = spans
+            .iter()
+            .map(|text| text.iter().map(|s| (s.label, s.start, s.end)).collect())
+            .collect();
+        assert_eq!(found, vec![vec![((), 0, 5)]]);
+    }
+
+    #[test]
+    fn extra_logit_class_fails_the_call() {
+        let err = analyze("extra_class").expect_err("logits wider than id2label must fail the call");
+        assert!(
+            matches!(&err, Error::Inference(msg) if msg.contains("logits shape")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn runtime_refusal_fails_the_call() {
+        let err = analyze("no_outputs").expect_err("a run ONNX Runtime refuses must fail the call");
+        assert!(
+            matches!(&err, Error::Inference(msg) if msg.starts_with("run:")),
+            "{err}"
+        );
+    }
+}
