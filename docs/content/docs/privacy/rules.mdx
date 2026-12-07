@@ -315,6 +315,8 @@ column policy: column "public.users.email" is hashed and filled by the database,
 column policy: relation "public.users" has triggers or rules, which may fill hashed columns, so writes to it are refused
 ```
 
+On MySQL, MariaDB, and SQLite, `write` leaves out `lastInsertId` when a rule names any column of the target table, or when the target is unknown. The id can be a ruled value: MySQL and MariaDB report the last explicit value stored in the `AUTO_INCREMENT` column, so `INSERT INTO copy (id) SELECT id FROM customers` would return a ruled `customers` id. A target without ruled columns keeps `lastInsertId`, also when the rows come from a ruled table. On SQLite, `write` also leaves out a rowid left over from an earlier insert, such as after an insert into a `WITHOUT ROWID` table or an upsert that only updates.
+
 Each statement runs in one transaction, and a result that does not fit the plan is rolled back before anything commits. Some writes cannot be undone that way:
 
 - **MySQL and MariaDB DDL** (`CREATE TABLE`, `DROP`, `TRUNCATE`, `CREATE INDEX`) commits implicitly. A refusal after it ran leaves the change in place.

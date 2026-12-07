@@ -9,7 +9,8 @@
 //! 3. a database error, at `COMMIT` too, is withheld when it may echo a
 //!    value and the plan withholds,
 //! 4. a read rolls back, a write commits,
-//! 5. the kept rows are redacted by the plan.
+//! 5. the kept rows are redacted by the plan, and the insert id is
+//!    dropped when the plan hides it.
 
 use std::mem;
 
@@ -38,7 +39,7 @@ pub struct Enforced {
     pub rows: Vec<Value>,
     /// Rows the statement affected.
     pub rows_affected: u64,
-    /// The last id the statement inserted, if the backend reports one.
+    /// The last id the statement inserted, if the backend reports one and the plan keeps it.
     pub last_insert_id: Option<u64>,
 }
 
@@ -203,7 +204,7 @@ impl Admitted<'_> {
         Ok(Enforced {
             rows,
             rows_affected: executed.rows_affected,
-            last_insert_id: executed.last_insert_id,
+            last_insert_id: planned.insert_id(executed.last_insert_id),
         })
     }
 }

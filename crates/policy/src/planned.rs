@@ -20,6 +20,8 @@ pub struct Planned<'c> {
     /// The inheritance trees the statement was planned with.
     families: Families,
     withholds: bool,
+    /// Whether the insert id the database reports is dropped.
+    hides_insert_id: bool,
     /// Whether a first row passed [`Planned::check_first`].
     fit: bool,
 }
@@ -42,8 +44,15 @@ impl<'c> Planned<'c> {
             config,
             families,
             withholds,
+            hides_insert_id: false,
             fit: false,
         }
+    }
+
+    /// Drops the insert id the database reports when `hides` is set.
+    pub(crate) const fn hiding_insert_id(mut self, hides: bool) -> Self {
+        self.hides_insert_id = hides;
+        self
     }
 
     /// Whether [`Planned::redact`] prunes the result to value-free `EXPLAIN` plan keys.
@@ -75,6 +84,12 @@ impl<'c> Planned<'c> {
     #[must_use]
     pub(crate) fn withheld<C>(&self, code: Option<C>) -> Option<C> {
         code.filter(|_| self.withholds)
+    }
+
+    /// Returns `id`, the insert id the database reported, unless this plan hides it.
+    #[must_use]
+    pub(crate) fn insert_id(&self, id: Option<u64>) -> Option<u64> {
+        id.filter(|_| !self.hides_insert_id)
     }
 
     /// Checks the first row's names and origins against the plan.
