@@ -40,11 +40,11 @@ pub enum Rejection {
         reason: Withheld,
     },
 
-    /// A user or system variable, which the parser reads as a column name.
+    /// A user variable, or a session-only system variable.
     #[error(
-        "column policy: {} {name:?} is refused while column rules exist{}",
+        "column policy: {} {name:?} is refused while column rules exist ({})",
         .kind.as_str(),
-        if matches!(.kind, Variable::User) { " (it carries values between statements)" } else { "" }
+        .kind.reason()
     )]
     Variable {
         /// User or system variable.
@@ -302,7 +302,7 @@ impl Rejection {
 pub enum Variable {
     /// A user variable (`@x`).
     User,
-    /// A system variable (`@@x`).
+    /// A session-only system variable (`@@x`).
     System,
 }
 
@@ -313,6 +313,15 @@ impl Variable {
         match self {
             Self::User => "user variable",
             Self::System => "system variable",
+        }
+    }
+
+    /// Why the variable is refused, as the refusal states it.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::User => "it carries values between statements",
+            Self::System => Withheld::State.as_str(),
         }
     }
 }

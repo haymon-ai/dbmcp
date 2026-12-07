@@ -1011,6 +1011,10 @@ impl Level<'_> {
     /// # Errors
     /// As [`Level::column`].
     pub(crate) fn bind_column(&self, clause: Clause, qualifier: &[Ident], name: &Ident) -> Result<Bound, LineageError> {
+        // A system variable reads no column; the backend decides which names pass.
+        if self.dialect.system_variable(qualifier.first().unwrap_or(name)) {
+            return Ok((Sources::new(), Flow::Derived, None));
+        }
         let mut found = self.input_col(qualifier, name).map(|col| match col {
             Some(col) => (col.sources.clone(), col.flow, col.composite.clone()),
             None => (Sources::new(), Flow::Bare, None),

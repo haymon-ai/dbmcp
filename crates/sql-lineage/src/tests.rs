@@ -556,6 +556,44 @@ fn quoted_keyword_names_a_column() {
     assert_eq!(columns(&lineage), [col("current_user", &["t.current_user"])]);
 }
 
+#[test]
+fn system_variables_carry_no_sources() {
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a [&'a str])], &'a [(&'a str, Role)]);
+    let cases: &[Case<'_>] = &[
+        ("SELECT @@version", &[("@@version", &[])], &[]),
+        ("SELECT @@GLOBAL.version AS v", &[("v", &[])], &[]),
+        ("SELECT @@session . sql_mode AS v", &[("v", &[])], &[]),
+        ("SELECT @@session.`sql_mode` AS v", &[("v", &[])], &[]),
+        ("SELECT @@global.default.key_buffer_size AS v", &[("v", &[])], &[]),
+        (
+            "SELECT CONCAT(@@version, email) AS v, id FROM users",
+            &[("v", &["users.email"]), ("id", &["users.id"])],
+            &[],
+        ),
+        (
+            "SELECT id FROM users WHERE ssn > @@version ORDER BY @@version",
+            &[("id", &["users.id"])],
+            &[("users.ssn", Role::Filter)],
+        ),
+    ];
+    for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+        for (sql, expected, references) in cases {
+            let lineage = analyze(sql, dialect, &fixture()).unwrap_or_else(|e| panic!("{dialect:?}: {sql}: {e}"));
+            let expected: Vec<_> = expected.iter().map(|(name, sources)| col(name, sources)).collect();
+            assert_eq!(columns(&lineage), expected, "{dialect:?}: {sql}");
+            let references: Vec<_> = references.iter().map(|(source, role)| r(source, *role)).collect();
+            assert_eq!(refs(&lineage), references, "{dialect:?}: {sql}");
+        }
+    }
+}
+
+#[test]
+fn quoted_system_variable_name_is_a_column() {
+    let catalog = catalog(&[("t", &["@@version"])]);
+    let lineage = analyze("SELECT `@@version` FROM t", Dialect::Mysql, &catalog).expect("analyze");
+    assert_eq!(columns(&lineage), [col("@@version", &["t.@@version"])]);
+}
+
 /// Renders recorded functions as sorted `(name, known)` pairs.
 fn functions(lineage: &Lineage) -> Vec<(&str, bool)> {
     lineage
