@@ -5272,6 +5272,42 @@ async fn column_rules_name_withheld_built_ins() {
 }
 
 #[tokio::test]
+async fn column_rules_allow_session_information_built_ins() {
+    let backend = ruled_backend(None, 100);
+    let mut calls = vec![
+        "VERSION()",
+        "DATABASE()",
+        "SCHEMA()",
+        "CONNECTION_ID()",
+        "CURRENT_USER()",
+        "CURRENT_USER",
+        "CURRENT_ROLE()",
+        "USER()",
+        "SESSION_USER()",
+        "SYSTEM_USER()",
+    ];
+    if database_backend() == database::Backend::Mariadb {
+        calls.push("CURRENT_ROLE");
+    }
+    for call in calls {
+        let query = format!("SELECT {call} AS v");
+        let rows = ruled_read(&backend, &query).await.expect(&query);
+        assert_eq!(rows.len(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn column_rules_refuse_quoted_session_information_names() {
+    let backend = ruled_backend(None, 100);
+    for name in ["user", "database", "current_user"] {
+        let query = format!("SELECT `{name}`() AS v");
+        let refusal = ruled_refusal(&backend, &query).await;
+        let expected = format!(r#"column policy: function "{name}" is not a known built-in"#);
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions_and_denied_relations() {
     let backend = ruled_backend(None, 100);
     for (query, reason) in [

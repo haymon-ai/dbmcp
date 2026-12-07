@@ -27,6 +27,16 @@ const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
+/// Returns the dialect's built-ins that report the server or the connection.
+const fn session(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres => postgres::SESSION,
+        Dialect::Mysql => mysql::SESSION,
+        Dialect::Mariadb => mariadb::SESSION,
+        Dialect::Sqlite => sqlite::SESSION,
+    }
+}
+
 /// Returns the dialect's built-ins refused by name.
 const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
     match dialect {
@@ -35,6 +45,24 @@ const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
         Dialect::Mariadb => mariadb::WITHHELD,
         Dialect::Sqlite => sqlite::WITHHELD,
     }
+}
+
+/// Returns the dialect's built-ins the server calls when written without parentheses.
+const fn keywords(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Mysql => mysql::KEYWORDS,
+        Dialect::Mariadb => mariadb::KEYWORDS,
+        Dialect::Postgres => postgres::KEYWORDS,
+        Dialect::Sqlite => &[],
+    }
+}
+
+/// Whether the bare name `ident` is a call to a built-in written without parentheses.
+///
+/// Only an unquoted name counts: the listed names are reserved words, and a
+/// quoted one names a column.
+pub(crate) fn keyword_call(dialect: Dialect, ident: &Ident) -> bool {
+    ident.quote_style.is_none() && keywords(dialect).contains(&ident.value.to_lowercase().as_str())
 }
 
 /// Returns a function or type name part case-folded the way the server resolves it.
@@ -58,8 +86,14 @@ fn fold(dialect: Dialect, ident: &Ident) -> String {
 pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Builtin, bool), LineageError> {
     let (recorded, bare) = folded(dialect, name)?;
     let bare = bare.as_deref();
+    let unquoted = name
+        .0
+        .last()
+        .and_then(|part| part.as_ident())
+        .is_some_and(|id| id.quote_style.is_none());
     let rows = bare.is_some_and(|bare| set_returning(dialect).contains(&bare));
-    let builtin = if rows || bare.is_some_and(|bare| names(dialect).contains(&bare)) {
+    let session = unquoted && bare.is_some_and(|bare| session(dialect).contains(&bare));
+    let builtin = if rows || session || bare.is_some_and(|bare| names(dialect).contains(&bare)) {
         Builtin::Listed
     } else if let Some(&(_, reason)) = withheld(dialect).iter().find(|(listed, _)| Some(*listed) == bare) {
         Builtin::Withheld(reason)
@@ -123,7 +157,7 @@ mod tests {
     fn names_are_lowercase_and_unique_per_dialect() {
         for dialect in DIALECTS {
             let withheld = withheld(dialect).iter().map(|(name, _)| *name);
-            let mut names: Vec<_> = [names(dialect), set_returning(dialect)].concat();
+            let mut names: Vec<_> = [names(dialect), set_returning(dialect), session(dialect)].concat();
             names.extend(withheld);
             for name in &names {
                 assert_eq!(*name, name.to_lowercase(), "{dialect:?}: {name}");
@@ -205,7 +239,6 @@ mod tests {
                 "benchmark",
                 "gtid_subset",
                 "last_insert_id",
-                "user",
                 "uuid",
                 "rand",
                 "uuid_to_bin",
@@ -233,7 +266,6 @@ mod tests {
                 "last_insert_rowid",
                 "random",
                 "readfile",
-                "sqlite_version",
             ],
         ),
     ];
@@ -250,6 +282,7 @@ mod tests {
             for name in *names {
                 assert!(!super::names(*dialect).contains(name), "{dialect:?}: {name}");
                 assert!(!set_returning(*dialect).contains(name), "{dialect:?}: {name}");
+                assert!(!session(*dialect).contains(name), "{dialect:?}: {name}");
             }
         }
     }

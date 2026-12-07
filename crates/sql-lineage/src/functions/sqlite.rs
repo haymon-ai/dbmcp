@@ -110,13 +110,17 @@ pub(super) const NAMES: &[&str] = &[
 /// The `SQLite` built-in table-valued functions, lowercase.
 pub(super) const SET_RETURNING: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
+/// Built-ins that report the server or the connection, lowercase.
+///
+/// Listed only when the name is written unquoted: a quoted name can call
+/// a same-named user function where the built-in is grammar only.
+pub(super) const SESSION: &[&str] = &["sqlite_source_id", "sqlite_version"];
+
 /// Built-ins refused by name, with the reason, lowercase.
 pub(super) const WITHHELD: &[(&str, Withheld)] = &[
     ("changes", Withheld::State),
     ("last_insert_rowid", Withheld::State),
     ("sqlite_compileoption_get", Withheld::State),
     ("sqlite_compileoption_used", Withheld::State),
-    ("sqlite_source_id", Withheld::State),
-    ("sqlite_version", Withheld::State),
     ("total_changes", Withheld::State),
 ];

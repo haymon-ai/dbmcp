@@ -3134,6 +3134,16 @@ async fn column_rules_name_withheld_built_ins() {
 }
 
 #[tokio::test]
+async fn column_rules_allow_session_information_built_ins() {
+    let backend = backend_with_rules(100);
+    for call in ["sqlite_version()", "sqlite_source_id()"] {
+        let query = format!("SELECT {call} AS v");
+        let rows = ruled_read(&backend, &query).await.expect(&query);
+        assert_eq!(rows.len(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions_and_virtual_tables() {
     let backend = backend_with_rules(100);
     for query in [
