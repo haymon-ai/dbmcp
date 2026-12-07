@@ -29,6 +29,9 @@ pub(crate) type Sources = BTreeSet<SourceRef>;
 /// A whole-row field a reference binds: its sources and its composite type.
 pub(crate) type RowField = (Sources, Option<Arc<Composite>>);
 
+/// A column reference's binding: its sources, flow, and composite type.
+pub(crate) type Bound = (Sources, Flow, Option<Arc<Composite>>);
+
 /// A column a relation or `FROM` list exposes.
 #[derive(Debug, Clone)]
 pub(crate) struct Col {
@@ -966,18 +969,6 @@ impl Level<'_> {
         })
     }
 
-    /// Returns the composite type of the column a reference written in `clause` binds.
-    ///
-    /// `None` unless the reference binds exactly one `FROM` column whose
-    /// catalog type is composite: not an output alias, not a whole-row
-    /// reference, and not a name an open relation could hold.
-    pub(crate) fn composite(&self, clause: Clause, qualifier: &[Ident], name: &Ident) -> Option<Arc<Composite>> {
-        if qualifier.is_empty() && clause.sees_outputs(self.dialect) && self.output_named(name).is_some() {
-            return None;
-        }
-        self.input_col(qualifier, name).ok()??.composite.clone()
-    }
-
     /// Finds the relation a qualifier names, innermost level first.
     fn relation(&self, qualifier: &[Ident]) -> Result<Option<&Rel>, LineageError> {
         for at in self.visible() {
@@ -1007,12 +998,28 @@ impl Level<'_> {
         qualifier: &[Ident],
         name: &Ident,
     ) -> Result<(Sources, Flow), LineageError> {
-        let mut found = self.input(qualifier, name);
+        self.bind_column(clause, qualifier, name)
+            .map(|(sources, flow, _)| (sources, flow))
+    }
+
+    /// Binds a column reference as [`Level::column`] does, with its composite type.
+    ///
+    /// The type is `None` unless the reference binds exactly one `FROM`
+    /// column: not an output alias, not a whole-row reference, and not a
+    /// name an open relation could hold.
+    ///
+    /// # Errors
+    /// As [`Level::column`].
+    pub(crate) fn bind_column(&self, clause: Clause, qualifier: &[Ident], name: &Ident) -> Result<Bound, LineageError> {
+        let mut found = self.input_col(qualifier, name).map(|col| match col {
+            Some(col) => (col.sources.clone(), col.flow, col.composite.clone()),
+            None => (Sources::new(), Flow::Bare, None),
+        });
         if qualifier.is_empty()
             && matches!(found, Err(LineageError::ColumnNotFound { .. }))
             && let Some(whole_row) = self.whole_row(std::slice::from_ref(name)).transpose()
         {
-            found = whole_row.map(|sources| (sources, Flow::Derived));
+            found = whole_row.map(|sources| (sources, Flow::Derived, None));
         }
         let alias = if qualifier.is_empty() && clause.sees_outputs(self.dialect) {
             self.output_named(name)
@@ -1020,12 +1027,15 @@ impl Level<'_> {
             None
         };
         match (found, alias) {
-            (Ok((mut sources, flow)), Some((alias, alias_flow))) => {
+            (Ok((mut sources, flow, _)), Some((alias, alias_flow))) => {
                 sources.extend(alias);
-                Ok((sources, flow.merge(alias_flow)))
+                Ok((sources, flow.merge(alias_flow), None))
             }
             (Ok(found), None) => Ok(found),
-            (Err(LineageError::ColumnNotFound { .. } | LineageError::AmbiguousColumn { .. }), Some(alias)) => Ok(alias),
+            (
+                Err(LineageError::ColumnNotFound { .. } | LineageError::AmbiguousColumn { .. }),
+                Some((alias, alias_flow)),
+            ) => Ok((alias, alias_flow, None)),
             (Err(err), _) => Err(err),
         }
     }
@@ -1076,17 +1086,11 @@ impl Level<'_> {
         }))
     }
 
-    /// Binds a column reference against `FROM` relations only.
+    /// Finds the `FROM` column a reference binds.
     ///
-    /// A column an open relation could hold binds with no sources and the
-    /// [`Flow::Bare`] flow; analysis then fails on the missing name anyway.
-    fn input(&self, qualifier: &[Ident], name: &Ident) -> Result<(Sources, Flow), LineageError> {
-        Ok(self
-            .input_col(qualifier, name)?
-            .map_or_else(|| (Sources::new(), Flow::Bare), |col| (col.sources.clone(), col.flow)))
-    }
-
-    /// Finds the `FROM` column a reference binds; `None` when an open relation could hold it.
+    /// `None` when an open relation could hold it: the reference then binds
+    /// with no sources and the [`Flow::Bare`] flow, and analysis fails on the
+    /// missing name anyway.
     fn input_col(&self, qualifier: &[Ident], name: &Ident) -> Result<Option<&Col>, LineageError> {
         for at in self.visible() {
             if qualifier.is_empty() {

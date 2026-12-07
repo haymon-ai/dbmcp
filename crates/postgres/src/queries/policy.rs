@@ -52,22 +52,51 @@ pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::
     sqlx::query_as(PROBE).fetch_one(conn).await
 }
 
-/// SQL for a `LATERAL` join resolving attribute `a`'s type to a composite type.
+/// SQL for the joins resolving attribute `a`'s type to a composite type.
 ///
 /// It follows domains to their base types and at most one array level to
 /// its element type (`typlen = -1` with a `typelem`). It yields `relid`, the
 /// composite type's relation OID (`NULL` when not composite), and `arr`,
-/// whether an array level was crossed.
+/// whether an array level was crossed. The walk starts only for a domain or
+/// an array, so a plain type costs one `pg_type` lookup.
 macro_rules! composite_of_attribute {
     ($alias:literal) => {
         concat!(
-            "LEFT JOIN LATERAL (WITH RECURSIVE r(oid, arr, n) AS (SELECT a.atttypid, false, 0 \
+            "LEFT JOIN pg_type AS ",
+            $alias,
+            "o ON ",
+            $alias,
+            "o.oid = a.atttypid \
+             LEFT JOIN LATERAL (SELECT ",
+            $alias,
+            "o.typrelid AS relid, false AS arr \
+               WHERE ",
+            $alias,
+            "o.typtype = 'c' \
+             UNION ALL (WITH RECURSIVE r(oid, arr, n) AS ( \
+               SELECT CASE WHEN ",
+            $alias,
+            "o.typtype = 'd' THEN ",
+            $alias,
+            "o.typbasetype \
+                 ELSE ",
+            $alias,
+            "o.typelem END, ",
+            $alias,
+            "o.typtype <> 'd', 1 \
+               WHERE ",
+            $alias,
+            "o.typtype = 'd' OR (",
+            $alias,
+            "o.typlen = -1 AND ",
+            $alias,
+            "o.typelem <> 0) \
                UNION ALL SELECT CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.typelem END, \
                  r.arr OR t.typtype <> 'd', r.n + 1 \
                FROM r JOIN pg_type AS t ON t.oid = r.oid \
                WHERE r.n < 16 AND (t.typtype = 'd' OR (t.typlen = -1 AND t.typelem <> 0 AND NOT r.arr))) \
-             SELECT t.typrelid AS relid, r.arr FROM r JOIN pg_type AS t ON t.oid = r.oid \
-             WHERE t.typtype = 'c') AS ",
+             SELECT t.typrelid, r.arr FROM r JOIN pg_type AS t ON t.oid = r.oid \
+             WHERE t.typtype = 'c')) AS ",
             $alias,
             " ON true "
         )

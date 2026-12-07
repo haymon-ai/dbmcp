@@ -340,9 +340,10 @@ impl Ctx<'_> {
         let Some((name, qualifier)) = parts.split_last() else {
             return Err(unsupported("empty identifier"));
         };
+        let (sources, _, shape) = level.bind_column(clause, qualifier, name)?;
         Ok(Rooted {
-            sources: Some(level.column(clause, qualifier, name)?.0),
-            shape: level.composite(clause, qualifier, name),
+            sources: Some(sources),
+            shape,
             rest,
         })
     }
@@ -360,10 +361,10 @@ impl Ctx<'_> {
         }
         match expr {
             Expr::Nested(inner) => self.shape(inner, level, clause),
-            Expr::Identifier(id) => level.composite(clause, &[], id),
+            Expr::Identifier(id) => level.bind_column(clause, &[], id).ok()?.2,
             Expr::CompoundIdentifier(parts) => {
                 let (name, qualifier) = parts.split_last()?;
-                level.composite(clause, qualifier, name)
+                level.bind_column(clause, qualifier, name).ok()?.2
             }
             Expr::Tuple(items) => Some(self.row(items.iter(), level, clause)),
             Expr::Function(function) => self.call_shape(function, level, clause),
