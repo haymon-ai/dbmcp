@@ -489,6 +489,22 @@ INSERT INTO `app`.`policy_json` (`id`, `doc`) VALUES
     (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
     (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
 
+-- Write targets whose `id` is redacted, and one whose `id` is unruled, for `lastInsertId`.
+CREATE TABLE `app`.`policy_ruled_id` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(50)
+) ENGINE=InnoDB;
+
+CREATE TABLE `app`.`policy_ruled_id_copy` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(50)
+) ENGINE=InnoDB;
+
+CREATE TABLE `app`.`policy_unruled_id` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(50)
+) ENGINE=InnoDB;
+
 CREATE VIEW `app`.`users_with_ssn` AS
     SELECT `id`, `name` FROM `app`.`users` WHERE `ssn` IS NOT NULL;
 

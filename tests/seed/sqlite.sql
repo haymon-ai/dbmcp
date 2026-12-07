@@ -228,6 +228,22 @@ INSERT INTO policy_json (id, doc) VALUES
     (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
     (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
 
+-- Write targets whose `id` is redacted, and one whose `id` is unruled, for `lastInsertId`.
+CREATE TABLE IF NOT EXISTS policy_ruled_id (
+    id INTEGER PRIMARY KEY,
+    name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS policy_ruled_id_copy (
+    id INTEGER PRIMARY KEY,
+    name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS policy_unruled_id (
+    id INTEGER PRIMARY KEY,
+    name TEXT
+);
+
 -- Triggers
 
 CREATE TRIGGER IF NOT EXISTS users_before_insert

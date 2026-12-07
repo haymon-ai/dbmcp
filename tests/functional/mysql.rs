@@ -1284,12 +1284,13 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // SHOW TABLES in `app` returns 22 seeded base tables (users, posts, tags,
+    // SHOW TABLES in `app` returns 25 seeded base tables (users, posts, tags,
     // post_tags, temporal, binary_samples, posts_audit, events_by_year,
     // numeric_samples, audit, orders, policy_hashed, policy_hashed_copy,
     // policy_hashed_default, policy_hashed_generated, policy_hashed_on_update,
     // policy_cascade_parent, policy_cascade_child, policy_hashed_trigger,
-    // policy_masked, policy_masked_copy, policy_json) plus
+    // policy_masked, policy_masked_copy, policy_json, policy_ruled_id,
+    // policy_ruled_id_copy, policy_unruled_id) plus
     // 10 seeded views (active_users, active_users_v2, active_orders,
     // active_users_with_check_cascaded, active_users_with_check_local,
     // archived_users, archived_users_invoker, user_metrics_cte,
@@ -1298,8 +1299,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
     let rows = &without_cursor.rows;
     assert_eq!(
         rows.len(),
-        32,
-        "SHOW TABLES must not be paginated: expected all 32 seeded tables+views, got {}",
+        35,
+        "SHOW TABLES must not be paginated: expected all 35 seeded tables+views, got {}",
         rows.len()
     );
 }
@@ -4839,6 +4840,8 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
         column_rule("policy_masked", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
         column_rule("policy_masked", "note", "PHONE_NUMBER", privacy::Operator::Mask),
         column_rule("policy_masked_copy", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
+        column_rule("policy_ruled_id", "id", "US_SSN", privacy::Operator::Redact),
+        column_rule("policy_ruled_id_copy", "id", "US_SSN", privacy::Operator::Redact),
     ]
 }
 
@@ -4878,6 +4881,34 @@ async fn ruled_refusal(backend: &MysqlBackend, query: &str) -> String {
 
 async fn ruled_write_refusal(backend: &MysqlBackend, query: &str) -> String {
     backend.write(query.into(), None).await.expect_err(query).to_string()
+}
+
+async fn ruled_insert_id(backend: &MysqlBackend, query: &str) -> Option<u64> {
+    backend.write(query.into(), None).await.expect(query).last_insert_id
+}
+
+#[tokio::test]
+async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
+    let backend = ruled_backend(None, 100);
+    for query in [
+        "INSERT INTO policy_ruled_id (name) VALUES ('single')",
+        "INSERT INTO policy_ruled_id (name) VALUES ('first'), ('second')",
+        "INSERT INTO policy_ruled_id (id, name) VALUES (1, 'twice') ON DUPLICATE KEY UPDATE name = 'single'",
+        // The server reports the last explicit value it stored in the `AUTO_INCREMENT` column.
+        "INSERT INTO policy_ruled_id_copy (id, name) SELECT id, name FROM policy_ruled_id",
+    ] {
+        assert_eq!(ruled_insert_id(&backend, query).await, None, "{query}");
+    }
+    let id = ruled_insert_id(
+        &backend,
+        "INSERT INTO policy_unruled_id (name) SELECT name FROM policy_ruled_id WHERE name = 'single'",
+    )
+    .await;
+    let rows = ruled_read(&backend, "SELECT id FROM policy_unruled_id WHERE name = 'single'")
+        .await
+        .expect("read");
+    assert_eq!(id, rows[0]["id"].as_u64());
+    assert!(id.is_some());
 }
 
 #[tokio::test]

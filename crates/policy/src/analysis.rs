@@ -10,7 +10,7 @@ use dbmcp_types::{database, privacy};
 use crate::catalog::Entry;
 use crate::deny;
 use crate::error::{CATALOG_PASSES, Rejection, reject_lineage};
-use crate::plan::{Facts, Names, plan, touches_ruled};
+use crate::plan::{Facts, Names, covers_ruled, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
 use crate::relation::RelationRef;
 
@@ -209,7 +209,19 @@ impl Analyzed {
             StatementKind::Explain(..) | StatementKind::Show(_) | StatementKind::Describe => Mode::Global,
             _ => Mode::Positional(plan),
         };
-        Ok(Planned::new(mode, config, self.names.families.clone(), withholds))
+        // The insert id may be a ruled value of the target; an unknown target may be ruled.
+        let hides_insert_id = self
+            .lineage
+            .target
+            .as_ref()
+            .is_none_or(|target| covers_ruled(config, &self.names.families, target));
+        Ok(Planned::new(
+            mode,
+            config,
+            self.names.families.clone(),
+            withholds,
+            hides_insert_id,
+        ))
     }
 }
 
@@ -217,12 +229,16 @@ impl Analyzed {
 mod tests {
     use std::assert_matches;
     use std::collections::BTreeSet;
+    use std::convert::Infallible;
 
+    use dbmcp_privacy::Redactor;
     use dbmcp_sql_lineage::{RelationKind, SourceRef};
+    use dbmcp_truncate::{Caps, Window};
 
     use dbmcp_miniglob::Segment;
 
     use super::*;
+    use crate::enforce::{Access, Executed, admit, settle};
     use crate::{Cascade, CascadeAction, CatalogColumn, Family, Member, Relation};
     use crate::{LineageClass, Unfit};
 
@@ -465,6 +481,48 @@ mod tests {
         assert_eq!(ruled.withheld(Some("23505")), Some("23505"));
         let other = analyzed("SELECT b FROM u").plan(&config).expect("plan");
         assert_eq!(other.withheld(Some("23505")), None);
+    }
+
+    /// The insert id `finish` reports for `sql` on `MySQL` when the database reported 7.
+    async fn reported_insert_id(sql: &str, config: &privacy::Config) -> Option<u64> {
+        let planned = analyzed_on(database::Backend::Mysql, sql).plan(config).expect("plan");
+        let executed = Executed {
+            names: Vec::new(),
+            rows_affected: 1,
+            last_insert_id: Some(7),
+        };
+        let echoing = |_: &sqlx::Error| None;
+        let run = settle::<sqlx::Sqlite, Infallible>(None, Access::Write, planned, echoing, Ok(executed)).await;
+        let redactor = Redactor::from_config(Some(config))
+            .expect("builds")
+            .expect("configured");
+        let mut window = Window::new(0, None, Caps::default());
+        admit(Some(&redactor), Access::Write, false)
+            .expect("admitted")
+            .finish(Ok(run), &mut window)
+            .await
+            .expect("finishes")
+            .last_insert_id
+    }
+
+    #[tokio::test]
+    async fn writes_to_a_ruled_table_hide_the_insert_id() {
+        let config = ruled();
+        assert_eq!(reported_insert_id("INSERT INTO t (b) VALUES (1)", &config).await, None);
+    }
+
+    #[tokio::test]
+    async fn writes_to_an_unruled_table_keep_the_insert_id() {
+        let config = ruled();
+        for sql in ["INSERT INTO u (b) VALUES (1)", "INSERT INTO u (b) SELECT b FROM t"] {
+            assert_eq!(reported_insert_id(sql, &config).await, Some(7), "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn statements_without_a_target_hide_the_insert_id() {
+        let config = ruled();
+        assert_eq!(reported_insert_id("SELECT b FROM u", &config).await, None);
     }
 
     #[test]
