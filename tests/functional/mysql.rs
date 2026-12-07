@@ -5863,6 +5863,28 @@ async fn column_rules_refuse_multi_statement_writes_and_executable_comments() {
     assert_eq!(rows[0]["user_id"], 1);
 }
 
+/// Reads the names of the system variables the server under test holds only per session.
+async fn session_only_variables() -> Vec<String> {
+    let query = match database_backend() {
+        database::Backend::Mariadb => {
+            "SELECT VARIABLE_NAME AS n FROM information_schema.SYSTEM_VARIABLES WHERE VARIABLE_SCOPE = 'SESSION ONLY'"
+        }
+        _ => {
+            "SELECT VARIABLE_NAME AS n FROM performance_schema.session_variables \
+             WHERE VARIABLE_NAME NOT IN (SELECT VARIABLE_NAME FROM performance_schema.global_variables)"
+        }
+    };
+    let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
+        .read(query.into(), None, None, None)
+        .await
+        .expect("session-only variables");
+    response
+        .rows
+        .iter()
+        .map(|row| row["n"].as_str().expect("variable name is text").to_lowercase())
+        .collect()
+}
+
 #[tokio::test]
 async fn column_rules_refuse_variables() {
     let backend = ruled_backend(None, 100);
@@ -5873,17 +5895,51 @@ async fn column_rules_refuse_variables() {
         ),
         "{refusal}"
     );
-    for (query, name) in [
-        ("SELECT @@version AS v", "@@version"),
-        ("SELECT @@SESSION.warning_count AS v", "@@SESSION.warning_count"),
-        ("SELECT @@session/**/.warning_count AS v", "@@session.warning_count"),
-    ] {
-        let refusal = ruled_refusal(&backend, query).await;
+    let names = session_only_variables().await;
+    assert!(names.iter().any(|name| name == "warning_count"), "{names:?}");
+    let mut cases: Vec<(String, String)> = names
+        .iter()
+        .flat_map(|name| {
+            [
+                (format!("SELECT @@{name} AS v"), format!("@@{name}")),
+                (format!("SELECT @@SESSION.{name} AS v"), format!("@@SESSION.{name}")),
+            ]
+        })
+        .collect();
+    cases.push((
+        "SELECT @@session/**/.warning_count AS v".into(),
+        "@@session.warning_count".into(),
+    ));
+    for (query, name) in cases {
+        let refusal = ruled_refusal(&backend, &query).await;
         assert!(
-            refusal.contains(&format!("column policy: system variable \"{name}\" is refused")),
+            refusal.contains(&format!(
+                "column policy: system variable \"{name}\" is refused while column rules exist (it reports state outside the statement)"
+            )),
             "{query}: {refusal}"
         );
     }
+}
+
+#[tokio::test]
+async fn column_rules_pass_other_system_variables() {
+    let backend = ruled_backend(None, 100);
+    let rows = ruled_read(
+        &backend,
+        "SELECT @@version AS v, VERSION() AS w, @@GLOBAL.max_connections AS c, @@session /* c */ . time_zone AS z",
+    )
+    .await
+    .expect("system variables");
+    assert_eq!(rows[0]["v"], rows[0]["w"]);
+    assert!(rows[0]["c"].as_u64().is_some_and(|c| c > 0), "{rows:?}");
+    assert!(rows[0]["z"].is_string(), "{rows:?}");
+    let rows = ruled_read(
+        &backend,
+        "SELECT id FROM users WHERE @@version <> '' ORDER BY id LIMIT 1",
+    )
+    .await
+    .expect("system variable in a filter");
+    assert_eq!(rows.len(), 1);
 }
 
 #[tokio::test]

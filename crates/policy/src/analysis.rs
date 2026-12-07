@@ -423,7 +423,7 @@ mod tests {
             (
                 Variable::System,
                 "@@warning_count",
-                r#"column policy: system variable "@@warning_count" is refused while column rules exist"#,
+                r#"column policy: system variable "@@warning_count" is refused while column rules exist (it reports state outside the statement)"#,
             ),
             (
                 Variable::User,
