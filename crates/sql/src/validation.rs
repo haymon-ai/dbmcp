@@ -4,7 +4,7 @@ use crate::SqlError;
 use std::ops::ControlFlow;
 
 use dbmcp_sql_lineage::{Dialect, Show};
-use sqlparser::ast::{Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
+use sqlparser::ast::{AccessExpr, Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError, Whitespace};
 
@@ -29,7 +29,8 @@ pub enum StatementKind {
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
 /// 4. No data-modifying CTEs or `SELECT ... INTO` inside queries
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
-///    session locks, backend signalling, server administration)
+///    session locks, backend signalling, server administration), on `PostgreSQL`
+///    also called through attribute notation (`(x).name`, `rel.name`)
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
@@ -64,7 +65,7 @@ fn classify(stmt: &Statement, sql: &str, dialect: Dialect) -> Result<StatementKi
     match stmt {
         Statement::Query(_) => {
             check_data_modifying_queries(stmt)?;
-            check_dangerous_functions(stmt)?;
+            check_dangerous_functions(stmt, dialect)?;
             Ok(StatementKind::Select)
         }
         // `EXPLAIN ANALYZE` executes the wrapped statement, so it must be read-only too.
@@ -159,8 +160,14 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 /// On `MySQL`/`MariaDB`, first rejects SQL the
 /// server may read differently: executable comments (matched on raw text,
 /// string literals included) and tokens the server reads otherwise (see
-/// [`is_unreadable`]).
+/// [`is_unreadable`]). On `PostgreSQL`, first rejects Unicode-escaped
+/// identifiers (see [`unicode_identifier`]).
 fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlError> {
+    if dialect == Dialect::Postgres
+        && unicode_identifier(sql, dialect).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?
+    {
+        return Err(SqlError::UnreadableCharacter);
+    }
     if has_hints(dialect) {
         if ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
             return Err(SqlError::ExecutableCommentBlocked);
@@ -190,6 +197,23 @@ fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
         .tokenize()?
         .iter()
         .any(is_unreadable))
+}
+
+/// Reports whether `sql` holds a `PostgreSQL` Unicode-escaped identifier (`U&"…"`).
+///
+/// The parser keeps its escapes (`\0070`) undecoded, so the name it checks
+/// is not the one the server runs. The server reads `U&"` only with no
+/// space between, so `u & "x"` stays the `&` operator.
+fn unicode_identifier(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
+    Ok(Tokenizer::new(dialect.parser(), sql)
+        .tokenize()?
+        .windows(3)
+        .any(|tokens| match tokens {
+            [Token::Word(u), Token::Ampersand, Token::Word(name)] => {
+                u.quote_style.is_none() && u.value.eq_ignore_ascii_case("u") && name.quote_style == Some('"')
+            }
+            _ => false,
+        }))
 }
 
 /// Reports whether `token` holds text the `MySQL` server reads otherwise.
@@ -298,8 +322,16 @@ const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
 ];
 
 /// Check for dangerous function calls like `LOAD_FILE()` in the AST.
-fn check_dangerous_functions(stmt: &Statement) -> Result<(), SqlError> {
-    let mut checker = DangerousFunctionChecker { found: None };
+fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), SqlError> {
+    let mut function_rows = FunctionRows(Vec::new());
+    if dialect == Dialect::Postgres {
+        let _ = stmt.visit(&mut function_rows);
+    }
+    let mut checker = DangerousFunctionChecker {
+        found: None,
+        dialect,
+        function_rows: function_rows.0,
+    };
     let _ = stmt.visit(&mut checker);
     if let Some(err) = checker.found {
         return Err(err);
@@ -314,8 +346,12 @@ fn dangerous_function(name: &ObjectName) -> Option<SqlError> {
     let func = last
         .as_ident()
         .map_or_else(|| last.to_string(), |ident| ident.value.clone());
-    let func = func.to_ascii_lowercase();
+    dangerous_name(&func)
+}
 
+/// Returns the error for a call to `func` if it is a dangerous function.
+fn dangerous_name(func: &str) -> Option<SqlError> {
+    let func = func.to_ascii_lowercase();
     if func == "load_file" {
         return Some(SqlError::LoadFileBlocked);
     }
@@ -328,15 +364,24 @@ fn dangerous_function(name: &ObjectName) -> Option<SqlError> {
 
 struct DangerousFunctionChecker {
     found: Option<SqlError>,
+    dialect: Dialect,
+    /// The names of the statement's functions in `FROM` (see [`FunctionRows`]).
+    function_rows: Vec<Ident>,
 }
 
 impl DangerousFunctionChecker {
     fn check(&mut self, name: &ObjectName) -> ControlFlow<()> {
-        if let Some(err) = dangerous_function(name) {
-            self.found = Some(err);
-            return ControlFlow::Break(());
+        self.stop(dangerous_function(name))
+    }
+
+    fn stop(&mut self, found: Option<SqlError>) -> ControlFlow<()> {
+        match found {
+            Some(err) => {
+                self.found = Some(err);
+                ControlFlow::Break(())
+            }
+            None => ControlFlow::Continue(()),
         }
-        ControlFlow::Continue(())
     }
 }
 
@@ -344,10 +389,35 @@ impl Visitor for DangerousFunctionChecker {
     type Break = ();
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
-        if let Expr::Function(Function { name, .. }) = expr {
-            return self.check(name);
+        match expr {
+            Expr::Function(Function { name, .. }) => self.check(name),
+            // `PostgreSQL` attribute notation: `(x).name` is the call `name(x)`
+            // unless `x` has a field `name`, which this check cannot know.
+            Expr::CompoundFieldAccess { access_chain, .. } if self.dialect == Dialect::Postgres => {
+                for access in access_chain {
+                    if let AccessExpr::Dot(Expr::Identifier(name)) = access {
+                        self.stop(dangerous_name(&name.value))?;
+                    }
+                }
+                ControlFlow::Continue(())
+            }
+            // `rel.name` is the call `name(rel)` when `rel` has no column
+            // `name`. Its argument is a scalar only when `rel` is a function in
+            // `FROM`; any other whole row is a composite, which no blocked
+            // function takes.
+            Expr::CompoundIdentifier(parts) => match parts.as_slice() {
+                [row, name]
+                    if self
+                        .function_rows
+                        .iter()
+                        .any(|f| f.value.eq_ignore_ascii_case(&row.value)) =>
+                {
+                    self.stop(dangerous_name(&name.value))
+                }
+                _ => ControlFlow::Continue(()),
+            },
+            _ => ControlFlow::Continue(()),
         }
-        ControlFlow::Continue(())
     }
 
     fn pre_visit_table_factor(&mut self, table_factor: &TableFactor) -> ControlFlow<Self::Break> {
@@ -359,6 +429,35 @@ impl Visitor for DangerousFunctionChecker {
             | TableFactor::Function { name, .. } => self.check(name),
             _ => ControlFlow::Continue(()),
         }
+    }
+}
+
+/// Collects the names a statement's function calls in `FROM` go by.
+///
+/// The alias, else the function's own name (`FROM unnest(…)` is `unnest`).
+/// Collected from the whole statement, so scoping is over-approximated.
+struct FunctionRows(Vec<Ident>);
+
+impl Visitor for FunctionRows {
+    type Break = ();
+
+    fn pre_visit_table_factor(&mut self, table_factor: &TableFactor) -> ControlFlow<Self::Break> {
+        let (alias, name) = match table_factor {
+            TableFactor::Table {
+                name,
+                alias,
+                args: Some(_),
+                ..
+            }
+            | TableFactor::Function { name, alias, .. } => {
+                (alias, name.0.last().and_then(|part| part.as_ident()).cloned())
+            }
+            TableFactor::UNNEST { alias, .. } => (alias, Some(Ident::new("unnest"))),
+            TableFactor::TableFunction { alias, .. } => (alias, None),
+            _ => return ControlFlow::Continue(()),
+        };
+        self.0.extend(alias.as_ref().map(|alias| alias.name.clone()).or(name));
+        ControlFlow::Continue(())
     }
 }
 
@@ -917,6 +1016,107 @@ mod tests {
             assert!(
                 validate_read(sql, Dialect::Postgres).is_ok(),
                 "expected {sql:?} to be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn postgres_attribute_notation_calls_blocked() {
+        for (sql, func) in [
+            ("SELECT (12345).pg_terminate_backend", "pg_terminate_backend"),
+            ("SELECT ('/etc/passwd').pg_read_file", "pg_read_file"),
+            ("SELECT (16400::oid).lo_unlink", "lo_unlink"),
+            ("SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
+            ("SELECT ((1)).PG_ADVISORY_LOCK", "pg_advisory_lock"),
+            ("SELECT ('/etc/passwd').\"pg_read_file\"", "pg_read_file"),
+            // After a subscript or a field, and with a chain after the call.
+            ("SELECT a[1].lo_unlink FROM t", "lo_unlink"),
+            ("SELECT (t).x.pg_read_file FROM t", "pg_read_file"),
+            ("SELECT (x).lo_unlink.y FROM t", "lo_unlink"),
+            ("SELECT (t.*).pg_read_file FROM t", "pg_read_file"),
+            // The whole row of a function in `FROM` is its scalar result.
+            (
+                "SELECT g.pg_advisory_lock FROM generate_series(7, 7) AS g",
+                "pg_advisory_lock",
+            ),
+            (
+                "SELECT G.pg_advisory_lock FROM pg_catalog.generate_series(7, 7) g",
+                "pg_advisory_lock",
+            ),
+            (
+                "SELECT generate_series.pg_advisory_lock FROM generate_series(7, 7)",
+                "pg_advisory_lock",
+            ),
+            ("SELECT u.lo_unlink FROM unnest(ARRAY[16400]::oid[]) AS u", "lo_unlink"),
+            ("SELECT unnest.lo_unlink FROM unnest(ARRAY[16400]::oid[])", "lo_unlink"),
+            (
+                "SELECT 1 FROM t, generate_series(1, 1) g WHERE g.pg_advisory_lock IS NULL",
+                "pg_advisory_lock",
+            ),
+            (
+                "SELECT (SELECT g.pg_advisory_lock) FROM generate_series(7, 7) g",
+                "pg_advisory_lock",
+            ),
+            ("EXPLAIN SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::DangerousFunctionBlocked(f)) if f == func,
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn postgres_unicode_escaped_identifiers_blocked() {
+        for sql in [
+            r#"SELECT U&"\0070g_read_file"('/etc/passwd')"#,
+            r#"SELECT ('/etc/passwd').u&"\0070g_read_file""#,
+            r#"SELECT g.U&"\0070g_advisory_lock" FROM generate_series(7, 7) AS g"#,
+            r#"SELECT U&"!0070g_read_file" UESCAPE '!'('/etc/passwd')"#,
+            r#"EXPLAIN SELECT U&"\0070g_read_file"('/etc/passwd')"#,
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+        }
+        assert_matches!(
+            validate_single_statement(r#"SELECT U&"\0070g_read_file"('/etc/passwd')"#, Dialect::Postgres),
+            Err(SqlError::UnreadableCharacter)
+        );
+        // `&` with spaces is the operator; `U&'…'` strings are decoded by the parser.
+        for sql in [r#"SELECT u & "x" FROM t"#, r"SELECT U&'\0041'"] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn attribute_notation_of_allowed_names_passes() {
+        for sql in [
+            "SELECT (x).upper FROM t",
+            "SELECT (r).city, a[1].city FROM t",
+            "SELECT t.setval_count FROM t",
+            // The whole row of a table, subquery or CTE is a composite, which
+            // no blocked function takes; and a column always wins over a call.
+            "SELECT c.dblink_url, o.setval FROM conns c JOIN o ON true",
+            "SELECT t.pg_read_file FROM t",
+            "SELECT public.t.lo_unlink FROM public.t",
+            "SELECT s.pg_advisory_lock FROM (SELECT 1) s",
+            "WITH w AS (SELECT 1) SELECT w.pg_advisory_lock FROM w",
+            // Only the last name of a dotted name can be a call.
+            "SELECT pg_read_file.a FROM pg_read_file",
+            "SELECT lo_unlink.t.a FROM lo_unlink.t",
+        ] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
+        // Only PostgreSQL reads a dotted name as a call.
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Sqlite] {
+            assert_matches!(
+                validate_read("SELECT t.lo_unlink FROM t", dialect),
+                Ok(_),
+                "{dialect:?}"
             );
         }
     }
