@@ -2784,7 +2784,8 @@ fn glob_key(text: &str) -> [Segment; 4] {
 }
 
 /// A backend whose rules hash e-mails (`users`, `orders`, the `policy_hashed*`
-/// tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs, and replace card numbers.
+/// tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs and
+/// the `policy_ruled_id*` ids, and replace card numbers.
 fn backend_with_rules(page_size: u16) -> SqliteBackend {
     SqliteBackend::new(
         &database::Config {
@@ -2825,6 +2826,8 @@ fn backend_with_rules(page_size: u16) -> SqliteBackend {
                 column_rule("policy_masked", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked", "note", "PHONE_NUMBER", privacy::Operator::Mask),
                 column_rule("policy_masked_copy", "phone", "PHONE_NUMBER", privacy::Operator::Mask),
+                column_rule("policy_ruled_id", "id", "US_SSN", privacy::Operator::Redact),
+                column_rule("policy_ruled_id_copy", "id", "US_SSN", privacy::Operator::Redact),
             ]),
             ..privacy::Config::default()
         }),
@@ -3252,6 +3255,50 @@ async fn column_rules_redact_returning_rows() {
         .expect("update");
     assert_eq!(response.rows_affected, 1);
     assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
+}
+
+async fn ruled_insert_id(backend: &SqliteBackend, query: &str) -> Option<u64> {
+    backend
+        .write(WriteRequest { query: query.into() })
+        .await
+        .expect(query)
+        .last_insert_id
+}
+
+#[tokio::test]
+async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
+    let backend = backend_with_rules(100);
+    for query in [
+        "INSERT INTO policy_ruled_id (name) VALUES ('single')",
+        "INSERT INTO policy_ruled_id (name) VALUES ('first'), ('second')",
+        "INSERT INTO policy_ruled_id_copy (id, name) SELECT id, name FROM policy_ruled_id",
+    ] {
+        assert_eq!(ruled_insert_id(&backend, query).await, None, "{query}");
+    }
+    let id = ruled_insert_id(
+        &backend,
+        "INSERT INTO policy_unruled_id (name) SELECT name FROM policy_ruled_id WHERE name = 'single'",
+    )
+    .await;
+    let rows = ruled_read(
+        &backend,
+        "SELECT id FROM policy_unruled_id WHERE name = 'single' ORDER BY id",
+    )
+    .await
+    .expect("read");
+    assert_eq!(id, Some(rows[0]["id"].as_u64().expect("id")));
+    // The connection keeps the ruled rowid; an upsert that only updates leaves it as it was.
+    ruled_insert_id(&backend, "INSERT INTO policy_ruled_id (name) VALUES ('third')").await;
+    let upsert = "INSERT INTO policy_unruled_id (id, name) SELECT id, 'upserted' FROM policy_unruled_id \
+                  WHERE true ON CONFLICT(id) DO UPDATE SET name = excluded.name";
+    assert_eq!(ruled_insert_id(&backend, upsert).await, None);
+    for query in [
+        "DELETE FROM policy_ruled_id",
+        "DELETE FROM policy_ruled_id_copy",
+        "DELETE FROM policy_unruled_id",
+    ] {
+        ruled_write(&backend, query).await.expect(query);
+    }
 }
 
 async fn ruled_write(backend: &SqliteBackend, query: &str) -> Result<u64, ToolError> {

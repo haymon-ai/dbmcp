@@ -10,7 +10,7 @@ use dbmcp_types::{database, privacy};
 use crate::catalog::Entry;
 use crate::deny;
 use crate::error::{CATALOG_PASSES, Rejection, Variable, reject_lineage};
-use crate::plan::{Facts, Names, plan, touches_ruled};
+use crate::plan::{Facts, Names, covers_ruled, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
 use crate::relation::RelationRef;
 
@@ -223,7 +223,13 @@ impl Analyzed {
             StatementKind::Explain(..) | StatementKind::Show(_) | StatementKind::Describe => Mode::Global,
             _ => Mode::Positional(plan),
         };
-        Ok(Planned::new(mode, config, self.names.families.clone(), withholds))
+        // The insert id may be a ruled value of the target; an unknown target may be ruled.
+        let hides_insert_id = self
+            .lineage
+            .target
+            .as_ref()
+            .is_none_or(|target| covers_ruled(config, &self.names.families, target));
+        Ok(Planned::new(mode, config, self.names.families.clone(), withholds).hiding_insert_id(hides_insert_id))
     }
 }
 
@@ -502,6 +508,32 @@ mod tests {
         assert_eq!(ruled.withheld(Some("23505")), Some("23505"));
         let other = analyzed("SELECT b FROM u").plan(&config).expect("plan");
         assert_eq!(other.withheld(Some("23505")), None);
+    }
+
+    /// The insert id the plan of `sql` on `MySQL` keeps when the database reported 7.
+    fn reported_insert_id(sql: &str, config: &privacy::Config) -> Option<u64> {
+        let planned = analyzed_on(database::Backend::Mysql, sql).plan(config).expect("plan");
+        planned.insert_id(Some(7))
+    }
+
+    #[test]
+    fn writes_to_a_ruled_table_hide_the_insert_id() {
+        let config = ruled();
+        assert_eq!(reported_insert_id("INSERT INTO t (b) VALUES (1)", &config), None);
+    }
+
+    #[test]
+    fn writes_to_an_unruled_table_keep_the_insert_id() {
+        let config = ruled();
+        for sql in ["INSERT INTO u (b) VALUES (1)", "INSERT INTO u (b) SELECT b FROM t"] {
+            assert_eq!(reported_insert_id(sql, &config), Some(7), "{sql}");
+        }
+    }
+
+    #[test]
+    fn statements_without_a_target_hide_the_insert_id() {
+        let config = ruled();
+        assert_eq!(reported_insert_id("SELECT b FROM u", &config), None);
     }
 
     #[test]

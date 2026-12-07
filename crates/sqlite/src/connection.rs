@@ -89,20 +89,26 @@ impl Connection for SqliteConnection {
     /// Counts only the statements that set the change count and rowid.
     ///
     /// `SQLite` keeps both per connection, so other statements still report
-    /// earlier values. Unparsable SQL reports `0`.
+    /// earlier values, as does an `INSERT` into a `WITHOUT ROWID` table or an
+    /// upsert that only updated. An `INSERT` after another statement reports
+    /// its rowid only when it differs from that statement's. Unparsable SQL
+    /// reports `0`.
     fn counts(sql: &str, results: &[SqliteQueryResult]) -> (u64, Option<u64>) {
         let statements = Parser::parse_sql(Dialect::Sqlite.parser(), sql).unwrap_or_default();
         let mut rows_affected = 0;
         let mut last_insert_id = None;
+        let mut before = None;
         for (statement, result) in statements.iter().zip(results) {
+            let rowid = result.last_insert_rowid();
             match statement {
                 Statement::Insert(_) if result.rows_affected() > 0 => {
                     rows_affected += result.rows_affected();
-                    last_insert_id = u64::try_from(result.last_insert_rowid()).ok();
+                    last_insert_id = u64::try_from(rowid).ok().filter(|_| before != Some(rowid));
                 }
                 Statement::Update(_) | Statement::Delete(_) => rows_affected += result.rows_affected(),
                 _ => {}
             }
+            before = Some(rowid);
         }
         (rows_affected, last_insert_id)
     }
@@ -547,6 +553,18 @@ mod tests {
             counts(&connection, "DELETE FROM t WHERE a ISNULL OR a = 1").await,
             (0, None)
         );
+    }
+
+    #[tokio::test]
+    async fn execute_json_hides_the_rowid_an_insert_left_unchanged() {
+        let connection = memory_with_table().await;
+        counts(
+            &connection,
+            "CREATE TABLE w (k INTEGER PRIMARY KEY, a INTEGER) WITHOUT ROWID",
+        )
+        .await;
+        let sql = "INSERT INTO t (a) VALUES (1); INSERT INTO w (k, a) VALUES (1, 1)";
+        assert_eq!(counts(&connection, sql).await, (2, None));
     }
 
     #[tokio::test]
