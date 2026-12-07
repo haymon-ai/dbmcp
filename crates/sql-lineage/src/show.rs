@@ -11,7 +11,8 @@ use crate::dialect::Dialect;
 /// A `SHOW` form, named by the keywords that start it.
 ///
 /// Every listed form except `WARNINGS`, `ERRORS`, and `Unsupported` lists
-/// schema objects, definitions, settings, or counters, never row values.
+/// schema objects, definitions, settings, or counters, never row values;
+/// `TABLE STATUS` also shows checksums and sizes computed from the row data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     /// `SHOW DATABASES` or `SCHEMAS`.

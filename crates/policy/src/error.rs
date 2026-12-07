@@ -67,9 +67,20 @@ pub enum Rejection {
         relation: String,
     },
 
+    /// A column that exposes values outside column policy.
+    #[error("column policy: column {column:?} is denied")]
+    DeniedColumn {
+        /// The column, as `schema.table.column`.
+        column: String,
+    },
+
     /// A statement that exposes values outside column policy.
     #[error("column policy: this SHOW form is denied")]
     DeniedStatement,
+
+    /// `SHOW [SESSION] VARIABLES`, whose values change with earlier statements.
+    #[error("column policy: SHOW [SESSION] VARIABLES is denied; use SHOW GLOBAL VARIABLES")]
+    SessionVariables,
 
     /// `EXPLAIN` touching a ruled relation, other than a plain JSON or query-plan form.
     #[error("column policy: EXPLAIN touches ruled relation {relation:?}; use the explain tool")]
@@ -226,8 +237,8 @@ impl Rejection {
             Self::UnknownFunction { .. } | Self::WithheldFunction { .. } => Gate::Function,
             Self::UnknownType { .. } => Gate::Type,
             Self::Variable { .. } => Gate::Variable,
-            Self::DeniedRelation { .. } => Gate::Relation,
-            Self::DeniedStatement => Gate::Statement,
+            Self::DeniedRelation { .. } | Self::DeniedColumn { .. } => Gate::Relation,
+            Self::DeniedStatement | Self::SessionVariables => Gate::Statement,
             Self::Explain { .. } => Gate::Explain,
             Self::ExplainAnalyze { .. } => Gate::ExplainAnalyze,
             Self::RuledIndex { .. } => Gate::Index,
@@ -253,6 +264,7 @@ impl Rejection {
             Self::Lineage(_)
             | Self::CatalogPasses
             | Self::DeniedStatement
+            | Self::SessionVariables
             | Self::Conflict { .. }
             | Self::WildcardWrite => false,
             Self::UnknownFunction { .. }
@@ -260,6 +272,7 @@ impl Rejection {
             | Self::Variable { .. }
             | Self::UnknownType { .. }
             | Self::DeniedRelation { .. }
+            | Self::DeniedColumn { .. }
             | Self::Explain { .. }
             | Self::ExplainAnalyze { .. }
             | Self::RuledIndex { .. }
