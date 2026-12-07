@@ -453,6 +453,22 @@ fn denied_relations_reject_per_backend() {
             "performance_schema",
             "replication_applier_status_by_worker",
         ),
+        (Dialect::Mariadb, "information_schema", "SESSION_STATUS"),
+        (Dialect::Mariadb, "information_schema", "GLOBAL_STATUS"),
+        (Dialect::Mariadb, "information_schema", "SESSION_VARIABLES"),
+        (Dialect::Mariadb, "information_schema", "SYSTEM_VARIABLES"),
+        (Dialect::Mysql, "performance_schema", "session_status"),
+        (Dialect::Mariadb, "performance_schema", "status_by_account"),
+        (Dialect::Mysql, "sys", "version"),
+        (Dialect::Mysql, "information_schema", "INNODB_METRICS"),
+        (Dialect::Mysql, "information_schema", "PROFILING"),
+        (Dialect::Mariadb, "information_schema", "INNODB_SYS_TABLESTATS"),
+        (Dialect::Mariadb, "information_schema", "TABLE_STATISTICS"),
+        (Dialect::Mariadb, "information_schema", "INDEX_STATISTICS"),
+        (Dialect::Mariadb, "information_schema", "USER_STATISTICS"),
+        (Dialect::Mariadb, "information_schema", "CLIENT_STATISTICS"),
+        (Dialect::Mariadb, "information_schema", "QUERY_RESPONSE_TIME"),
+        (Dialect::Mariadb, "information_schema", "THREAD_POOL_STATS"),
         (Dialect::Sqlite, "main", "sqlite_stat1"),
         (Dialect::Sqlite, "main", "sqlite_stat4"),
         (Dialect::Sqlite, "main", "sqlite_dbpage"),
@@ -484,16 +500,55 @@ fn ordinary_relations_pass() {
     let allowed = [
         (Dialect::Postgres, RelationId::new(DB, "pg_catalog", "pg_class")),
         (Dialect::Mysql, RelationId::new("def", "information_schema", "TABLES")),
+        // Not `INDEX_STATISTICS`.
         (
-            Dialect::Mysql,
-            RelationId::new("def", "performance_schema", "events_waits_current"),
+            Dialect::Mariadb,
+            RelationId::new("def", "information_schema", "STATISTICS"),
         ),
         (Dialect::Mysql, RelationId::new("def", "shop", "mysql")),
+        (Dialect::Mysql, RelationId::new("def", "shop", "performance_schema")),
+        (
+            Dialect::Mariadb,
+            RelationId::new("def", "information_schema", "GLOBAL_VARIABLES"),
+        ),
         (Dialect::Sqlite, RelationId::new("main", "main", "users")),
     ];
     for (dialect, id) in allowed {
         assert!(touching(dialect, id.clone(), RelationKind::Table).is_ok(), "{id:?}");
     }
+}
+
+#[test]
+fn table_checksums_and_sizes_reject() {
+    let cases = [
+        (Dialect::Mariadb, "TABLES", "CHECKSUM"),
+        (Dialect::Mysql, "TABLES", "AVG_ROW_LENGTH"),
+        (Dialect::Mysql, "TABLES", "DATA_LENGTH"),
+        (Dialect::Mariadb, "TABLES", "INDEX_LENGTH"),
+        (Dialect::Mysql, "TABLES", "DATA_FREE"),
+        (Dialect::Mysql, "PARTITIONS", "checksum"),
+    ];
+    for (dialect, table, column) in cases {
+        let source = SourceRef::new(RelationId::new("def", "information_schema", table), column);
+        let expected = Err(Rejection::DeniedColumn {
+            column: format!("information_schema.{table}.{column}"),
+        });
+        let lineage = select(vec![vec![source.clone()]]);
+        assert_eq!(plan_on(&lineage, dialect, &config(vec![])), expected, "output {column}");
+        let lineage = referencing(source, Role::Filter, Origin::Query);
+        assert_eq!(plan_on(&lineage, dialect, &config(vec![])), expected, "filter {column}");
+    }
+}
+
+#[test]
+fn table_names_and_row_counts_pass() {
+    let tables = RelationId::new("def", "information_schema", "TABLES");
+    for (dialect, column) in [(Dialect::Mysql, "TABLE_NAME"), (Dialect::Mariadb, "TABLE_ROWS")] {
+        let lineage = select(vec![vec![SourceRef::new(tables.clone(), column)]]);
+        assert!(plan_on(&lineage, dialect, &config(vec![])).is_ok(), "{column}");
+    }
+    let checksum = SourceRef::new(RelationId::new("def", "shop", "TABLES"), "CHECKSUM");
+    assert!(plan_on(&select(vec![vec![checksum]]), Dialect::Mysql, &config(vec![])).is_ok());
 }
 
 // Denied statements.
@@ -544,7 +599,6 @@ fn analyzed_schema_show_forms_pass() {
     let cases = [
         ("SHOW DATABASES", Dialect::Mysql),
         ("SHOW FULL TABLES", Dialect::Mysql),
-        ("SHOW TABLE STATUS", Dialect::Mariadb),
         ("SHOW OPEN TABLES", Dialect::Mysql),
         ("SHOW FULL COLUMNS FROM users", Dialect::Mysql),
         ("SHOW INDEX FROM users", Dialect::Mysql),
@@ -555,7 +609,6 @@ fn analyzed_schema_show_forms_pass() {
         ("SHOW PROCEDURE STATUS", Dialect::Mysql),
         ("SHOW FUNCTION STATUS", Dialect::Mysql),
         ("SHOW GLOBAL VARIABLES LIKE 'max%'", Dialect::Mysql),
-        ("SHOW SESSION STATUS", Dialect::Mariadb),
         ("SHOW CHARACTER SET", Dialect::Mysql),
         ("SHOW COLLATION", Dialect::Mysql),
         ("SHOW STORAGE ENGINES", Dialect::Mariadb),
@@ -605,6 +658,11 @@ fn analyzed_value_show_forms_reject() {
         ("SHOW `TABLES`", Dialect::Mysql),
         ("SHOW TABLE foo", Dialect::Mysql),
         ("SHOW FUNCTION xyz", Dialect::Mysql),
+        ("SHOW STATUS LIKE 'Handler%'", Dialect::Mysql),
+        ("SHOW GLOBAL STATUS", Dialect::Mysql),
+        ("SHOW SESSION STATUS", Dialect::Mariadb),
+        ("SHOW TABLE STATUS", Dialect::Mariadb),
+        ("SHOW TABLE STATUS LIKE 'users'", Dialect::Mysql),
     ];
     for (sql, dialect) in cases {
         let lineage = analyze(sql, dialect, &Catalog::new()).expect(sql);
@@ -612,6 +670,22 @@ fn analyzed_value_show_forms_reject() {
             plan_on(&lineage, dialect, &config(vec![])) == Err(Rejection::DeniedStatement),
             "{sql}: {:?}",
             lineage.statement
+        );
+    }
+}
+
+#[test]
+fn session_variables_reject() {
+    for (sql, dialect) in [
+        ("SHOW VARIABLES LIKE 'version'", Dialect::Mysql),
+        ("SHOW VARIABLES LIKE 'last_insert_id'", Dialect::Mysql),
+        ("SHOW SESSION VARIABLES", Dialect::Mariadb),
+    ] {
+        let lineage = analyze(sql, dialect, &Catalog::new()).expect(sql);
+        assert_eq!(
+            plan_on(&lineage, dialect, &config(vec![])),
+            Err(Rejection::SessionVariables),
+            "{sql}"
         );
     }
 }

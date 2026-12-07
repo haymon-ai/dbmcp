@@ -50,8 +50,10 @@ pub enum Show {
     FunctionCode,
     /// `SHOW PROCEDURE CODE`.
     ProcedureCode,
-    /// `SHOW [GLOBAL | SESSION] VARIABLES`.
+    /// `SHOW [SESSION] VARIABLES`.
     Variables,
+    /// `SHOW GLOBAL VARIABLES`.
+    GlobalVariables,
     /// `SHOW [GLOBAL | SESSION] STATUS`.
     Status,
     /// `SHOW CHARSET` or `CHARACTER SET`.
@@ -109,7 +111,46 @@ impl Show {
             | Self::FunctionCode
             | Self::ProcedureCode
             | Self::Variables
+            | Self::GlobalVariables
             | Self::Status
+            | Self::Charset
+            | Self::Collation
+            | Self::Engines
+            | Self::Plugins
+            | Self::Privileges
+            | Self::Unsupported => false,
+        }
+    }
+
+    /// Returns whether the form shows values that follow row data.
+    ///
+    /// Status counters grow with the work of a statement, session variables
+    /// such as `last_insert_id` keep an earlier result, and `TABLE STATUS`
+    /// shows checksums and sizes of the stored rows.
+    #[must_use]
+    pub const fn follows_row_data(self) -> bool {
+        match self {
+            Self::Variables | Self::Status | Self::TableStatus => true,
+            Self::Databases
+            | Self::Tables
+            | Self::OpenTables
+            | Self::Columns
+            | Self::Index
+            | Self::CreateTable
+            | Self::CreateView
+            | Self::CreateTrigger
+            | Self::CreateFunction
+            | Self::CreateProcedure
+            | Self::CreateEvent
+            | Self::Triggers
+            | Self::Events
+            | Self::FunctionStatus
+            | Self::ProcedureStatus
+            | Self::FunctionCode
+            | Self::ProcedureCode
+            | Self::GlobalVariables
+            | Self::Warnings
+            | Self::Errors
             | Self::Charset
             | Self::Collation
             | Self::Engines
@@ -144,7 +185,8 @@ impl Show {
             ["PROCEDURE", "STATUS", ..] => Self::ProcedureStatus,
             ["FUNCTION", "CODE", ..] => Self::FunctionCode,
             ["PROCEDURE", "CODE", ..] => Self::ProcedureCode,
-            ["VARIABLES", ..] | ["GLOBAL" | "SESSION", "VARIABLES", ..] => Self::Variables,
+            ["VARIABLES", ..] | ["SESSION", "VARIABLES", ..] => Self::Variables,
+            ["GLOBAL", "VARIABLES", ..] => Self::GlobalVariables,
             ["STATUS", ..] | ["GLOBAL" | "SESSION", "STATUS", ..] => Self::Status,
             ["CHARSET", ..] | ["CHARACTER", "SET", ..] => Self::Charset,
             ["COLLATION", ..] => Self::Collation,

@@ -709,6 +709,6 @@ pub(crate) fn relation_name(id: &RelationId) -> String {
 }
 
 /// Renders a column as `schema.table.column`.
-fn column_name(source: &SourceRef) -> String {
+pub(crate) fn column_name(source: &SourceRef) -> String {
     format!("{}.{}.{}", source.relation.schema, source.relation.name, source.column)
 }

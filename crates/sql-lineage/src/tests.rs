@@ -2374,7 +2374,7 @@ fn show_forms_classify_by_leading_keywords() {
         ("SHOW FUNCTION CODE f", maria, Show::FunctionCode),
         ("SHOW PROCEDURE CODE p", maria, Show::ProcedureCode),
         ("SHOW VARIABLES", my, Show::Variables),
-        ("SHOW GLOBAL VARIABLES", my, Show::Variables),
+        ("SHOW GLOBAL VARIABLES", my, Show::GlobalVariables),
         ("SHOW SESSION VARIABLES", my, Show::Variables),
         ("SHOW STATUS", my, Show::Status),
         ("SHOW GLOBAL STATUS", my, Show::Status),
