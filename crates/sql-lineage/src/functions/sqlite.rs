@@ -107,3 +107,9 @@ pub(super) const NAMES: &[&str] = &[
 
 /// The `SQLite` built-in table-valued functions, lowercase.
 pub(super) const SET_RETURNING: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
+
+/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
+pub(super) const STATEFUL: &[&str] = &["changes", "last_insert_rowid", "total_changes"];
+
+/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
+pub(super) const DELAYING: &[&str] = &[];

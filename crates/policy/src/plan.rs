@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use dbmcp_miniglob::{eq_folded, fold};
 use dbmcp_privacy::cells::{Plan, PlannedColumn, Position};
 use dbmcp_sql_lineage::{
-    Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
+    Builtin, Dialect, ExplainForm, Flow, Lineage, Origin, OutputColumn, RelationId, Role, SourceRef, StatementKind,
 };
 use dbmcp_types::privacy::{self, ColumnRule};
 
 use crate::catalog::{Cascade, CascadeAction, CatalogColumn, Family, Member};
 use crate::deny;
-use crate::error::Rejection;
+use crate::error::{Rejection, Withheld};
 
 /// Plans a statement's output columns under `config`'s column rules.
 ///
@@ -66,11 +66,24 @@ pub(crate) fn touches_ruled(lineage: &Lineage, config: &privacy::Config, names: 
     ruled_relation(lineage, config, names).is_some()
 }
 
-/// Refuses a called function or cast target type missing from the dialect's tables.
+/// Refuses a called function or cast target type the dialect's tables do not list.
 fn built_ins(lineage: &Lineage) -> Result<(), Rejection> {
-    if let Some(function) = lineage.functions.iter().find(|function| !function.known) {
-        return Err(Rejection::UnknownFunction {
-            name: function.name.clone(),
+    if let Some(function) = lineage
+        .functions
+        .iter()
+        .find(|function| function.builtin != Builtin::Listed)
+    {
+        let name = function.name.clone();
+        return Err(match function.builtin {
+            Builtin::Stateful => Rejection::WithheldFunction {
+                name,
+                reason: Withheld::State,
+            },
+            Builtin::Delaying => Rejection::WithheldFunction {
+                name,
+                reason: Withheld::Delay,
+            },
+            Builtin::Listed | Builtin::Unlisted => Rejection::UnknownFunction { name },
         });
     }
     if let Some(cast) = lineage.types.iter().find(|cast| !cast.known) {

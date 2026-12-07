@@ -30,6 +30,28 @@ pub enum Rejection {
         name: String,
     },
 
+    /// A built-in left out of the dialect's tables on purpose, for `reason`.
+    #[error("column policy: function {name:?} is refused while column rules exist ({})", .reason.as_str())]
+    WithheldFunction {
+        /// The function name, case-folded per dialect.
+        name: String,
+        /// Why the built-in is left out.
+        reason: Withheld,
+    },
+
+    /// A user or system variable, which the parser reads as a column name.
+    #[error(
+        "column policy: {} {name:?} is refused while column rules exist{}",
+        .kind.as_str(),
+        if matches!(.kind, Variable::User) { " (it carries values between statements)" } else { "" }
+    )]
+    Variable {
+        /// User or system variable.
+        kind: Variable,
+        /// The variable as written, scope included.
+        name: String,
+    },
+
     /// A cast target type missing from the dialect's built-in table.
     #[error("column policy: type {name:?} is not a known built-in")]
     UnknownType {
@@ -200,8 +222,9 @@ impl Rejection {
     pub const fn gate(&self) -> Gate {
         match self {
             Self::Lineage(_) | Self::CatalogPasses => Gate::Lineage,
-            Self::UnknownFunction { .. } => Gate::Function,
+            Self::UnknownFunction { .. } | Self::WithheldFunction { .. } => Gate::Function,
             Self::UnknownType { .. } => Gate::Type,
+            Self::Variable { .. } => Gate::Variable,
             Self::DeniedRelation { .. } => Gate::Relation,
             Self::DeniedStatement => Gate::Statement,
             Self::Explain { .. } => Gate::Explain,
@@ -232,6 +255,8 @@ impl Rejection {
             | Self::Conflict { .. }
             | Self::WildcardWrite => false,
             Self::UnknownFunction { .. }
+            | Self::WithheldFunction { .. }
+            | Self::Variable { .. }
             | Self::UnknownType { .. }
             | Self::DeniedRelation { .. }
             | Self::Explain { .. }
@@ -255,6 +280,46 @@ impl Rejection {
             tracing::info!(target: "dbmcp::policy", gate, "column policy: statement refused");
         }
         self
+    }
+}
+
+/// Why a built-in is left out of the dialect's tables while column rules exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withheld {
+    /// It reports state outside the statement.
+    State,
+    /// It delays the statement, so its duration can carry a value.
+    Delay,
+}
+
+impl Withheld {
+    /// Describes the reason in a few words.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::State => "it reports state outside the statement",
+            Self::Delay => "it delays the statement",
+        }
+    }
+}
+
+/// The kind of variable a statement reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variable {
+    /// A user variable (`@x`).
+    User,
+    /// A system variable (`@@x`).
+    System,
+}
+
+impl Variable {
+    /// Names the kind in a few words.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user variable",
+            Self::System => "system variable",
+        }
     }
 }
 

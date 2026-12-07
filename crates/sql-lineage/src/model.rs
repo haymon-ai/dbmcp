@@ -125,10 +125,23 @@ pub struct RelationUse {
 pub struct FunctionUse {
     /// Function name, case-folded per dialect.
     pub name: String,
-    /// Whether the dialect's function table lists it.
-    pub known: bool,
+    /// How the dialect's function tables class it.
+    pub builtin: Builtin,
     /// Where it was called.
     pub origin: Origin,
+}
+
+/// How the dialect's function tables class a called function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Builtin {
+    /// A built-in that exposes nothing beyond its arguments and the clock.
+    Listed,
+    /// A built-in that reports state outside the statement, such as earlier statements' results or settings.
+    Stateful,
+    /// A built-in that delays the statement, so its duration can carry a value.
+    Delaying,
+    /// Any other function: unlisted built-ins and user functions.
+    Unlisted,
 }
 
 /// A type the statement casts to.

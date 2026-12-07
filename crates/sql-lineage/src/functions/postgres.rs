@@ -322,3 +322,9 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
     ("jsonb_each", &["key", "value"]),
     ("jsonb_each_text", &["key", "value"]),
 ];
+
+/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
+pub(super) const STATEFUL: &[&str] = &["current_setting"];
+
+/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
+pub(super) const DELAYING: &[&str] = &["pg_sleep", "pg_sleep_for", "pg_sleep_until"];

@@ -9,7 +9,7 @@ use dbmcp_types::{database, privacy};
 
 use crate::catalog::Entry;
 use crate::deny;
-use crate::error::{CATALOG_PASSES, Rejection, reject_lineage};
+use crate::error::{CATALOG_PASSES, Rejection, Variable, reject_lineage};
 use crate::plan::{Facts, Names, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
 use crate::relation::RelationRef;
@@ -36,6 +36,8 @@ pub struct Analysis<'a> {
     database: Option<String>,
     /// See [`Names`].
     names: Names,
+    /// The variable the statement reads; see [`Analysis::variable`].
+    variable: Option<(Variable, String)>,
 }
 
 /// What an analysis step needs next.
@@ -76,6 +78,7 @@ impl<'a> Analysis<'a> {
             rounds: 0,
             database: None,
             names: Names::default(),
+            variable: None,
         }
     }
 
@@ -106,16 +109,27 @@ impl<'a> Analysis<'a> {
         self.catalog.set_lexical(Lexical::Mismatch(reason.into()));
     }
 
+    /// Records that the statement reads the variable `name`, as written.
+    ///
+    /// The next step then rejects with [`Rejection::Variable`].
+    pub fn variable(&mut self, kind: Variable, name: impl Into<String>) {
+        self.variable = Some((kind, name.into()));
+    }
+
     /// Adds `entries` to the catalog and analyzes the statement again.
     ///
     /// # Errors
     ///
-    /// Returns [`Rejection::DeniedRelation`] when a missing name is denied,
+    /// Returns [`Rejection::Variable`] when [`Analysis::variable`] recorded
+    /// one; [`Rejection::DeniedRelation`] when a missing name is denied,
     /// before any fetch; [`Rejection::CatalogPasses`] when names are still
     /// missing after [`CATALOG_PASSES`] passes; and the lineage failure's
     /// class otherwise.
     /// Each rejection is logged.
     pub fn step(&mut self, entries: Vec<(WrittenName, Entry)>) -> Result<Step, Rejection> {
+        if let Some((kind, name)) = self.variable.clone() {
+            return Err(Rejection::Variable { kind, name }.logged());
+        }
         for (name, entry) in entries {
             // Analysis reads the lineage part; the planner keeps the facts.
             let entry = match entry {
@@ -395,6 +409,29 @@ mod tests {
             analysis.step(Vec::new()).expect_err("mismatch"),
             Rejection::Lineage(LineageClass::LexicalMismatch)
         );
+    }
+
+    #[test]
+    fn a_variable_rejects_with_its_kind_and_name() {
+        let cases = [
+            (
+                Variable::System,
+                "@@warning_count",
+                r#"column policy: system variable "@@warning_count" is refused while column rules exist"#,
+            ),
+            (
+                Variable::User,
+                "@x",
+                r#"column policy: user variable "@x" is refused while column rules exist (it carries values between statements)"#,
+            ),
+        ];
+        for (kind, name, message) in cases {
+            let mut analysis = Analysis::new("SELECT 1", database::Backend::Mysql);
+            analysis.variable(kind, name);
+            let rejection = analysis.step(Vec::new()).expect_err(name);
+            assert_eq!(rejection.to_string(), message);
+            assert_eq!(rejection.gate(), privacy::Gate::Variable);
+        }
     }
 
     /// The origin `shop.public.t.a` at `position`.

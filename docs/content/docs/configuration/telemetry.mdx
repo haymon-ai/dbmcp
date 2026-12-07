@@ -100,8 +100,9 @@ Every instrument has delta temporality: each export carries what changed since t
 | Gate | The statement was refused because |
 |---|---|
 | `lineage` | it could not be analyzed (unsupported SQL, unknown columns, too many catalog rounds) |
-| `function` | it calls a function dbmcp does not know |
+| `function` | it calls a function dbmcp does not know, or a built-in that reports state outside the statement or delays it |
 | `type` | it casts to a type dbmcp does not know |
+| `variable` | on MySQL or MariaDB, it reads a user or system variable |
 | `relation` | it reads a relation that exposes values outside its columns |
 | `statement` | it is a denied `SHOW` form |
 | `explain` | it is an `EXPLAIN` form other than the plain plan of a ruled table |

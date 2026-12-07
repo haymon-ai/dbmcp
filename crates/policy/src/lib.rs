@@ -85,6 +85,6 @@ pub use dbmcp_sql_lineage::{
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
 pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
-pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit};
+pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit, Variable, Withheld};
 pub use self::planned::Planned;
 pub use self::relation::RelationRef;

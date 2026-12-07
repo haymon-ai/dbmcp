@@ -240,3 +240,9 @@ pub(super) const NAMES: &[&str] = &[
     "rank",
     "row_number",
 ];
+
+/// Built-ins that report state outside the statement, lowercase; refused, but named in the refusal.
+pub(super) const STATEFUL: &[&str] = &["found_rows", "last_insert_id", "row_count"];
+
+/// Built-ins that delay the statement, lowercase; refused, but named in the refusal.
+pub(super) const DELAYING: &[&str] = &["benchmark", "sleep"];

@@ -5,6 +5,7 @@ use sqlparser::ast::{Ident, ObjectName};
 use super::{mariadb, mysql, postgres, sqlite};
 use crate::dialect::Dialect;
 use crate::error::LineageError;
+use crate::model::Builtin;
 use crate::resolve::idents;
 
 /// Returns the dialect's built-in function names.
@@ -26,6 +27,26 @@ const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
+/// Returns the dialect's built-ins that report state outside the statement.
+const fn stateful(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres => postgres::STATEFUL,
+        Dialect::Mysql => mysql::STATEFUL,
+        Dialect::Mariadb => mariadb::STATEFUL,
+        Dialect::Sqlite => sqlite::STATEFUL,
+    }
+}
+
+/// Returns the dialect's built-ins that delay the statement.
+const fn delaying(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres => postgres::DELAYING,
+        Dialect::Mysql => mysql::DELAYING,
+        Dialect::Mariadb => mariadb::DELAYING,
+        Dialect::Sqlite => sqlite::DELAYING,
+    }
+}
+
 /// Returns a function or type name part case-folded the way the server resolves it.
 fn fold(dialect: Dialect, ident: &Ident) -> String {
     match dialect {
@@ -34,19 +55,28 @@ fn fold(dialect: Dialect, ident: &Ident) -> String {
     }
 }
 
-/// Resolves a called function to its recorded name, known flag, and set-returning flag.
+/// Resolves a called function to its recorded name, its class, and its set-returning flag.
 ///
-/// Known when the dialect lists the unqualified (or, on `PostgreSQL`,
-/// `pg_catalog.`-qualified) name. Matching is by name only, so a same-named
-/// user function is still reported known.
+/// Classed by the table that lists the unqualified (or, on `PostgreSQL`,
+/// `pg_catalog.`-qualified) name, [`Builtin::Unlisted`] when none does.
+/// Matching is by name only, so a same-named user function is classed as
+/// the built-in.
 ///
 /// # Errors
 ///
 /// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
-pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, bool, bool), LineageError> {
+pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Builtin, bool), LineageError> {
     let (recorded, rows) = lookup(dialect, name, set_returning(dialect))?;
-    let (_, scalar) = lookup(dialect, name, names(dialect))?;
-    Ok((recorded, rows || scalar, rows))
+    let builtin = if rows || lookup(dialect, name, names(dialect))?.1 {
+        Builtin::Listed
+    } else if lookup(dialect, name, stateful(dialect))?.1 {
+        Builtin::Stateful
+    } else if lookup(dialect, name, delaying(dialect))?.1 {
+        Builtin::Delaying
+    } else {
+        Builtin::Unlisted
+    };
+    Ok((recorded, builtin, rows))
 }
 
 /// Looks up a written name in `table`, returning its recorded name and whether it is listed.
@@ -95,7 +125,13 @@ mod tests {
     #[test]
     fn names_are_lowercase_and_unique_per_dialect() {
         for dialect in DIALECTS {
-            let mut names = [names(dialect), set_returning(dialect)].concat();
+            let mut names = [
+                names(dialect),
+                set_returning(dialect),
+                stateful(dialect),
+                delaying(dialect),
+            ]
+            .concat();
             for name in &names {
                 assert_eq!(*name, name.to_lowercase(), "{dialect:?}: {name}");
             }
@@ -211,8 +247,8 @@ mod tests {
 
     /// Resolves a name written as `parts`, returning its recorded name and verdict.
     fn call(dialect: Dialect, parts: &[Ident]) -> (String, bool) {
-        let (name, known, _) = resolve(dialect, &ObjectName::from(parts.to_vec())).expect("resolve");
-        (name, known)
+        let (name, builtin, _) = resolve(dialect, &ObjectName::from(parts.to_vec())).expect("resolve");
+        (name, builtin == Builtin::Listed)
     }
 
     #[test]

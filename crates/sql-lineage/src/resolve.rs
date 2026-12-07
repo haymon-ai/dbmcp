@@ -22,7 +22,7 @@ use crate::catalog::{Catalog, Entry, NamePart, Relation, WrittenName};
 use crate::dialect::Dialect;
 use crate::error::LineageError;
 use crate::model::{
-    Flow, FunctionUse, Lineage, Origin, OutputColumn, Reference, RelationId, RelationKind, RelationUse, Role,
+    Builtin, Flow, FunctionUse, Lineage, Origin, OutputColumn, Reference, RelationId, RelationKind, RelationUse, Role,
     SourceRef, TypeUse,
 };
 use crate::statement::{Analysis, is_default};
@@ -97,10 +97,10 @@ impl<'c> Ctx<'c> {
     }
 
     /// Records a function called in the SQL being walked.
-    pub(crate) fn call(&mut self, name: String, known: bool) {
+    pub(crate) fn call(&mut self, name: String, builtin: Builtin) {
         self.functions.insert(FunctionUse {
             name,
-            known,
+            builtin,
             origin: self.origin(),
         });
     }

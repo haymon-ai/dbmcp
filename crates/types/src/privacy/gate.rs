@@ -15,6 +15,8 @@ pub enum Gate {
     Function,
     /// The statement casts to an unknown type.
     Type,
+    /// The statement reads a user or system variable.
+    Variable,
     /// The statement reads a denied relation.
     Relation,
     /// The statement is a denied `SHOW` form.
@@ -59,6 +61,7 @@ impl Gate {
         Gate::Lineage,
         Gate::Function,
         Gate::Type,
+        Gate::Variable,
         Gate::Relation,
         Gate::Statement,
         Gate::Explain,
@@ -86,6 +89,7 @@ impl Gate {
             Gate::Lineage => "lineage",
             Gate::Function => "function",
             Gate::Type => "type",
+            Gate::Variable => "variable",
             Gate::Relation => "relation",
             Gate::Statement => "statement",
             Gate::Explain => "explain",
@@ -127,6 +131,7 @@ mod tests {
                 "lineage",
                 "function",
                 "type",
+                "variable",
                 "relation",
                 "statement",
                 "explain",

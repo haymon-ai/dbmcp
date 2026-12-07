@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use dbmcp_miniglob::parse;
 use dbmcp_sql_lineage as lineage;
 use dbmcp_sql_lineage::{
-    Catalog, Dialect, Entry, ExplainForm, Flow, FunctionUse, Lineage, LineageError, NamePart, Origin, OutputColumn,
-    Reference, Relation, RelationId, RelationKind, RelationUse, Role, Show, SourceRef, StatementKind, TargetColumn,
-    TypeUse, WrittenName, analyze,
+    Builtin, Catalog, Dialect, Entry, ExplainForm, Flow, FunctionUse, Lineage, LineageError, NamePart, Origin,
+    OutputColumn, Reference, Relation, RelationId, RelationKind, RelationUse, Role, Show, SourceRef, StatementKind,
+    TargetColumn, TypeUse, WrittenName, analyze,
 };
 use dbmcp_types::privacy;
 
@@ -16,7 +16,7 @@ use dbmcp_privacy::cells::{Plan, Position};
 
 use crate::error::reject_lineage;
 use crate::plan::{Effects, Facts, Names, effects, is_ruled, plan, touches_ruled};
-use crate::{Cascade, CascadeAction, CatalogColumn, Family, LineageClass, Member, Rejection};
+use crate::{Cascade, CascadeAction, CatalogColumn, Family, LineageClass, Member, Rejection, Withheld};
 
 const DB: &str = "shop";
 const SCHEMA: &str = "public";
@@ -320,7 +320,7 @@ fn unknown_function_rejects_in_any_origin() {
         let mut lineage = select(vec![vec![]]);
         lineage.functions.insert(FunctionUse {
             name: "leak".into(),
-            known: false,
+            builtin: Builtin::Unlisted,
             origin,
         });
         assert_eq!(
@@ -335,10 +335,37 @@ fn known_function_passes() {
     let mut lineage = select(vec![vec![col("users", "name")]]);
     lineage.functions.insert(FunctionUse {
         name: "lower".into(),
-        known: true,
+        builtin: Builtin::Listed,
         origin: Origin::Query,
     });
     assert!(pg(&lineage, &config(vec![])).is_ok());
+}
+
+#[test]
+fn withheld_built_ins_reject_with_their_reason() {
+    let cases = [
+        (
+            "last_insert_id",
+            Builtin::Stateful,
+            r#"column policy: function "last_insert_id" is refused while column rules exist (it reports state outside the statement)"#,
+        ),
+        (
+            "sleep",
+            Builtin::Delaying,
+            r#"column policy: function "sleep" is refused while column rules exist (it delays the statement)"#,
+        ),
+    ];
+    for (name, builtin, message) in cases {
+        let mut lineage = select(vec![vec![]]);
+        lineage.functions.insert(FunctionUse {
+            name: name.into(),
+            builtin,
+            origin: Origin::Query,
+        });
+        let rejection = pg(&lineage, &config(vec![])).expect_err(name);
+        assert_eq!(rejection.to_string(), message);
+        assert_eq!(rejection.gate(), privacy::Gate::Function);
+    }
 }
 
 // Unknown cast types.
@@ -2122,6 +2149,15 @@ fn rejection_messages_escape_identifiers() {
         (
             Rejection::UnknownFunction { name: name.into() },
             format!("column policy: function {escaped} is not a known built-in"),
+        ),
+        (
+            Rejection::WithheldFunction {
+                name: name.into(),
+                reason: Withheld::State,
+            },
+            format!(
+                "column policy: function {escaped} is refused while column rules exist (it reports state outside the statement)"
+            ),
         ),
         (
             Rejection::UnknownType { name: name.into() },

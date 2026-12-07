@@ -3105,6 +3105,32 @@ async fn column_rules_refuse_conflicting_rules_in_one_column() {
 }
 
 #[tokio::test]
+async fn column_rules_name_withheld_built_ins() {
+    let backend = backend_with_rules(100);
+    for (query, name, reason) in [
+        (
+            "SELECT changes() AS v",
+            "changes",
+            "it reports state outside the statement",
+        ),
+        (
+            "SELECT last_insert_rowid() AS v",
+            "last_insert_rowid",
+            "it reports state outside the statement",
+        ),
+        (
+            "SELECT total_changes() AS v",
+            "total_changes",
+            "it reports state outside the statement",
+        ),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        let expected = format!("column policy: function \"{name}\" is refused while column rules exist ({reason})");
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions_and_virtual_tables() {
     let backend = backend_with_rules(100);
     for query in [
