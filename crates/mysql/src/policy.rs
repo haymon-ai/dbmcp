@@ -1,7 +1,7 @@
 //! Column rule (`privacy.rules`) enforcement on `MySQL` and `MariaDB`.
 //!
 //! With column rules, `read`, `write`, and `explain` run each
-//! statement through [`MysqlHandler::enforce`]. On one pooled connection of
+//! statement through [`MysqlBackend::enforce`]. On one pooled connection of
 //! the target database and under one deadline, it:
 //!
 //! 1. probes the session: the server version (a [`BackendMismatch`]
@@ -49,7 +49,7 @@ use sqlx::mysql::{MySqlColumn, MySqlDatabaseError, MySqlRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
 use tracing::warn;
 
-use crate::MysqlHandler;
+use crate::MysqlBackend;
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::flavour::{self, BackendMismatch};
@@ -284,7 +284,7 @@ struct Owner {
     engine: Option<String>,
 }
 
-impl MysqlHandler {
+impl MysqlBackend {
     /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
     ///
     /// The window holds raw rows as JSON arrays; the kept rows return redacted, as objects.
@@ -295,7 +295,7 @@ impl MysqlHandler {
     /// [`SqlError::ExecutableCommentBlocked`], or
     /// [`SqlError::UnreadableCharacter`] for SQL the parser would read
     /// unlike the server, [`SqlError::ReadOnlyViolation`] for a write in
-    /// read-only mode, a refusal when the handler has no redactor, the
+    /// read-only mode, a refusal when the backend has no redactor, the
     /// reason the column rules stopped the statement, or the [`SqlError`]
     /// of anything else that failed.
     pub(crate) async fn enforce(

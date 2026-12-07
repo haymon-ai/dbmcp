@@ -7,7 +7,7 @@ use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
 
-use crate::SqliteHandler;
+use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
@@ -54,8 +54,8 @@ impl ToolBase for ObjectsTool {
     }
 }
 
-impl AsyncTool<SqliteHandler> for ObjectsTool {
-    async fn invoke(handler: &SqliteHandler, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        handler.objects(params).await
+impl AsyncTool<SqliteBackend> for ObjectsTool {
+    async fn invoke(backend: &SqliteBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+        backend.objects(params).await
     }
 }

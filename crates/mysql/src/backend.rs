@@ -1,11 +1,11 @@
-//! MySQL/MariaDB handler: composes a [`MysqlConnection`] with the MCP tool router.
+//! MySQL/MariaDB backend: composes a [`MysqlConnection`] with the MCP tool router.
 //!
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec};
+use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
@@ -30,7 +30,7 @@ const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions
 /// Declarative tool table: `(tool, pinned, read_only)`.
 ///
 /// Each tool registers as `Tool<true>` when pinned, else `Tool<false>`.
-const TOOLS: &[ToolSpec<MysqlHandler>] = &[
+const TOOLS: &[ToolSpec<MysqlBackend>] = &[
     ToolSpec::tool::<ObjectsTool<true>>(true, false),
     ToolSpec::tool::<ObjectsTool<false>>(false, false),
     ToolSpec::tool::<ReadTool<true>>(true, false),
@@ -41,12 +41,12 @@ const TOOLS: &[ToolSpec<MysqlHandler>] = &[
     ToolSpec::tool::<WriteTool<false>>(false, true),
 ];
 
-/// MySQL/MariaDB database handler.
+/// MySQL/MariaDB database backend.
 ///
 /// Composes one `MysqlConnection` (which owns the pool and
 /// the pool initialization logic) with the per-backend MCP tool router.
 #[derive(Clone)]
-pub struct MysqlHandler {
+pub struct MysqlBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: MysqlConnection,
     pub(crate) redactor: Option<Redactor>,
@@ -55,9 +55,9 @@ pub struct MysqlHandler {
     tool_router: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for MysqlHandler {
+impl std::fmt::Debug for MysqlBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MysqlHandler")
+        f.debug_struct("MysqlBackend")
             .field("read_only", &self.config.read_only)
             .field("redact_pii", &self.redactor.is_some())
             .field("column_rules", &self.policy.is_some())
@@ -66,8 +66,8 @@ impl std::fmt::Debug for MysqlHandler {
     }
 }
 
-impl MysqlHandler {
-    /// Creates a new `MySQL` handler.
+impl MysqlBackend {
+    /// Creates a new `MySQL` backend.
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router. No network I/O happens here.
@@ -144,7 +144,7 @@ impl MysqlHandler {
     }
 }
 
-impl ToolHandler for MysqlHandler {
+impl Backend for MysqlBackend {
     fn instructions(&self) -> &'static str {
         match (self.config.read_only, self.config.name.is_some()) {
             (false, false) => INSTRUCTIONS,
@@ -190,20 +190,20 @@ mod tests {
         }
     }
 
-    fn handler(read_only: bool) -> MysqlHandler {
-        MysqlHandler::new(
+    fn backend(read_only: bool) -> MysqlBackend {
+        MysqlBackend::new(
             &database::Config {
                 read_only,
                 ..base_config()
             },
             None,
         )
-        .expect("handler builds in test")
+        .expect("backend builds in test")
     }
 
     /// Handler whose config pins a specific database name.
-    fn pinned_handler(read_only: bool) -> MysqlHandler {
-        MysqlHandler::new(
+    fn pinned_backend(read_only: bool) -> MysqlBackend {
+        MysqlBackend::new(
             &database::Config {
                 read_only,
                 name: Some("mydb".into()),
@@ -211,13 +211,13 @@ mod tests {
             },
             None,
         )
-        .expect("handler builds in test")
+        .expect("backend builds in test")
     }
 
     #[test]
     fn policy_exists_only_with_column_rules() {
         let with = |rules| {
-            MysqlHandler::new(
+            MysqlBackend::new(
                 &base_config(),
                 Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
@@ -225,9 +225,9 @@ mod tests {
                     ..privacy::Config::default()
                 }),
             )
-            .expect("handler builds in test")
+            .expect("backend builds in test")
         };
-        assert!(handler(false).policy.is_none());
+        assert!(backend(false).policy.is_none());
         assert!(with(Vec::new()).policy.is_none());
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
@@ -239,7 +239,7 @@ mod tests {
         assert!(with(vec![rule]).policy.is_some());
     }
 
-    fn tool_names(router: &ToolRouter<MysqlHandler>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<MysqlBackend>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -251,21 +251,21 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [handler(false).tool_router, pinned_handler(false).tool_router] {
+        for router in [backend(false).tool_router, pinned_backend(false).tool_router] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_read_only_mode() {
-        for router in [handler(true).tool_router, pinned_handler(true).tool_router] {
+        for router in [backend(true).tool_router, pinned_backend(true).tool_router] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_read_only_and_write_destructive() {
-        let router = handler(false).tool_router;
+        let router = backend(false).tool_router;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
@@ -277,10 +277,10 @@ mod tests {
     #[tokio::test]
     async fn instructions_name_only_registered_tools() {
         for (read_only, instructions) in [
-            (false, handler(false).instructions()),
-            (true, handler(true).instructions()),
-            (false, pinned_handler(false).instructions()),
-            (true, pinned_handler(true).instructions()),
+            (false, backend(false).instructions()),
+            (true, backend(true).instructions()),
+            (false, pinned_backend(false).instructions()),
+            (true, pinned_backend(true).instructions()),
         ] {
             assert!(instructions.contains("`objects`"));
             assert_eq!(instructions.contains("`write`"), !read_only);
@@ -297,7 +297,7 @@ mod tests {
             database::Backend::Postgres,
             database::Backend::Sqlite,
         ] {
-            let handler = MysqlHandler::new(
+            let backend = MysqlBackend::new(
                 &database::Config {
                     backend,
                     read_only: false,
@@ -305,8 +305,8 @@ mod tests {
                 },
                 None,
             )
-            .expect("handler builds in test");
-            let write = handler
+            .expect("backend builds in test");
+            let write = backend
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
                 .await
                 .expect_err("unreadable character rejected");
@@ -315,7 +315,7 @@ mod tests {
                 ToolError::Sql(SqlError::UnreadableCharacter),
                 "{backend:?}: {write}"
             );
-            let explain = handler
+            let explain = backend
                 .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
                 .await
                 .expect_err("executable comment rejected");

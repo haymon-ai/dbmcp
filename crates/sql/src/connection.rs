@@ -49,7 +49,7 @@ where
     }
 }
 
-/// Unified query surface every backend tool handler uses.
+/// Unified query surface every backend uses.
 ///
 /// Backends supply the [`DB`](Connection::DB) type, [`pool`](Connection::pool),
 /// [`query_timeout`](Connection::query_timeout), and the timeout hooks

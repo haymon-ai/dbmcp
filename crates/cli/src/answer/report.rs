@@ -184,7 +184,7 @@ fn ssh(error: &SshError) -> String {
     }
 }
 
-/// Replaces a handler init failure's third-party text with a fixed reason.
+/// Replaces a backend init failure's third-party text with a fixed reason.
 fn privacy(error: &RedactorInitError, config: &Config) -> String {
     match error {
         RedactorInitError::Ner(_) => match config.privacy.as_ref().and_then(|privacy| privacy.model.as_ref()) {

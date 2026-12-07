@@ -9,7 +9,7 @@ SQLite backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP se
 
 ## What you get
 
-- `SqliteHandler`, served as an MCP server through `dbmcp_server::Server`
+- `SqliteBackend`, served as an MCP server through `dbmcp_server::Server`
 - MCP tool surface: `objects` (tables, views, triggers), `read`, `write`, `explain`
 - File or `:memory:` — point it at a path or run entirely in RAM
 - Read-only by default — write tools hidden unless explicitly disabled

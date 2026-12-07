@@ -5,11 +5,11 @@ use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_truncate::Window;
 
-use crate::SqliteHandler;
+use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::WriteRequest;
 
-impl SqliteHandler {
+impl SqliteBackend {
     /// Executes a write SQL query.
     ///
     /// # Errors

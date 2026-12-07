@@ -4,12 +4,12 @@ use dbmcp_server::listing;
 use dbmcp_server::types::{names_only, unavailable_kind};
 use rmcp::model::ErrorData;
 
-use crate::MysqlHandler;
+use crate::MysqlBackend;
 use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
-impl MysqlHandler {
+impl MysqlBackend {
     /// Lists one page of database objects of the requested kind.
     ///
     /// # Errors

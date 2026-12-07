@@ -1,4 +1,4 @@
-//! Tool logic: one `impl PostgresHandler` block per MCP tool, called from [`tools`](crate::tools).
+//! Tool logic: one `impl PostgresBackend` block per MCP tool, called from [`tools`](crate::tools).
 
 mod explain;
 mod objects;

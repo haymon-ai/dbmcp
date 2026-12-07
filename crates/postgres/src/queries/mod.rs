@@ -8,7 +8,7 @@
 //! and transaction start), and `explain`.
 //!
 //! User SQL stays outside, running through [`Connection`](dbmcp_sql::Connection)
-//! or [`enforce`](crate::PostgresHandler::enforce). [`explain::statement`]
+//! or [`enforce`](crate::PostgresBackend::enforce). [`explain::statement`]
 //! is the one exception: it builds the `EXPLAIN` text around user SQL but
 //! does not run it. Test fixtures keep their SQL inline.
 

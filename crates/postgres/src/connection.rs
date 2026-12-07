@@ -1,7 +1,7 @@
 //! `PostgreSQL` connection: pool cache, pool initialization, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every backend pool concern from [`PostgresHandler`](crate::PostgresHandler),
+//! Hides every backend pool concern from [`PostgresBackend`](crate::PostgresBackend),
 //! which composes one [`PostgresConnection`] as a field.
 
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use crate::{queries, version};
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 
-/// Owns every `PgPool` the handler uses and the logic that builds them.
+/// Owns every `PgPool` the backend uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
     config: database::Config,

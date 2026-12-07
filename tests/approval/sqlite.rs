@@ -6,7 +6,7 @@
 mod common;
 
 use dbmcp_server::Server;
-use dbmcp_sqlite::SqliteHandler;
+use dbmcp_sqlite::SqliteBackend;
 use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;
 use rmcp::model::{
@@ -17,19 +17,19 @@ use serde_json::json;
 use std::assert_matches;
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
-fn server(read_only: bool) -> Server<SqliteHandler> {
+fn server(read_only: bool) -> Server<SqliteBackend> {
     server_with_privacy(read_only, None)
 }
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
-fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server<SqliteHandler> {
+fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server<SqliteBackend> {
     let database = database::Config {
         backend: database::Backend::Sqlite,
         name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         read_only,
         ..database::Config::default()
     };
-    Server::new(SqliteHandler::new(&database, privacy).expect("handler builds"))
+    Server::new(SqliteBackend::new(&database, privacy).expect("backend builds"))
 }
 
 /// Calls tool `name` through the client and returns its completed result.

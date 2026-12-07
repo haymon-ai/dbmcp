@@ -8,10 +8,10 @@ use dbmcp_truncate::Window;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::error::ToolError;
 
-impl PostgresHandler {
+impl PostgresBackend {
     /// Executes a write SQL query.
     ///
     /// # Errors

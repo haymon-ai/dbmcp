@@ -3,12 +3,12 @@
 use dbmcp_server::listing;
 use dbmcp_server::types::names_only;
 
-use crate::SqliteHandler;
+use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
-impl SqliteHandler {
+impl SqliteBackend {
     /// Lists one page of database objects of the requested kind.
     ///
     /// # Errors

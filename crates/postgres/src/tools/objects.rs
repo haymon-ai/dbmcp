@@ -7,7 +7,7 @@ use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
@@ -62,8 +62,8 @@ impl<const PINNED: bool> ToolBase for ObjectsTool<PINNED> {
     }
 }
 
-impl<const PINNED: bool> AsyncTool<PostgresHandler> for ObjectsTool<PINNED> {
-    async fn invoke(handler: &PostgresHandler, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        handler.objects(params).await
+impl<const PINNED: bool> AsyncTool<PostgresBackend> for ObjectsTool<PINNED> {
+    async fn invoke(backend: &PostgresBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+        backend.objects(params).await
     }
 }

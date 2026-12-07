@@ -2,7 +2,7 @@
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports. It advertises the shared server info and the
-//! backend's [`ToolHandler::instructions`].
+//! backend's [`Backend::instructions`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
-use crate::tool::{ErrorContext, ToolHandler};
+use crate::tool::{Backend, ErrorContext};
 
 /// Hardcoded product name matching the root binary crate.
 const NAME: &str = "dbmcp";
@@ -31,34 +31,34 @@ const HOMEPAGE: &str = env!("CARGO_PKG_HOMEPAGE");
 
 const DESCRIPTION: &str = "The privacy first MCP server for SQL databases.";
 
-/// Cloneable MCP server over one backend handler `H`.
+/// Cloneable MCP server over one backend `B`.
 ///
-/// Clones share the handler's [`Arc`], and with it the connection pools.
-pub struct Server<H> {
-    handler: Arc<H>,
+/// Clones share the backend's [`Arc`], and with it the connection pools.
+pub struct Server<B> {
+    backend: Arc<B>,
     error_context: Option<ErrorContext>,
 }
 
-impl<H> Clone for Server<H> {
+impl<B> Clone for Server<B> {
     fn clone(&self) -> Self {
         Self {
-            handler: Arc::clone(&self.handler),
+            backend: Arc::clone(&self.backend),
             error_context: self.error_context.clone(),
         }
     }
 }
 
-impl<H> fmt::Debug for Server<H> {
+impl<B> fmt::Debug for Server<B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Server").finish_non_exhaustive()
     }
 }
 
-impl<H: ToolHandler> Server<H> {
-    /// Creates a new server from a backend handler.
-    pub fn new(handler: H) -> Self {
+impl<B: Backend> Server<B> {
+    /// Creates a new server from a backend.
+    pub fn new(backend: B) -> Self {
         Self {
-            handler: Arc::new(handler),
+            backend: Arc::new(backend),
             error_context: None,
         }
     }
@@ -72,16 +72,16 @@ impl<H: ToolHandler> Server<H> {
 
     /// Returns `true` when the default database answers a trivial query.
     pub async fn ping(&self) -> bool {
-        self.handler.ping().await
+        self.backend.ping().await
     }
 
     /// Closes every live connection pool. Idempotent.
     pub async fn shutdown(&self) {
-        self.handler.shutdown().await;
+        self.backend.shutdown().await;
     }
 }
 
-impl<H: ToolHandler> ServerHandler for Server<H> {
+impl<B: Backend> ServerHandler for Server<B> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         let server_info = Implementation::new(NAME, VERSION)
@@ -90,7 +90,7 @@ impl<H: ToolHandler> ServerHandler for Server<H> {
             .with_website_url(HOMEPAGE);
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
-            .with_instructions(self.handler.instructions())
+            .with_instructions(self.backend.instructions())
     }
 
     async fn call_tool(
@@ -101,9 +101,9 @@ impl<H: ToolHandler> ServerHandler for Server<H> {
         if let Some(error_context) = &self.error_context {
             context.extensions.insert(error_context.clone());
         }
-        self.handler
+        self.backend
             .tool_router()
-            .call(ToolCallContext::new(&*self.handler, request, context))
+            .call(ToolCallContext::new(&*self.backend, request, context))
             .await
     }
 
@@ -116,11 +116,11 @@ impl<H: ToolHandler> ServerHandler for Server<H> {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.handler.tool_router().list_all()))
+        Ok(ListToolsResult::with_all_items(self.backend.tool_router().list_all()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.handler.tool_router().get(name).cloned()
+        self.backend.tool_router().get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.

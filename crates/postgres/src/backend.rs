@@ -1,11 +1,11 @@
-//! `PostgreSQL` handler: composes a [`PostgresConnection`] with the MCP tool router.
+//! `PostgreSQL` backend: composes a [`PostgresConnection`] with the MCP tool router.
 //!
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec};
+use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
@@ -31,7 +31,7 @@ const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions
 /// Declarative tool table: `(tool, pinned, read_only)`.
 ///
 /// Each tool registers as `Tool<true>` when pinned, else `Tool<false>`.
-const TOOLS: &[ToolSpec<PostgresHandler>] = &[
+const TOOLS: &[ToolSpec<PostgresBackend>] = &[
     ToolSpec::tool::<ObjectsTool<true>>(true, false),
     ToolSpec::tool::<ObjectsTool<false>>(false, false),
     ToolSpec::tool::<ReadTool<true>>(true, false),
@@ -42,13 +42,13 @@ const TOOLS: &[ToolSpec<PostgresHandler>] = &[
     ToolSpec::tool::<WriteTool<false>>(false, true),
 ];
 
-/// `PostgreSQL` database handler.
+/// `PostgreSQL` database backend.
 ///
 /// Composes one `PostgresConnection` (which owns every pool
 /// and the pool initialization logic) with the per-backend MCP tool
 /// router.
 #[derive(Clone)]
-pub struct PostgresHandler {
+pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) redactor: Option<Redactor>,
@@ -57,9 +57,9 @@ pub struct PostgresHandler {
     tool_router: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for PostgresHandler {
+impl std::fmt::Debug for PostgresBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PostgresHandler")
+        f.debug_struct("PostgresBackend")
             .field("read_only", &self.config.read_only)
             .field("redact_pii", &self.redactor.is_some())
             .field("column_rules", &self.policy.is_some())
@@ -68,8 +68,8 @@ impl std::fmt::Debug for PostgresHandler {
     }
 }
 
-impl PostgresHandler {
-    /// Creates a new `PostgreSQL` handler.
+impl PostgresBackend {
+    /// Creates a new `PostgreSQL` backend.
     ///
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
@@ -139,7 +139,7 @@ impl PostgresHandler {
     }
 }
 
-impl ToolHandler for PostgresHandler {
+impl Backend for PostgresBackend {
     fn instructions(&self) -> &'static str {
         match (self.config.read_only, self.config.name.is_some()) {
             (false, false) => INSTRUCTIONS,
@@ -182,20 +182,20 @@ mod tests {
         }
     }
 
-    fn handler(read_only: bool) -> PostgresHandler {
-        PostgresHandler::new(
+    fn backend(read_only: bool) -> PostgresBackend {
+        PostgresBackend::new(
             &database::Config {
                 read_only,
                 ..base_config()
             },
             None,
         )
-        .expect("handler builds in test")
+        .expect("backend builds in test")
     }
 
     /// Handler whose config pins a specific database name.
-    fn pinned_handler(read_only: bool) -> PostgresHandler {
-        PostgresHandler::new(
+    fn pinned_backend(read_only: bool) -> PostgresBackend {
+        PostgresBackend::new(
             &database::Config {
                 read_only,
                 name: Some("mydb".into()),
@@ -203,23 +203,23 @@ mod tests {
             },
             None,
         )
-        .expect("handler builds in test")
+        .expect("backend builds in test")
     }
 
     #[tokio::test]
-    async fn handler_exposes_connection_default_db() {
-        let handler = PostgresHandler::new(
+    async fn backend_exposes_connection_default_db() {
+        let backend = PostgresBackend::new(
             &database::Config {
                 name: Some("mydb".into()),
                 ..base_config()
             },
             None,
         )
-        .expect("handler builds in test");
-        assert_eq!(handler.connection.default_database_name(), "mydb");
+        .expect("backend builds in test");
+        assert_eq!(backend.connection.default_database_name(), "mydb");
     }
 
-    fn tool_names(router: &ToolRouter<PostgresHandler>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<PostgresBackend>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -231,21 +231,21 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [handler(false).tool_router, pinned_handler(false).tool_router] {
+        for router in [backend(false).tool_router, pinned_backend(false).tool_router] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_read_only_mode() {
-        for router in [handler(true).tool_router, pinned_handler(true).tool_router] {
+        for router in [backend(true).tool_router, pinned_backend(true).tool_router] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_read_only_and_write_destructive() {
-        let router = handler(false).tool_router;
+        let router = backend(false).tool_router;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
@@ -257,10 +257,10 @@ mod tests {
     #[tokio::test]
     async fn instructions_name_only_registered_tools() {
         for (read_only, instructions) in [
-            (false, handler(false).instructions()),
-            (true, handler(true).instructions()),
-            (false, pinned_handler(false).instructions()),
-            (true, pinned_handler(true).instructions()),
+            (false, backend(false).instructions()),
+            (true, backend(true).instructions()),
+            (false, pinned_backend(false).instructions()),
+            (true, pinned_backend(true).instructions()),
         ] {
             assert!(instructions.contains("`objects`"));
             assert_eq!(instructions.contains("`write`"), !read_only);

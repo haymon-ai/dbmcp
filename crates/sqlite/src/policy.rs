@@ -1,7 +1,7 @@
 //! Column rule (`privacy.rules`) enforcement on `SQLite`.
 //!
 //! With column rules, `read`, `write`, and `explain` run each
-//! statement through [`SqliteHandler::enforce`]. On one connection, inside
+//! statement through [`SqliteBackend::enforce`]. On one connection, inside
 //! one transaction (`BEGIN IMMEDIATE` for writes, so the write lock is held
 //! before anything runs; reads under `PRAGMA query_only`) and under one
 //! deadline, it:
@@ -36,7 +36,7 @@ use sqlparser::parser::Parser;
 use sqlx::sqlite::{SqliteColumn, SqliteRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
 
-use crate::SqliteHandler;
+use crate::SqliteBackend;
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
 use crate::queries;
@@ -64,7 +64,7 @@ struct Listed {
     kind: Option<RelationKind>,
 }
 
-impl SqliteHandler {
+impl SqliteBackend {
     /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs. The window holds each row as a JSON
@@ -73,7 +73,7 @@ impl SqliteHandler {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the handler has no redactor, the reason the
+    /// mode, a refusal when the backend has no redactor, the reason the
     /// column rules stopped the statement, or the [`SqlError`] of anything
     /// else that failed.
     pub(crate) async fn enforce(
@@ -453,9 +453,9 @@ mod tests {
         }
     }
 
-    /// Builds a handler on a fresh in-memory database holding [`SETUP`] when writable.
-    async fn handler(read_only: bool, privacy: privacy::Config) -> SqliteHandler {
-        let handler = SqliteHandler::new(
+    /// Builds a backend on a fresh in-memory database holding [`SETUP`] when writable.
+    async fn backend(read_only: bool, privacy: privacy::Config) -> SqliteBackend {
+        let backend = SqliteBackend::new(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -464,18 +464,18 @@ mod tests {
             },
             Some(&privacy),
         )
-        .expect("handler builds");
+        .expect("backend builds");
         if !read_only {
             sqlx::raw_sql(SETUP)
-                .execute(&handler.connection.pool(None).await.expect("pool"))
+                .execute(&backend.connection.pool(None).await.expect("pool"))
                 .await
                 .expect("setup");
         }
-        handler
+        backend
     }
 
-    async fn read(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
-        handler
+    async fn read(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
+        backend
             .read(ReadRequest {
                 query: query.into(),
                 cursor: None,
@@ -485,8 +485,8 @@ mod tests {
             .map(|response| response.rows)
     }
 
-    async fn write(handler: &SqliteHandler, query: &str) -> Result<Vec<Value>, ToolError> {
-        handler
+    async fn write(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
+        backend
             .write(WriteRequest { query: query.into() })
             .await
             .map(|response| response.rows)
@@ -757,9 +757,9 @@ mod tests {
 
     #[tokio::test]
     async fn rules_without_a_redactor_refuse_every_statement() {
-        let mut handler = handler(false, rules_config()).await;
-        handler.redactor = None;
-        let error = read(&handler, "SELECT note FROM audit").await.expect_err("fail closed");
+        let mut backend = backend(false, rules_config()).await;
+        backend.redactor = None;
+        let error = read(&backend, "SELECT note FROM audit").await.expect_err("fail closed");
         assert!(error.to_string().contains("column policy"), "{error}");
     }
 
@@ -781,23 +781,23 @@ mod tests {
 
     #[tokio::test]
     async fn ctas_into_a_temp_shadowed_name_is_refused() {
-        let handler = handler(false, rules_config()).await;
-        let pool = handler.connection.pool(None).await.expect("pool");
+        let backend = backend(false, rules_config()).await;
+        let pool = backend.connection.pool(None).await.expect("pool");
         sqlx::raw_sql("CREATE TEMP TABLE copy (id INTEGER)")
             .execute(&pool)
             .await
             .expect("temp table");
-        write(&handler, "CREATE TABLE fresh AS SELECT id FROM users")
+        write(&backend, "CREATE TABLE fresh AS SELECT id FROM users")
             .await
             .expect("unshadowed CTAS plans");
-        write(&handler, "CREATE TABLE temp.scratch AS SELECT id FROM users")
+        write(&backend, "CREATE TABLE temp.scratch AS SELECT id FROM users")
             .await
             .expect("qualified CTAS plans outside main");
         for sql in [
             "CREATE TABLE copy AS SELECT id FROM users",
             "CREATE VIEW copy AS SELECT id FROM users",
         ] {
-            let error = write(&handler, sql).await.expect_err("guard");
+            let error = write(&backend, sql).await.expect_err("guard");
             assert!(
                 error
                     .to_string()
@@ -809,14 +809,14 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_a_missing_table_if_exists_plans() {
-        let handler = handler(false, rules_config()).await;
-        write(&handler, "DROP TABLE IF EXISTS nope").await.expect("no target");
+        let backend = backend(false, rules_config()).await;
+        write(&backend, "DROP TABLE IF EXISTS nope").await.expect("no target");
     }
 
     #[tokio::test]
     async fn timeouts_under_rules_still_report_query_timeout() {
-        let handler = handler(false, rules_config()).await;
-        let pool = handler.connection.pool(None).await.expect("pool");
+        let backend = backend(false, rules_config()).await;
+        let pool = backend.connection.pool(None).await.expect("pool");
         sqlx::raw_sql(
             "CREATE TABLE n (x INTEGER);
              WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000)
@@ -825,7 +825,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("setup");
-        let error = handler
+        let error = backend
             .read(ReadRequest {
                 query: "SELECT count(*) AS c FROM n a, n b, n c".into(),
                 cursor: None,
@@ -838,14 +838,14 @@ mod tests {
 
     #[tokio::test]
     async fn writes_are_refused_in_read_only_mode() {
-        let handler = handler(true, rules_config()).await;
-        let error = write(&handler, "CREATE TABLE t (a)").await.expect_err("read-only");
+        let backend = backend(true, rules_config()).await;
+        let error = write(&backend, "CREATE TABLE t (a)").await.expect_err("read-only");
         assert_eq!(error.to_string(), SqlError::ReadOnlyViolation.to_string());
     }
 
     #[tokio::test]
     async fn policy_exists_only_with_rules() {
-        assert!(handler(false, rules_config()).await.policy.is_some());
-        assert!(handler(false, privacy::Config::default()).await.policy.is_none());
+        assert!(backend(false, rules_config()).await.policy.is_some());
+        assert!(backend(false, privacy::Config::default()).await.policy.is_none());
     }
 }

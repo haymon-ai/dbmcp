@@ -7,7 +7,7 @@
 //!
 //! Tool requests declare their cursor as [`Option<Cursor>`]; the custom
 //! `Serialize`/`Deserialize` impls encode to / decode from the base64url
-//! wire string, so handlers never see the raw cursor string. Decode
+//! wire string, so backends never see the raw cursor string. Decode
 //! errors surface as serde errors, which rmcp reports as a tool result
 //! with `isError: true` when parsing tool arguments.
 //!

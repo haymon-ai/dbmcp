@@ -8,11 +8,11 @@ use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 
-use crate::MysqlHandler;
+use crate::MysqlBackend;
 use crate::error::ToolError;
 use crate::queries;
 
-impl MysqlHandler {
+impl MysqlBackend {
     /// Returns the execution plan for a query.
     ///
     /// The inner query must be a single statement, and read-only when
