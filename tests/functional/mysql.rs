@@ -4911,8 +4911,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     )
     .await
     .expect("read");
-    assert_eq!(id, rows[0]["id"].as_u64());
-    assert!(id.is_some());
+    assert_eq!(id, Some(rows[0]["id"].as_u64().expect("id")));
     for query in [
         "DELETE FROM policy_ruled_id",
         "DELETE FROM policy_ruled_id_copy",

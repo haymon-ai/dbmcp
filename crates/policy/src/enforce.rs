@@ -10,7 +10,7 @@
 //!    value and the plan withholds,
 //! 4. a read rolls back, a write commits,
 //! 5. the kept rows are redacted by the plan, and the insert id is
-//!    dropped when rules cover the target or the target is unknown.
+//!    dropped when the plan hides it.
 
 use std::mem;
 
@@ -235,7 +235,7 @@ mod tests {
     type TestStop = Stop<Infallible>;
 
     fn planned(config: &privacy::Config, withholds: bool) -> Planned<'_> {
-        Planned::new(Mode::Global, config, Families::new(), withholds, false)
+        Planned::new(Mode::Global, config, Families::new(), withholds)
     }
 
     fn executed() -> Executed {
@@ -481,7 +481,6 @@ mod tests {
                 &config,
                 Families::new(),
                 true,
-                false,
             ),
             executed: executed(),
         };

@@ -119,19 +119,22 @@ async fn run<'c>(
 /// Runs `sql`, feeding each row's values to `sink`.
 ///
 /// The first row is checked against `planned` before any row reaches `sink`.
+/// An insert id equal to the connection's rowid before `sql` may belong to an
+/// earlier insert into a ruled table, so it is dropped.
 async fn execute(
     conn: &mut sqlx::SqliteConnection,
     sql: &str,
     planned: &mut Planned<'_>,
     sink: &mut (impl FnMut(Value) + Send),
 ) -> Result<Executed, Stop> {
+    let before = queries::session::last_insert_rowid(&mut *conn).await?;
     let first =
         |row: &SqliteRow, names: &[String]| planned.check_first(names, origins(row.columns())).map_err(Stop::from);
     let (names, rows_affected, last_insert_id) = SqliteConnection::execute_checked(conn, sql, first, sink).await?;
     Ok(Executed {
         names,
         rows_affected,
-        last_insert_id,
+        last_insert_id: last_insert_id.filter(|&id| i64::try_from(id).ok() != Some(before)),
     })
 }
 

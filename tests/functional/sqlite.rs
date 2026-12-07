@@ -3260,8 +3260,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     )
     .await
     .expect("read");
-    assert_eq!(id, rows[0]["id"].as_u64());
-    assert!(id.is_some());
+    assert_eq!(id, Some(rows[0]["id"].as_u64().expect("id")));
     // The connection keeps the ruled rowid; an upsert that only updates leaves it as it was.
     ruled_insert_id(&backend, "INSERT INTO policy_ruled_id (name) VALUES ('third')").await;
     let upsert = "INSERT INTO policy_unruled_id (id, name) SELECT id, 'upserted' FROM policy_unruled_id \

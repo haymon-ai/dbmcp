@@ -58,8 +58,7 @@ where
 /// plus their [`read_only`](Connection::read_only) mode, and receive default
 /// implementations for query execution. They may override
 /// [`fetch_read_only`](Connection::fetch_read_only) when they lack read-only
-/// transactions, and [`counts`](Connection::counts) with
-/// [`insert_baseline`](Connection::insert_baseline) when their query results
+/// transactions, and [`counts`](Connection::counts) when their query results
 /// do not describe their own statement.
 ///
 /// Query methods accept any [`IntoSafeQuery`] value: a bindless `&str` (run
@@ -222,7 +221,7 @@ where
                     Either::Right(row) => sink(row.to_object()),
                 }
             }
-            Ok(Self::counts(sql.as_str(), &results, None))
+            Ok(Self::counts(sql.as_str(), &results))
         })
         .await
     }
@@ -231,8 +230,7 @@ where
     ///
     /// `first` sees the first row and its column names; once it passes, each
     /// row's values reach `sink` as a JSON array. Returns the column names
-    /// (empty without rows), affected rows, and the last insert id. The insert
-    /// id is folded against [`insert_baseline`](Connection::insert_baseline).
+    /// (empty without rows), affected rows, and the last insert id.
     ///
     /// # Errors
     ///
@@ -244,7 +242,6 @@ where
         sink: &mut (impl FnMut(Value) + Send),
     ) -> Result<(Vec<String>, u64, Option<u64>), E> {
         let query = (AssertSqlSafe(sql.to_owned()).into_sql_str(), None);
-        let baseline = Self::insert_baseline(&mut *conn).await?;
         let mut stream = conn.fetch_many(query);
         let mut names = None;
         let mut results = Vec::new();
@@ -261,35 +258,16 @@ where
                 }
             }
         }
-        let (rows_affected, last_insert_id) = Self::counts(sql, &results, baseline);
+        let (rows_affected, last_insert_id) = Self::counts(sql, &results);
         Ok((names.unwrap_or_default(), rows_affected, last_insert_id))
-    }
-
-    /// Reads the insert id `conn` keeps before a statement runs, for [`counts`](Connection::counts).
-    ///
-    /// Only [`execute_checked`](Connection::execute_checked) reads it. The
-    /// default reads nothing. Backends whose results repeat an insert id of
-    /// an earlier statement override it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the driver error if the read fails.
-    async fn insert_baseline(_conn: &mut <Self::DB as sqlx::Database>::Connection) -> Result<Option<i64>, sqlx::Error> {
-        Ok(None)
     }
 
     /// Folds per-statement results of `sql` into affected rows and the last insert id.
     ///
-    /// `baseline` is what [`insert_baseline`](Connection::insert_baseline)
-    /// read before `sql` ran, or `None` when nothing was read. The default
-    /// ignores it, sums [`QueryResult::rows_affected`] and keeps the last
+    /// The default sums [`QueryResult::rows_affected`] and keeps the last
     /// [`QueryResult::last_insert_id`]. Backends whose results do not
     /// describe their own statement override it.
-    fn counts(
-        _sql: &str,
-        results: &[<Self::DB as sqlx::Database>::QueryResult],
-        _baseline: Option<i64>,
-    ) -> (u64, Option<u64>) {
+    fn counts(_sql: &str, results: &[<Self::DB as sqlx::Database>::QueryResult]) -> (u64, Option<u64>) {
         let rows_affected = results.iter().map(QueryResult::rows_affected).sum();
         let last_insert_id = results.iter().rev().find_map(QueryResult::last_insert_id);
         (rows_affected, last_insert_id)

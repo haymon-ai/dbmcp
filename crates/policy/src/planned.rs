@@ -38,21 +38,21 @@ pub(crate) enum Mode {
 }
 
 impl<'c> Planned<'c> {
-    pub(crate) const fn new(
-        mode: Mode,
-        config: &'c privacy::Config,
-        families: Families,
-        withholds: bool,
-        hides_insert_id: bool,
-    ) -> Self {
+    pub(crate) const fn new(mode: Mode, config: &'c privacy::Config, families: Families, withholds: bool) -> Self {
         Self {
             mode,
             config,
             families,
             withholds,
-            hides_insert_id,
+            hides_insert_id: false,
             fit: false,
         }
+    }
+
+    /// Drops the insert id the database reports when `hides` is set.
+    pub(crate) const fn hiding_insert_id(mut self, hides: bool) -> Self {
+        self.hides_insert_id = hides;
+        self
     }
 
     /// Whether [`Planned::redact`] prunes the result to value-free `EXPLAIN` plan keys.
@@ -88,8 +88,8 @@ impl<'c> Planned<'c> {
 
     /// Returns `id`, the insert id the database reported, unless this plan hides it.
     #[must_use]
-    pub(crate) const fn insert_id(&self, id: Option<u64>) -> Option<u64> {
-        if self.hides_insert_id { None } else { id }
+    pub(crate) fn insert_id(&self, id: Option<u64>) -> Option<u64> {
+        id.filter(|_| !self.hides_insert_id)
     }
 
     /// Checks the first row's names and origins against the plan.
@@ -194,7 +194,7 @@ mod tests {
 
     /// A plan of `mode` under `config` with no inheritance trees.
     fn new_planned(mode: Mode, config: &privacy::Config, withholds: bool) -> Planned<'_> {
-        Planned::new(mode, config, Families::new(), withholds, false)
+        Planned::new(mode, config, Families::new(), withholds)
     }
 
     /// `count` result column names.
@@ -328,7 +328,7 @@ mod tests {
                 descendants: Vec::new(),
             },
         )]);
-        let planned = Planned::new(Mode::Global, &config, families, true, false);
+        let planned = Planned::new(Mode::Global, &config, families, true);
         let other = RelationId::new("shop", "public", "u");
         assert!(planned.joined_ruled(&other, &parent));
         assert!(!planned.joined_ruled(&child, &parent));

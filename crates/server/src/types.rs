@@ -228,7 +228,7 @@ pub struct WriteResponse {
     /// Number of rows the statement inserted, updated, or deleted; `0` for schema changes.
     #[serde(rename = "rowsAffected")]
     pub rows_affected: u64,
-    /// Id the database reports for an `INSERT`; absent when none was reported, or when column rules cover the target table or the target is unknown.
+    /// Id the database reports for an `INSERT`; absent when none was reported or the target table may have ruled columns.
     #[serde(rename = "lastInsertId", skip_serializing_if = "Option::is_none")]
     #[schemars(default)]
     pub last_insert_id: Option<u64>,
