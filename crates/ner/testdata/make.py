@@ -5,8 +5,8 @@
 # ///
 """Writes the fixture models for the tests in `crates/ner/src/model.rs`.
 
-Run from this directory: `./make.py`. Each case directory gets the three
-files `Model::load` reads: `model.onnx`, `config.json`, `tokenizer.json`.
+Run `./make.py`. Each case directory gets the three files `Model::load`
+reads: `model.onnx`, `config.json`, `tokenizer.json`.
 """
 
 import json
@@ -45,8 +45,8 @@ def inputs():
     ]
 
 
-def zero_logits(classes):
-    """A graph whose output is all-zero logits shaped [batch, seq, classes]."""
+def per_logits(classes):
+    """A graph tagging every token `B-PER`: logits [batch, seq, classes]."""
     nodes = [
         helper.make_node("Shape", ["input_ids"], ["batch_seq"]),
         helper.make_node(
@@ -59,18 +59,30 @@ def zero_logits(classes):
         helper.make_node(
             "ConstantOfShape",
             ["logits_shape"],
-            ["logits"],
+            ["zeros"],
             value=helper.make_tensor("zero", TensorProto.FLOAT, [1], [0.0]),
         ),
+        helper.make_node(
+            "Constant",
+            [],
+            ["per"],
+            value=helper.make_tensor(
+                "per",
+                TensorProto.FLOAT,
+                [classes],
+                [10.0 if i == LABELS.index("B-PER") else 0.0 for i in range(classes)],
+            ),
+        ),
+        helper.make_node("Add", ["zeros", "per"], ["logits"]),
     ]
     output = helper.make_tensor_value_info(
         "logits", TensorProto.FLOAT, ["batch", "seq", classes]
     )
-    return helper.make_graph(nodes, "zero_logits", inputs(), [output])
+    return helper.make_graph(nodes, "per_logits", inputs(), [output])
 
 
 def no_outputs():
-    """A graph that computes a value but declares no outputs.
+    """A graph that declares no outputs, so ONNX Runtime refuses to run it.
 
     It needs a node: ONNX Runtime refuses to load a graph with no values at all.
     """
@@ -90,6 +102,6 @@ def write(case, graph):
         (directory / name).write_text(json.dumps(content, indent=2) + "\n")
 
 
-write("matching", zero_logits(len(LABELS)))
-write("extra_class", zero_logits(len(LABELS) + 1))
+write("matching", per_logits(len(LABELS)))
+write("extra_class", per_logits(len(LABELS) + 1))
 write("no_outputs", no_outputs())

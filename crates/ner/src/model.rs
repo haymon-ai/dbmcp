@@ -263,7 +263,11 @@ mod tests {
     #[test]
     fn matching_logits_decode() {
         let spans = analyze("matching").expect("a model with one logit per label runs");
-        assert_eq!(spans, vec![Vec::new()]);
+        let found: Vec<Vec<_>> = spans
+            .iter()
+            .map(|text| text.iter().map(|s| (s.label, s.start, s.end)).collect())
+            .collect();
+        assert_eq!(found, vec![vec![((), 0, 5)]]);
     }
 
     #[test]
@@ -276,8 +280,11 @@ mod tests {
     }
 
     #[test]
-    fn model_without_outputs_fails_the_call() {
-        let err = analyze("no_outputs").expect_err("a model with no outputs must fail the call");
-        assert!(matches!(&err, Error::Inference(_)), "{err}");
+    fn runtime_refusal_fails_the_call() {
+        let err = analyze("no_outputs").expect_err("a run ONNX Runtime refuses must fail the call");
+        assert!(
+            matches!(&err, Error::Inference(msg) if msg.starts_with("run:")),
+            "{err}"
+        );
     }
 }
