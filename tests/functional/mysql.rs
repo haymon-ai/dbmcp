@@ -5910,6 +5910,10 @@ async fn column_rules_refuse_variables() {
         "SELECT @@session/**/.warning_count AS v".into(),
         "@@session.warning_count".into(),
     ));
+    cases.push((
+        "SELECT @@session.'warning_count' AS v".into(),
+        "@@session.'warning_count'".into(),
+    ));
     for (query, name) in cases {
         let refusal = ruled_refusal(&backend, &query).await;
         assert!(

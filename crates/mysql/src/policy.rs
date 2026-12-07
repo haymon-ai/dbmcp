@@ -65,9 +65,10 @@ const LEXICAL_MODES: &[&str] = &["ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"];
 /// Client charsets whose multibyte characters may end in a `\` byte, hiding an escape.
 const LEXICAL_CHARSETS: &[&str] = &["big5", "cp932", "gb18030", "gbk", "sjis"];
 
-/// System variables the server holds only per session, on every Supported `MySQL` and `MariaDB` version.
+/// System variables that the server holds only per session.
 ///
-/// They report state outside the statement, such as earlier statements'
+/// The list joins both servers: a name is on it when it is session-only on
+/// one Supported `MySQL` or `MariaDB` version. They report state outside the statement, such as earlier statements'
 /// results (`warning_count`, `last_insert_id`), so column rules refuse them.
 /// A functional test checks the list against the server.
 const SESSION_ONLY_VARIABLES: &[&str] = &[
@@ -196,9 +197,10 @@ impl Probe {
     /// Session settings (`sql_mode` flags, multibyte client charsets) change
     /// how quotes and escapes lex; the parser reads user variables (`@x`) as
     /// column names, and the host part of an account name (`'u'@'h'`) after a
-    /// quoted user. A system variable (`@@x`) is reported only when a name part
-    /// is on [`SESSION_ONLY_VARIABLES`] or is not a plain name; lineage reads
-    /// the others as values from no column. Executable comments and characters the
+    /// quoted user. A system variable (`@@x`) is reported as a variable when a
+    /// name part is on [`SESSION_ONLY_VARIABLES`], and as a lexical mismatch
+    /// when a name part is not a plain name; lineage reads the others as values
+    /// from no column. Executable comments and characters the
     /// tokenizer cannot read are refused before analysis, by
     /// [`validate_single_statement`].
     fn mismatch(&self, sql: &str) -> Option<Mismatch> {
@@ -250,18 +252,26 @@ impl Probe {
                 return Some(Mismatch::Variable(Variable::User, name));
             }
             // The server reads `@@scope.name` and `@@scope.component.name` as one variable,
-            // whitespace and comments around each dot included.
+            // whitespace and comments around each dot included. A part after a dot can
+            // also be a string (`@@session.'warning_count'`); any other token keeps its
+            // quotes or symbols and so fails `plain`.
             loop {
                 let mut rest = tokens.clone();
-                let (Some(Token::Period), Some(part @ Token::Word(_))) = (rest.next(), rest.next()) else {
+                let (Some(Token::Period), Some(part)) = (rest.next(), rest.next()) else {
                     break;
                 };
                 name = format!("{name}.{part}");
-                parts.push(unquoted(part));
+                parts.push(match part {
+                    Token::SingleQuotedString(text) | Token::DoubleQuotedString(text) => text.clone(),
+                    other => unquoted(other),
+                });
                 tokens = rest;
             }
+            if parts.iter().any(|part| !plain(part)) {
+                return Some(Mismatch::Lexical(format!("system variable name {name}")));
+            }
             // Checking the scope too is harmless: no scope keyword is on the list.
-            if parts.iter().any(|part| !plain(part) || session_only(part)) {
+            if parts.iter().any(|part| session_only(part)) {
                 return Some(Mismatch::Variable(Variable::System, name));
             }
             previous = Some(token);
@@ -978,9 +988,31 @@ mod tests {
         // sqlparser reads `` @@`warning_count `` as one word; the server reads
         // `@@warning_count` and then a comment, which hides the stray backtick.
         let sql = |sql| probe(0).mismatch(sql);
+        let lexical = |name: &str| Some(Mismatch::Lexical(format!("system variable name {name}")));
+        assert_eq!(sql("SELECT @@`warning_count` -- `\n"), lexical("@@`warning_count"));
+        assert_eq!(sql("SELECT @@`version` /* ` */"), lexical("@@`version"));
+    }
+
+    #[test]
+    fn string_name_parts_after_a_scope_are_read_as_names() {
+        // The server reads the name after a scope as an identifier or a string.
+        let sql = |sql| probe(0).mismatch(sql);
         let system = |name: &str| Some(Mismatch::Variable(Variable::System, name.into()));
-        assert_eq!(sql("SELECT @@`warning_count` -- `\n"), system("@@`warning_count"));
-        assert_eq!(sql("SELECT @@`version` /* ` */"), system("@@`version"));
+        assert_eq!(
+            sql("SELECT @@session.'warning_count'"),
+            system("@@session.'warning_count'")
+        );
+        assert_eq!(
+            sql("SELECT @@LOCAL . 'Last_Insert_Id'"),
+            system("@@LOCAL.'Last_Insert_Id'")
+        );
+        assert_eq!(sql("SELECT @@global.'version'"), None);
+        assert_eq!(
+            sql("SELECT @@session.'warning count'"),
+            Some(Mismatch::Lexical(
+                "system variable name @@session.'warning count'".into()
+            ))
+        );
     }
 
     #[test]
