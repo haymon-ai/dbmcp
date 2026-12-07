@@ -157,24 +157,15 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
 ///
-/// On `MySQL`/`MariaDB`, first rejects SQL the
-/// server may read differently: executable comments (matched on raw text,
-/// string literals included) and tokens the server reads otherwise (see
-/// [`is_unreadable`]). On `PostgreSQL`, first rejects Unicode-escaped
-/// identifiers (see [`unicode_identifier`]).
+/// First rejects SQL the server may read differently: on `MySQL`/`MariaDB`,
+/// executable comments (matched on raw text, string literals included); on
+/// every dialect, tokens the server reads otherwise (see [`unreadable`]).
 fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlError> {
-    if dialect == Dialect::Postgres
-        && unicode_identifier(sql, dialect).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))?
-    {
-        return Err(SqlError::UnreadableCharacter);
+    if has_hints(dialect) && ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
+        return Err(SqlError::ExecutableCommentBlocked);
     }
-    if has_hints(dialect) {
-        if ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
-            return Err(SqlError::ExecutableCommentBlocked);
-        }
-        if unreadable(sql, dialect).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))? {
-            return Err(SqlError::UnreadableCharacter);
-        }
+    if unreadable(sql, dialect).map_err(|e| SqlError::Parse(format!("SQL parse error: {e}")))? {
+        return Err(SqlError::UnreadableCharacter);
     }
 
     let mut statements =
@@ -191,29 +182,29 @@ fn has_hints(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::Mysql | Dialect::Mariadb)
 }
 
-/// Reports whether any token of `sql` is one the `MySQL` server reads otherwise.
+/// Reports whether `sql` holds tokens the server reads otherwise than the parser.
+///
+/// On `MySQL`/`MariaDB`, see [`is_unreadable`]. On `PostgreSQL`, a
+/// Unicode-escaped identifier (`U&"…"`): the parser keeps its escapes
+/// (`\0070`) undecoded, so the name it checks is not the one the server
+/// runs. The server reads `U&"` only with no space between, so `u & "x"`
+/// stays the `&` operator.
 fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
-    Ok(Tokenizer::new(dialect.parser(), sql)
-        .tokenize()?
-        .iter()
-        .any(is_unreadable))
+    let tokens = match dialect {
+        Dialect::Mysql | Dialect::Mariadb => return Ok(tokenize(sql, dialect)?.iter().any(is_unreadable)),
+        Dialect::Postgres if sql.contains('&') => tokenize(sql, dialect)?,
+        Dialect::Postgres | Dialect::Sqlite => return Ok(false),
+    };
+    Ok(tokens.windows(3).any(|tokens| match tokens {
+        [Token::Word(u), Token::Ampersand, Token::Word(name)] => {
+            u.quote_style.is_none() && u.value.eq_ignore_ascii_case("u") && name.quote_style == Some('"')
+        }
+        _ => false,
+    }))
 }
 
-/// Reports whether `sql` holds a `PostgreSQL` Unicode-escaped identifier (`U&"…"`).
-///
-/// The parser keeps its escapes (`\0070`) undecoded, so the name it checks
-/// is not the one the server runs. The server reads `U&"` only with no
-/// space between, so `u & "x"` stays the `&` operator.
-fn unicode_identifier(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
-    Ok(Tokenizer::new(dialect.parser(), sql)
-        .tokenize()?
-        .windows(3)
-        .any(|tokens| match tokens {
-            [Token::Word(u), Token::Ampersand, Token::Word(name)] => {
-                u.quote_style.is_none() && u.value.eq_ignore_ascii_case("u") && name.quote_style == Some('"')
-            }
-            _ => false,
-        }))
+fn tokenize(sql: &str, dialect: Dialect) -> Result<Vec<Token>, TokenizerError> {
+    Tokenizer::new(dialect.parser(), sql).tokenize()
 }
 
 /// Reports whether `token` holds text the `MySQL` server reads otherwise.
@@ -365,15 +356,10 @@ fn dangerous_name(func: &str) -> Option<SqlError> {
 struct DangerousFunctionChecker {
     found: Option<SqlError>,
     dialect: Dialect,
-    /// The names of the statement's functions in `FROM` (see [`FunctionRows`]).
     function_rows: Vec<Ident>,
 }
 
 impl DangerousFunctionChecker {
-    fn check(&mut self, name: &ObjectName) -> ControlFlow<()> {
-        self.stop(dangerous_function(name))
-    }
-
     fn stop(&mut self, found: Option<SqlError>) -> ControlFlow<()> {
         match found {
             Some(err) => {
@@ -390,7 +376,7 @@ impl Visitor for DangerousFunctionChecker {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Function(Function { name, .. }) => self.check(name),
+            Expr::Function(Function { name, .. }) => self.stop(dangerous_function(name)),
             // `PostgreSQL` attribute notation: `(x).name` is the call `name(x)`
             // unless `x` has a field `name`, which this check cannot know.
             Expr::CompoundFieldAccess { access_chain, .. } if self.dialect == Dialect::Postgres => {
@@ -405,17 +391,15 @@ impl Visitor for DangerousFunctionChecker {
             // `name`. Its argument is a scalar only when `rel` is a function in
             // `FROM`; any other whole row is a composite, which no blocked
             // function takes.
-            Expr::CompoundIdentifier(parts) => match parts.as_slice() {
-                [row, name]
-                    if self
+            Expr::CompoundIdentifier(parts)
+                if let [row, name] = parts.as_slice()
+                    && self
                         .function_rows
                         .iter()
                         .any(|f| f.value.eq_ignore_ascii_case(&row.value)) =>
-                {
-                    self.stop(dangerous_name(&name.value))
-                }
-                _ => ControlFlow::Continue(()),
-            },
+            {
+                self.stop(dangerous_name(&name.value))
+            }
             _ => ControlFlow::Continue(()),
         }
     }
@@ -426,7 +410,7 @@ impl Visitor for DangerousFunctionChecker {
             TableFactor::Table {
                 name, args: Some(_), ..
             }
-            | TableFactor::Function { name, .. } => self.check(name),
+            | TableFactor::Function { name, .. } => self.stop(dangerous_function(name)),
             _ => ControlFlow::Continue(()),
         }
     }
