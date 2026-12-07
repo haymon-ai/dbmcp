@@ -85,11 +85,8 @@ where
 
     /// Resolves the connection pool for the given target database.
     ///
-    /// # Errors
-    ///
-    /// - [`SqlError::Connection`] — the backend could not provide a pool
-    ///   (the bundled backends build pools lazily and never fail here).
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError>;
+    /// Pools connect lazily, so connection failures surface from the query methods.
+    async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB>;
 
     /// Returns the configured query timeout in seconds (`0` = disabled).
     fn query_timeout(&self) -> u64;
@@ -173,7 +170,7 @@ where
     ///
     /// See trait-level documentation.
     async fn ping(&self) -> Result<(), SqlError> {
-        let pool = self.pool(None).await?;
+        let pool = self.pool(None).await;
         if pool.size() > 0 && pool.num_idle() == 0 {
             return Ok(());
         }

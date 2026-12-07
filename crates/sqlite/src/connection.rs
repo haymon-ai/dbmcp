@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use dbmcp_sql::SqlError;
 use dbmcp_sql::support::{self, Line};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
@@ -66,8 +65,8 @@ impl SqliteConnection {
 impl Connection for SqliteConnection {
     type DB = sqlx::Sqlite;
 
-    async fn pool(&self, _target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
-        Ok(self.pool.clone())
+    async fn pool(&self, _target: Option<&str>) -> sqlx::Pool<Self::DB> {
+        self.pool.clone()
     }
 
     fn query_timeout(&self) -> u64 {
@@ -222,6 +221,7 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dbmcp_sql::SqlError;
     use std::assert_matches;
 
     /// Counts rows of an endless recursive CTE; only a timeout stops it.

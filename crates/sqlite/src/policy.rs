@@ -471,7 +471,7 @@ mod tests {
         .expect("backend builds");
         if !read_only {
             sqlx::raw_sql(SETUP)
-                .execute(&backend.connection.pool(None).await.expect("pool"))
+                .execute(&backend.connection.pool(None).await)
                 .await
                 .expect("setup");
         }
@@ -786,7 +786,7 @@ mod tests {
     #[tokio::test]
     async fn ctas_into_a_temp_shadowed_name_is_refused() {
         let backend = backend(false, rules_config()).await;
-        let pool = backend.connection.pool(None).await.expect("pool");
+        let pool = backend.connection.pool(None).await;
         sqlx::raw_sql("CREATE TEMP TABLE copy (id INTEGER)")
             .execute(&pool)
             .await
@@ -820,7 +820,7 @@ mod tests {
     #[tokio::test]
     async fn timeouts_under_rules_still_report_query_timeout() {
         let backend = backend(false, rules_config()).await;
-        let pool = backend.connection.pool(None).await.expect("pool");
+        let pool = backend.connection.pool(None).await;
         sqlx::raw_sql(
             "CREATE TABLE n (x INTEGER);
              WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000)

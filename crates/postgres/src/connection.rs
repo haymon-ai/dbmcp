@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
-use dbmcp_sql::SqlError;
 use dbmcp_sql::support::{self, Line, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
@@ -99,24 +98,21 @@ impl PostgresConnection {
 impl Connection for PostgresConnection {
     type DB = sqlx::Postgres;
 
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
+    async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB> {
         let database = match target {
             Some(name) if !name.is_empty() => name,
             _ => self.default_database_name(),
         };
 
         if let Some(pool) = self.pools.get(database).await {
-            return Ok(pool);
+            return pool;
         }
 
-        let pool = self
-            .pools
+        self.pools
             .get_with(database.to_owned(), async {
                 create_lazy_pool(&self.config, database, Arc::clone(&self.checked), self.rules)
             })
-            .await;
-
-        Ok(pool)
+            .await
     }
 
     fn query_timeout(&self) -> u64 {
@@ -293,8 +289,8 @@ mod tests {
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pools() {
         let connection = PostgresConnection::new(&base_config(), false);
-        connection.pool(Some("a")).await.expect("pool a");
-        connection.pool(Some("b")).await.expect("pool b");
+        connection.pool(Some("a")).await;
+        connection.pool(Some("b")).await;
         connection.shutdown().await;
         connection.shutdown().await;
     }
@@ -307,7 +303,7 @@ mod tests {
         // oldest so the cached count stays at or below POOL_CACHE_CAPACITY.
         for i in 0..=POOL_CACHE_CAPACITY {
             let name = format!("db_{i}");
-            connection.pool(Some(&name)).await.expect("pool should succeed");
+            connection.pool(Some(&name)).await;
         }
         connection.pools.run_pending_tasks().await;
 

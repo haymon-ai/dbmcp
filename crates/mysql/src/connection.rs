@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
-use dbmcp_sql::SqlError;
 use dbmcp_sql::support::{self, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
@@ -220,22 +219,19 @@ async fn check_version(
 impl Connection for MysqlConnection {
     type DB = sqlx::MySql;
 
-    async fn pool(&self, target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
+    async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB> {
         let database = match target {
             Some(name) if !name.is_empty() => name,
             _ => self.default_database_name(),
         };
 
         if let Some(pool) = self.pools.get(database).await {
-            return Ok(pool);
+            return pool;
         }
 
-        let pool = self
-            .pools
+        self.pools
             .get_with(database.to_owned(), async { self.lazy_pool(database) })
-            .await;
-
-        Ok(pool)
+            .await
     }
 
     fn query_timeout(&self) -> u64 {
@@ -286,10 +282,7 @@ mod tests {
 
     #[tokio::test]
     async fn pool_is_idle_until_first_use() {
-        let pool = MysqlConnection::new(&base_config(), false)
-            .pool(Some("mydb"))
-            .await
-            .expect("pool");
+        let pool = MysqlConnection::new(&base_config(), false).pool(Some("mydb")).await;
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
@@ -314,8 +307,8 @@ mod tests {
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pools() {
         let connection = MysqlConnection::new(&base_config(), false);
-        connection.pool(Some("a")).await.expect("pool a");
-        connection.pool(Some("b")).await.expect("pool b");
+        connection.pool(Some("a")).await;
+        connection.pool(Some("b")).await;
         connection.shutdown().await;
         connection.shutdown().await;
     }
@@ -326,7 +319,7 @@ mod tests {
 
         for i in 0..=POOL_CACHE_CAPACITY {
             let name = format!("db_{i}");
-            connection.pool(Some(&name)).await.expect("pool should succeed");
+            connection.pool(Some(&name)).await;
         }
         connection.pools.run_pending_tasks().await;
 

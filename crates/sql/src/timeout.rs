@@ -66,7 +66,7 @@ where
     <C::DB as sqlx::Database>::QueryResult: sqlx_json::QueryResult,
 {
     let (sql, arguments) = query.into_sql_and_args()?;
-    let pool = connection.pool(database).await?;
+    let pool = connection.pool(database).await;
     let start = Instant::now();
     let err_sql = sql.clone();
     let timed_out = || SqlError::QueryTimeout {
@@ -237,8 +237,8 @@ mod tests {
     impl Connection for Stub {
         type DB = sqlx::Sqlite;
 
-        async fn pool(&self, _target: Option<&str>) -> Result<sqlx::Pool<Self::DB>, SqlError> {
-            Ok(self.pool.clone())
+        async fn pool(&self, _target: Option<&str>) -> sqlx::Pool<Self::DB> {
+            self.pool.clone()
         }
 
         fn query_timeout(&self) -> u64 {
