@@ -311,3 +311,14 @@ pub(super) const SET_RETURNING: &[&str] = &[
     "string_to_table",
     "unnest",
 ];
+
+/// The built-ins that return a record with named `OUT` columns, and those names.
+///
+/// `(f(…)).name` selects the field when `name` is listed here; read from
+/// `pg_proc.proargnames` on `PostgreSQL` 18.
+pub(super) const RECORDS: &[(&str, &[&str])] = &[
+    ("json_each", &["key", "value"]),
+    ("json_each_text", &["key", "value"]),
+    ("jsonb_each", &["key", "value"]),
+    ("jsonb_each_text", &["key", "value"]),
+];

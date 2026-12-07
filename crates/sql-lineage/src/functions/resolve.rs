@@ -67,6 +67,29 @@ pub(crate) fn lookup(dialect: Dialect, name: &ObjectName, table: &[&str]) -> Res
     Ok((parts.join("."), listed))
 }
 
+/// Returns the `OUT` column names of a called `PostgreSQL` built-in that returns a record.
+///
+/// `None` for any other function or dialect. Matching is by name only, as in [`resolve`].
+///
+/// # Errors
+///
+/// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
+pub(crate) fn record(dialect: Dialect, name: &ObjectName) -> Result<Option<&'static [&'static str]>, LineageError> {
+    if dialect != Dialect::Postgres {
+        return Ok(None);
+    }
+    let parts: Vec<String> = idents(name)?.iter().map(|p| fold(dialect, p)).collect();
+    let name = match parts.as_slice() {
+        [name] => name,
+        [schema, name] if schema == "pg_catalog" => name,
+        _ => return Ok(None),
+    };
+    Ok(postgres::RECORDS
+        .iter()
+        .find(|(listed, _)| listed == name)
+        .map(|&(_, fields)| fields))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

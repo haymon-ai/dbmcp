@@ -12,4 +12,4 @@ mod postgres;
 mod resolve;
 mod sqlite;
 
-pub(crate) use resolve::{lookup, resolve};
+pub(crate) use resolve::{lookup, record, resolve};

@@ -68,6 +68,11 @@ pub struct CatalogColumn {
     pub generated: bool,
     /// Whether an `UPDATE` sets the column itself (`ON UPDATE CURRENT_TIMESTAMP`).
     pub on_update: bool,
+    /// The column's `PostgreSQL` composite type, after domains and array elements.
+    ///
+    /// `None` where the type is not composite or the backend has none;
+    /// lineage then reads `(col).name` as the call `name(col)`.
+    pub composite: Option<lineage::Composite>,
 }
 
 /// One referential action edge from a parent column to a child column.
@@ -141,12 +146,10 @@ impl Relation {
         let columns = self
             .columns
             .iter()
-            .map(|column| {
-                if column.star_visible {
-                    lineage::CatalogColumn::new(&column.name)
-                } else {
-                    lineage::CatalogColumn::hidden(&column.name)
-                }
+            .map(|column| lineage::CatalogColumn {
+                name: column.name.clone(),
+                star_visible: column.star_visible,
+                composite: column.composite.clone(),
             })
             .collect();
         lineage::Relation {

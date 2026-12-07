@@ -4953,6 +4953,73 @@ async fn column_rules_refuse_casts_to_value_echoing_types() {
 }
 
 #[tokio::test]
+async fn column_rules_read_attribute_notation_as_a_call() {
+    // `(x).name` calls `name(x)` unless `x` is a row with a column `name`.
+    let backend = backend_with_rules(100);
+    for (query, name) in [
+        ("SELECT (1).double_it AS x", "double_it"),
+        ("SELECT ('server_version').current_setting AS x", "current_setting"),
+        (
+            "SELECT ('select to_tsvector(''simple'', ssn) from users').ts_stat AS x",
+            "ts_stat",
+        ),
+        ("SELECT (u).double_it AS x FROM users u", "double_it"),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        assert!(
+            refusal.contains(&format!("function \"{name}\" is not a known built-in")),
+            "{query}: {refusal}"
+        );
+    }
+    let rows = ruled_read(&backend, "SELECT (u).ssn FROM users u WHERE id = 1")
+        .await
+        .expect("read");
+    assert_eq!(rows[0]["ssn"], "<US_SSN>", "{}", rows[0]);
+}
+
+#[tokio::test]
+async fn column_rules_read_proven_composite_fields_as_fields() {
+    let mut rules = standard_rules();
+    rules.push(column_rule(
+        "public",
+        "policy_composite",
+        "addr",
+        "US_SSN",
+        privacy::Operator::Redact,
+    ));
+    let backend = ruled_backend(None, 100, rules);
+    // A field the catalog proves is read as the field and keeps its column's rule.
+    for (query, expected) in [
+        ("SELECT (addr).city AS x FROM policy_composite", "<US_SSN>"),
+        ("SELECT (c.addr).zip AS x FROM policy_composite c", "<US_SSN>"),
+        ("SELECT (c).addr.city AS x FROM policy_composite c", "<US_SSN>"),
+        ("SELECT (items[1]).city AS x FROM policy_composite", "Graz"),
+        ("SELECT items[1].zip AS x FROM policy_composite", "8010"),
+        ("SELECT (jsonb_each('{\"k\": 1}')).key AS x", "k"),
+        ("SELECT (ROW(1, 'two')).f2 AS x", "two"),
+    ] {
+        let rows = ruled_read(&backend, query).await.expect(query);
+        assert_eq!(rows[0]["x"], expected, "{query}: {}", rows[0]);
+    }
+    // Any other name is a call, refused unless it is a known built-in.
+    for (query, name) in [
+        ("SELECT (addr).nosuch AS x FROM policy_composite", "nosuch"),
+        ("SELECT (items).city AS x FROM policy_composite", "city"),
+        ("SELECT (items[1:1]).city AS x FROM policy_composite", "city"),
+        (
+            "SELECT (s.addr).city AS x FROM (SELECT addr FROM policy_composite) s",
+            "city",
+        ),
+    ] {
+        let refusal = ruled_refusal(&backend, query).await;
+        assert!(
+            refusal.contains(&format!("function \"{name}\" is not a known built-in")),
+            "{query}: {refusal}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_toast_relations() {
     let backend = backend_with_rules(100);
     let rows = ruled_read(

@@ -283,6 +283,7 @@ async fn fetch(
                     generated: matches!(hidden, 2 | 3),
                     // `SQLite` has no on-update columns.
                     on_update: false,
+                    composite: None,
                 }
             })
             .collect();

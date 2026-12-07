@@ -30,9 +30,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use dbmcp_policy::{
-    Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Member,
-    Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, StatementKind, Step, WrittenName,
-    admit, settle,
+    Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Composite, CompositeField, Enforced, Entry,
+    Executed, Family, Member, Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef,
+    StatementKind, Step, WrittenName, admit, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_truncate::Window;
@@ -45,7 +45,7 @@ use crate::PostgresBackend;
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
 use crate::queries;
-use crate::queries::policy::{Resolved, Writes};
+use crate::queries::policy::{Field, Resolved, Shapes, Writes};
 
 /// `SQLSTATE` codes whose messages name schema objects, states, or fixed limits, never values.
 ///
@@ -367,9 +367,21 @@ async fn fetch(
         .map(|(_, reference)| (reference.schema.as_deref(), reference.name.as_str()))
         .collect();
     let rows = queries::policy::resolve(&mut *conn, &references).await?;
+    let relids: BTreeSet<i64> = rows
+        .iter()
+        .flat_map(|(_, _, (composites, _))| composites.iter().flatten().copied())
+        .collect();
+    let fields = if relids.is_empty() {
+        Fields::new()
+    } else {
+        fields_by_type(queries::policy::fields(&mut *conn, relids.into_iter().collect()).await?)
+    };
     let mut entries = Vec::new();
-    for ((name, reference), (row, writes)) in names.into_iter().zip(rows) {
-        let entry = entry(probe, &name, &reference, &row, writes);
+    for ((name, reference), (row, writes, shapes)) in names.into_iter().zip(rows) {
+        let mut entry = entry(probe, &name, &reference, &row, writes);
+        if let Entry::Resolved(relation) = &mut entry {
+            shape(&mut relation.columns, &shapes, &fields);
+        }
         let (_, _, _, oid, body, names, numbers, ..) = row;
         if let (Entry::Resolved(relation), Some(oid)) = (&entry, oid.and_then(|oid| u32::try_from(oid).ok())) {
             owners.entry(oid).or_insert_with(|| Owner {
@@ -382,6 +394,56 @@ async fn fetch(
         entries.push((name, entry));
     }
     Ok(entries)
+}
+
+/// The deepest composite type nesting [`composite`] builds; deeper fields stay unproven.
+const MAX_COMPOSITE_DEPTH: usize = 8;
+
+/// The fields of each composite type, by relation OID.
+///
+/// Per field: its name, its own composite type, and its array flag.
+type Fields = HashMap<i64, Vec<(String, Option<i64>, bool)>>;
+
+/// Groups [`queries::policy::fields`] rows by their owning type.
+fn fields_by_type(rows: Vec<Field>) -> Fields {
+    let mut fields = Fields::new();
+    for (owner, name, composite, array) in rows {
+        fields.entry(owner).or_default().push((name, composite, array));
+    }
+    fields
+}
+
+/// Sets each column's composite type from the row's `shapes`.
+///
+/// `shapes` holds the per-column type OIDs and array flags.
+///
+/// A column the arrays do not reach keeps no composite type (fail closed:
+/// its field selections read as calls).
+fn shape(columns: &mut [CatalogColumn], shapes: &Shapes, fields: &Fields) {
+    let (composites, arrays) = shapes;
+    for (index, column) in columns.iter_mut().enumerate() {
+        if let (Some(&Some(relid)), Some(&array)) = (composites.get(index), arrays.get(index)) {
+            column.composite = composite(relid, array, fields, MAX_COMPOSITE_DEPTH);
+        }
+    }
+}
+
+/// Builds the composite type with relation OID `relid`, as an array of it when `array`.
+///
+/// `None` when `fields` lacks the type or the nesting exceeds `depth`.
+fn composite(relid: i64, array: bool, fields: &Fields, depth: usize) -> Option<Composite> {
+    let depth = depth.checked_sub(1)?;
+    let own = fields.get(&relid)?;
+    Some(Composite {
+        array,
+        fields: own
+            .iter()
+            .map(|(name, inner, array)| CompositeField {
+                name: name.clone(),
+                composite: inner.and_then(|inner| composite(inner, *array, fields, depth)),
+            })
+            .collect(),
+    })
 }
 
 /// Reads whether a relation has triggers, and its cascades, from `writes`.
@@ -462,6 +524,7 @@ fn entry(probe: &Probe, name: &WrittenName, reference: &RelationRef, row: &Resol
                 generated: fact(generated),
                 // `PostgreSQL` has no on-update columns.
                 on_update: false,
+                composite: None,
             }
         })
         .collect();
@@ -864,6 +927,7 @@ mod tests {
                     default: true,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 },
                 CatalogColumn {
                     name: "ctid".into(),
@@ -871,6 +935,7 @@ mod tests {
                     default: false,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 }
             ]
         );
@@ -1050,6 +1115,77 @@ mod tests {
                     fact("d", true, true),
                     fact("id", false, false),
                     fact("email", true, false),
+                ]
+            );
+        }
+
+        #[tokio::test]
+        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
+        async fn resolve_reads_composite_types_through_domains_and_arrays() {
+            let mut conn = seeded().await;
+            let mut tx = sqlx::Connection::begin(&mut conn).await.expect("begin");
+            sqlx::raw_sql(SqlStr::from_static(
+                "CREATE TYPE shape_addr AS (city text, gone int, zip text); \
+                 ALTER TYPE shape_addr DROP ATTRIBUTE gone; \
+                 CREATE DOMAIN shape_daddr AS shape_addr; \
+                 CREATE DOMAIN shape_ddaddr AS shape_daddr; \
+                 CREATE DOMAIN shape_arr AS shape_daddr[]; \
+                 CREATE TYPE shape_loc AS (home shape_addr, tag text, more shape_addr[]); \
+                 CREATE TABLE shape_t (id int, a shape_addr, d shape_ddaddr, items shape_addr[], \
+                   arr shape_arr, l shape_loc, j jsonb, tags text[])",
+            ))
+            .execute(&mut *tx)
+            .await
+            .expect("setup");
+            let relation = seeded_relation(&mut tx, "shape_t").await;
+            tx.rollback().await.expect("rollback");
+            let addr = |array| Composite {
+                array,
+                fields: vec![
+                    CompositeField {
+                        name: "city".into(),
+                        composite: None,
+                    },
+                    CompositeField {
+                        name: "zip".into(),
+                        composite: None,
+                    },
+                ],
+            };
+            let loc = Composite {
+                array: false,
+                fields: vec![
+                    CompositeField {
+                        name: "home".into(),
+                        composite: Some(addr(false)),
+                    },
+                    CompositeField {
+                        name: "tag".into(),
+                        composite: None,
+                    },
+                    CompositeField {
+                        name: "more".into(),
+                        composite: Some(addr(true)),
+                    },
+                ],
+            };
+            let shapes: Vec<(String, Option<Composite>)> = relation
+                .columns
+                .into_iter()
+                .filter(|column| column.star_visible)
+                .map(|column| (column.name, column.composite))
+                .collect();
+            assert_eq!(
+                shapes,
+                [
+                    ("id".to_owned(), None),
+                    ("a".to_owned(), Some(addr(false))),
+                    ("d".to_owned(), Some(addr(false))),
+                    ("items".to_owned(), Some(addr(true))),
+                    ("arr".to_owned(), Some(addr(true))),
+                    ("l".to_owned(), Some(loc)),
+                    ("j".to_owned(), None),
+                    ("tags".to_owned(), None),
                 ]
             );
         }

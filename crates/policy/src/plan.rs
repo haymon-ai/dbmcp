@@ -217,6 +217,7 @@ fn writes(
                 default: true,
                 generated: true,
                 on_update: true,
+                composite: None,
             });
         }
     }

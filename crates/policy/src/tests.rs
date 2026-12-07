@@ -1476,6 +1476,7 @@ fn facts(tables: &[(&str, &[(&str, ColumnFacts)])]) -> Names {
                         default,
                         generated,
                         on_update,
+                        composite: None,
                     })
                     .collect();
                 (
@@ -1711,6 +1712,7 @@ fn columns_with_every_fact_refuse_writes_to_hash_tables() {
             default: true,
             generated: true,
             on_update: true,
+            composite: None,
         };
         let names = Names {
             facts: [(

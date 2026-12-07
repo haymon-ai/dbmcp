@@ -9,6 +9,7 @@
 //! it records tagged [`Origin::View`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use sqlparser::ast::{
     CastKind, DataType, Distinct, Expr, GroupByExpr, GroupByWithModifier, Ident, Join, JoinConstraint, JoinOperator,
@@ -318,6 +319,7 @@ impl<'c> Ctx<'c> {
                         flow,
                         visible: true,
                         named: false,
+                        composite: None,
                     }),
                 }
             }
@@ -481,6 +483,7 @@ impl<'c> Ctx<'c> {
             flow: flow(expr, level)?,
             visible: true,
             named,
+            composite: None,
         });
         Ok(())
     }
@@ -704,6 +707,7 @@ impl<'c> Ctx<'c> {
                 flow: Flow::Bare,
                 visible: c.star_visible,
                 named: true,
+                composite: c.composite.clone().map(Arc::new),
             })
             .collect();
         Ok(Tree::single(self.dialect, path, Columns::known(cols), alias)?.with_table(relation.id.clone()))
@@ -832,6 +836,7 @@ impl<'c> Ctx<'c> {
                     flow: Flow::Derived,
                     visible: c.star_visible,
                     named: true,
+                    composite: c.composite.clone().map(Arc::new),
                 })
                 .collect();
             self.expanded.insert(relation.id.clone(), cols.clone());
@@ -854,6 +859,7 @@ impl<'c> Ctx<'c> {
                 flow: b.flow,
                 visible: c.star_visible,
                 named: true,
+                composite: c.composite.clone().map(Arc::new),
             })
             .collect();
         self.expanded.insert(relation.id.clone(), cols.clone());

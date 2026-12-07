@@ -8,11 +8,15 @@
 //! caller's source set.
 
 use sqlparser::ast::{
-    AccessExpr, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArguments, InTarget,
-    Query, Subscript, WindowFrameBound, WindowSpec, WindowType,
+    AccessExpr, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList,
+    FunctionArguments, InTarget, ObjectName, Query, Subscript, WindowFrameBound, WindowSpec, WindowType,
 };
 
+use std::sync::Arc;
+
 use crate::bind::{Clause, Level, Sources};
+use crate::catalog::{Composite, CompositeField};
+use crate::dialect::Dialect;
 use crate::error::LineageError;
 use crate::functions;
 use crate::model::Role;
@@ -247,8 +251,11 @@ impl Ctx<'_> {
 
     /// Adds the sources of a field access or subscript chain.
     ///
-    /// Kept out of [`Ctx::expr_inner`] so its locals do not grow every
-    /// recursion frame.
+    /// On `PostgreSQL`, `x.name` is a field only when `x` provably has a
+    /// field `name` (see [`Ctx::shape`]); the server then picks the field
+    /// over any function. Every other `x.name` is the call `name(x)`, which
+    /// the built-in function gate decides. Kept out of [`Ctx::expr_inner`]
+    /// so its locals do not grow every recursion frame.
     fn field_access(
         &mut self,
         root: &Expr,
@@ -257,30 +264,27 @@ impl Ctx<'_> {
         clause: Clause,
         acc: &mut Sources,
     ) -> Result<(), LineageError> {
-        // `o.tags[1]` parses as root `o` with chain `.tags`, `[1]`.
-        let mut chain = access_chain;
-        let mut parts = match root {
-            Expr::Identifier(id) => vec![id.clone()],
-            Expr::CompoundIdentifier(parts) => parts.clone(),
-            _ => Vec::new(),
-        };
-        if parts.is_empty() {
-            self.expr(root, level, clause, acc)?;
-        } else {
-            while let [AccessExpr::Dot(Expr::Identifier(id)), rest @ ..] = chain {
-                parts.push(id.clone());
-                chain = rest;
+        let rooted = self.rooted(root, access_chain, level, clause)?;
+        let shape = rooted.shape.as_deref().map(|c| (c.array, c.fields.as_slice()));
+        if let Steps::Call(at) = steps(self.dialect, shape, rooted.rest)? {
+            if self.dialect != Dialect::Postgres {
+                // An unbound root reports first.
+                if rooted.sources.is_none() {
+                    self.expr(root, level, clause, acc)?;
+                }
+                return Err(unsupported("composite field access"));
             }
-            let Some((name, qualifier)) = parts.split_last() else {
-                return Err(unsupported("empty identifier"));
-            };
-            acc.extend(level.column(clause, qualifier, name)?.0);
+            let at = access_chain.len() - rooted.rest.len() + at;
+            return self.expr(&attribute_call(root, access_chain, at)?, level, clause, acc);
         }
-        for access in chain {
+        match rooted.sources {
+            Some(sources) => acc.extend(sources),
+            None => self.expr(root, level, clause, acc)?,
+        }
+        for access in rooted.rest {
             match access {
-                // A field of a parenthesized value, `(u).f`; the value's sources cover it.
-                AccessExpr::Dot(Expr::Identifier(_)) if matches!(root, Expr::Nested(_)) => {}
-                AccessExpr::Dot(_) => return Err(unsupported("composite field access")),
+                // A proven field; the value's sources cover it.
+                AccessExpr::Dot(_) => {}
                 AccessExpr::Subscript(Subscript::Index { index }) => self.expr(index, level, clause, acc)?,
                 AccessExpr::Subscript(Subscript::Slice {
                     lower_bound,
@@ -294,6 +298,137 @@ impl Ctx<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Binds the root of a field access chain, with the chain left to apply.
+    ///
+    /// A column reference takes the chain's leading names as its qualifier
+    /// (`o.tags[1]` parses as root `o` with chain `.tags`, `[1]`). A
+    /// `PostgreSQL` whole-row reference takes a first name that is one of
+    /// its relation's columns. Any other root keeps the whole chain.
+    fn rooted<'a>(
+        &self,
+        root: &Expr,
+        chain: &'a [AccessExpr],
+        level: &Level<'_>,
+        clause: Clause,
+    ) -> Result<Rooted<'a>, LineageError> {
+        let mut parts = match root {
+            Expr::Identifier(id) => vec![id.clone()],
+            Expr::CompoundIdentifier(parts) => parts.clone(),
+            _ => {
+                if let [AccessExpr::Dot(Expr::Identifier(name)), rest @ ..] = chain
+                    && let Some((sources, shape)) = level.row_field(root, name)?
+                {
+                    return Ok(Rooted {
+                        sources: Some(sources),
+                        shape,
+                        rest,
+                    });
+                }
+                return Ok(Rooted {
+                    sources: None,
+                    shape: self.shape(root, level, clause),
+                    rest: chain,
+                });
+            }
+        };
+        let mut rest = chain;
+        while let [AccessExpr::Dot(Expr::Identifier(id)), tail @ ..] = rest {
+            parts.push(id.clone());
+            rest = tail;
+        }
+        let Some((name, qualifier)) = parts.split_last() else {
+            return Err(unsupported("empty identifier"));
+        };
+        Ok(Rooted {
+            sources: Some(level.column(clause, qualifier, name)?.0),
+            shape: level.composite(clause, qualifier, name),
+            rest,
+        })
+    }
+
+    /// Returns the `PostgreSQL` composite type of `expr`, when it is proven.
+    ///
+    /// Proven for a column whose catalog type is composite, a `ROW(…)` or
+    /// `(a, b)` constructor (fields `f1`, `f2`, …), a call to a built-in
+    /// that returns a record with named columns, and a proven field or
+    /// array element of a proven value. `None` for anything else, a
+    /// composite value of unknown type included.
+    fn shape(&self, expr: &Expr, level: &Level<'_>, clause: Clause) -> Option<Arc<Composite>> {
+        if self.dialect != Dialect::Postgres {
+            return None;
+        }
+        match expr {
+            Expr::Nested(inner) => self.shape(inner, level, clause),
+            Expr::Identifier(id) => level.composite(clause, &[], id),
+            Expr::CompoundIdentifier(parts) => {
+                let (name, qualifier) = parts.split_last()?;
+                level.composite(clause, qualifier, name)
+            }
+            Expr::Tuple(items) => Some(self.row(items.iter(), level, clause)),
+            Expr::Function(function) => self.call_shape(function, level, clause),
+            Expr::CompoundFieldAccess { root, access_chain } => {
+                let rooted = self.rooted(root, access_chain, level, clause).ok()?;
+                let shape = rooted.shape.as_deref().map(|c| (c.array, c.fields.as_slice()));
+                match steps(self.dialect, shape, rooted.rest).ok()? {
+                    Steps::Proven(Some((array, fields))) => Some(Arc::new(Composite {
+                        array,
+                        fields: fields.to_vec(),
+                    })),
+                    Steps::Proven(None) | Steps::Call(_) => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the composite type a call returns: `ROW(…)`, or a built-in with named `OUT` columns.
+    fn call_shape(&self, function: &Function, level: &Level<'_>, clause: Clause) -> Option<Arc<Composite>> {
+        let Function {
+            name,
+            uses_odbc_syntax: false,
+            parameters: FunctionArguments::None,
+            args: FunctionArguments::List(list),
+            within_group,
+            filter: None,
+            null_treatment: None,
+            over: None,
+        } = function
+        else {
+            return None;
+        };
+        if !within_group.is_empty() || !list.clauses.is_empty() || list.duplicate_treatment.is_some() {
+            return None;
+        }
+        if functions::lookup(self.dialect, name, &["row"]).ok()?.1 {
+            let mut items = Vec::new();
+            for arg in &list.args {
+                // `ROW(t.*)` expands to the relation's columns, not `f1`, `f2`, ….
+                let FunctionArg::Unnamed(FunctionArgExpr::Expr(item)) = arg else {
+                    return None;
+                };
+                items.push(item);
+            }
+            return Some(self.row(items.into_iter(), level, clause));
+        }
+        let fields = functions::record(self.dialect, name).ok()??;
+        Some(Arc::new(Composite {
+            array: false,
+            fields: fields.iter().map(|&field| CompositeField::new(field)).collect(),
+        }))
+    }
+
+    /// Returns the composite type of a row constructor over `items`: fields `f1`, `f2`, ….
+    fn row<'e>(&self, items: impl Iterator<Item = &'e Expr>, level: &Level<'_>, clause: Clause) -> Arc<Composite> {
+        let fields = items
+            .enumerate()
+            .map(|(i, item)| CompositeField {
+                name: format!("f{}", i + 1),
+                composite: self.shape(item, level, clause).map(Arc::unwrap_or_clone),
+            })
+            .collect();
+        Arc::new(Composite { array: false, fields })
     }
 
     fn all(
@@ -447,4 +582,112 @@ impl Ctx<'_> {
         self.refer(sources, Role::Window);
         Ok(())
     }
+}
+
+/// What the root of a field access chain binds.
+struct Rooted<'a> {
+    /// The value's sources, when the root bound from the catalog.
+    ///
+    /// `None` when the root expression is walked instead.
+    sources: Option<Sources>,
+    /// The bound value's proven composite type.
+    shape: Option<Arc<Composite>>,
+    /// The chain elements the root did not take.
+    rest: &'a [AccessExpr],
+}
+
+/// The outcome of applying a chain to a value of proven type.
+enum Steps<'s> {
+    /// Every field is proven; the result's type as array flag and fields, if proven.
+    Proven(Option<(bool, &'s [CompositeField])>),
+    /// The element at this index is a field the type does not prove.
+    Call(usize),
+}
+
+/// Applies `chain` to a value whose proven type is `shape` (array flag and fields).
+///
+/// A name is a field only on a proven composite that is not an array and
+/// has a field of that name. A run of subscripts on a proven array is one
+/// step, as on the server: its element, or the array again when one
+/// subscript is a slice. Anything else leaves the type unproven.
+///
+/// # Errors
+/// [`LineageError::Unsupported`] for a field that is not a plain name.
+fn steps<'s>(
+    dialect: Dialect,
+    mut shape: Option<(bool, &'s [CompositeField])>,
+    chain: &[AccessExpr],
+) -> Result<Steps<'s>, LineageError> {
+    let mut at = 0;
+    while let Some(access) = chain.get(at) {
+        match access {
+            AccessExpr::Dot(Expr::Identifier(name)) => {
+                let field = shape
+                    .filter(|&(array, _)| !array)
+                    .and_then(|(_, fields)| fields.iter().find(|field| dialect.matches(name, &field.name)));
+                let Some(field) = field else {
+                    return Ok(Steps::Call(at));
+                };
+                shape = field.composite.as_ref().map(|c| (c.array, c.fields.as_slice()));
+                at += 1;
+            }
+            AccessExpr::Dot(_) => return Err(unsupported("composite field access")),
+            AccessExpr::Subscript(_) => {
+                let run = chain[at..]
+                    .iter()
+                    .take_while(|access| matches!(access, AccessExpr::Subscript(_)))
+                    .count();
+                let slice = chain[at..at + run]
+                    .iter()
+                    .any(|access| matches!(access, AccessExpr::Subscript(Subscript::Slice { .. })));
+                shape = shape.filter(|&(array, _)| array).map(|(_, fields)| (slice, fields));
+                at += run;
+            }
+        }
+    }
+    Ok(Steps::Proven(shape))
+}
+
+/// Rewrites the `PostgreSQL` attribute notation at `chain[at]` as a call.
+///
+/// `x.name` is the call `name(x)`, with `x` the root and the chain before
+/// `at`; the server reads it so for any argument type. The chain after `at`
+/// applies to the call.
+///
+/// # Errors
+/// [`LineageError::Unsupported`] when `chain[at]` is not a plain name.
+fn attribute_call(root: &Expr, chain: &[AccessExpr], at: usize) -> Result<Expr, LineageError> {
+    let (before, [AccessExpr::Dot(Expr::Identifier(name)), after @ ..]) = chain.split_at(at) else {
+        return Err(unsupported("composite field access"));
+    };
+    let arg = if before.is_empty() {
+        root.clone()
+    } else {
+        Expr::CompoundFieldAccess {
+            root: Box::new(root.clone()),
+            access_chain: before.to_vec(),
+        }
+    };
+    let call = Expr::Function(Function {
+        name: ObjectName::from(vec![name.clone()]),
+        uses_odbc_syntax: false,
+        parameters: FunctionArguments::None,
+        args: FunctionArguments::List(FunctionArgumentList {
+            duplicate_treatment: None,
+            args: vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(arg))],
+            clauses: Vec::new(),
+        }),
+        filter: None,
+        null_treatment: None,
+        over: None,
+        within_group: Vec::new(),
+    });
+    Ok(if after.is_empty() {
+        call
+    } else {
+        Expr::CompoundFieldAccess {
+            root: Box::new(call),
+            access_chain: after.to_vec(),
+        }
+    })
 }

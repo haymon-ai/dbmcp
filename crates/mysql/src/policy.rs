@@ -670,6 +670,7 @@ fn entry(schema: &str, name: &str, found: &Found) -> Entry {
                 generated: column.generated,
                 // `MySQL` writes `on update CURRENT_TIMESTAMP`, `MariaDB` `on update current_timestamp()`.
                 on_update: column.extra.to_ascii_lowercase().contains("on update"),
+                composite: None,
             }
         })
         .collect();
@@ -897,6 +898,7 @@ mod tests {
                     default: true,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 },
                 CatalogColumn {
                     name: "secret".into(),
@@ -904,6 +906,7 @@ mod tests {
                     default: false,
                     generated: false,
                     on_update: false,
+                    composite: None,
                 }
             ]
         );

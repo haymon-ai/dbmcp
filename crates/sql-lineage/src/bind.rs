@@ -13,16 +13,21 @@
 //! failing, so one pass reports every missing name.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use sqlparser::ast::{Expr, Ident, TableAlias, Value};
 
+use crate::catalog::Composite;
 use crate::dialect::Dialect;
 use crate::error::LineageError;
 use crate::model::{Flow, RelationId, Role, SourceRef, TargetColumn};
-use crate::resolve::unsupported;
+use crate::resolve::{idents, unsupported};
 
 /// Physical sources of a value.
 pub(crate) type Sources = BTreeSet<SourceRef>;
+
+/// A whole-row field a reference binds: its sources and its composite type.
+pub(crate) type RowField = (Sources, Option<Arc<Composite>>);
 
 /// A column a relation or `FROM` list exposes.
 #[derive(Debug, Clone)]
@@ -37,6 +42,8 @@ pub(crate) struct Col {
     pub visible: bool,
     /// Whether `name` is the name the server keeps (not engine-specific expression text).
     pub named: bool,
+    /// The column's `PostgreSQL` composite type, when the catalog states it.
+    pub composite: Option<Arc<Composite>>,
 }
 
 /// A column list that may still be incomplete.
@@ -373,6 +380,7 @@ impl Tree {
                     flow,
                     visible: true,
                     named: true,
+                    composite: None,
                 };
                 terms.push((col, true, false));
             }
@@ -778,6 +786,7 @@ impl Level<'_> {
                     },
                     visible: c.visible,
                     named: true,
+                    composite: c.composite.clone(),
                 }
             })
             .collect();
@@ -922,6 +931,56 @@ impl Level<'_> {
         }))
     }
 
+    /// Binds the field `name` of a `PostgreSQL` whole-row reference, as `(t).name` or `(t.*).name`.
+    ///
+    /// Returns the sources and composite type of the relation's column
+    /// `name`. `None` when `row` is not a whole-row reference (`(t)` where
+    /// `t` binds a column, or no relation answers), the relation has no
+    /// column `name`, or the dialect has no whole-row values; the server
+    /// then reads the form as the call `name(t)`. A relation the catalog
+    /// lacks binds every name, with no sources; analysis then fails on the
+    /// missing name anyway.
+    ///
+    /// # Errors
+    /// [`LineageError::AmbiguousColumn`] when several relations or columns answer.
+    pub(crate) fn row_field(&self, row: &Expr, name: &Ident) -> Result<Option<RowField>, LineageError> {
+        if self.dialect != Dialect::Postgres {
+            return Ok(None);
+        }
+        let Expr::Nested(row) = row else {
+            return Ok(None);
+        };
+        let qualifier = match row.as_ref() {
+            Expr::Identifier(id) => match self.input(&[], id) {
+                Err(LineageError::ColumnNotFound { .. }) => vec![id.clone()],
+                Err(err) => return Err(err),
+                Ok(_) => return Ok(None),
+            },
+            Expr::QualifiedWildcard(name, _) => idents(name)?,
+            _ => return Ok(None),
+        };
+        let Some(rel) = self.relation(&qualifier)? else {
+            return Ok(None);
+        };
+        Ok(match unique(self.dialect, &rel.columns.cols, name, &qualifier)? {
+            Some(col) => Some((col.sources.clone(), col.composite.clone())),
+            None if rel.columns.open => Some((Sources::new(), None)),
+            None => None,
+        })
+    }
+
+    /// Returns the composite type of the column a reference written in `clause` binds.
+    ///
+    /// `None` unless the reference binds exactly one `FROM` column whose
+    /// catalog type is composite: not an output alias, not a whole-row
+    /// reference, and not a name an open relation could hold.
+    pub(crate) fn composite(&self, clause: Clause, qualifier: &[Ident], name: &Ident) -> Option<Arc<Composite>> {
+        if qualifier.is_empty() && clause.sees_outputs(self.dialect) && self.output_named(name).is_some() {
+            return None;
+        }
+        self.input_col(qualifier, name).ok()??.composite.clone()
+    }
+
     /// Finds the relation a qualifier names, innermost level first.
     fn relation(&self, qualifier: &[Ident]) -> Result<Option<&Rel>, LineageError> {
         for at in self.visible() {
@@ -1025,18 +1084,25 @@ impl Level<'_> {
     /// A column an open relation could hold binds with no sources and the
     /// [`Flow::Bare`] flow; analysis then fails on the missing name anyway.
     fn input(&self, qualifier: &[Ident], name: &Ident) -> Result<(Sources, Flow), LineageError> {
+        Ok(self
+            .input_col(qualifier, name)?
+            .map_or_else(|| (Sources::new(), Flow::Bare), |col| (col.sources.clone(), col.flow)))
+    }
+
+    /// Finds the `FROM` column a reference binds; `None` when an open relation could hold it.
+    fn input_col(&self, qualifier: &[Ident], name: &Ident) -> Result<Option<&Col>, LineageError> {
         for at in self.visible() {
             if qualifier.is_empty() {
                 if let Some(col) = unique(self.dialect, &at.from.cols.cols, name, qualifier)? {
-                    return Ok((col.sources.clone(), col.flow));
+                    return Ok(Some(col));
                 }
                 if at.from.cols.open {
-                    return Ok((Sources::new(), Flow::Bare));
+                    return Ok(None);
                 }
             } else if let Some(rel) = at.relation_here(qualifier)? {
                 return match unique(self.dialect, &rel.columns.cols, name, qualifier)? {
-                    Some(col) => Ok((col.sources.clone(), col.flow)),
-                    None if rel.columns.open => Ok((Sources::new(), Flow::Bare)),
+                    Some(col) => Ok(Some(col)),
+                    None if rel.columns.open => Ok(None),
                     None => Err(not_found(qualifier, name)),
                 };
             }

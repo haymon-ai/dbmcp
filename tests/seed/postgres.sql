@@ -570,6 +570,17 @@ INSERT INTO policy_json (id, doc) VALUES
     (1, '{"theme":"dark","alice@example.com":{"note":"call me"}}'),
     (2, '{ "alice@example.com": {"note": "call me"}, "theme": "dark" }');
 
+-- Composite columns: `(addr).city` selects a field, `(addr).name` calls `name(addr)`.
+CREATE TYPE policy_addr AS (city TEXT, zip TEXT);
+CREATE TABLE policy_composite (
+    id INT PRIMARY KEY,
+    addr policy_addr,
+    items policy_addr[]
+);
+
+INSERT INTO policy_composite (id, addr, items) VALUES
+    (1, ROW('078-05-1123', '4020'), ARRAY[ROW('Graz', '8010')::policy_addr]);
+
 -- `policy_deferred` fails every insert at COMMIT with a message quoting the e-mail.
 CREATE TABLE policy_deferred (
     id SERIAL PRIMARY KEY,

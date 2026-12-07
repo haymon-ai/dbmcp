@@ -234,6 +234,7 @@ mod tests {
             default: true,
             generated: true,
             on_update: true,
+            composite: None,
         }
     }
 
