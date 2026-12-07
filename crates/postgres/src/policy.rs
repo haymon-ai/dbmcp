@@ -1,7 +1,7 @@
 //! Column rule (`privacy.rules`) enforcement on `PostgreSQL`.
 //!
 //! With column rules, `read`, `write`, and `explain` run each
-//! statement through [`PostgresHandler::enforce`]. On one pooled connection
+//! statement through [`PostgresBackend::enforce`]. On one pooled connection
 //! of the target database, inside one transaction (read-only for reads) and
 //! under one deadline, it:
 //!
@@ -41,7 +41,7 @@ use serde_json::Value;
 use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
 use crate::queries;
@@ -126,7 +126,7 @@ struct Owner {
 /// The relations a statement's result columns may come from, by OID.
 type Owners = HashMap<u32, Owner>;
 
-impl PostgresHandler {
+impl PostgresBackend {
     /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs, on one connection to `database`. The
@@ -136,7 +136,7 @@ impl PostgresHandler {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the handler has no redactor, the reason the
+    /// mode, a refusal when the backend has no redactor, the reason the
     /// column rules stopped the statement, or the [`SqlError`] of anything
     /// else that failed.
     pub(crate) async fn enforce(

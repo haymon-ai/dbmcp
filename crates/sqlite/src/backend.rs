@@ -1,11 +1,11 @@
-//! `SQLite` handler: composes a [`SqliteConnection`] with the MCP tool router.
+//! `SQLite` backend: composes a [`SqliteConnection`] with the MCP tool router.
 //!
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
-use dbmcp_server::{ToolHandler, ToolRouterExt, ToolSpec};
+use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
@@ -24,19 +24,19 @@ const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-o
 /// Declarative tool table: `(tool, pinned, read_only)`.
 ///
 /// `SQLite` has no `database` field, so no tool is pinned.
-const TOOLS: &[ToolSpec<SqliteHandler>] = &[
+const TOOLS: &[ToolSpec<SqliteBackend>] = &[
     ToolSpec::tool::<ObjectsTool>(false, false),
     ToolSpec::tool::<ReadTool>(false, false),
     ToolSpec::tool::<ExplainTool>(false, false),
     ToolSpec::tool::<WriteTool>(false, true),
 ];
 
-/// `SQLite` file-based database handler.
+/// `SQLite` file-based database backend.
 ///
 /// Composes one `SqliteConnection` (which owns the pool and
 /// the pool initialization logic) with the per-backend MCP tool router.
 #[derive(Clone)]
-pub struct SqliteHandler {
+pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) redactor: Option<Redactor>,
@@ -45,9 +45,9 @@ pub struct SqliteHandler {
     tool_router: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for SqliteHandler {
+impl std::fmt::Debug for SqliteBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SqliteHandler")
+        f.debug_struct("SqliteBackend")
             .field("read_only", &self.config.read_only)
             .field("redact_pii", &self.redactor.is_some())
             .field("column_rules", &self.policy.is_some())
@@ -56,8 +56,8 @@ impl std::fmt::Debug for SqliteHandler {
     }
 }
 
-impl SqliteHandler {
-    /// Creates a new `SQLite` handler.
+impl SqliteBackend {
+    /// Creates a new `SQLite` backend.
     ///
     /// Constructs the `SqliteConnection` (which builds the
     /// lazy pool) and the MCP tool router. No file I/O happens here.
@@ -125,7 +125,7 @@ impl SqliteHandler {
     }
 }
 
-impl ToolHandler for SqliteHandler {
+impl Backend for SqliteBackend {
     fn instructions(&self) -> &'static str {
         if self.config.read_only {
             INSTRUCTIONS_READ_ONLY
@@ -156,12 +156,12 @@ mod tests {
     use super::*;
     use std::assert_matches;
 
-    fn handler(read_only: bool) -> SqliteHandler {
-        handler_with(read_only, None)
+    fn backend(read_only: bool) -> SqliteBackend {
+        backend_with(read_only, None)
     }
 
-    fn handler_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteHandler {
-        SqliteHandler::new(
+    fn backend_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
+        SqliteBackend::new(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -170,20 +170,20 @@ mod tests {
             },
             privacy,
         )
-        .expect("handler builds in test")
+        .expect("backend builds in test")
     }
 
     fn window() -> Window {
         Window::new(0, None, dbmcp_truncate::Caps::default())
     }
 
-    async fn execute_email(handler: &SqliteHandler) -> Result<Enforced, ToolError> {
+    async fn execute_email(backend: &SqliteBackend) -> Result<Enforced, ToolError> {
         let mut window = window();
-        handler
+        backend
             .execute(
                 "SELECT 'jane.doe@example.com' AS email",
                 Access::Read,
-                handler.config.query_timeout,
+                backend.config.query_timeout,
                 &mut window,
             )
             .await
@@ -191,7 +191,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_redacts_rows_without_rules() {
-        let enforced = execute_email(&handler_with(false, Some(&privacy::Config::default())))
+        let enforced = execute_email(&backend_with(false, Some(&privacy::Config::default())))
             .await
             .expect("read runs");
         assert_eq!(enforced.rows.len(), 1);
@@ -202,7 +202,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_passes_rows_through_with_privacy_off() {
-        let enforced = execute_email(&handler(false)).await.expect("read runs, not refused");
+        let enforced = execute_email(&backend(false)).await.expect("read runs, not refused");
         assert_eq!(
             enforced.rows,
             vec![serde_json::json!({ "email": "jane.doe@example.com" })]
@@ -211,13 +211,13 @@ mod tests {
 
     #[tokio::test]
     async fn execute_refuses_writes_in_read_only_mode() {
-        let handler = handler(true);
+        let backend = backend(true);
         let mut window = window();
-        let error = handler
+        let error = backend
             .execute(
                 "CREATE TABLE t (a INTEGER)",
                 Access::Write,
-                handler.config.query_timeout,
+                backend.config.query_timeout,
                 &mut window,
             )
             .await
@@ -225,7 +225,7 @@ mod tests {
         assert_matches!(error, ToolError::Sql(SqlError::ReadOnlyViolation), "{error}");
     }
 
-    fn tool_names(router: &ToolRouter<SqliteHandler>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<SqliteBackend>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -238,27 +238,27 @@ mod tests {
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
         assert_eq!(
-            tool_names(&handler(false).tool_router),
+            tool_names(&backend(false).tool_router),
             ["explain", "objects", "read", "write"]
         );
     }
 
     #[tokio::test]
     async fn router_hides_write_in_read_only_mode() {
-        assert_eq!(tool_names(&handler(true).tool_router), ["explain", "objects", "read"]);
+        assert_eq!(tool_names(&backend(true).tool_router), ["explain", "objects", "read"]);
     }
 
     #[tokio::test]
     async fn instructions_match_read_only_mode() {
-        let read_write = handler(false).instructions();
+        let read_write = backend(false).instructions();
         assert!(read_write.contains("`write`"));
-        let read_only = handler(true).instructions();
+        let read_only = backend(true).instructions();
         assert!(!read_only.contains("`write`"));
     }
 
     #[tokio::test]
     async fn objects_annotations() {
-        let router = handler(false).tool_router;
+        let router = backend(false).tool_router;
         let tool = router.get("objects").expect("objects registered");
 
         let annotations = tool.annotations.as_ref().expect("annotations present");

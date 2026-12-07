@@ -12,10 +12,10 @@ use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::error::ToolError;
 
-impl PostgresHandler {
+impl PostgresBackend {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.
     ///
     /// Validates that the query is read-only and runs it in a read-only

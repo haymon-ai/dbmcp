@@ -7,11 +7,11 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::{validate_read, validate_single_statement};
 use dbmcp_truncate::Window;
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::error::ToolError;
 use crate::queries;
 
-impl PostgresHandler {
+impl PostgresBackend {
     /// Returns the execution plan for a query.
     ///
     /// The inner query must be a single statement, and read-only when

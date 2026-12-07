@@ -8,7 +8,7 @@ use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
 
-use crate::MysqlHandler;
+use crate::MysqlBackend;
 use crate::error::ToolError;
 
 const NAME: &str = "read";
@@ -54,9 +54,9 @@ impl<const PINNED: bool> ToolBase for ReadTool<PINNED> {
     }
 }
 
-impl<const PINNED: bool> AsyncTool<MysqlHandler> for ReadTool<PINNED> {
-    async fn invoke(handler: &MysqlHandler, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        handler
+impl<const PINNED: bool> AsyncTool<MysqlBackend> for ReadTool<PINNED> {
+    async fn invoke(backend: &MysqlBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+        backend
             .read(params.query, params.database, params.cursor, params.timeout)
             .await
     }

@@ -3,16 +3,16 @@
 //! Provides duplex transport setup and client lifecycle management
 //! used by tool schema snapshot tests.
 
-use dbmcp_server::{Server, ToolHandler};
+use dbmcp_server::{Backend, Server};
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.
 ///
 /// Handles the full client lifecycle: duplex creation, server spawn, closure
 /// execution, client cancellation, and server join.
-pub async fn run_with_client<H, F, Fut>(server: Server<H>, f: F)
+pub async fn run_with_client<B, F, Fut>(server: Server<B>, f: F)
 where
-    H: ToolHandler,
+    B: Backend,
     F: FnOnce(Peer<rmcp::RoleClient>) -> Fut,
     Fut: Future<Output = ()>,
 {
@@ -20,9 +20,9 @@ where
 }
 
 /// Like [`run_with_client`], but the client uses the given lifecycle mode.
-pub async fn run_with_client_lifecycle<H, F, Fut>(server: Server<H>, lifecycle: ClientLifecycleMode, f: F)
+pub async fn run_with_client_lifecycle<B, F, Fut>(server: Server<B>, lifecycle: ClientLifecycleMode, f: F)
 where
-    H: ToolHandler,
+    B: Backend,
     F: FnOnce(Peer<rmcp::RoleClient>) -> Fut,
     Fut: Future<Output = ()>,
 {

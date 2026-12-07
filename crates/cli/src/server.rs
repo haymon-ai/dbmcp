@@ -1,22 +1,21 @@
 //! Server construction and process lifecycle helpers.
 //!
 //! [`serve`] starts the SSH tunnel when configured, maps the configured
-//! [`Backend`] onto the matching handler, and serves it over the
-//! selected transport until the first shutdown signal from
-//! [`dbmcp_shutdown::signal`].
+//! [`database::Backend`] onto its `MysqlBackend`, `PostgresBackend` or
+//! `SqliteBackend`, and serves it over the selected transport until the first
+//! shutdown signal from [`dbmcp_shutdown::signal`].
 
 use std::borrow::Cow;
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mysql::MysqlHandler;
-use dbmcp_postgres::PostgresHandler;
-use dbmcp_server::{ErrorContext, Server, ToolHandler};
+use dbmcp_mysql::MysqlBackend;
+use dbmcp_postgres::PostgresBackend;
+use dbmcp_server::{Backend, ErrorContext, Server};
 use dbmcp_sql::support;
-use dbmcp_sqlite::{RedactorInitError, SqliteHandler};
+use dbmcp_sqlite::{RedactorInitError, SqliteBackend};
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
-use dbmcp_types::database::Backend;
 use dbmcp_types::{Config, Transport, database, privacy};
 use tracing::{info, warn};
 
@@ -65,7 +64,7 @@ const _: () =
 /// # Errors
 ///
 /// Returns [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
-/// [`ErrorKind::Privacy`] when a handler fails to initialise (e.g. a
+/// [`ErrorKind::Privacy`] when a backend fails to initialise (e.g. a
 /// fail-closed NER model load), [`ErrorKind::Bind`] when the HTTP listener
 /// cannot bind, and the transport's error when it fails to start or serve.
 ///
@@ -97,20 +96,22 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        Backend::Sqlite => run(config, telemetry, tunnel, SqliteHandler::new).await,
-        Backend::Postgres => run(config, telemetry, tunnel, PostgresHandler::new).await,
-        Backend::Mysql | Backend::Mariadb => run(config, telemetry, tunnel, MysqlHandler::new).await,
+        database::Backend::Sqlite => run(config, telemetry, tunnel, SqliteBackend::new).await,
+        database::Backend::Postgres => run(config, telemetry, tunnel, PostgresBackend::new).await,
+        database::Backend::Mysql | database::Backend::Mariadb => {
+            run(config, telemetry, tunnel, MysqlBackend::new).await
+        }
     }
 }
 
-/// Builds one backend handler with `factory`, serves its transport, then closes its pools.
-async fn run<H: ToolHandler>(
+/// Builds one backend with `factory`, serves its transport, then closes its pools.
+async fn run<B: Backend>(
     config: &Config,
     telemetry: Telemetry,
     tunnel: Option<TunnelHandle>,
-    factory: fn(&database::Config, Option<&privacy::Config>) -> Result<H, RedactorInitError>,
+    factory: fn(&database::Config, Option<&privacy::Config>) -> Result<B, RedactorInitError>,
 ) -> Result<(), ErrorKind> {
-    let handler = {
+    let backend = {
         let mut database = Cow::Borrowed(&config.database);
         if let Some(tunnel) = &tunnel {
             let local_addr = tunnel.local_addr();
@@ -120,14 +121,14 @@ async fn run<H: ToolHandler>(
         }
         factory(&database, config.privacy.as_ref())
     };
-    let handler = match handler {
-        Ok(handler) => handler,
+    let backend = match backend {
+        Ok(backend) => backend,
         Err(error) => {
             drop(tunnel);
             return fail(config, telemetry, ErrorKind::Privacy(error)).await;
         }
     };
-    let mut server = Server::new(handler);
+    let mut server = Server::new(backend);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
         server = server.with_error_context(ErrorContext::new(move |outcome| {

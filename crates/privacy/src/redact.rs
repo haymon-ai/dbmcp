@@ -70,7 +70,7 @@ struct LeafSlot<'a> {
 
 /// Redacts PII from query tool response rows.
 ///
-/// Holds an [`Arc<Analyzer>`] so handlers stay cheap to clone.
+/// Holds an [`Arc<Analyzer>`] so backends stay cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Redactor {
     /// Global detection; `None` under `rules` mode, where only ruled columns change.
@@ -398,7 +398,7 @@ impl Redactor {
     }
 }
 
-/// Redaction over the `Option<Redactor>` field every query handler holds.
+/// Redaction over the `Option<Redactor>` field every backend holds.
 ///
 /// Centralizes the "redact when enabled, pass through when not" branch so
 /// each query tool calls one method instead of matching on the option.

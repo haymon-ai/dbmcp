@@ -9,12 +9,12 @@ MySQL / MariaDB backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy fir
 
 ## What you get
 
-- `MysqlHandler`, served as an MCP server through `dbmcp_server::Server`
+- `MysqlBackend`, served as an MCP server through `dbmcp_server::Server`
 - Full MCP tool surface: `objects` (tables, views, triggers, functions, procedures, databases), `read`, `write`, `explain`
 - Read-only by default — write tools hidden unless explicitly disabled
 - Single-statement enforcement in `read` / `explain` (parse level)
 - Parameterised queries everywhere — user values never touch SQL strings
 - Sensitive-data redaction on by default for the output and errors of `read`, `write`, and `explain`
-- MariaDB compatible — same handler
+- MariaDB compatible — served by the same `MysqlBackend`
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

@@ -7,11 +7,11 @@
 //!
 //! Tool requests declare their cursor as [`Option<Cursor>`]; the custom
 //! `Serialize`/`Deserialize` impls encode to / decode from the base64url
-//! wire string, so handlers never see the raw cursor string. Decode
+//! wire string, so backends never see the raw cursor string. Decode
 //! errors surface as serde errors, which rmcp reports as a tool result
 //! with `isError: true` when parsing tool arguments.
 //!
-//! Handlers page their results through two entry points: [`paginate`]
+//! Backends page their results through two entry points: [`paginate`]
 //! for any row type, and [`list_objects`] for the brief/detailed `objects`
 //! tool. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
 //! `OFFSET`, then trim the one-row lookahead and derive the next cursor.

@@ -7,7 +7,7 @@ use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
 
-use crate::MysqlHandler;
+use crate::MysqlBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
@@ -62,8 +62,8 @@ impl<const PINNED: bool> ToolBase for ObjectsTool<PINNED> {
     }
 }
 
-impl<const PINNED: bool> AsyncTool<MysqlHandler> for ObjectsTool<PINNED> {
-    async fn invoke(handler: &MysqlHandler, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        handler.objects(params).await
+impl<const PINNED: bool> AsyncTool<MysqlBackend> for ObjectsTool<PINNED> {
+    async fn invoke(backend: &MysqlBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+        backend.objects(params).await
     }
 }

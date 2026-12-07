@@ -28,7 +28,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 - **`config`** — layered loader building `dbmcp_types::Config`: env files and YAML files read in `settings/`, structure checked against `assets/dbmcp.schema.json`, every set value checked by `Kind::check`, then defaults, activation and `validate::config` in the loader. Public: `load`, `LoadOptions`, `Loaded`, `LoadError`, `home_dir`; every module private.
 - **`types`** — plain config types and privacy vocabulary, no loader. One public module per section (`database`, `http`, `ssh`, `privacy`, `telemetry`); callers qualify by module, no prelude. Enum values are spelled once in `const fn as_str`.
 - **`sql`** — `SqlError` (plain data, no rmcp; value-free `kind()`), read-only validation, `dialect`, `quote_ident`, `LIMIT`/`OFFSET` rewriting, timeouts, the `Connection` trait, and version tiers in `support.rs` (`supported(backend)` lines, hand-edited with the CI matrix).
-- **`server`** — shared MCP tool plumbing for the three backends: `ToolSpec` registry with the untrusted-data envelope, request/response types, listing pages, truncation, generic `Server<H: ToolHandler>`. `tool.rs` records telemetry for every routed call at one site; no `dbmcp-sql` dependency.
+- **`server`** — shared MCP tool plumbing for the three backends: `ToolSpec` registry with the untrusted-data envelope, request/response types, listing pages, truncation, generic `Server<B: Backend>`. `tool.rs` records telemetry for every routed call at one site; no `dbmcp-sql` dependency.
 - **`truncate`** — domain-free character caps for JSON value lists (deps: `serde`, `serde_json` only).
 - **`env`** — domain-free env files (`parse`), `${}` substitution (`substitute`) and `Layers` (process env above env files, shell view `var`); `dbmcp-config` keeps the `DBMCP_*` setting view in `settings/layers.rs` (deps: `indexmap`, `thiserror` only).
 - **`miniglob`** — domain-free case folding and glob matching (`*`, `?`, `[…]`, `{a,b}`) for dotted keys (deps: `thiserror` only).
@@ -36,7 +36,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 - **`privacy`** — regex PII detection, the four operators, `Analyzer::builder()`, and positional cell redaction (`cells`). No SQL dependency; backends reach it only through `dbmcp-policy`'s `Planned`. Entity list: `crates/types/src/privacy/entity.rs`; registration order: `crates/privacy/src/recognizers/mod.rs` (`all()`).
 - **`ner`** — named entity recognition over ONNX Runtime (`Model::load`, `Model::analyze_batch`); the caller maps label cores to its own type and merges overlapping window spans. No dbmcp types (deps: `ort`, `tokenizers`, `serde`, `serde_json`, `thiserror`).
 - **`policy`** — `privacy.rules` planner and the backends' only route to `dbmcp-sql-lineage`: the catalog loop (`Analysis::step`), `Analyzed::plan` → `Planned` or a value-free `Rejection`, the fail-closed execution envelope (`enforce`), and the catalog facts backends report (`catalog`).
-- **`mysql`**, **`postgres`**, **`sqlite`** — backends: pools, `handler.rs` (`objects`, `read`, `write`, `explain`), `error.rs`, version tier check in `after_connect`, and `policy.rs` enforcing `privacy.rules` on top of `dbmcp-policy`.
+- **`mysql`**, **`postgres`**, **`sqlite`** — backends: pools, `backend.rs` (`objects`, `read`, `write`, `explain`), `error.rs`, version tier check in `after_connect`, and `policy.rs` enforcing `privacy.rules` on top of `dbmcp-policy`.
 - **`sql-lineage`** — catalog-aware column lineage: `analyze(sql, Dialect, &Catalog)`; missing names come back as `LineageError::Missing` (caller fetches, retries). Per-dialect built-in function and cast type tables in `functions/` and `types`; value-exposing built-ins deliberately absent.
 - **`telemetry`** — opt-in OTLP usage metrics. Deps limited to `dbmcp-types`, `opentelemetry*`, `ureq`, `ureq-eyeballs`. Never sets `opentelemetry::global`; tests never `set_var` (env-dependent ones re-run the test binary as a child).
 - **`ssh`** — embedded SSH client tunnelling database connections through a bastion (`Tunnel::start`).
@@ -59,7 +59,7 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 Formatting, linting, error handling and docs: [CONTRIBUTING.md#coding-standards](CONTRIBUTING.md#coding-standards). Also: no `anyhow`; mimalloc is the global allocator (M-MIMALLOC-APPS).
 
 Backend crates:
-- Every server-authored SQL statement lives in `src/queries/` (`const` beside the `pub(crate)` fn that runs it); operations, `policy.rs`, `connection.rs`, `handler.rs` call those fns. Test fixtures exempt.
+- Every server-authored SQL statement lives in `src/queries/` (`const` beside the `pub(crate)` fn that runs it); operations, `policy.rs`, `connection.rs`, `backend.rs` call those fns. Test fixtures exempt.
 - `src/tools/<tool>.rs` holds only the tool shape (consts, marker, `ToolBase` with its annotations inline, `AsyncTool`); its `invoke` forwards to `src/operations/<tool>.rs`. Descriptions live in `assets/tools/<tool>/default.md` (`default.pinned.md` for the pinned variant).
 - Files in `tools/`, `operations/`, and `queries/` import what they use explicitly; no prelude.
 

@@ -15,4 +15,4 @@ pub mod types;
 pub use dbmcp_telemetry::record_catalog_rounds;
 pub use schema::{input_schema, output_schema};
 pub use server::Server;
-pub use tool::{ErrorContext, ToolHandler, ToolRouterExt, ToolSpec, marked_error};
+pub use tool::{Backend, ErrorContext, ToolRouterExt, ToolSpec, marked_error};

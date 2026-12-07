@@ -75,7 +75,7 @@ pub(crate) enum ErrorKind {
     #[error("server initialisation failed: {0}")]
     Ssh(dbmcp_ssh::SshError),
 
-    /// A handler failed to initialise its redactor (e.g. fail-closed NER model load).
+    /// A backend failed to initialise its redactor (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_sqlite::RedactorInitError),
 }

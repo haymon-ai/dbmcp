@@ -8,7 +8,7 @@ use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
 
-use crate::PostgresHandler;
+use crate::PostgresBackend;
 use crate::error::ToolError;
 
 const NAME: &str = "read";
@@ -54,9 +54,9 @@ impl<const PINNED: bool> ToolBase for ReadTool<PINNED> {
     }
 }
 
-impl<const PINNED: bool> AsyncTool<PostgresHandler> for ReadTool<PINNED> {
-    async fn invoke(handler: &PostgresHandler, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        handler
+impl<const PINNED: bool> AsyncTool<PostgresBackend> for ReadTool<PINNED> {
+    async fn invoke(backend: &PostgresBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+        backend
             .read(params.query, params.database, params.cursor, params.timeout)
             .await
     }
