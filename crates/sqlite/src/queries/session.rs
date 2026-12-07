@@ -1,4 +1,4 @@
-//! Connection hook statements: `query_only` and the library version.
+//! Connection hook statements: `query_only`, the library version, and the last insert rowid.
 
 /// Forbids writes on the connection until switched off again.
 const QUERY_ONLY_ON: &str = "PRAGMA query_only = ON";
@@ -27,4 +27,16 @@ const VERSION: &str = "SELECT sqlite_version()";
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn version(conn: &mut sqlx::SqliteConnection) -> Result<String, sqlx::Error> {
     sqlx::query_scalar(VERSION).fetch_one(conn).await
+}
+
+/// Reads the rowid of the connection's most recent successful insert.
+const LAST_INSERT_ROWID: &str = "SELECT last_insert_rowid()";
+
+/// Reads the rowid `SQLite` keeps for `conn`'s most recent successful insert, `0` before any.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed query.
+pub(crate) async fn last_insert_rowid(conn: &mut sqlx::SqliteConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(LAST_INSERT_ROWID).fetch_one(conn).await
 }

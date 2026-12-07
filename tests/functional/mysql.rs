@@ -4893,7 +4893,8 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     for query in [
         "INSERT INTO policy_ruled_id (name) VALUES ('single')",
         "INSERT INTO policy_ruled_id (name) VALUES ('first'), ('second')",
-        "INSERT INTO policy_ruled_id (id, name) VALUES (1, 'twice') ON DUPLICATE KEY UPDATE name = 'single'",
+        "INSERT INTO policy_ruled_id (id, name) VALUES (900, 'explicit')",
+        "INSERT INTO policy_ruled_id (id, name) VALUES (900, 'twice') ON DUPLICATE KEY UPDATE name = 'upserted'",
         // The server reports the last explicit value it stored in the `AUTO_INCREMENT` column.
         "INSERT INTO policy_ruled_id_copy (id, name) SELECT id, name FROM policy_ruled_id",
     ] {
@@ -4904,11 +4905,21 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
         "INSERT INTO policy_unruled_id (name) SELECT name FROM policy_ruled_id WHERE name = 'single'",
     )
     .await;
-    let rows = ruled_read(&backend, "SELECT id FROM policy_unruled_id WHERE name = 'single'")
-        .await
-        .expect("read");
+    let rows = ruled_read(
+        &backend,
+        "SELECT id FROM policy_unruled_id WHERE name = 'single' ORDER BY id",
+    )
+    .await
+    .expect("read");
     assert_eq!(id, rows[0]["id"].as_u64());
     assert!(id.is_some());
+    for query in [
+        "DELETE FROM policy_ruled_id",
+        "DELETE FROM policy_ruled_id_copy",
+        "DELETE FROM policy_unruled_id",
+    ] {
+        backend.write(query.into(), None).await.expect(query);
+    }
 }
 
 #[tokio::test]

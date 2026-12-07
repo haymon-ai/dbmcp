@@ -86,22 +86,38 @@ impl Connection for SqliteConnection {
             .is_some_and(|code| code == "9") // SQLITE_INTERRUPT
     }
 
+    /// Reads the rowid `SQLite` keeps from the connection's last insert.
+    async fn insert_baseline(conn: &mut sqlx::SqliteConnection) -> Result<Option<i64>, sqlx::Error> {
+        queries::session::last_insert_rowid(conn).await.map(Some)
+    }
+
     /// Counts only the statements that set the change count and rowid.
     ///
     /// `SQLite` keeps both per connection, so other statements still report
-    /// earlier values. Unparsable SQL reports `0`.
-    fn counts(sql: &str, results: &[SqliteQueryResult]) -> (u64, Option<u64>) {
+    /// earlier values. An `INSERT` that changed rows can also leave the rowid
+    /// as it was: an insert into a `WITHOUT ROWID` table, or an upsert that
+    /// only updated. With a `baseline`, such an `INSERT` reports no rowid:
+    /// each rowid must differ from the rowid before its statement, `baseline`
+    /// for the first one. A new rowid equal to the earlier one is left out too.
+    /// Without a `baseline`, every `INSERT` that changed rows reports its
+    /// rowid. Unparsable SQL reports `0`.
+    fn counts(sql: &str, results: &[SqliteQueryResult], baseline: Option<i64>) -> (u64, Option<u64>) {
         let statements = Parser::parse_sql(Dialect::Sqlite.parser(), sql).unwrap_or_default();
         let mut rows_affected = 0;
         let mut last_insert_id = None;
+        let mut before = baseline;
         for (statement, result) in statements.iter().zip(results) {
+            let rowid = result.last_insert_rowid();
             match statement {
                 Statement::Insert(_) if result.rows_affected() > 0 => {
                     rows_affected += result.rows_affected();
-                    last_insert_id = u64::try_from(result.last_insert_rowid()).ok();
+                    last_insert_id = (before != Some(rowid)).then(|| u64::try_from(rowid).ok()).flatten();
                 }
                 Statement::Update(_) | Statement::Delete(_) => rows_affected += result.rows_affected(),
                 _ => {}
+            }
+            if baseline.is_some() {
+                before = Some(rowid);
             }
         }
         (rows_affected, last_insert_id)
@@ -547,6 +563,45 @@ mod tests {
             counts(&connection, "DELETE FROM t WHERE a ISNULL OR a = 1").await,
             (0, None)
         );
+    }
+
+    /// Runs each of `setup` with `execute_json`, then `sql` with `execute_checked`.
+    async fn checked_insert_id(setup: &[&str], sql: &str) -> Option<u64> {
+        let connection = memory_with_table().await;
+        for statement in setup {
+            counts(&connection, statement).await;
+        }
+        connection
+            .with_connection(sql, None, 0, async |conn| {
+                SqliteConnection::execute_checked::<sqlx::Error>(conn, sql, |_, _| Ok(()), &mut |_| {}).await
+            })
+            .await
+            .expect(sql)
+            .2
+    }
+
+    #[tokio::test]
+    async fn execute_checked_reports_the_rowid_of_its_insert() {
+        let setup = ["INSERT INTO t (a) VALUES (1)"];
+        assert_eq!(checked_insert_id(&setup, "INSERT INTO t (a) VALUES (2)").await, Some(2));
+    }
+
+    #[tokio::test]
+    async fn execute_checked_hides_the_rowid_left_by_an_earlier_insert() {
+        let setup = [
+            "INSERT INTO t (id, a) VALUES (424242, 1)",
+            "CREATE TABLE w (k INTEGER PRIMARY KEY, a INTEGER) WITHOUT ROWID",
+            "CREATE TABLE u (id INTEGER PRIMARY KEY, n TEXT)",
+            "INSERT INTO u (id, n) VALUES (1, 'x')",
+            "INSERT INTO t (id, a) VALUES (424243, 1)",
+        ];
+        for sql in [
+            "INSERT INTO w (k, a) VALUES (1, 1)",
+            "INSERT INTO u (id, n) VALUES (1, 'z') ON CONFLICT(id) DO UPDATE SET n = 'z'",
+            "INSERT INTO t (a) VALUES (1); INSERT INTO w (k, a) VALUES (2, 2)",
+        ] {
+            assert_eq!(checked_insert_id(&setup, sql).await, None, "{sql}");
+        }
     }
 
     #[tokio::test]

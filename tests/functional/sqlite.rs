@@ -3254,11 +3254,26 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
         "INSERT INTO policy_unruled_id (name) SELECT name FROM policy_ruled_id WHERE name = 'single'",
     )
     .await;
-    let rows = ruled_read(&backend, "SELECT id FROM policy_unruled_id WHERE name = 'single'")
-        .await
-        .expect("read");
+    let rows = ruled_read(
+        &backend,
+        "SELECT id FROM policy_unruled_id WHERE name = 'single' ORDER BY id",
+    )
+    .await
+    .expect("read");
     assert_eq!(id, rows[0]["id"].as_u64());
     assert!(id.is_some());
+    // The connection keeps the ruled rowid; an upsert that only updates leaves it as it was.
+    ruled_insert_id(&backend, "INSERT INTO policy_ruled_id (name) VALUES ('third')").await;
+    let upsert = "INSERT INTO policy_unruled_id (id, name) SELECT id, 'upserted' FROM policy_unruled_id \
+                  WHERE true ON CONFLICT(id) DO UPDATE SET name = excluded.name";
+    assert_eq!(ruled_insert_id(&backend, upsert).await, None);
+    for query in [
+        "DELETE FROM policy_ruled_id",
+        "DELETE FROM policy_ruled_id_copy",
+        "DELETE FROM policy_unruled_id",
+    ] {
+        ruled_write(&backend, query).await.expect(query);
+    }
 }
 
 async fn ruled_write(backend: &SqliteBackend, query: &str) -> Result<u64, ToolError> {
