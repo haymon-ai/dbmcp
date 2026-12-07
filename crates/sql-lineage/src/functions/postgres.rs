@@ -325,27 +325,34 @@ pub(super) const RECORDS: &[(&str, &[&str])] = &[
     ("jsonb_each_text", &["key", "value"]),
 ];
 
+/// Built-ins that report the server or the connection, lowercase.
+pub(super) const SESSION: &[&str] = &[
+    "current_catalog",
+    "current_database",
+    "current_role",
+    "current_schema",
+    "current_schemas",
+    "current_user",
+    "inet_client_addr",
+    "inet_client_port",
+    "inet_server_addr",
+    "inet_server_port",
+    "pg_backend_pid",
+    "session_user",
+    "user",
+    "version",
+];
+
+/// Built-ins the server also calls without parentheses, lowercase.
+pub(super) const KEYWORDS: &[&str] = &["current_role", "current_schema"];
+
 /// Built-ins refused by name, with the reason, lowercase.
 pub(super) const WITHHELD: &[(&str, Withheld)] = &[
-    ("current_catalog", Withheld::State),
-    ("current_database", Withheld::State),
-    ("current_role", Withheld::State),
-    ("current_schema", Withheld::State),
-    ("current_schemas", Withheld::State),
     ("current_setting", Withheld::State),
-    ("current_user", Withheld::State),
     ("currval", Withheld::State),
-    ("inet_client_addr", Withheld::State),
-    ("inet_client_port", Withheld::State),
-    ("inet_server_addr", Withheld::State),
-    ("inet_server_port", Withheld::State),
     ("lastval", Withheld::State),
-    ("pg_backend_pid", Withheld::State),
     ("pg_conf_load_time", Withheld::State),
     ("pg_postmaster_start_time", Withheld::State),
-    ("session_user", Withheld::State),
-    ("user", Withheld::State),
-    ("version", Withheld::State),
     ("pg_sleep", Withheld::Delay),
     ("pg_sleep_for", Withheld::Delay),
     ("pg_sleep_until", Withheld::Delay),

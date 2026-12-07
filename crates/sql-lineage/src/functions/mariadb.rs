@@ -264,21 +264,28 @@ pub(super) const NAMES: &[&str] = &[
     "row_number",
 ];
 
+/// Built-ins that report the server or the connection, lowercase.
+pub(super) const SESSION: &[&str] = &[
+    "connection_id",
+    "current_role",
+    "current_user",
+    "database",
+    "schema",
+    "session_user",
+    "system_user",
+    "user",
+    "version",
+];
+
+/// Built-ins the server also calls without parentheses, lowercase.
+pub(super) const KEYWORDS: &[&str] = &["current_role", "current_user"];
+
 /// Built-ins refused by name, with the reason, lowercase.
 pub(super) const WITHHELD: &[(&str, Withheld)] = &[
-    ("connection_id", Withheld::State),
-    ("current_role", Withheld::State),
-    ("current_user", Withheld::State),
-    ("database", Withheld::State),
     ("found_rows", Withheld::State),
     ("last_insert_id", Withheld::State),
     ("lastval", Withheld::State),
     ("row_count", Withheld::State),
-    ("schema", Withheld::State),
-    ("session_user", Withheld::State),
-    ("system_user", Withheld::State),
-    ("user", Withheld::State),
-    ("version", Withheld::State),
     ("benchmark", Withheld::Delay),
     ("sleep", Withheld::Delay),
 ];

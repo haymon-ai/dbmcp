@@ -4518,6 +4518,43 @@ async fn column_rules_name_withheld_built_ins() {
 }
 
 #[tokio::test]
+async fn column_rules_allow_session_information_built_ins() {
+    let backend = backend_with_rules(100);
+    for call in [
+        "version()",
+        "current_database()",
+        "current_catalog",
+        "current_user",
+        "current_role",
+        "session_user",
+        "user",
+        "current_schema",
+        "current_schema()",
+        "current_schemas(true)",
+        "pg_backend_pid()",
+        "inet_client_addr()",
+        "inet_client_port()",
+        "inet_server_addr()",
+        "inet_server_port()",
+    ] {
+        let query = format!("SELECT {call} AS v");
+        let rows = ruled_read(&backend, &query).await.expect(&query);
+        assert_eq!(rows.len(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn column_rules_refuse_quoted_session_information_names() {
+    let backend = backend_with_rules(100);
+    for name in ["user", "current_role", "current_catalog"] {
+        let query = format!(r#"SELECT "{name}"() AS v"#);
+        let refusal = ruled_refusal(&backend, &query).await;
+        let expected = format!(r#"column policy: function "{name}" is not a known built-in"#);
+        assert!(refusal.contains(&expected), "{query}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn column_rules_refuse_unknown_functions() {
     let backend = backend_with_rules(100);
     for query in [

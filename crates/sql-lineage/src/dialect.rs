@@ -1,9 +1,13 @@
 //! SQL dialects and their identifier rules.
 
-use sqlparser::ast::{Ident, Statement};
+use core::ops::ControlFlow;
+
+use sqlparser::ast::{Expr, FunctionArguments, Ident, Statement, visit_expressions_mut};
 use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, TokenizerError};
+
+use crate::{expr, functions};
 
 /// The database dialect a statement is written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -19,8 +23,22 @@ pub enum Dialect {
 }
 
 impl Dialect {
+    /// Parses `sql`, with each bare built-in keyword read as the call the server runs.
+    ///
+    /// The server calls some reserved words written without parentheses, such
+    /// as `CURRENT_USER` on `MySQL`; sqlparser reads the bare word as a column.
+    /// The rewrite gives the form sqlparser builds for `PostgreSQL`'s `user`.
     pub(crate) fn parse(self, sql: &str) -> Result<Vec<Statement>, ParserError> {
-        Parser::parse_sql(self.parser(), sql)
+        let mut statements = Parser::parse_sql(self.parser(), sql)?;
+        let _: ControlFlow<()> = visit_expressions_mut(&mut statements, |expr| {
+            if let Expr::Identifier(id) = expr
+                && functions::keyword_call(self, id)
+            {
+                *expr = expr::call(id.clone(), FunctionArguments::None);
+            }
+            ControlFlow::Continue(())
+        });
+        Ok(statements)
     }
 
     /// Tokenizes `sql` as the parser reads it.

@@ -27,6 +27,16 @@ const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
+/// Returns the dialect's built-ins that report the server or the connection.
+const fn session(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres => postgres::SESSION,
+        Dialect::Mysql => mysql::SESSION,
+        Dialect::Mariadb => mariadb::SESSION,
+        Dialect::Sqlite => sqlite::SESSION,
+    }
+}
+
 /// Returns the dialect's built-ins refused by name.
 const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
     match dialect {
@@ -35,6 +45,24 @@ const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
         Dialect::Mariadb => mariadb::WITHHELD,
         Dialect::Sqlite => sqlite::WITHHELD,
     }
+}
+
+/// Returns the dialect's built-ins the server also calls without parentheses.
+const fn keywords(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Mysql => mysql::KEYWORDS,
+        Dialect::Mariadb => mariadb::KEYWORDS,
+        Dialect::Postgres => postgres::KEYWORDS,
+        Dialect::Sqlite => &[],
+    }
+}
+
+/// Whether the bare name `ident` is a call to a built-in written without parentheses.
+///
+/// Only an unquoted name counts: the listed names are reserved words, so an
+/// unquoted one never names a column, and a quoted one always does.
+pub(crate) fn keyword_call(dialect: Dialect, ident: &Ident) -> bool {
+    ident.quote_style.is_none() && keywords(dialect).iter().any(|k| k.eq_ignore_ascii_case(&ident.value))
 }
 
 /// Returns a function or type name part case-folded the way the server resolves it.
@@ -50,16 +78,18 @@ fn fold(dialect: Dialect, ident: &Ident) -> String {
 /// Classed by the table that lists the unqualified (or, on `PostgreSQL`,
 /// `pg_catalog.`-qualified) name, [`Builtin::Unlisted`] when none does.
 /// Matching is by name only, so a same-named user function is classed as
-/// the built-in.
+/// the built-in. A session built-in counts only when written unquoted:
+/// several exist only as grammar, so a quoted name calls a user function.
 ///
 /// # Errors
 ///
 /// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Builtin, bool), LineageError> {
-    let (recorded, bare) = folded(dialect, name)?;
+    let (recorded, bare, quoted) = folded(dialect, name)?;
     let bare = bare.as_deref();
     let rows = bare.is_some_and(|bare| set_returning(dialect).contains(&bare));
-    let builtin = if rows || bare.is_some_and(|bare| names(dialect).contains(&bare)) {
+    let listed = bare.is_some_and(|bare| names(dialect).contains(&bare) || !quoted && session(dialect).contains(&bare));
+    let builtin = if rows || listed {
         Builtin::Listed
     } else if let Some(&(_, reason)) = withheld(dialect).iter().find(|(listed, _)| Some(*listed) == bare) {
         Builtin::Withheld(reason)
@@ -75,23 +105,26 @@ pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Bu
 ///
 /// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn lookup(dialect: Dialect, name: &ObjectName, table: &[&str]) -> Result<(String, bool), LineageError> {
-    let (recorded, bare) = folded(dialect, name)?;
+    let (recorded, bare, _) = folded(dialect, name)?;
     Ok((recorded, bare.is_some_and(|bare| table.contains(&bare.as_str()))))
 }
 
 /// Folds a written name per dialect into its recorded name and the name the tables list.
 ///
 /// The listed name is the unqualified (or, on `PostgreSQL`,
-/// `pg_catalog.`-qualified) name; `None` for any other qualified name.
-fn folded(dialect: Dialect, name: &ObjectName) -> Result<(String, Option<String>), LineageError> {
-    let mut parts: Vec<String> = idents(name)?.iter().map(|p| fold(dialect, p)).collect();
+/// `pg_catalog.`-qualified) name; `None` for any other qualified name. The
+/// flag tells whether the last part is quoted.
+fn folded(dialect: Dialect, name: &ObjectName) -> Result<(String, Option<String>, bool), LineageError> {
+    let idents = idents(name)?;
+    let quoted = idents.last().is_some_and(|id| id.quote_style.is_some());
+    let mut parts: Vec<String> = idents.iter().map(|p| fold(dialect, p)).collect();
     let recorded = parts.join(".");
     let bare = match parts.as_slice() {
         [_] => parts.pop(),
         [schema, _] if dialect == Dialect::Postgres && schema == "pg_catalog" => parts.pop(),
         _ => None,
     };
-    Ok((recorded, bare))
+    Ok((recorded, bare, quoted))
 }
 
 /// Returns the `OUT` column names of a called `PostgreSQL` built-in that returns a record.
@@ -123,10 +156,13 @@ mod tests {
     fn names_are_lowercase_and_unique_per_dialect() {
         for dialect in DIALECTS {
             let withheld = withheld(dialect).iter().map(|(name, _)| *name);
-            let mut names: Vec<_> = [names(dialect), set_returning(dialect)].concat();
+            let mut names: Vec<_> = [names(dialect), set_returning(dialect), session(dialect)].concat();
             names.extend(withheld);
             for name in &names {
                 assert_eq!(*name, name.to_lowercase(), "{dialect:?}: {name}");
+            }
+            for keyword in keywords(dialect) {
+                assert!(session(dialect).contains(keyword), "{dialect:?}: {keyword}");
             }
             let total = names.len();
             names.sort_unstable();
@@ -205,7 +241,6 @@ mod tests {
                 "benchmark",
                 "gtid_subset",
                 "last_insert_id",
-                "user",
                 "uuid",
                 "rand",
                 "uuid_to_bin",
@@ -233,7 +268,6 @@ mod tests {
                 "last_insert_rowid",
                 "random",
                 "readfile",
-                "sqlite_version",
             ],
         ),
     ];
@@ -250,6 +284,7 @@ mod tests {
             for name in *names {
                 assert!(!super::names(*dialect).contains(name), "{dialect:?}: {name}");
                 assert!(!set_returning(*dialect).contains(name), "{dialect:?}: {name}");
+                assert!(!session(*dialect).contains(name), "{dialect:?}: {name}");
             }
         }
     }
