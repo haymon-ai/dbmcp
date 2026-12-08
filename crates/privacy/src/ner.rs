@@ -42,9 +42,9 @@ fn entity_for_core(core: &str) -> Option<Entity> {
 /// `PERSON` or NRP span is always kept. Four shapes count:
 ///
 /// - A single letter or digit (`K` in `K-1042`).
-/// - Part of a word (word characters and `-`) holding a letter and either two
-///   digits, or one digit among four or more characters in a single case
-///   (`AKIA4QX7TPL2`, `W-48213K`, `MARKDEF1`; not `3M`, `B2B`, `7-Eleven`).
+/// - Part of an ASCII word, `-` included, of four or more letters and digits,
+///   mixing both, in one case (`AKIA4QX7TPL2`, `XKX` in `SKU-XKX-7969`; not
+///   `3M`, `Forever21`, or `Siemens` in `Siemens-2024`).
 /// - Every word is a listed code from [`crate::codes`] (`AT`, `EUR`, `AS`).
 /// - Part of a namespaced identifier: two or more segments joined by `\` or
 ///   `::`, each starting with a capital or `_` (`App\Model\Order`,
@@ -60,15 +60,17 @@ fn code_like(text: &str, start: usize, end: usize, entity: Entity) -> bool {
     if span.chars().filter(|c| c.is_alphanumeric()).count() <= 1 {
         return true;
     }
-    let joined = |c: char| is_word_char(c) || c == '-';
-    if span.chars().all(joined) {
-        let from = text[..start].trim_end_matches(joined).len();
-        let to = text.len() - text[end..].trim_start_matches(joined).len();
+    let id = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    if span.chars().all(id) {
+        let from = text[..start].trim_end_matches(id).len();
+        let to = text.len() - text[end..].trim_start_matches(id).len();
         let word = &text[from..to];
-        let digits = word.chars().filter(|c| c.is_numeric()).count();
-        let one_case = !(word.contains(char::is_uppercase) && word.contains(char::is_lowercase));
-        let long = word.chars().filter(|c| c.is_alphanumeric()).count() >= 4;
-        if word.contains(char::is_alphabetic) && (digits >= 2 || digits == 1 && one_case && long) {
+        let has = |f: fn(&u8) -> bool| word.bytes().any(|b| f(&b));
+        if has(u8::is_ascii_digit)
+            && has(u8::is_ascii_alphabetic)
+            && !(has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase))
+            && word.bytes().filter(u8::is_ascii_alphanumeric).count() >= 4
+        {
             return true;
         }
     }
@@ -262,8 +264,9 @@ mod tests {
             // Part of a word mixing letters and digits.
             ("AKIA4QX7TPL2", "AKIA4QX7TPL2", true),
             ("AKIA4QX7TPL2", "AKIA", true),
-            ("plate W-48213K", "W", true),
             ("plate W-48213K", "48213K", true),
+            ("plate W-48213K", "W-48213K", true),
+            ("SKU-XKX-7969", "XKX", true),
             ("ref ab12cd", "ab12cd", true),
             ("AKIAXURBKNH6PSNV", "AKIAXURBKNH6PSNV", true),
             ("MARKDEF1", "MARKDEF1", true),
@@ -273,6 +276,12 @@ mod tests {
             ("7-Eleven", "Eleven", false),
             ("1&1", "1&1", false),
             ("Formula1", "Formula1", false),
+            ("Forever21", "Forever21", false),
+            ("Boeing-747", "Boeing", false),
+            ("Audi-A4", "Audi", false),
+            ("Siemens-2024", "Siemens", false),
+            ("acme_2024", "acme", false),
+            ("株式会社トヨタは2024年に東京で", "トヨタ", false),
             ("Siemens AG 2024", "Siemens AG 2024", false),
             ("Siemens,2024", "Siemens", false),
             ("Vienna 1010", "Vienna", false),
