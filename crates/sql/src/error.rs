@@ -56,7 +56,8 @@ pub enum SqlError {
     /// Dotted name ending in `.nextval`, which MariaDB runs as `NEXTVAL()` under `sql_mode=ORACLE`.
     #[error(
         "Operation forbidden: .nextval may call NEXTVAL() on MariaDB under sql_mode=ORACLE, which is not allowed \
-         for security reasons. If nextval is a column, select it without a qualifier."
+         for security reasons. If nextval is a column, select it without a qualifier, or rename it in a derived \
+         table: SELECT x.v FROM (SELECT nextval AS v FROM t) x."
     )]
     SequenceNotationBlocked,
 
