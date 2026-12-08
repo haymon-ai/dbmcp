@@ -1,4 +1,4 @@
-//! EU / UK VAT-number country-length validator.
+//! EU / UK VAT-number country-length validator, with the German check digit.
 
 use super::prelude::*;
 
@@ -41,6 +41,7 @@ const VAT_COUNTRY_LENGTHS: &[([u8; 2], usize, usize)] = &[
 /// when the prefix is in the EU / UK / XI table, the body length matches
 /// the per-country window, the body contains at least one ASCII digit, and
 /// the body does not start with four letters (no VAT format does; BICs do).
+/// A `DE` body must also carry a valid ISO 7064 Mod 11, 10 check digit.
 /// All other cases return [`ValidationOutcome::Invalid`]. Unknown prefixes
 /// and digit-less bodies are rejected to avoid all-uppercase English words
 /// (e.g. `CERTIFICATE`, `INFRASTRUCTURE`) being tagged as VAT identifiers.
@@ -56,5 +57,31 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let letter_led = body
         .get(..4)
         .is_some_and(|head| head.iter().all(u8::is_ascii_alphabetic));
-    ValidationOutcome::from_bool(has_digit && !letter_led && (lo..=hi).contains(&body.len()))
+    let shape_ok = has_digit && !letter_led && (lo..=hi).contains(&body.len());
+    let check_ok = match prefix {
+        b"DE" => de_check_digit_ok(body),
+        _ => true,
+    };
+    ValidationOutcome::from_bool(shape_ok && check_ok)
+}
+
+/// German USt-IdNr: nine digits, leading digit `1-9`, ISO 7064 Mod 11, 10
+/// check digit over the first eight.
+fn de_check_digit_ok(body: &[u8]) -> bool {
+    let Ok(digits) = <[u8; 9]>::try_from(body) else {
+        return false;
+    };
+    if digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let mut product: u8 = 10;
+    for d in &digits[..8] {
+        let mut total = (d - b'0' + product) % 10;
+        if total == 0 {
+            total = 10;
+        }
+        product = (total * 2) % 11;
+    }
+    let check = (11 - product) % 10;
+    check == digits[8] - b'0'
 }

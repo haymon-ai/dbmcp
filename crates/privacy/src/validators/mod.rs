@@ -63,7 +63,7 @@ pub enum Validator {
     PrivateKeyType,
     /// US SSN reserved-value filter.
     SsnUsa,
-    /// EU/UK VAT-number country-length.
+    /// EU/UK VAT-number country-length, plus the German check digit.
     VatCountryLengthEur,
     /// German medical practice ID (Betriebsstättennummer / BSNR) structural check.
     MedicalPracticeIdDeu,
