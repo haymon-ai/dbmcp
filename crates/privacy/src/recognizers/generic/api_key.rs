@@ -32,21 +32,15 @@ pub fn api_key_strong() -> Recognizer {
 
 /// Context keywords for AWS secret access keys.
 ///
-/// Underscored forms match inline text such as `AWS_SECRET_ACCESS_KEY=…`
-/// (text words keep `_`); spaced forms match column names, JSON keys and
-/// prose; glued forms match camelCase text such as `aws.secretKey=…` (text
-/// words are not split at camelCase) and all-lowercase column names.
+/// Spaced forms match column names, JSON keys, prose, and snake case or
+/// camelCase text such as `AWS_SECRET_ACCESS_KEY=…` or `aws.secretKey=…`;
+/// glued forms match all-lowercase column names and text.
 const AWS_SECRET_CONTEXT: &[&str] = &[
-    "aws_secret_access_key",
-    "secret_access_key",
     "secretaccesskey",
     "secret access key",
-    "aws_secret_key",
     "awssecretkey",
-    "secret_key",
     "secretkey",
     "secret key",
-    "aws_secret",
     "aws secret",
 ];
 

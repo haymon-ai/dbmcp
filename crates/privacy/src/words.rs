@@ -8,8 +8,8 @@
 //!   (`socialSecurityNumber`, `SSNNumber`), and lowercases the pieces, so
 //!   snake, kebab, dotted and camel keys all yield matchable words. An
 //!   all-lowercase glued key like `"customerphone"` stays one word.
-//! * [`words`] / [`first_word`] — free-form text inside the boost window.
-//!   Manual `char::is_alphanumeric || '_'` scan that mirrors Unicode
+//! * [`words`] — free-form text inside the boost window.
+//!   Splits at each char that is not `char::is_alphanumeric || '_'`, mirroring Unicode
 //!   `\w+` semantics for the inputs the boost actually sees, so
 //!   multibyte word characters in keys like `naïve` stay intact.
 
@@ -17,34 +17,9 @@ pub(crate) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Split `text` into lowercase Unicode word runs (`\w+`-style).
-pub(crate) fn words(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut buf = String::new();
-    for c in text.chars() {
-        if is_word_char(c) {
-            buf.extend(c.to_lowercase());
-        } else if !buf.is_empty() {
-            out.push(std::mem::take(&mut buf));
-        }
-    }
-    if !buf.is_empty() {
-        out.push(buf);
-    }
-    out
-}
-
-/// Lowercase first Unicode word run in `text`, if any.
-pub(crate) fn first_word(text: &str) -> Option<String> {
-    let mut buf = String::new();
-    for c in text.chars() {
-        if is_word_char(c) {
-            buf.extend(c.to_lowercase());
-        } else if !buf.is_empty() {
-            break;
-        }
-    }
-    (!buf.is_empty()).then_some(buf)
+/// Split `text` into Unicode word runs (`\w+`-style), case kept.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
 
 /// Push each lowercase word from `key` onto `path`.
@@ -54,26 +29,33 @@ pub(crate) fn first_word(text: &str) -> Option<String> {
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
     let before = path.len();
     for tok in key.split(|c: char| !c.is_ascii_alphanumeric()) {
-        let bytes = tok.as_bytes();
-        let mut start = 0;
-        for i in 1..bytes.len() {
-            let (prev, cur) = (bytes[i - 1], bytes[i]);
-            let next_lower = bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase);
-            // A word starts at a capital after a lower-case letter or a digit
-            // (`customerPhone`, `line2Address`), or at the last capital of an
-            // acronym that a lower-case run follows (`SSNNumber`).
-            if cur.is_ascii_uppercase()
-                && (prev.is_ascii_lowercase() || prev.is_ascii_digit() || (prev.is_ascii_uppercase() && next_lower))
-            {
-                path.push(tok[start..i].to_ascii_lowercase());
-                start = i;
-            }
-        }
-        if start < bytes.len() {
-            path.push(tok[start..].to_ascii_lowercase());
-        }
+        push_camel_words(path, tok);
     }
     path.len() - before
+}
+
+/// Push the lowercase words of `tok`, split at camelCase.
+pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
+    let mut start = 0;
+    let mut prev = None;
+    let mut chars = tok.char_indices().peekable();
+    while let Some((at, cur)) = chars.next() {
+        let next_lower = chars.peek().is_some_and(|&(_, c)| c.is_lowercase());
+        // A word starts at a capital after a lower-case letter or a digit
+        // (`customerPhone`, `line2Address`), or at the last capital of an
+        // acronym that a lower-case run follows (`SSNNumber`).
+        if let Some(prev) = prev
+            && cur.is_uppercase()
+            && (char::is_lowercase(prev) || char::is_numeric(prev) || (char::is_uppercase(prev) && next_lower))
+        {
+            out.push(tok[start..at].to_lowercase());
+            start = at;
+        }
+        prev = Some(cur);
+    }
+    if start < tok.len() {
+        out.push(tok[start..].to_lowercase());
+    }
 }
 
 #[cfg(test)]
