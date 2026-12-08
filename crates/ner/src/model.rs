@@ -102,16 +102,17 @@ impl Model {
             .map_err(|e| Error::Load(format!("model.onnx: {e}")))?;
         let needs_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
         // A dynamic (-1) class dimension is left to the per-call shape check.
-        if let Some(&classes) = session
+        if let Some(shape) = session
             .outputs()
             .first()
             .and_then(|output| output.dtype().tensor_shape())
-            .and_then(|shape| shape.last())
+            && let Some(&classes) = shape.last()
             && classes >= 0
             && usize::try_from(classes).ok() != Some(labels.len())
         {
             return Err(Error::Load(format!(
-                "model.onnx: logits classes {classes}, config.json id2label has {}",
+                "model.onnx: logits shape {:?}, config.json id2label has {} labels",
+                &**shape,
                 labels.len()
             )));
         }
@@ -289,7 +290,7 @@ mod tests {
     fn declared_extra_class_fails_the_load() {
         let err = analyze("extra_class").expect_err("a declared class count unlike id2label must fail the load");
         assert!(
-            matches!(&err, Error::Load(msg) if msg.contains("logits classes")),
+            matches!(&err, Error::Load(msg) if msg.contains("logits shape")),
             "{err}"
         );
     }

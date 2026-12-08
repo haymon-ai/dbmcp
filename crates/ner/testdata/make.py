@@ -50,6 +50,8 @@ def per_logits(classes, dynamic=False):
 
     With `dynamic`, the class count comes from an overridable initializer,
     so ONNX Runtime cannot infer it and reports the class dimension as -1.
+    A symbolic output dimension alone is not enough: ONNX Runtime infers
+    the count from a constant and reports it.
     """
     per = helper.make_tensor(
         "per",
