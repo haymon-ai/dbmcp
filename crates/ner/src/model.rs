@@ -107,8 +107,7 @@ impl Model {
             .first()
             .and_then(|output| output.dtype().tensor_shape())
             && let Some(&classes) = shape.last()
-            && classes >= 0
-            && usize::try_from(classes).ok() != Some(labels.len())
+            && usize::try_from(classes).is_ok_and(|n| n != labels.len())
         {
             return Err(Error::Load(format!(
                 "model.onnx: logits shape {:?}, config.json id2label has {} labels",
