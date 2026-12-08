@@ -39,9 +39,12 @@ fn entity_for_core(core: &str) -> Option<Entity> {
 /// Reports whether an `entity` span at `text[start..end]` looks like a code.
 ///
 /// Only `ORGANIZATION`, `LOCATION`, and `FACILITY` spans are checked; a
-/// `PERSON` or NRP span is always kept. Three shapes count:
+/// `PERSON` or NRP span is always kept. Four shapes count:
 ///
 /// - A single letter or digit (`K` in `K-1042`).
+/// - Part of an ASCII word, `-` included, of four or more letters and digits,
+///   mixing both, in one case (`AKIA4QX7TPL2`, `XKX` in `SKU-XKX-7969`; not
+///   `3M`, `Forever21`, or `Siemens` in `Siemens-2024`).
 /// - Every word is a listed code from [`crate::codes`] (`AT`, `EUR`, `AS`).
 /// - Part of a namespaced identifier: two or more segments joined by `\` or
 ///   `::`, each starting with a capital or `_` (`App\Model\Order`,
@@ -56,6 +59,19 @@ fn code_like(text: &str, start: usize, end: usize, entity: Entity) -> bool {
     };
     if span.chars().filter(|c| c.is_alphanumeric()).count() <= 1 {
         return true;
+    }
+    let id = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    if span.chars().all(id) {
+        let from = text[..start].trim_end_matches(id).len();
+        let to = text.len() - text[end..].trim_start_matches(id).len();
+        let word = &text[from..to];
+        let has = |f: fn(&u8) -> bool| word.bytes().any(|b| f(&b));
+        if has(u8::is_ascii_digit)
+            && has(u8::is_ascii_uppercase) != has(u8::is_ascii_lowercase)
+            && word.bytes().filter(u8::is_ascii_alphanumeric).count() >= 4
+        {
+            return true;
+        }
     }
     if span
         .split_whitespace()
@@ -244,6 +260,21 @@ mod tests {
             ("CREATE VIEW v AS SELECT 1", "CREATE VIEW", true),
             ("K-ORD-000011", "K", true),
             ("P. Schmidt GmbH", "P.", true),
+            // IDs: ASCII words in one case mixing letters and digits.
+            ("AKIA4QX7TPL2", "AKIA4QX7TPL2", true),
+            ("AKIA4QX7TPL2", "AKIA", true),
+            ("plate W-48213K", "48213K", true),
+            ("SKU-XKX-7969", "XKX", true),
+            ("ref ab1c", "ab1c", true),
+            // Names with digits, and words an ID does not reach.
+            ("B2B", "B2B", false),
+            ("Forever21", "Forever21", false),
+            ("7-Eleven", "Eleven", false),
+            ("Siemens-2024", "Siemens", false),
+            ("acme_2024", "acme", false),
+            ("1&1", "1&1", false),
+            ("株式会社トヨタは2024年に東京で", "トヨタ", false),
+            ("NVIDIA", "NVIDIA", false),
             // Acronyms and names that are not codes.
             ("IBM", "IBM", false),
             ("Contract signed with BP", "BP", false),
