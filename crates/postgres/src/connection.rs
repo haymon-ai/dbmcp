@@ -5,10 +5,11 @@
 //! which composes one [`PostgresConnection`] as a field.
 //!
 //! Every pool resets the session of a connection in its `after_release` hook
-//! ([`queries::session::reset`]), so no tool call sees session state an earlier
-//! one left. The reset may take [`RESET_TIMEOUT`] (5 s). A failed or late reset
-//! logs a value-free warning (SQLSTATE or error class, never the error text)
-//! and returns `false`, so sqlx closes the connection gracefully.
+//! ([`queries::session::reset`]), so no tool call sees the session state that
+//! `DISCARD ALL` clears. The reset may take [`RESET_TIMEOUT`] (2 s). A failed
+//! or late reset logs a value-free warning (SQLSTATE or error class, never the
+//! error text), and sqlx closes the connection: gracefully after a database
+//! error, hard after any other failure.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +30,10 @@ use crate::{queries, version};
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 
 /// Time a session reset may take before the pool closes the connection.
-const RESET_TIMEOUT: Duration = Duration::from_secs(5);
+///
+/// Stays below the 3 s budget that shutdown gives the pools to close, because
+/// `PgPool::close` waits for connections still in the reset.
+const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Owns every `PgPool` the backend uses and the logic that builds them.
 #[derive(Clone)]
@@ -148,8 +152,10 @@ impl Connection for PostgresConnection {
 /// Uses [`PgConnectOptions::new_without_pgpass`] to avoid unintended
 /// `PG*` environment variable influence, since our config already
 /// resolves values from CLI/env. In read-only mode every connection
-/// starts with `default_transaction_read_only = on`, so the server
-/// rejects writes through any [`Connection`] method. Also warns once
+/// starts with `default_transaction_read_only = on` and sets it again
+/// after connect, because a pooler such as `PgBouncer` can drop the
+/// startup option; so the server rejects writes through any
+/// [`Connection`] method. Also warns once
 /// when the server is outside Supported; that check never fails the
 /// connection.
 fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<AtomicBool>, rules: bool) -> PgPool {
@@ -196,16 +202,24 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
     }
     let backend = config.backend;
+    let read_only = config.read_only;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
         let checked = Arc::clone(&checked);
         Box::pin(async move {
+            if read_only {
+                queries::session::read_only(&mut *conn).await?;
+            }
             check_version(conn, &checked, backend, rules).await;
             Ok(())
         })
     });
-    let read_only = config.read_only;
+    let startup = Arc::new(queries::session::Startup {
+        read_only,
+        application_name: conn_ops.get_application_name().map(str::to_owned),
+    });
     pool_ops = pool_ops.after_release(move |conn: &mut sqlx::PgConnection, _meta| {
-        Box::pin(async move { Ok(bounded_reset(queries::session::reset(conn, read_only)).await) })
+        let startup = Arc::clone(&startup);
+        Box::pin(async move { bounded_reset(queries::session::reset(conn, &startup)).await })
     });
 
     pool_ops.connect_lazy_with(conn_ops)
@@ -248,23 +262,30 @@ async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, back
     }
 }
 
-/// Runs `reset` for at most [`RESET_TIMEOUT`]; tells whether the pool may keep the connection.
+/// Runs `reset` for at most [`RESET_TIMEOUT`]; tells sqlx how to treat the connection.
 ///
-/// A failed or late reset logs a value-free warning and returns `false`, so
-/// sqlx closes the connection gracefully and no later tool call gets its session.
-async fn bounded_reset(reset: impl Future<Output = Result<(), sqlx::Error>>) -> bool {
+/// `Ok(true)` keeps the connection. A failed or late reset logs a value-free
+/// warning, so no later tool call gets its session. After a database error
+/// the connection still works, so `Ok(false)` closes it gracefully. After a
+/// timeout or any other error the connection can hold a half-sent message,
+/// so a value-free `Err` makes sqlx close it hard, as sqlx does for a broken
+/// connection; sqlx logs that error's text.
+async fn bounded_reset(reset: impl Future<Output = Result<(), sqlx::Error>>) -> Result<bool, sqlx::Error> {
     match tokio::time::timeout(RESET_TIMEOUT, reset).await {
-        Ok(Ok(())) => true,
-        Ok(Err(error)) => {
-            match ResetFailure::of(&error) {
-                ResetFailure::Code(code) => warn!(code = %code, "session reset failed; closing the connection"),
-                ResetFailure::Kind(kind) => warn!(kind = %kind, "session reset failed; closing the connection"),
+        Ok(Ok(())) => Ok(true),
+        Ok(Err(error)) => match ResetFailure::of(&error) {
+            ResetFailure::Code(code) => {
+                warn!(code = %code, "session reset failed; closing the connection");
+                Ok(false)
             }
-            false
-        }
+            ResetFailure::Kind(kind) => {
+                warn!(kind = %kind, "session reset failed; closing the connection");
+                Err(sqlx::Error::Protocol("session reset failed".into()))
+            }
+        },
         Err(_) => {
-            warn!("session reset did not finish within 5s; closing the connection");
-            false
+            warn!("session reset did not finish within 2s; closing the connection");
+            Err(sqlx::Error::Protocol("session reset timed out".into()))
         }
     }
 }
@@ -301,16 +322,9 @@ mod tests {
     use super::*;
 
     /// A database error that quotes a value, as a constraint error can.
-    #[derive(Debug)]
+    #[derive(Debug, thiserror::Error)]
+    #[error("Key (email)=(alice@example.com) already exists.")]
     struct QuotingError;
-
-    impl std::fmt::Display for QuotingError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("Key (email)=(alice@example.com) already exists.")
-        }
-    }
-
-    impl std::error::Error for QuotingError {}
 
     impl sqlx::error::DatabaseError for QuotingError {
         fn message(&self) -> &'static str {
@@ -370,19 +384,39 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn reset_that_never_finishes_closes_the_connection_after_5s() {
+    async fn reset_that_never_finishes_closes_the_connection_hard_after_2s() {
         let capture = Capture::default();
         let _guard = capture.install();
 
-        let reuse = bounded_reset(std::future::pending()).await;
+        let error = bounded_reset(std::future::pending())
+            .await
+            .expect_err("a hung reset must close the connection hard");
 
-        assert!(!reuse, "a hung reset must close the connection");
+        assert_eq!(
+            error.to_string(),
+            "encountered unexpected or invalid data: session reset timed out"
+        );
         let logs = capture.logs();
         assert!(logs.contains("WARN"), "{logs}");
         assert!(
-            logs.contains("session reset did not finish within 5s; closing the connection"),
+            logs.contains("session reset did not finish within 2s; closing the connection"),
             "{logs}"
         );
+    }
+
+    #[tokio::test]
+    async fn reset_that_breaks_the_connection_closes_it_hard_without_the_error_text() {
+        let capture = Capture::default();
+        let _guard = capture.install();
+
+        let error = bounded_reset(async { Err(sqlx::Error::Io(std::io::Error::other("alice@example.com"))) })
+            .await
+            .expect_err("a broken connection must close hard");
+
+        assert!(!error.to_string().contains("alice@example.com"), "{error}");
+        let logs = capture.logs();
+        assert!(logs.contains("kind=io"), "{logs}");
+        assert!(!logs.contains("alice@example.com"), "{logs}");
     }
 
     #[tokio::test]
@@ -390,7 +424,9 @@ mod tests {
         let capture = Capture::default();
         let _guard = capture.install();
 
-        let reuse = bounded_reset(async { Err(sqlx::Error::Database(Box::new(QuotingError))) }).await;
+        let reuse = bounded_reset(async { Err(sqlx::Error::Database(Box::new(QuotingError))) })
+            .await
+            .expect("a database error closes the connection gracefully");
 
         assert!(!reuse, "a failed reset must close the connection");
         let logs = capture.logs();
@@ -401,7 +437,7 @@ mod tests {
 
     #[tokio::test]
     async fn reset_that_succeeds_keeps_the_connection() {
-        assert!(bounded_reset(async { Ok(()) }).await);
+        assert!(bounded_reset(async { Ok(()) }).await.expect("reset succeeds"));
     }
 
     #[test]

@@ -418,6 +418,34 @@ async fn test_uses_default_pool_for_matching_database() {
 }
 
 #[tokio::test]
+async fn test_server_timeout_mapped_under_zero_on_read() {
+    // A role default survives the session reset, unlike a session `SET`.
+    let admin = single_connection_backend(0);
+    let role = "qt_read_timeout_role";
+    let password = "qt_read_timeout_pw";
+    admin
+        .write(format!("DROP ROLE IF EXISTS {role}"), None)
+        .await
+        .expect("drop role");
+    admin
+        .write(format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"), None)
+        .await
+        .expect("create role");
+    admin
+        .write(format!("ALTER ROLE {role} SET statement_timeout = '1s'"), None)
+        .await
+        .expect("set role timeout");
+    let backend = backend_with(&database::Config {
+        user: role.into(),
+        password: Some(password.into()),
+        ..single_connection_config(0)
+    });
+
+    let result = backend.read(slow_sql("qt_mapped_zero_read"), None, None, None).await;
+    assert_timed_out(&backend, result, "qt_mapped_zero_read").await;
+}
+
+#[tokio::test]
 async fn test_server_timeout_mapped_under_zero() {
     let backend = single_connection_backend(0);
     // One call: the session reset clears a `SET` before the next call.
@@ -5567,6 +5595,7 @@ async fn read_value(backend: &PostgresBackend, sql: &str) -> Value {
 #[tokio::test]
 async fn session_reset_clears_search_path() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     backend
         .write("SET search_path = pg_catalog".into(), None)
         .await
@@ -5574,6 +5603,12 @@ async fn session_reset_clears_search_path() {
 
     let path = read_value(&backend, "SELECT current_setting('search_path') AS v").await;
     assert_eq!(path, "\"$user\", public");
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
+}
+
+/// Reads the server process id, which a successful reset keeps.
+async fn backend_pid(backend: &PostgresBackend) -> Value {
+    read_value(backend, "SELECT pg_backend_pid() AS v").await
 }
 
 /// Runs `sql` through `write` and panics on an error.
@@ -5587,6 +5622,7 @@ async fn write_ok(backend: &PostgresBackend, sql: &str) {
 #[tokio::test]
 async fn session_reset_drops_temporary_tables() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "CREATE TEMPORARY TABLE session_reset_tmp (id int)").await;
 
     let count = read_value(
@@ -5595,11 +5631,13 @@ async fn session_reset_drops_temporary_tables() {
     )
     .await;
     assert_eq!(count, 0);
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_drops_prepared_statements() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "PREPARE session_reset_stmt AS SELECT 1").await;
 
     let count = read_value(
@@ -5608,11 +5646,13 @@ async fn session_reset_drops_prepared_statements() {
     )
     .await;
     assert_eq!(count, 0);
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_releases_advisory_locks() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "SELECT pg_advisory_lock(57101)").await;
 
     let count = read_value(
@@ -5621,11 +5661,13 @@ async fn session_reset_releases_advisory_locks() {
     )
     .await;
     assert_eq!(count, 0);
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_stops_listening() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "LISTEN session_reset_channel").await;
 
     let count = read_value(
@@ -5634,11 +5676,13 @@ async fn session_reset_stops_listening() {
     )
     .await;
     assert_eq!(count, 0);
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_forgets_sequence_values() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "CREATE SEQUENCE IF NOT EXISTS session_reset_seq").await;
     write_ok(&backend, "SELECT nextval('session_reset_seq')").await;
 
@@ -5646,11 +5690,13 @@ async fn session_reset_forgets_sequence_values() {
     write_ok(&backend, "DROP SEQUENCE session_reset_seq").await;
     let error = result.expect_err("lastval is undefined in a new session");
     assert!(error.to_string().contains("not yet defined"), "{error}");
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_restores_the_role() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(&backend, "DROP ROLE IF EXISTS session_reset_role").await;
     write_ok(&backend, "CREATE ROLE session_reset_role").await;
     write_ok(&backend, "SET ROLE session_reset_role").await;
@@ -5658,6 +5704,7 @@ async fn session_reset_restores_the_role() {
     let user = read_value(&backend, "SELECT current_user::text AS v").await;
     write_ok(&backend, "DROP ROLE session_reset_role").await;
     assert_eq!(user, single_connection_config(0).user.as_str());
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
@@ -5666,24 +5713,29 @@ async fn session_reset_keeps_read_only_mode() {
         read_only: true,
         ..single_connection_config(0)
     });
+    let pid = backend_pid(&backend).await;
     read_value(&backend, "SELECT 1 AS v").await;
 
     let setting = read_value(&backend, "SELECT current_setting('default_transaction_read_only') AS v").await;
     assert_eq!(setting, "on");
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_keeps_the_statement_timeout() {
     let backend = single_connection_backend(3);
+    let pid = backend_pid(&backend).await;
     session_timeout(&backend).await;
 
     let millis = session_timeout(&backend).await;
     assert!((2900..=3000).contains(&millis), "statement_timeout {millis} ms");
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 #[tokio::test]
 async fn session_reset_restores_time_zone_and_date_style() {
     let backend = single_connection_backend(0);
+    let pid = backend_pid(&backend).await;
     write_ok(
         &backend,
         "SELECT set_config('TimeZone', 'Europe/Vienna', false), set_config('DateStyle', 'German', false)",
@@ -5696,6 +5748,7 @@ async fn session_reset_restores_time_zone_and_date_style() {
     )
     .await;
     assert_eq!(settings, "UTC|ISO, MDY");
+    assert_eq!(backend_pid(&backend).await, pid, "the reset must keep the connection");
 }
 
 /// Captures log output written by `tracing_subscriber::fmt`.
