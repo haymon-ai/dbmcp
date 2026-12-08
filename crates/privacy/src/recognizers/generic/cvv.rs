@@ -25,6 +25,15 @@ const CONTEXT: &[&str] = &[
 /// not a year or id later in the same text (`cvv 123 exp 12/2027`).
 const PREFIX_WORDS: u16 = 2;
 
+/// SQL words after which a number is not the column's value.
+///
+/// Tool error messages quote SQL: in `cvv LIMIT 1000` or `cvv > 100 AND id =
+/// 1234` the number belongs to the next clause or predicate.
+const WINDOW_STOPS: &[&str] = &[
+    "limit", "offset", "fetch", "top", "rows", "and", "or", "where", "from", "select", "by", "on", "join", "union",
+    "having",
+];
+
 /// Build the `CVV` recognizer.
 ///
 /// # Panics
@@ -41,6 +50,7 @@ pub fn cvv() -> Recognizer {
         .with_category(Category::Financial)
         .with_context(CONTEXT)
         .with_prefix_words(PREFIX_WORDS)
+        .with_window_stops(WINDOW_STOPS)
 }
 
 #[cfg(test)]

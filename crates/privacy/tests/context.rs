@@ -186,6 +186,32 @@ fn numeric_cvv_under_a_card_keyword_column_is_redacted() {
 }
 
 #[test]
+fn checksum_valid_numbers_under_a_keyword_are_redacted() {
+    let mut rows = vec![json!({
+        "credit_card": 4_111_111_111_111_111_u64,
+        "sin": 130_692_544,
+        "nhs_number": 9_434_765_919_u64,
+    })];
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(
+        rows,
+        vec![json!({ "credit_card": "<CREDIT_CARD>", "sin": "<SIN_CA>", "nhs_number": "<NHS_NUMBER>" })]
+    );
+}
+
+#[test]
+fn numbers_under_a_parent_keyword_or_with_decimals_stay_numbers() {
+    let mut rows = vec![json!({
+        "address": { "lat": 52.52001, "floor": 12345 },
+        "shipping_cost": 12500.75,
+        "cvv_check": { "http_status": 200 },
+    })];
+    let expected = rows.clone();
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(rows, expected);
+}
+
+#[test]
 fn numbers_without_a_keyword_stay_numbers() {
     let mut rows = vec![json!({ "quantity": 123, "price": 4567.5, "id": 4_111_111_111_111_111_u64 })];
     let expected = rows.clone();
@@ -205,6 +231,12 @@ fn cvv_after_a_card_keyword_in_text_is_redacted() {
             "LINE 1: SELECT cvv FROM cards WHERE id = 1234",
             "LINE 1: SELECT cvv FROM cards WHERE id = 1234",
         ),
+        (
+            "syntax error near 'cvv LIMIT 1000' at line 1",
+            "syntax error near 'cvv LIMIT 1000' at line 1",
+        ),
+        ("WHERE cvv > 100 AND id = 1234", "WHERE cvv > <CVV> AND id = 1234"),
+        ("WHERE cvv = 123", "WHERE cvv = <CVV>"),
     ] {
         assert_eq!(redactor.redact_text(text).expect("redacts"), expected, "{text}");
     }

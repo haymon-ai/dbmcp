@@ -69,20 +69,20 @@ pub(crate) fn apply_context_boost(
     results
         .into_iter()
         .filter_map(|mut result| {
-            if result.score == MAX_SCORE && !result.explanation.requires_context {
-                return Some(result);
-            }
             let window = collect_window(
                 text,
                 result.start,
                 result.end,
                 recognizer.prefix_words().unwrap_or(settings.prefix_words),
                 settings.suffix_words,
+                recognizer.window_stops(),
             );
             match find_supportive_keyword(&window, external_context, keywords) {
                 Some(hit) if result.score < MAX_SCORE => boost(&mut result, hit, settings),
+                // Already certain: record the keyword, keep the score.
+                Some(hit) => result.explanation.supportive_keyword = Some(Cow::Borrowed(hit)),
                 None if result.explanation.requires_context => return None,
-                _ => {}
+                None => {}
             }
             Some(result)
         })
@@ -101,7 +101,7 @@ fn boost(result: &mut RecognizerResult, hit: &'static str, settings: &ContextSet
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
 }
 
-fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16) -> Vec<String> {
+fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16, stops: &[&str]) -> Vec<String> {
     let safe_start = safe_left_boundary(text, start);
     let safe_end = safe_right_boundary(text, end);
     let mut out = Vec::new();
@@ -112,6 +112,10 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let take = usize::from(prefix).saturating_add(1);
     let drop_n = prefix_words.len().saturating_sub(take);
     prefix_words.drain(..drop_n);
+    // A stop word between a keyword and the match cuts the keyword off.
+    if let Some(i) = prefix_words.iter().rposition(|w| stops.contains(&w.as_str())) {
+        prefix_words.drain(..=i);
+    }
     out.extend(prefix_words);
 
     // Slack-slot reaches into the leading characters of the match itself
@@ -225,14 +229,13 @@ mod tests {
     }
 
     #[test]
-    fn boost_skips_already_max_score() {
+    fn max_score_records_keyword_without_boost() {
         let rec = dummy_recognizer("R", &["phone"]);
         let text = "my phone 415";
-        let mut r = result(1.0, "R", 9, 12);
-        let out = apply_context_boost(text, vec![r.clone()], &rec, &[], &default_settings());
+        let out = apply_context_boost(text, vec![result(1.0, "R", 9, 12)], &rec, &[], &default_settings());
         assert_eq!(out[0].score, MAX_SCORE);
-        assert!(out[0].explanation.supportive_keyword.is_none());
-        let _ = &mut r;
+        assert_eq!(out[0].explanation.final_score, MAX_SCORE);
+        assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
     }
 
     #[test]

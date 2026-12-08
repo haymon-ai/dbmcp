@@ -52,6 +52,7 @@ pub struct Recognizer {
     category: Category,
     context: &'static [&'static str],
     prefix_words: Option<u16>,
+    window_stops: &'static [&'static str],
 }
 
 impl Recognizer {
@@ -73,6 +74,7 @@ impl Recognizer {
             category: Category::Personal,
             context: &[],
             prefix_words: None,
+            window_stops: &[],
         })
     }
 
@@ -129,6 +131,22 @@ impl Recognizer {
         self
     }
 
+    /// Words that cut the keyword window: a keyword before the last of them
+    /// in the window does not reach the match.
+    ///
+    /// Stops must be lowercase single words.
+    #[must_use]
+    pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
+        debug_assert!(
+            stops
+                .iter()
+                .all(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() && !c.is_uppercase())),
+            "window stops must be lowercase single words"
+        );
+        self.window_stops = stops;
+        self
+    }
+
     /// Recognizer's display name; surfaced in [`crate::AnalysisExplanation`].
     #[must_use]
     pub fn name(&self) -> &str {
@@ -162,6 +180,11 @@ impl Recognizer {
     /// Keyword window override set by [`Self::with_prefix_words`].
     pub(crate) fn prefix_words(&self) -> Option<u16> {
         self.prefix_words
+    }
+
+    /// Window stop words set by [`Self::with_window_stops`].
+    pub(crate) fn window_stops(&self) -> &'static [&'static str] {
+        self.window_stops
     }
 
     /// Analyze `text` and return the recognizer's own results, pre-overlap.

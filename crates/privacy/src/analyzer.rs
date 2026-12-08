@@ -296,9 +296,9 @@ mod tests {
     }
 
     #[test]
-    fn valid_validator_keeps_max_no_keyword() {
-        // Luhn-valid credit card with "card" nearby. Context boost must
-        // not claim a supportive keyword because score is already MAX.
+    fn valid_validator_keeps_max_and_records_keyword() {
+        // Luhn-valid credit card with "card" nearby: the score stays MAX and
+        // the keyword is recorded.
         let p = Pattern::new("credit_card", r"\b\d{16}\b", Score::from_static(0.3)).expect("static");
         let rec = Recognizer::new(Entity::CreditCard, vec![p])
             .expect("non-empty")
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].score, MAX_SCORE);
         assert_eq!(out[0].explanation.validation, ValidationOutcome::Valid);
-        assert!(out[0].explanation.supportive_keyword.is_none());
+        assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("card"));
     }
 
     #[test]

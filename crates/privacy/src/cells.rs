@@ -2,8 +2,10 @@
 //!
 //! Cell `i` of every row is redacted by the plan's position `i`:
 //!
-//! - `Global`: global detection over every string leaf and every object key
-//!   inside the value, with the column name as context, exactly like
+//! - `Global`: global detection over every string leaf, every object key
+//!   and every integer leaf inside the value (an integer is rewritten into
+//!   a string only when its nearest key holds a keyword backing a match over
+//!   the whole value), with the column name as context, exactly like
 //!   [`Redactor::apply`] on the row object.
 //! - `Action`: every non-null value is replaced whole by the rule's operator,
 //!   labelled with its entity. A string is rewritten from its text, anything

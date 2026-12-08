@@ -69,7 +69,7 @@ See [Data types](/privacy/data-types) for every entity type and [Machine Learnin
 
 ## Nested JSON values
 
-Redaction walks every string leaf in `json` and `jsonb` columns (and any other column the backend hands the server as a structured `serde_json::Value::Object` or `Value::Array`). A sensitive string redacts identically whether it arrives as a plain `text` column, a JSON literal cast to `text`, or a leaf nested inside a `jsonb` value at any depth. Numbers are scanned too, but only a value backed by a keyword in its column name or key path is rewritten, into a string: a `cvv SMALLINT` column redacts like a `cvv TEXT` one. Other numbers, booleans, `null` and the JSON shape (array indexes, container ordering) are preserved.
+Redaction walks every string leaf in `json` and `jsonb` columns (and any other column the backend hands the server as a structured `serde_json::Value::Object` or `Value::Array`). A sensitive string redacts identically whether it arrives as a plain `text` column, a JSON literal cast to `text`, or a leaf nested inside a `jsonb` value at any depth. Integers are scanned too, but one is rewritten, into a string, only when a match covers the whole value and a keyword in its own column name or key backs it: a `cvv SMALLINT` column redacts like a `cvv TEXT` one, while a keyword on a parent key does not count. Other integers, decimals, booleans, `null` and the JSON shape (array indexes, container ordering) are preserved.
 
 ### Object keys
 
