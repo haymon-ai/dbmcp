@@ -250,7 +250,7 @@ impl Visitor for DataModifyingQueryChecker {
     }
 }
 
-/// Functions that read or write server files, mutate state, or reach the network.
+/// Functions that read or write server files, mutate state, reach the network, or run SQL text.
 ///
 /// Matched case-insensitively against the last segment of the function name.
 const DANGEROUS_FUNCTIONS: &[&str] = &[
@@ -284,6 +284,17 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate64",
     "lo_unlink",
     "setval",
+    // Run SQL passed as text, outside the statement's own validation.
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "ts_stat",
+    // Blocked under every overload, the safe `tsquery` form included.
+    "ts_rewrite",
+    "connectby",
+    "xpath_table",
+    // The function form of `SET`.
+    "set_config",
     // SQLite (CLI / extension functions)
     "readfile",
     "writefile",
@@ -293,6 +304,8 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
 /// Function name prefixes blocked in addition to [`DANGEROUS_FUNCTIONS`].
 const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
     "dblink",
+    // `tablefunc`: runs SQL passed as text
+    "crosstab",
     // PostgreSQL session locks
     "pg_advisory",
     "pg_try_advisory",
@@ -950,6 +963,20 @@ mod tests {
             "SELECT pg_drop_replication_slot('s')",
             "SELECT pg_stat_reset()",
             "SELECT pg_log_backend_memory_contexts(1)",
+            // PostgreSQL functions that run SQL passed as text
+            "SELECT query_to_xml('SELECT 1', true, false, '')",
+            "SELECT query_to_xmlschema('SELECT 1', true, false, '')",
+            "SELECT query_to_xml_and_xmlschema('SELECT 1', true, false, '')",
+            "SELECT pg_catalog.query_to_xml('SELECT 1', true, false, '')",
+            "SELECT ts_stat('SELECT 1')",
+            "SELECT * FROM ts_stat('SELECT 1')",
+            "SELECT ts_rewrite('a & b'::tsquery, 'a'::tsquery, 'c'::tsquery)",
+            "SELECT * FROM crosstab('SELECT 1') AS ct(a text, b int)",
+            "SELECT * FROM crosstab2('SELECT 1')",
+            "SELECT * FROM crosstab_float8_5_cols('SELECT 1')",
+            "SELECT * FROM connectby('t', 'id', 'parent', '1', 0) AS c(id text, parent text, level int)",
+            "SELECT * FROM xpath_table('id', 'doc', 't', '/a', 'true') AS x(id int, a text)",
+            "SELECT set_config('work_mem', '1MB', false)",
         ] {
             for (name, result) in [
                 ("MySQL", validate_read(sql, Dialect::Mysql)),
@@ -968,6 +995,10 @@ mod tests {
             validate_read("SELECT pg_read_file('/etc/passwd')", Dialect::Postgres),
             Err(SqlError::DangerousFunctionBlocked(f)) if f == "pg_read_file"
         );
+        assert_matches!(
+            validate_read("SELECT set_config('work_mem', '1MB', false)", Dialect::Postgres),
+            Err(SqlError::DangerousFunctionBlocked(f)) if f == "set_config"
+        );
     }
 
     #[test]
@@ -977,6 +1008,8 @@ mod tests {
             "SELECT setval_count FROM users",
             "SELECT * FROM generate_series(1, 10)",
             "SELECT nextval_hint, upper(name) FROM users",
+            "SELECT current_setting('work_mem')",
+            "SELECT crosstab_total FROM t",
         ] {
             assert!(
                 validate_read(sql, Dialect::Postgres).is_ok(),
