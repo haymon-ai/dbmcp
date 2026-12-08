@@ -4,8 +4,10 @@
 //! - `BANK_CODE` (`bank_code_usa`): 9 digits with no checksum; a value that
 //!   fails the checksum gets this label, because `ROUTING_NUMBER_US` drops it.
 
-use crate::recognizers::families::ROUTING_CONTEXT;
 use crate::recognizers::prelude::*;
+
+/// Context keywords for US routing numbers.
+const CONTEXT: &[&str] = &["aba", "routing", "abarouting", "bankrouting"];
 
 /// Build the `ROUTING_NUMBER_US` recognizer.
 ///
@@ -22,7 +24,7 @@ pub fn routing_number_usa() -> Recognizer {
         .with_name("RoutingNumberUsaRecognizer")
         .with_validator(Validator::AbaRoutingUsa)
         .with_category(Category::Financial)
-        .with_context(ROUTING_CONTEXT)
+        .with_context(CONTEXT)
 }
 
 /// Words that end the `BANK_CODE` keyword window: a 9-digit value after them is an account number.
@@ -42,16 +44,17 @@ pub fn bank_code_usa() -> Recognizer {
         .expect("non-empty pattern list")
         .with_name("BankCodeUsaRecognizer")
         .with_category(Category::Financial)
-        .with_context(ROUTING_CONTEXT)
+        .with_context(CONTEXT)
         .with_window_stops(BANK_CODE_WINDOW_STOPS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{bank_code_usa, routing_number_usa};
+    use crate::recognizers::Recognizer;
 
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        routing_number_usa()
+    fn results(recognizer: &Recognizer, text: &'static str) -> Vec<(&'static str, f32)> {
+        recognizer
             .analyze(text)
             .into_iter()
             .map(|r| (&text[r.start..r.end], r.score.as_f32()))
@@ -71,19 +74,16 @@ mod tests {
             ("", &[]),
         ];
         for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
+            assert_eq!(
+                results(&routing_number_usa(), input),
+                expected.to_vec(),
+                "input {input:?}"
+            );
         }
     }
 
     #[test]
     fn recognizes_bank_code_usa() {
-        let results = |text: &'static str| -> Vec<(&str, f32)> {
-            bank_code_usa()
-                .analyze(text)
-                .into_iter()
-                .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-                .collect()
-        };
         let cases: &[(&str, &[(&str, f32)])] = &[
             ("bank routing 123456789", &[("123456789", 0.1)]),
             ("bank routing 021000021", &[("021000021", 0.1)]),
@@ -93,7 +93,7 @@ mod tests {
             ("", &[]),
         ];
         for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
+            assert_eq!(results(&bank_code_usa(), input), expected.to_vec(), "input {input:?}");
         }
     }
 }

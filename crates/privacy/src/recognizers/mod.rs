@@ -44,6 +44,18 @@ pub use usa::{
     routing_number_usa, ssn_usa, tax_id_ein_usa,
 };
 
+/// Debug-asserts every entry of a keyword list is non-empty and lowercase.
+fn debug_assert_keywords(words: &[&str], caller: &str) {
+    debug_assert!(
+        words.iter().all(|w| !w.is_empty()),
+        "{caller}: entries must be non-empty"
+    );
+    debug_assert!(
+        words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
+        "{caller}: entries must be lowercase"
+    );
+}
+
 /// Generic regex/checksum recognizer used by every built-in entity type.
 #[derive(Debug)]
 pub struct Recognizer {
@@ -113,14 +125,7 @@ impl Recognizer {
     /// Debug-asserts every keyword is non-empty and lowercase.
     #[must_use]
     pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
-        debug_assert!(
-            words.iter().all(|w| !w.is_empty()),
-            "Recognizer::with_context: keyword entries must be non-empty"
-        );
-        debug_assert!(
-            words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
-            "Recognizer::with_context: keyword entries must be lowercase"
-        );
+        debug_assert_keywords(words, "Recognizer::with_context");
         self.context = words;
         self
     }
@@ -138,14 +143,7 @@ impl Recognizer {
     /// Debug-asserts every cue is non-empty and lowercase.
     #[must_use]
     pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
-        debug_assert!(
-            words.iter().all(|w| !w.is_empty()),
-            "Recognizer::with_cues: cue entries must be non-empty"
-        );
-        debug_assert!(
-            words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
-            "Recognizer::with_cues: cue entries must be lowercase"
-        );
+        debug_assert_keywords(words, "Recognizer::with_cues");
         self.cues = words;
         self
     }

@@ -135,13 +135,15 @@ fn collapse_families(spans: Vec<(usize, RecognizerResult)>) -> Vec<(usize, Recog
     let mut rest = spans.into_iter().peekable();
     while let Some(first) = rest.next() {
         let extent = (first.1.start, first.1.end);
+        if !matches!(rest.peek(), Some((_, r)) if (r.start, r.end) == extent) {
+            out.push(first);
+            continue;
+        }
         let mut group = vec![first];
         while let Some(next) = rest.next_if(|(_, r)| (r.start, r.end) == extent) {
             group.push(next);
         }
-        if group.len() > 1 {
-            collapse_group(&mut group);
-        }
+        collapse_group(&mut group);
         out.extend(group);
     }
     out
@@ -155,34 +157,19 @@ fn collapse_group(group: &mut Vec<(usize, RecognizerResult)>) {
         .min_by(|a, b| strength(a, b))
         .map(|r| (r.detector, r.score))
         .expect("group is not empty");
-    let is_top = |r: &RecognizerResult| (r.detector, r.score) == top;
-    let mut families: Vec<Entity> = group
-        .iter()
-        .filter(|(_, r)| is_top(r))
-        .filter_map(|(_, r)| r.entity_type.neutral())
-        .collect();
-    families.sort_unstable();
-    families.dedup();
-    for family in families {
-        let member = |r: &RecognizerResult| is_top(r) && r.entity_type.neutral() == Some(family);
-        if group.iter().filter(|(_, r)| member(r)).count() < 2 {
-            continue;
+    let mut members: BTreeMap<Entity, Vec<usize>> = BTreeMap::new();
+    for (i, r) in group.iter() {
+        if let Some(family) = r.entity_type.neutral().filter(|_| (r.detector, r.score) == top) {
+            members.entry(family).or_default().push(*i);
         }
-        let keep = group
-            .iter()
-            .filter(|(_, r)| member(r))
-            .map(|&(i, _)| i)
-            .min()
-            .expect("two or more members");
+    }
+    for (family, indices) in members.into_iter().filter(|(_, indices)| indices.len() > 1) {
+        let keep = *indices.iter().min().expect("two or more members");
         group.retain_mut(|(i, r)| {
-            if !member(r) {
-                return true;
-            }
             if *i == keep {
                 r.entity_type = family;
-                return true;
             }
-            false
+            *i == keep || !indices.contains(i)
         });
     }
 }

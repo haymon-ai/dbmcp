@@ -1,13 +1,11 @@
 //! `Hash` operator: keyed token `<{TYPE}_{16 hex}>` per detected span.
 //!
 //! The suffix is the first 8 bytes of HMAC-SHA-256 under the operator's key,
-//! taken over `family ‖ 0x00 ‖ span`, where `family` is
-//! `entity.neutral().unwrap_or(entity).as_str()`. The span bytes are used as
+//! taken over `family ‖ 0x00 ‖ span`, where `family` is the neutral label
+//! ([`Entity::neutral`]), else the entity name. The span bytes are used as
 //! given, with no canonicalisation, so equal stored text gives equal tokens.
-//! The entity family is part of the identity: a family member is hashed under
-//! its neutral name (`Entity::neutral`), so one text gets one suffix under
-//! every label of its family. One text under two unrelated types gives two
-//! unrelated tokens. The token prefix is always the real entity name.
+//! One text gets one suffix under every label of its family, and two
+//! unrelated tokens under two unrelated types. The token prefix is always the real entity name.
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;

@@ -136,7 +136,7 @@ pub enum Entity {
     BankAccount,
     /// `BANK_CODE` — sort, branch, routing, or bank code of any country.
     ///
-    /// One example is the German BLZ. Also the neutral label of the
+    /// Covers codes such as the German BLZ. Also the neutral label of the
     /// `ROUTING_NUMBER_US` and `SORT_CODE_UK` family.
     BankCode,
     /// `PAYMENT_TOKEN` — rule-only: payment provider reference to a stored method or agreement.
@@ -235,11 +235,6 @@ impl Entity {
     ];
 
     /// Neutral label of this entity's country family, or `None` outside a family.
-    ///
-    /// A family is the country members of one neutral entity: `PASSPORT_*` of
-    /// [`Entity::Passport`], `BANK_ACCOUNT_*` of [`Entity::BankAccount`], and
-    /// `ROUTING_NUMBER_US` and `SORT_CODE_UK` of [`Entity::BankCode`]. A neutral
-    /// entity is not a member of a family, so it returns `None`.
     #[must_use]
     pub const fn neutral(self) -> Option<Entity> {
         match self {

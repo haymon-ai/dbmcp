@@ -51,7 +51,6 @@ pub struct AnalysisExplanation {
     /// recognizer carries no context list.
     ///
     /// A country cue, when present, takes precedence over a generic keyword.
-    /// The score then includes `cue_factor`.
     pub supportive_keyword: Option<Cow<'static, str>>,
     /// Whether the pattern drops matches no context keyword supports.
     pub requires_context: bool,

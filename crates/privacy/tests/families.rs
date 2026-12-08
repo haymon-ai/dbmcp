@@ -128,10 +128,6 @@ fn hash_gives_one_suffix_per_family() {
     let neutral = rows[1]["passport_number"].as_str().expect("string cell");
     let suffix = |token: &str| token[token.len() - 17..token.len() - 1].to_string();
     assert!(uk.starts_with("<PASSPORT_UK_"), "{uk}");
-    assert!(
-        neutral.starts_with("<PASSPORT_") && !neutral.starts_with("<PASSPORT_UK_"),
-        "{neutral}"
-    );
-    assert_eq!(neutral.len(), "<PASSPORT_".len() + 17, "{neutral}");
+    assert_eq!(&neutral[..neutral.len() - 17], "<PASSPORT_", "{neutral}");
     assert_eq!(suffix(uk), suffix(neutral));
 }

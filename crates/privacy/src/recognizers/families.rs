@@ -18,6 +18,3 @@ pub(crate) const BANK_ACCOUNT_CONTEXT: &[&str] = &[
     "savings",
     "debit",
 ];
-
-/// Generic context words of US routing numbers in the `BANK_CODE` family.
-pub(crate) const ROUTING_CONTEXT: &[&str] = &["aba", "routing", "abarouting", "bankrouting"];

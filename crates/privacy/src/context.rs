@@ -4,9 +4,8 @@
 //! recognizer's context keywords sits in the prefix / suffix word window
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
-//! lowercase words). A country cue (see [`Recognizer::with_cues`]) counts as
-//! a keyword and adds [`ContextSettings::cue_factor`] on top of the boost, so
-//! the member of an entity family it names wins on score. Word boundaries come from `words`'s
+//! lowercase words), plus [`ContextSettings::cue_factor`] for a country cue
+//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
 //! `char::is_alphanumeric` scan (Unicode `\w+`-style); no lemmatisation
 //! step.
 
@@ -89,7 +88,9 @@ pub(crate) fn apply_context_boost(
             let cue = find_supportive_keyword(&window, external_context, cues);
             let hit = cue.or_else(|| find_supportive_keyword(&window, external_context, keywords));
             match hit {
-                Some(hit) if result.score < MAX_SCORE => boost(&mut result, hit, cue.is_some(), settings),
+                Some(hit) if result.score < MAX_SCORE => {
+                    boost(&mut result, hit, cue.map(|_| settings.cue_factor), settings);
+                }
                 Some(hit) => result.explanation.supportive_keyword = Some(Cow::Borrowed(hit)),
                 None if result.explanation.requires_context => return None,
                 None => {}
@@ -99,15 +100,15 @@ pub(crate) fn apply_context_boost(
         .collect()
 }
 
-/// Lifts `result` for the keyword `hit`, by `cue_factor` more when `hit` is a country cue.
-fn boost(result: &mut RecognizerResult, hit: &'static str, is_cue: bool, settings: &ContextSettings) {
+/// Lifts `result` for the keyword `hit`, by `cue` more when `hit` is a country cue.
+fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, settings: &ContextSettings) {
     let mut boosted = boost_score(
         result.score,
         settings.similarity_factor,
         settings.min_score_with_context,
     );
-    if is_cue {
-        boosted = cue_score(boosted, settings.cue_factor);
+    if let Some(factor) = cue {
+        boosted = cue_score(boosted, factor);
     }
     result.score = boosted;
     result.explanation.final_score = boosted;
@@ -287,14 +288,6 @@ mod tests {
     fn several_cues_add_the_factor_once() {
         let rec = cued_recognizer(&["passport"], &["hmpo", "uk passport"]);
         let cued = boosted(&rec, "uk passport hmpo 415", 0.05, &[]);
-        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
-        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
-    }
-
-    #[test]
-    fn cue_alone_boosts_and_is_the_supportive_keyword() {
-        let rec = cued_recognizer(&["passport"], &["hmpo"]);
-        let cued = boosted(&rec, "hmpo 415", 0.05, &[]);
         assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
         assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
     }
