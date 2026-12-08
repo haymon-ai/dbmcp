@@ -98,7 +98,7 @@ pub enum Entity {
     TaxIdDe,
     /// `TAX_NUMBER_DE` — German Steuernummer.
     TaxNumberDe,
-    /// `POSTCODE` — postal code of any country (5-digit form).
+    /// `POSTCODE` — postal code of any country (5-digit form, or US ZIP+4).
     Postcode,
     /// `DATE_OF_BIRTH` — birth date, surfaced only in a birth-keyword context.
     DateOfBirth,

@@ -99,6 +99,14 @@ const REDACTED: &[(&str, &str, &str)] = &[
     // Keywords of both kinds: the column says `address`, the text says `Straße`.
     ("address", "Straße 5, 10115 Berlin", "POSTCODE_DE"),
     ("zip", "00501", "POSTCODE"),
+    // ZIP+4 near both an SSN and a postcode keyword: a valid SSN wins, others stay POSTCODE.
+    ("notes", "SSN or zip 10583-1712", "US_SSN"),
+    ("notes", "SSN or zip 95083-1712", "POSTCODE"),
+    // ZIP+4 under a German keyword only: still one POSTCODE span.
+    ("plz", "94105-1234", "POSTCODE"),
+    // Codes the German pattern rejects: the generic one takes them under German keywords.
+    ("plz", "99999", "POSTCODE"),
+    ("plz", "00501", "POSTCODE"),
     ("notes", "social insurance 046454286", "SIN_CA"),
     // camelCase and PascalCase column names split into keywords.
     ("socialSecurityNumber", "078051121", "US_SSN"),

@@ -1,12 +1,11 @@
 //! `POSTCODE_DE` recognizer (Postleitzahl / PLZ, keyword context required).
 //!
-//! German keywords only; generic ones (`zip`, `address`, `adresse`) gate
-//! `POSTCODE`. Ties between the two are settled in `recognizers::all()`.
+//! German keywords only; ties with `POSTCODE` are settled in `recognizers::all()`.
 
 use crate::recognizers::prelude::*;
 
 /// Context keywords for DE Postleitzahl.
-const CONTEXT: &[&str] = &[
+pub(crate) const CONTEXT: &[&str] = &[
     "plz",
     "postleitzahl",
     "postanschrift",

@@ -21,6 +21,7 @@ pub use license_plate::license_plate_deu;
 pub use lifetime_physician_number::lifetime_physician_number_deu;
 pub use medical_practice_id::medical_practice_id_deu;
 pub use passport::passport_deu;
+pub(crate) use postcode::CONTEXT as POSTCODE_DE_CONTEXT;
 pub use postcode::postcode_deu;
 pub use social_security::social_security_deu;
 pub use tax_id::tax_id_deu;
