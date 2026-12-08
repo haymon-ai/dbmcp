@@ -3758,7 +3758,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
         "CREATE TABLE ro_probe (id int)",
         "CREATE OR REPLACE FUNCTION ro_probe_writer() RETURNS int LANGUAGE sql VOLATILE \
          AS $$ INSERT INTO ro_probe VALUES (1) RETURNING 1 $$",
-        // `read` refuses `set_config` by name; a wrapper hides the name from validation.
+        // A wrapper hides `set_config` from validation.
         "CREATE OR REPLACE FUNCTION ro_probe_unlock() RETURNS text LANGUAGE sql VOLATILE \
          AS $$ SELECT set_config('transaction_read_only', 'off', true) $$",
         "DROP SEQUENCE IF EXISTS ro_probe_seq",
@@ -3828,7 +3828,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
 
 #[tokio::test]
 async fn test_read_only_discards_session_settings() {
-    // `read` refuses `set_config` by name; a wrapper hides the name, so the rollback must undo it.
+    // A wrapper hides `set_config` from validation, so the rollback must undo it.
     let writer = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     writer
         .write(
@@ -4573,10 +4573,8 @@ async fn column_rules_refuse_quoted_session_information_names() {
 #[tokio::test]
 async fn column_rules_refuse_unknown_functions() {
     let backend = backend_with_rules(100);
-    for query in ["SELECT no_such_function(name) FROM users"] {
-        let refusal = ruled_refusal(&backend, query).await;
-        assert!(refusal.contains("column policy"), "{query}: {refusal}");
-    }
+    let refusal = ruled_refusal(&backend, "SELECT no_such_function(name) FROM users").await;
+    assert!(refusal.contains("column policy"), "{refusal}");
 }
 
 #[tokio::test]

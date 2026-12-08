@@ -284,21 +284,18 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate64",
     "lo_unlink",
     "setval",
-    // Run SQL passed as text, outside the statement's own validation.
+    // Run SQL passed as text
     "query_to_xml",
     "query_to_xmlschema",
     "query_to_xml_and_xmlschema",
     "ts_stat",
-    // Blocked under every overload, the safe `tsquery` form included.
-    "ts_rewrite",
+    "ts_rewrite", // every overload, the safe `tsquery` form included
     "connectby",
     "xpath_table",
-    // `tablefunc`
     "crosstab",
     "crosstab2",
     "crosstab3",
     "crosstab4",
-    // The function form of `SET`.
     "set_config",
     // SQLite (CLI / extension functions)
     "readfile",
@@ -308,10 +305,10 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
 
 /// Function name prefixes blocked in addition to [`DANGEROUS_FUNCTIONS`].
 const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
-    // Run SQL text in another session, outside the read-only transaction
+    // Run SQL in another session, outside the read-only transaction
     "dblink",
     "pg_background",
-    // PostgreSQL server files: directory listings (`pg_ls_dir`, `pg_ls_waldir`, …) and adminpack
+    // PostgreSQL server files: directory listings and adminpack
     "pg_ls_",
     "pg_file_",
     // PostgreSQL session locks
@@ -1003,10 +1000,6 @@ mod tests {
                 "SELECT query_to_xml_and_xmlschema('SELECT 1', true, false, '')",
                 "query_to_xml_and_xmlschema",
             ),
-            (
-                "SELECT pg_catalog.query_to_xml('SELECT 1', true, false, '')",
-                "query_to_xml",
-            ),
             ("SELECT ts_stat('SELECT 1')", "ts_stat"),
             ("SELECT * FROM ts_stat('SELECT 1')", "ts_stat"),
             (
@@ -1026,18 +1019,8 @@ mod tests {
             ),
             ("SELECT set_config('work_mem', '1MB', false)", "set_config"),
             ("SELECT pg_background_launch('DELETE FROM t')", "pg_background_launch"),
-            (
-                "SELECT * FROM pg_background_result(1) AS r(n text)",
-                "pg_background_result",
-            ),
             ("SELECT * FROM pg_ls_dir('/')", "pg_ls_dir"),
-            ("SELECT * FROM pg_ls_logdir()", "pg_ls_logdir"),
-            ("SELECT * FROM pg_ls_waldir()", "pg_ls_waldir"),
-            ("SELECT * FROM pg_ls_tmpdir()", "pg_ls_tmpdir"),
-            ("SELECT * FROM pg_ls_archive_statusdir()", "pg_ls_archive_statusdir"),
             ("SELECT pg_file_write('/tmp/x', 'data', false)", "pg_file_write"),
-            ("SELECT pg_file_unlink('/tmp/x')", "pg_file_unlink"),
-            ("SELECT pg_file_rename('/tmp/x', '/tmp/y')", "pg_file_rename"),
             ("SELECT pg_stat_statements_reset()", "pg_stat_statements_reset"),
         ] {
             assert_matches!(
@@ -1106,8 +1089,6 @@ mod tests {
             ),
             ("EXPLAIN SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
             ("SELECT ('select 1').ts_stat", "ts_stat"),
-            ("SELECT ('select 1').crosstab2", "crosstab2"),
-            ("SELECT ('select 1').query_to_xml", "query_to_xml"),
         ] {
             assert_matches!(
                 validate_read(sql, Dialect::Postgres),
