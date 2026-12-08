@@ -72,7 +72,8 @@ impl Model {
     /// # Errors
     ///
     /// Returns [`Error::Load`] when any artifact is missing or unreadable,
-    /// `config.json` lacks a usable `id2label`, or the ONNX session fails.
+    /// `config.json` lacks a usable `id2label`, the ONNX session fails, or the
+    /// first output declares a fixed class count other than the `id2label` length.
     pub fn load(model_dir: &Path) -> Result<Self, Error> {
         let raw = std::fs::read_to_string(model_dir.join("config.json"))
             .map_err(|e| Error::Load(format!("config.json: {e}")))?;
@@ -100,6 +101,20 @@ impl Model {
             .commit_from_file(model_dir.join("model.onnx"))
             .map_err(|e| Error::Load(format!("model.onnx: {e}")))?;
         let needs_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
+        // A dynamic (-1) class dimension is left to the per-call shape check.
+        if let Some(&classes) = session
+            .outputs()
+            .first()
+            .and_then(|output| output.dtype().tensor_shape())
+            .and_then(|shape| shape.last())
+            && classes >= 0
+            && usize::try_from(classes).ok() != Some(labels.len())
+        {
+            return Err(Error::Load(format!(
+                "model.onnx: logits classes {classes}, config.json id2label has {}",
+                labels.len()
+            )));
+        }
 
         Ok(Self {
             session: Mutex::new(session),
@@ -271,8 +286,17 @@ mod tests {
     }
 
     #[test]
-    fn extra_logit_class_fails_the_call() {
-        let err = analyze("extra_class").expect_err("logits wider than id2label must fail the call");
+    fn declared_extra_class_fails_the_load() {
+        let err = analyze("extra_class").expect_err("a declared class count unlike id2label must fail the load");
+        assert!(
+            matches!(&err, Error::Load(msg) if msg.contains("logits classes")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn dynamic_extra_class_fails_the_call() {
+        let err = analyze("dynamic_extra_class").expect_err("logits wider than id2label must fail the call");
         assert!(
             matches!(&err, Error::Inference(msg) if msg.contains("logits shape")),
             "{err}"
