@@ -82,6 +82,7 @@ Behaviour notes:
 - **Category-aware.** The NER pass respects `privacy.categories`: `PERSON`, `ORGANIZATION`, and `NATIONALITY_RELIGION_POLITICS` are emitted only when `personal` is selected; `LOCATION` and `FACILITY` only when `contact` is. With no subset (the default), all apply. When the subset selects neither category, the model is not loaded at all.
 - **Codes are skipped.** Models trained on news text tag codes as organizations or locations with high confidence. An `ORGANIZATION`, `LOCATION`, or `FACILITY` match is therefore not redacted when it is:
   - A single letter or digit, such as the `K` in an ID like `K-1042`.
+  - Part of one word, possibly joined by `-`, that mixes letters and digits like an ID: two or more digits, or one digit in a word of four or more characters all in one case. Examples are an access key `AKIA4QX7TPL2`, a licence plate `W-48213K`, or a bank code `MARKDEF1`. Names such as `3M`, `B2B`, or `7-Eleven` are still redacted, and so are all-letter words in capitals, such as `SIEMENS`.
   - A listed code: every word is, in capitals, an ISO 3166 country code (`AT`, `AUT`), an ISO 4217 currency code (`EUR`), an ISO 639-1 language code (`EN`), or a SQL keyword (`AS`, `CREATE VIEW` in a view definition). Other acronyms, such as `IBM` or `NYC`, are still redacted.
   - Part of a namespaced identifier: two or more capitalised words joined by `\` or `::`, such as `App\Model\Order` or `Foo::Bar`. Paths such as `C:\Users\…` are still checked.
 

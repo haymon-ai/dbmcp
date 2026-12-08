@@ -39,9 +39,12 @@ fn entity_for_core(core: &str) -> Option<Entity> {
 /// Reports whether an `entity` span at `text[start..end]` looks like a code.
 ///
 /// Only `ORGANIZATION`, `LOCATION`, and `FACILITY` spans are checked; a
-/// `PERSON` or NRP span is always kept. Three shapes count:
+/// `PERSON` or NRP span is always kept. Four shapes count:
 ///
 /// - A single letter or digit (`K` in `K-1042`).
+/// - Part of a word (word characters and `-`) holding a letter and either two
+///   digits, or one digit among four or more characters in a single case
+///   (`AKIA4QX7TPL2`, `W-48213K`, `MARKDEF1`; not `3M`, `B2B`, `7-Eleven`).
 /// - Every word is a listed code from [`crate::codes`] (`AT`, `EUR`, `AS`).
 /// - Part of a namespaced identifier: two or more segments joined by `\` or
 ///   `::`, each starting with a capital or `_` (`App\Model\Order`,
@@ -56,6 +59,18 @@ fn code_like(text: &str, start: usize, end: usize, entity: Entity) -> bool {
     };
     if span.chars().filter(|c| c.is_alphanumeric()).count() <= 1 {
         return true;
+    }
+    let joined = |c: char| is_word_char(c) || c == '-';
+    if span.chars().all(joined) {
+        let from = text[..start].trim_end_matches(joined).len();
+        let to = text.len() - text[end..].trim_start_matches(joined).len();
+        let word = &text[from..to];
+        let digits = word.chars().filter(|c| c.is_numeric()).count();
+        let one_case = !(word.contains(char::is_uppercase) && word.contains(char::is_lowercase));
+        let long = word.chars().filter(|c| c.is_alphanumeric()).count() >= 4;
+        if word.contains(char::is_alphabetic) && (digits >= 2 || digits == 1 && one_case && long) {
+            return true;
+        }
     }
     if span
         .split_whitespace()
@@ -244,6 +259,26 @@ mod tests {
             ("CREATE VIEW v AS SELECT 1", "CREATE VIEW", true),
             ("K-ORD-000011", "K", true),
             ("P. Schmidt GmbH", "P.", true),
+            // Part of a word mixing letters and digits.
+            ("AKIA4QX7TPL2", "AKIA4QX7TPL2", true),
+            ("AKIA4QX7TPL2", "AKIA", true),
+            ("plate W-48213K", "W", true),
+            ("plate W-48213K", "48213K", true),
+            ("ref ab12cd", "ab12cd", true),
+            ("AKIAXURBKNH6PSNV", "AKIAXURBKNH6PSNV", true),
+            ("MARKDEF1", "MARKDEF1", true),
+            ("ref ab1cd", "ab1cd", true),
+            ("3M", "3M", false),
+            ("B2B", "B2B", false),
+            ("7-Eleven", "Eleven", false),
+            ("1&1", "1&1", false),
+            ("Formula1", "Formula1", false),
+            ("Siemens AG 2024", "Siemens AG 2024", false),
+            ("Siemens,2024", "Siemens", false),
+            ("Vienna 1010", "Vienna", false),
+            ("NVIDIA", "NVIDIA", false),
+            ("MEUSBURGER", "MEUSBURGER", false),
+            ("DEUTDEFF", "DEUTDEFF", false),
             // Acronyms and names that are not codes.
             ("IBM", "IBM", false),
             ("Contract signed with BP", "BP", false),
