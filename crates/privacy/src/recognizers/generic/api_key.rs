@@ -3,9 +3,9 @@
 //! Per FR-204 / clarification 2026-05-06 Q5: five named providers only — AWS
 //! access key, AWS secret access key, `GitHub` PAT, Stripe live keys, Google
 //! API, `OpenAI`. No generic high-entropy fallback. AWS secret is weak on its
-//! own (the regex alone matches any 40-char base64 string); the context-aware
-//! confidence boost lifts it whenever a keyword like `aws_secret_access_key`
-//! sits in the surrounding window.
+//! own (the regex alone matches any 40-char base64 run), so it counts only
+//! after a secret-key keyword such as `aws_secret_access_key`, and its
+//! validator skips low-entropy values and AWS's documented example keys.
 
 use crate::recognizers::prelude::*;
 
@@ -30,25 +30,53 @@ pub fn api_key_strong() -> Recognizer {
         .with_category(Category::DigitalIdentity)
 }
 
+/// Context keywords for AWS secret access keys.
+///
+/// Underscored forms match inline text such as `AWS_SECRET_ACCESS_KEY=…`
+/// (text words keep `_`); spaced forms match column names, JSON keys and
+/// prose; glued forms match camelCase text such as `aws.secretKey=…` (text
+/// words are not split at camelCase) and all-lowercase column names.
+const AWS_SECRET_CONTEXT: &[&str] = &[
+    "aws_secret_access_key",
+    "secret_access_key",
+    "secretaccesskey",
+    "secret access key",
+    "aws_secret_key",
+    "awssecretkey",
+    "secret_key",
+    "secretkey",
+    "secret key",
+    "aws_secret",
+    "aws secret",
+];
+
 /// Build the weak-pattern AWS secret-access-key recognizer.
 ///
-/// AWS secrets are 40-char base64 strings — the regex alone is too weak;
-/// the [crate-level context-aware boost](crate::context) lifts matches that
-/// sit near one of the context keywords (e.g. `aws_secret_access_key`).
-/// Without a nearby keyword the match's score stays below the redactor's
-/// `min_score` floor and is dropped.
+/// AWS secrets are 40-char base64 runs, too weak alone: the pattern requires
+/// a secret-key keyword (such as `aws_secret_access_key`) in the
+/// [context window](crate::context), and a match without one is dropped.
+/// [`Validator::AwsSecret`] rejects low-entropy values (hex hashes included)
+/// and AWS's example keys. A JSON-escaped slash (`\/`, as MariaDB and SQLite
+/// JSON text may hold) counts as one character of the run.
 ///
 /// # Panics
 ///
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn api_key_aws_secret() -> Recognizer {
-    let pattern = Pattern::new("AWS secret", r"\b[A-Za-z0-9+/]{40}\b", Score::from_static(0.3))
-        .expect("AWS secret pattern compiles");
+    let pattern = Pattern::new(
+        "AWS secret",
+        r"(?<![A-Za-z0-9+/\\])(?:[A-Za-z0-9+/]|\\/){40}(?![A-Za-z0-9+/]|\\/)",
+        Score::from_static(0.3),
+    )
+    .expect("AWS secret pattern compiles")
+    .requiring_context();
     Recognizer::new(Entity::ApiKey, vec![pattern])
         .expect("non-empty pattern list")
         .with_name("ApiKeyAwsSecretRecognizer")
         .with_category(Category::DigitalIdentity)
+        .with_validator(Validator::AwsSecret)
+        .with_context(AWS_SECRET_CONTEXT)
 }
 
 #[cfg(test)]
@@ -109,13 +137,22 @@ mod tests {
     fn recognizes_api_key_aws_secret() {
         let cases: &[(&str, &[(&str, f32)])] = &[
             (
-                "aws_secret_access_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                &[("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 0.3)],
+                "aws_secret_access_key=E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE",
+                &[("E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", 0.3)],
             ),
             (
-                "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-                &[("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", 0.3)],
+                "E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE",
+                &[("E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", 0.3)],
             ),
+            (
+                r#"{"SecretAccessKey":"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGE"}"#,
+                &[(r"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGE", 0.3)],
+            ),
+            (r"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGEx", &[]),
+            (r"ab\/E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", &[]),
+            ("ab/E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", &[]),
+            ("E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE+cd", &[]),
+            ("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &[]),
             ("", &[]),
         ];
         for (input, expected) in cases {

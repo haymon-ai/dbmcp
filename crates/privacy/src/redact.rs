@@ -3,9 +3,12 @@
 //! Walks every reachable [`Value::String`] leaf in each row through the
 //! [`Analyzer`] plus the configured [`Operator`], mutating the input slice
 //! in place. Object keys below the row level are scanned too (regex only)
-//! and renamed over their spans. Column names, non-string scalars (`Number`,
-//! `Bool`, `Null`), and the JSON shape (container ordering, array indexes)
-//! are preserved verbatim. The traversal is iterative — it uses an explicit
+//! and renamed over their spans. An integer `Number` leaf is scanned (regex
+//! only) and kept unless one span covers it whole and is backed by a keyword
+//! in its nearest key: a bare number carries no context of its own. A
+//! rewritten number becomes a string.
+//! Column names, `Bool`, `Null`, and the JSON shape (container ordering,
+//! array indexes) are preserved verbatim. The traversal is iterative — it uses an explicit
 //! heap-resident stack of `&mut Value` work items, so deeply nested
 //! payloads never blow the call stack.
 //!
@@ -44,6 +47,8 @@ pub struct RedactionStats {
     /// (e.g. row was a top-level number) from "scanned N, redacted 0"
     /// (no PII present).
     pub string_leaves_scanned: u64,
+    /// Number of integer `Value::Number` leaves examined by the analyzer.
+    pub number_leaves_scanned: u64,
     /// Object keys renamed; their spans also count toward [`Self::total`].
     pub keys_rewritten: u64,
 }
@@ -53,8 +58,8 @@ pub(crate) enum Frame<'a> {
     Root(&'a mut Value),
     /// Object child — its original (pre-rename) key is split into words on entry.
     KeyedChild(&'a mut Value, Cow<'a, str>),
-    /// Truncates the shared path by `n` words once a subtree is done.
-    Pop(usize),
+    /// Truncates the shared path by the entered key's words once a subtree is done.
+    Pop,
 }
 
 /// One string leaf deferred to the batched NER pass.
@@ -203,7 +208,8 @@ impl Redactor {
     /// and [`Value::Array`] elements at any depth using an iterative
     /// heap stack — call-stack depth does not scale with payload depth.
     /// Column names are kept; nested object keys are renamed over regex
-    /// spans. Non-string scalars pass through unchanged. When an NER engine is attached, each leaf is
+    /// spans. An integer is rewritten (into a string) only when one span
+    /// covers it and a keyword in its nearest key supports that span; booleans and nulls pass through unchanged. When an NER engine is attached, each leaf is
     /// also run through it and its spans merged with the regex hits. Emits
     /// one `tracing::info!` event per call when at least one span was
     /// rewritten.
@@ -257,22 +263,37 @@ impl Redactor {
             // mutations O(depth) instead of O(depth²) per leaf (no per-child
             // path clone).
             let mut path: Vec<String> = Vec::new();
+            let mut key_lens: Vec<usize> = Vec::new();
             let mut stack = roots;
             while let Some(frame) = stack.pop() {
                 let v = match frame {
-                    Frame::Pop(n) => {
+                    Frame::Pop => {
+                        let n = key_lens.pop().expect("pushed on entry");
                         path.truncate(path.len() - n);
                         continue;
                     }
                     Frame::Root(v) => v,
                     Frame::KeyedChild(v, key) => {
                         // Pop pushed before children → runs after them (LIFO).
-                        // Pop(0) is a no-op for separator-only keys.
                         let n = push_key_words(&mut path, &key);
-                        stack.push(Frame::Pop(n));
+                        key_lens.push(n);
+                        stack.push(Frame::Pop);
                         v
                     }
                 };
+                if let Value::Number(n) = &*v
+                    && (n.is_i64() || n.is_u64())
+                {
+                    stats.number_leaves_scanned += 1;
+                    let mut text = n.to_string();
+                    let key = &path[path.len() - key_lens.last().copied().unwrap_or(0)..];
+                    let mut regex = analyzer.analyze_with_context(&text, key, &self.opts);
+                    regex.retain(|r| r.start == 0 && r.end == text.len() && r.explanation.supportive_keyword.is_some());
+                    if redact_spans(&mut text, regex, Vec::new(), self.opts.min_score, &operator, stats).is_some() {
+                        *v = Value::String(text);
+                    }
+                    continue;
+                }
                 match v {
                     Value::String(s) => {
                         stats.string_leaves_scanned += 1;
@@ -449,6 +470,7 @@ pub(crate) fn log_redactions(stats: &RedactionStats, row_count: Option<usize>) {
             by_entity = ?stats.by_entity,
             rows,
             string_leaves_scanned = stats.string_leaves_scanned,
+            number_leaves_scanned = stats.number_leaves_scanned,
             keys_rewritten = stats.keys_rewritten,
             "pii.redacted"
         );
@@ -667,6 +689,16 @@ mod tests {
         assert_eq!(stats.total, 1);
         assert_eq!(stats.by_entity.get(&Entity::EmailAddress).copied(), Some(1));
         assert_eq!(stats.string_leaves_scanned, 1);
+    }
+
+    #[test]
+    fn counts_integer_leaves_only() {
+        let r = Redactor::with_defaults();
+        let mut rows = vec![json!({"cvv": 123, "price": 4.5, "qty": 2})];
+        let stats = r.apply(&mut rows).expect("apply ok");
+        assert_eq!(stats.total, 1);
+        assert_eq!(stats.number_leaves_scanned, 2);
+        assert_eq!(stats.string_leaves_scanned, 0);
     }
 
     #[test]

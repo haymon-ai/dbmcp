@@ -16,7 +16,7 @@ A keyword-gated recogniser only matches when one of its context keywords sits in
 - `BANK_ACCOUNT_US` — US bank account numbers (8–17 digits, keyword-gated)
 - `BIC_CODE` — bank identifier codes (ISO 9362 SWIFT/BIC, 8 or 11 characters, country-code checked, keyword-gated)
 - `CREDIT_CARD` — credit card numbers (Luhn-validated)
-- `CVV` — card verification values (3–4 digits, keyword-gated)
+- `CVV` — card verification values (3–4 digits, keyword-gated; the keyword must sit in the three words before the value, with no SQL clause word such as `LIMIT` or `AND` between them)
 - `IBAN_CODE` — International Bank Account Numbers
 - `ROUTING_NUMBER_US` — US ABA routing transit numbers (checksum + keyword-gated)
 - `SORT_CODE_UK` — UK sort codes (keyword-gated)
@@ -61,7 +61,7 @@ A keyword-gated recogniser only matches when one of its context keywords sits in
 - `URL` — http / https URLs
 
 **digital-identity**
-- `API_KEY` — five named provider tokens (AWS access, GitHub PAT, Stripe live, Google API, OpenAI) plus keyword-gated AWS secret access keys
+- `API_KEY` — five named provider tokens (AWS access, GitHub PAT, Stripe live, Google API, OpenAI) plus keyword-gated AWS secret access keys (low-entropy values such as hex hashes, and AWS's documented example keys, are skipped)
 - `JWT_TOKEN` — JSON Web Tokens (header `alg` field validated; signature **not** verified)
 - `PASSWORD_HASH` — modular-crypt / PHC password hashes (bcrypt, sha-crypt, argon2)
 - `PRIVATE_KEY` — PEM-fenced private key blocks (BEGIN / END type must match)

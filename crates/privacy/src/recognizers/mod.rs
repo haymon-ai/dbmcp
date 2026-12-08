@@ -11,6 +11,7 @@ use crate::pattern::Pattern;
 use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::{MAX_SCORE, MIN_SCORE};
 use crate::validators::Validator;
+use crate::words::is_word_char;
 use crate::{Category, Entity, ValidationOutcome};
 
 pub mod can;
@@ -51,6 +52,8 @@ pub struct Recognizer {
     validator: Validator,
     category: Category,
     context: &'static [&'static str],
+    prefix_words: Option<u16>,
+    window_stops: &'static [&'static str],
 }
 
 impl Recognizer {
@@ -71,6 +74,8 @@ impl Recognizer {
             validator: Validator::Noop,
             category: Category::Personal,
             context: &[],
+            prefix_words: None,
+            window_stops: &[],
         })
     }
 
@@ -117,6 +122,30 @@ impl Recognizer {
         self
     }
 
+    /// Narrow the keyword window to `prefix` words before the match.
+    ///
+    /// Overrides [`ContextSettings::prefix_words`](crate::context::ContextSettings::prefix_words)
+    /// for this recognizer only, so a keyword reaches only the values right after it.
+    #[must_use]
+    pub fn with_prefix_words(mut self, prefix: u16) -> Self {
+        self.prefix_words = Some(prefix);
+        self
+    }
+
+    /// Words that cut the keyword window: a keyword before the last of them
+    /// in the window does not reach the match.
+    #[must_use]
+    pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
+        debug_assert!(
+            stops
+                .iter()
+                .all(|s| !s.is_empty() && s.chars().all(|c| is_word_char(c) && !c.is_uppercase())),
+            "window stops must be lowercase single words"
+        );
+        self.window_stops = stops;
+        self
+    }
+
     /// Recognizer's display name; surfaced in [`crate::AnalysisExplanation`].
     #[must_use]
     pub fn name(&self) -> &str {
@@ -145,6 +174,16 @@ impl Recognizer {
     #[must_use]
     pub fn context(&self) -> &'static [&'static str] {
         self.context
+    }
+
+    /// Keyword window override set by [`Self::with_prefix_words`].
+    pub(crate) fn prefix_words(&self) -> Option<u16> {
+        self.prefix_words
+    }
+
+    /// Window stop words set by [`Self::with_window_stops`].
+    pub(crate) fn window_stops(&self) -> &'static [&'static str] {
+        self.window_stops
     }
 
     /// Analyze `text` and return the recognizer's own results, pre-overlap.
@@ -268,6 +307,7 @@ pub fn all() -> Vec<Recognizer> {
 mod tests {
     use super::{Recognizer, all};
     use crate::Entity;
+    use crate::context::ContextSettings;
     use crate::pattern::Pattern;
     use crate::score::Score;
 
@@ -324,15 +364,31 @@ mod tests {
     }
 
     #[test]
+    fn every_pattern_below_the_floor_can_rise_above_it() {
+        // A pattern scoring under the floor redacts nothing unless a keyword
+        // boosts it or a validator accepts it.
+        let floor = ContextSettings::default().min_score_with_context;
+        for r in all() {
+            let can_validate = r.validator.can_accept();
+            for p in r.patterns() {
+                assert!(
+                    p.score() >= floor || !r.context().is_empty() || can_validate,
+                    "{} pattern {:?} scores below the floor with no keywords and no accepting validator",
+                    r.name(),
+                    p.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_non_opt_out_recognizer_in_all_has_context() {
         // Opt-out recognizers: entities with no upstream context-keyword
         // reference list in our published source catalogue. The context-aware
         // scoring pass simply does not boost these — matches surface only on
         // their base score / validator outcome.
         const OPT_OUT: &[&str] = &[
-            "CvvRecognizer",
             "ApiKeyRecognizer",
-            "ApiKeyAwsSecretRecognizer",
             "JwtTokenRecognizer",
             "PrivateKeyRecognizer",
             "PasswordHashRecognizer",

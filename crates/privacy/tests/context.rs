@@ -153,3 +153,182 @@ async fn identifiers_with_context_are_redacted() {
         assert!(out.contains(&format!("<{entity}>")), "{column}: {value} became {out}");
     }
 }
+
+/// Builds the default redactor with the `replace` operator.
+fn replacer() -> Redactor {
+    let config = privacy::Config {
+        operator: privacy::Operator::Replace,
+        ..privacy::Config::default()
+    };
+    Redactor::from_config(Some(&config))
+        .expect("redactor builds")
+        .expect("redaction enabled")
+}
+
+#[test]
+fn cvv_under_a_card_keyword_column_is_redacted() {
+    let mut rows = vec![
+        json!({ "cvv": "123" }),
+        json!({ "card_verification_value": "4567" }),
+        json!({ "payment": { "cCVV": "789" } }),
+    ];
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(
+        rows,
+        vec![
+            json!({ "cvv": "<CVV>" }),
+            json!({ "card_verification_value": "<CVV>" }),
+            json!({ "payment": { "cCVV": "<CVV>" } }),
+        ]
+    );
+}
+
+#[test]
+fn numeric_cvv_under_a_card_keyword_column_is_redacted() {
+    let mut rows = vec![json!({ "cvv": 123 }), json!({ "card": { "cvc": 4567 } })];
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(
+        rows,
+        vec![json!({ "cvv": "<CVV>" }), json!({ "card": { "cvc": "<CVV>" } })]
+    );
+}
+
+#[test]
+fn checksum_valid_numbers_under_a_keyword_are_redacted() {
+    let mut rows = vec![json!({
+        "credit_card": 4_111_111_111_111_111_u64,
+        "sin": 130_692_544,
+        "nhs_number": 9_434_765_919_u64,
+    })];
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(
+        rows,
+        vec![json!({ "credit_card": "<CREDIT_CARD>", "sin": "<SIN_CA>", "nhs_number": "<NHS_NUMBER>" })]
+    );
+}
+
+#[test]
+fn numbers_under_a_parent_keyword_or_with_decimals_stay_numbers() {
+    let mut rows = vec![json!({
+        "address": { "lat": 52.52001, "floor": 12345 },
+        "shipping_cost": 12500.75,
+        "cvv_check": { "http_status": 200 },
+    })];
+    let expected = rows.clone();
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn numbers_without_a_keyword_stay_numbers() {
+    let mut rows = vec![json!({ "quantity": 123, "price": 4567.5, "id": 4_111_111_111_111_111_u64 })];
+    let expected = rows.clone();
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn cvv_after_a_card_keyword_in_text_is_redacted() {
+    let redactor = replacer();
+    for (text, expected) in [
+        ("Please update the CVV to 123", "Please update the CVV to <CVV>"),
+        ("invalid cvv 123 for card", "invalid cvv <CVV> for card"),
+        ("card verification value: 123", "card verification value: <CVV>"),
+        ("cvv 123 exp 12/2027", "cvv <CVV> exp 12/2027"),
+        (
+            "LINE 1: SELECT cvv FROM cards WHERE id = 1234",
+            "LINE 1: SELECT cvv FROM cards WHERE id = 1234",
+        ),
+        (
+            "syntax error near 'cvv LIMIT 1000' at line 1",
+            "syntax error near 'cvv LIMIT 1000' at line 1",
+        ),
+        ("WHERE cvv > 100 AND id = 1234", "WHERE cvv > <CVV> AND id = 1234"),
+        ("WHERE cvv = 123", "WHERE cvv = <CVV>"),
+    ] {
+        assert_eq!(redactor.redact_text(text).expect("redacts"), expected, "{text}");
+    }
+}
+
+#[test]
+fn digits_without_a_card_keyword_stay() {
+    let mut rows = vec![json!({ "quantity": "123" }), json!({ "cid": "123" })];
+    let redactor = replacer();
+    redactor.apply(&mut rows).expect("redacts");
+    assert_eq!(rows, vec![json!({ "quantity": "123" }), json!({ "cid": "123" })]);
+    assert_eq!(
+        redactor.redact_text("order 123 shipped").expect("redacts"),
+        "order 123 shipped"
+    );
+}
+
+/// A generated, high-entropy 40-character AWS secret access key.
+const AWS_SECRET: &str = "E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE";
+
+#[test]
+fn aws_secret_under_a_secret_key_column_is_redacted() {
+    let columns = [
+        "aws_secret_access_key",
+        "secretAccessKey",
+        "secretkey",
+        "awssecretkey",
+        "aws_secret",
+    ];
+    let mut rows: Vec<_> = columns.iter().map(|c| json!({ *c: AWS_SECRET })).collect();
+    replacer().apply(&mut rows).expect("redacts");
+    let expected: Vec<_> = columns.iter().map(|c| json!({ *c: "<API_KEY>" })).collect();
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn aws_secret_with_json_escaped_slashes_is_redacted() {
+    // MariaDB and SQLite JSON is text: an encoder may have escaped `/` as `\/`.
+    let text = r#"{"SecretAccessKey":"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGE"}"#;
+    let mut rows = vec![json!({ "doc": text })];
+    replacer().apply(&mut rows).expect("redacts");
+    assert_eq!(rows, vec![json!({ "doc": r#"{"SecretAccessKey":"<API_KEY>"}"# })]);
+}
+
+#[test]
+fn aws_secret_after_a_secret_key_keyword_in_text_is_redacted() {
+    let redactor = replacer();
+    for (text, expected) in [
+        (
+            format!("AWS_SECRET_ACCESS_KEY={AWS_SECRET}"),
+            "AWS_SECRET_ACCESS_KEY=<API_KEY>",
+        ),
+        (
+            format!("aws.secret_access_key = {AWS_SECRET}"),
+            "aws.secret_access_key = <API_KEY>",
+        ),
+        (
+            format!("the secret access key is {AWS_SECRET}"),
+            "the secret access key is <API_KEY>",
+        ),
+        (format!("AWS_SECRET_KEY={AWS_SECRET}"), "AWS_SECRET_KEY=<API_KEY>"),
+        (format!("aws.secretKey={AWS_SECRET}"), "aws.secretKey=<API_KEY>"),
+        (format!("secretKey: {AWS_SECRET}"), "secretKey: <API_KEY>"),
+    ] {
+        assert_eq!(redactor.redact_text(&text).expect("redacts"), expected, "{text}");
+    }
+}
+
+#[test]
+fn aws_secret_shaped_values_without_a_real_key_stay() {
+    let mut rows = vec![
+        json!({ "note": AWS_SECRET }),
+        json!({ "secret_key": "da39a3ee5e6b4b0d3255bfef95601890afd80709" }),
+        json!({ "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }),
+        json!({ "aws_secret_access_key": "je7MtGbClwBF/2Zp9Utk/h3yCo8nvbEXAMPLEKEY" }),
+    ];
+    let expected = rows.clone();
+    let redactor = replacer();
+    redactor.apply(&mut rows).expect("redacts");
+    assert_eq!(rows, expected);
+    for text in [
+        format!("secret_key=ab/{AWS_SECRET}"),
+        format!("secret_key={AWS_SECRET}+cd"),
+    ] {
+        assert_eq!(redactor.redact_text(&text).expect("redacts"), text);
+    }
+}
