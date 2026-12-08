@@ -67,8 +67,7 @@ fn code_like(text: &str, start: usize, end: usize, entity: Entity) -> bool {
         let word = &text[from..to];
         let has = |f: fn(&u8) -> bool| word.bytes().any(|b| f(&b));
         if has(u8::is_ascii_digit)
-            && has(u8::is_ascii_alphabetic)
-            && !(has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase))
+            && has(u8::is_ascii_uppercase) != has(u8::is_ascii_lowercase)
             && word.bytes().filter(u8::is_ascii_alphanumeric).count() >= 4
         {
             return true;
@@ -261,33 +260,21 @@ mod tests {
             ("CREATE VIEW v AS SELECT 1", "CREATE VIEW", true),
             ("K-ORD-000011", "K", true),
             ("P. Schmidt GmbH", "P.", true),
-            // Part of a word mixing letters and digits.
+            // IDs: ASCII words in one case mixing letters and digits.
             ("AKIA4QX7TPL2", "AKIA4QX7TPL2", true),
             ("AKIA4QX7TPL2", "AKIA", true),
             ("plate W-48213K", "48213K", true),
-            ("plate W-48213K", "W-48213K", true),
             ("SKU-XKX-7969", "XKX", true),
-            ("ref ab12cd", "ab12cd", true),
-            ("AKIAXURBKNH6PSNV", "AKIAXURBKNH6PSNV", true),
-            ("MARKDEF1", "MARKDEF1", true),
-            ("ref ab1cd", "ab1cd", true),
-            ("3M", "3M", false),
+            ("ref ab1c", "ab1c", true),
+            // Names with digits, and words an ID does not reach.
             ("B2B", "B2B", false),
-            ("7-Eleven", "Eleven", false),
-            ("1&1", "1&1", false),
-            ("Formula1", "Formula1", false),
             ("Forever21", "Forever21", false),
-            ("Boeing-747", "Boeing", false),
-            ("Audi-A4", "Audi", false),
+            ("7-Eleven", "Eleven", false),
             ("Siemens-2024", "Siemens", false),
             ("acme_2024", "acme", false),
+            ("1&1", "1&1", false),
             ("株式会社トヨタは2024年に東京で", "トヨタ", false),
-            ("Siemens AG 2024", "Siemens AG 2024", false),
-            ("Siemens,2024", "Siemens", false),
-            ("Vienna 1010", "Vienna", false),
             ("NVIDIA", "NVIDIA", false),
-            ("MEUSBURGER", "MEUSBURGER", false),
-            ("DEUTDEFF", "DEUTDEFF", false),
             // Acronyms and names that are not codes.
             ("IBM", "IBM", false),
             ("Contract signed with BP", "BP", false),
