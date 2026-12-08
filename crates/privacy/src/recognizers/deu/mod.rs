@@ -29,8 +29,6 @@ pub use tax_number::tax_number_deu;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     /// German words whose `ae`, `oe` or `ue` is no umlaut.
     const VOWEL_PAIRS: &[&str] = &["steuer", "neue"];
 
@@ -49,29 +47,16 @@ mod tests {
 
     #[test]
     fn umlaut_keywords_have_their_bare_vowel_twin() {
-        let recognizers = [
-            commercial_register_deu(),
-            driving_licence_deu(),
-            health_insurance_deu(),
-            id_card_deu(),
-            license_plate_deu(),
-            lifetime_physician_number_deu(),
-            medical_practice_id_deu(),
-            passport_deu(),
-            postcode_deu(),
-            social_security_deu(),
-            tax_id_deu(),
-            tax_number_deu(),
-        ];
-        for recognizer in &recognizers {
-            let keywords = recognizer.context();
-            for keyword in keywords {
-                let twin = bare(keyword);
-                assert!(
-                    twin == *keyword || keywords.contains(&twin.as_str()),
-                    "{}: {keyword:?} needs {twin:?}",
-                    recognizer.name()
-                );
+        for recognizer in crate::recognizers::all().iter().filter(|r| r.name().contains("Deu")) {
+            for keywords in [recognizer.context(), recognizer.cues()] {
+                for keyword in keywords {
+                    let twin = bare(keyword);
+                    assert!(
+                        twin == *keyword || keywords.contains(&twin.as_str()),
+                        "{}: {keyword:?} needs {twin:?}",
+                        recognizer.name()
+                    );
+                }
             }
         }
     }

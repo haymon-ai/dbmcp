@@ -33,10 +33,10 @@ pub fn tax_id_deu() -> Recognizer {
         )
         .expect("static DE Steuer-ID pattern compiles")
         .requiring_context(),
-        // 2-3-3-3 groups with one separator throughout; no lookaround, which is ~30x slower.
+        // 2-3-3-3 groups with one separator throughout; no digit group next to it.
         Pattern::new(
             "DE Steueridentifikationsnummer (grouped)",
-            r"\b[1-9]\d(?: \d{3} \d{3} \d{3}|-\d{3}-\d{3}-\d{3}|\.\d{3}\.\d{3}\.\d{3})\b",
+            r"(?<![\w-])(?<!\d[ .])[1-9]\d([ .-])\d{3}\1\d{3}\1\d{3}(?![\w-]|[ .]\d)",
             Score::from_static(0.5),
         )
         .expect("static DE Steuer-ID grouped pattern compiles")
@@ -73,6 +73,8 @@ mod tests {
             ("12-345-678-903", &[("12-345-678-903", 1.0)]),
             ("Steuer-ID: 12.345.678.903.", &[("12.345.678.903", 1.0)]),
             ("12 345-678.903", &[]),
+            ("1 12 345 678 903", &[]),
+            ("12 345 678 903 4", &[]),
             ("12 345 678 901", &[]),
             ("12 3456 78 903", &[]),
             ("12345678901", &[]),
