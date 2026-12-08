@@ -1232,6 +1232,15 @@ mod tests {
     }
 
     #[test]
+    fn zip_code_column_redacts_zip_plus_4_whole() {
+        let r = Redactor::with_defaults();
+        let mut rows = vec![json!({"zip_code": "94105-1234"})];
+        let stats = r.apply(&mut rows).expect("apply ok");
+        assert_eq!(rows[0]["zip_code"], "<POSTCODE>");
+        assert_eq!(stats.by_entity.get(&Entity::Postcode).copied(), Some(1));
+    }
+
+    #[test]
     fn de_postcode_value_untouched_without_address_context() {
         let r = Redactor::with_defaults();
         let mut rows = vec![json!({"reference": "41100"})];

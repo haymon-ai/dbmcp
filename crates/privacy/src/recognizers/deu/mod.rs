@@ -8,7 +8,7 @@ mod license_plate;
 mod lifetime_physician_number;
 mod medical_practice_id;
 mod passport;
-mod postcode;
+pub(crate) mod postcode;
 mod social_security;
 mod tax_id;
 mod tax_number;
