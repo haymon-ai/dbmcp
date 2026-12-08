@@ -15,6 +15,7 @@ const CONTEXT: &[&str] = &[
     "umsatzsteuer",
     "einkommensteuer",
     "koerperschaftsteuer",
+    "korperschaftsteuer",
     "gewerbesteuer",
     "steuerveranlagung",
     "steuerbescheid",

@@ -125,6 +125,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "tracing-log",
 ] }
 # `~`: ureq-eyeballs builds on `ureq::unversioned`, which may break in minor releases.
+unicode-normalization = "0.1.26"
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "socks-proxy"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

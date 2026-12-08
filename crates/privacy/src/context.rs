@@ -6,10 +6,10 @@
 //! integration layer (e.g. the redactor's JSON key path split into
 //! folded words), plus [`ContextSettings::cue_factor`] for a country cue
 //! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
-//! `char::is_alphanumeric` scan (Unicode `\w+`-style); a keyword matches a
+//! Unicode `\w+`-style scan; a keyword matches a
 //! window word whole or split at `_` and camelCase, as a key is (`nhs_number`
-//! supports `nhs`). Words are lowercased with `ä`, `ö`, `ü`, `ß` spelled `ae`,
-//! `oe`, `ue`, `ss`, so `Straße` matches `strasse`. No lemmatisation step.
+//! supports `nhs`). Words are lowercased and accents on Latin letters dropped,
+//! so `Straße` matches `strasse`. No lemmatisation step.
 
 use std::borrow::Cow;
 

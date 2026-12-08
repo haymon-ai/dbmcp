@@ -10,6 +10,7 @@ const CONTEXT: &[&str] = &[
     "steuerliche identifikationsnummer",
     "steuerliche identifikation",
     "persoenliche identifikationsnummer",
+    "personliche identifikationsnummer",
     "steuer identifikation",
     "idnr",
     "steuer-idnr",

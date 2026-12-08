@@ -3,18 +3,21 @@
 //! Two flavours:
 //!
 //! * [`push_key_words`] — JSON object keys. Splits on every
-//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation), at
+//!   non-word char and `_` (`-`, `.`, whitespace, punctuation), at
 //!   camelCase / `PascalCase` (`socialSecurityNumber`, `SSNNumber`) and where
 //!   Latin meets another script (`顧客ssn`), and [folds](fold) the pieces, so
 //!   snake, kebab, dotted and camel keys all yield matchable words. An
 //!   all-lowercase glued key like `"customerphone"` stays one word.
 //! * [`words`] — free-form text inside the boost window.
-//!   Splits at each char that is not `char::is_alphanumeric || '_'`, mirroring Unicode
-//!   `\w+` semantics for the inputs the boost actually sees, so
-//!   multibyte word characters in keys like `naïve` stay intact.
+//!   Splits at each char that is not [`is_word_char`], mirroring Unicode
+//!   `\w+` semantics, so multibyte word characters like `naïve` stay intact.
 
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+/// Whether `c` belongs to a `\w` word, combining marks included (UTS #18).
 pub(crate) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_' || is_combining_mark(c)
 }
 
 /// Split `text` into Unicode word runs (`\w+`-style), case kept.
@@ -22,23 +25,39 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
 
-/// Lowercase `word` and spell `ä`, `ö`, `ü`, `ß` as `ae`, `oe`, `ue`, `ss`.
+/// Lowercase `word` and strip accents from Latin letters, like CLDR `Latin-ASCII`.
 ///
-/// Context keywords use the folded spelling, so `führerschein` and the
-/// ASCII column name `fuehrerschein` match the same keyword.
+/// Decomposes the word, drops each combining mark after a Latin letter or
+/// digit, and spells letters with no decomposition in ASCII (`ß` → `ss`,
+/// `ł` → `l`). Marks on other scripts stay (`й`). Context keywords use the
+/// folded spelling, so `numéro` and the column name `numero` match.
 pub(crate) fn fold(word: &str) -> String {
-    let lower = word.to_lowercase();
-    let mut out = String::with_capacity(lower.len());
-    for c in lower.chars() {
+    if word.is_ascii() {
+        return word.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(word.len());
+    let mut after_latin = false;
+    for c in word.to_lowercase().nfd() {
+        if is_combining_mark(c) {
+            if !after_latin {
+                out.push(c);
+            }
+            continue;
+        }
+        after_latin = is_latin(c);
         match c {
-            'ä' => out.push_str("ae"),
-            'ö' => out.push_str("oe"),
-            'ü' => out.push_str("ue"),
             'ß' => out.push_str("ss"),
+            'æ' => out.push_str("ae"),
+            'œ' => out.push_str("oe"),
+            'þ' => out.push_str("th"),
+            'ø' => out.push('o'),
+            'ł' => out.push('l'),
+            'đ' | 'ð' => out.push('d'),
+            'ı' => out.push('i'),
             c => out.push(c),
         }
     }
-    out
+    if out.is_ascii() { out } else { out.nfc().collect() }
 }
 
 /// Push each folded word from `key` onto `path`.
@@ -47,7 +66,7 @@ pub(crate) fn fold(word: &str) -> String {
 /// path back to its pre-call length when the subtree is done.
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
     let before = path.len();
-    for tok in key.split(|c: char| !c.is_alphanumeric()) {
+    for tok in key.split(|c: char| c == '_' || !is_word_char(c)) {
         push_camel_words(path, tok);
     }
     path.len() - before
@@ -64,6 +83,10 @@ pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
     let mut prev = None;
     let mut chars = tok.char_indices().peekable();
     while let Some((at, cur)) = chars.next() {
+        // A mark belongs to the letter before it.
+        if is_combining_mark(cur) {
+            continue;
+        }
         let next_lower = chars.peek().is_some_and(|&(_, c)| c.is_lowercase());
         // A word starts at a capital after a lower-case letter or a digit
         // (`customerPhone`, `line2Address`), or at the last capital of an
@@ -143,21 +166,36 @@ mod tests {
 
     #[test]
     fn non_ascii_letters_stay_in_the_word() {
-        assert_eq!(words("naïveAPI"), vec!["naïve", "api"]);
-        assert_eq!(words("número_documento"), vec!["número", "documento"]);
+        assert_eq!(words("naïveAPI"), vec!["naive", "api"]);
+        assert_eq!(words("número_documento"), vec!["numero", "documento"]);
     }
 
     #[test]
     fn latin_and_other_scripts_split() {
         assert_eq!(words("顧客ssn"), vec!["顧客", "ssn"]);
         assert_eq!(words("телефонPhone"), vec!["телефон", "phone"]);
-        assert_eq!(words("führerschein顧客"), vec!["fuehrerschein", "顧客"]);
+        assert_eq!(words("führerschein顧客"), vec!["fuhrerschein", "顧客"]);
     }
 
     #[test]
-    fn umlauts_and_sharp_s_fold() {
-        assert_eq!(words("führerscheinNummer"), vec!["fuehrerschein", "nummer"]);
+    fn latin_accents_fold_to_ascii() {
+        assert_eq!(words("führerscheinNummer"), vec!["fuhrerschein", "nummer"]);
         assert_eq!(words("STRAẞE"), vec!["strasse"]);
-        assert_eq!(words("Körperschaftsteuer_Ärger"), vec!["koerperschaftsteuer", "aerger"]);
+        assert_eq!(words("Körperschaftsteuer_Ärger"), vec!["korperschaftsteuer", "arger"]);
+        assert_eq!(words("numéro_NAS"), vec!["numero", "nas"]);
+        assert_eq!(words("Łódź-Ørsted-Æble"), vec!["lodz", "orsted", "aeble"]);
+        assert_eq!(words("İban"), vec!["iban"]);
+    }
+
+    #[test]
+    fn decomposed_marks_stay_in_the_word() {
+        assert_eq!(words("fu\u{308}hrerschein_nr"), vec!["fuhrerschein", "nr"]);
+        assert_eq!(super::words("u\u{308}ber nr").count(), 2);
+    }
+
+    #[test]
+    fn other_scripts_keep_their_marks() {
+        assert_eq!(words("й"), vec!["й"]);
+        assert_eq!(words("и\u{306}"), vec!["й"]);
     }
 }

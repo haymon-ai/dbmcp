@@ -126,9 +126,13 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("swift_code", "COBADEFFXXX", "BIC_CODE"),
     ("notes", "SWIFT code: BNPAFRPPXXX", "BIC_CODE"),
     ("notes", "VAT and BIC DEUTDEFF500", "BIC_CODE"),
-    // German keywords match with umlauts and ß folded to ae, oe, ue, ss.
+    // Keywords match with accents folded; German umlauts also as ae, oe, ue.
     ("fuehrerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("fuhrerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
     ("führerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("fu\u{308}hrerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("numero_nas", "046454286", "SIN_CA"),
+    ("notes", "numéro d'assurance sociale 046 454 286", "SIN_CA"),
     ("FuehrerscheinNr", "BO12345678A", "DRIVING_LICENCE_DE"),
     ("notes", "Fuehrerschein BO12345678A", "DRIVING_LICENCE_DE"),
     ("strasse", "Strasse 5, 10115 Berlin", "POSTCODE_DE"),
