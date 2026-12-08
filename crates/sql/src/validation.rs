@@ -325,14 +325,26 @@ const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
     "pg_backup_",
 ];
 
+/// SQL value functions PostgreSQL parses as a bare unquoted keyword, also in `FROM`.
+const VALUE_FUNCTIONS: &[&str] = &[
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "localtime",
+    "localtimestamp",
+    "session_user",
+    "system_user",
+    "user",
+];
+
 /// Check for dangerous function calls like `LOAD_FILE()` in the AST.
 fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), SqlError> {
-    let function_rows = (dialect == Dialect::Postgres).then(|| {
-        let mut rows = FunctionRows(Vec::new());
-        let _ = stmt.visit(&mut rows);
-        rows.0
-    });
-    match stmt.visit(&mut DangerousFunctionChecker { function_rows }) {
+    let scalar_rows = dialect == Dialect::Postgres && stmt.visit(&mut ScalarRows).is_break();
+    match stmt.visit(&mut DangerousFunctionChecker { dialect, scalar_rows }) {
         ControlFlow::Break(err) => Err(err),
         ControlFlow::Continue(()) => Ok(()),
     }
@@ -353,11 +365,31 @@ fn dangerous_name(func: &str) -> Option<SqlError> {
     if func == "load_file" {
         return Some(SqlError::LoadFileBlocked);
     }
-    let blocked = DANGEROUS_FUNCTIONS.contains(&func.as_str())
+    blocked(&func).then_some(SqlError::DangerousFunctionBlocked(func))
+}
+
+/// Returns the error for `PostgreSQL` attribute notation `.name` if `name` is dangerous.
+///
+/// The error names the field as `PostgreSQL` folds it: quoted names keep their case.
+fn attribute_call(name: &Ident) -> Option<SqlError> {
+    let func = name.value.to_ascii_lowercase();
+    if !blocked(&func) {
+        return None;
+    }
+    let field = if name.quote_style.is_some() {
+        name.value.clone()
+    } else {
+        func
+    };
+    Some(SqlError::AttributeNotationBlocked(field))
+}
+
+/// Whether the lowercased name `func` is a dangerous function.
+fn blocked(func: &str) -> bool {
+    DANGEROUS_FUNCTIONS.contains(&func)
         || DANGEROUS_FUNCTION_PREFIXES
             .iter()
-            .any(|prefix| func.starts_with(prefix));
-    blocked.then_some(SqlError::DangerousFunctionBlocked(func))
+            .any(|prefix| func.starts_with(prefix))
 }
 
 /// Stops a visit with `found`, if any.
@@ -366,8 +398,9 @@ fn stop(found: Option<SqlError>) -> ControlFlow<SqlError> {
 }
 
 struct DangerousFunctionChecker {
-    /// Names of function calls in `FROM`; `Some` only on `PostgreSQL`.
-    function_rows: Option<Vec<String>>,
+    dialect: Dialect,
+    /// Some `FROM` item's whole row may be a scalar; only on `PostgreSQL`.
+    scalar_rows: bool,
 }
 
 impl Visitor for DangerousFunctionChecker {
@@ -377,20 +410,19 @@ impl Visitor for DangerousFunctionChecker {
         match expr {
             Expr::Function(Function { name, .. }) => stop(dangerous_function(name)),
             // `PostgreSQL` attribute notation: `(x).name` calls `name(x)` unless `x` has a field `name`.
-            Expr::CompoundFieldAccess { access_chain, .. } if self.function_rows.is_some() => {
+            Expr::CompoundFieldAccess { access_chain, .. } if self.dialect == Dialect::Postgres => {
                 stop(access_chain.iter().find_map(|access| match access {
-                    AccessExpr::Dot(Expr::Identifier(name)) => dangerous_name(&name.value),
+                    AccessExpr::Dot(Expr::Identifier(name)) => attribute_call(name),
                     _ => None,
                 }))
             }
-            // `rel.name` calls `name(rel)`; only the row of a function in `FROM`
-            // is a scalar that a blocked function takes.
+            // `rel.name` calls `name(rel)` unless `rel` has a column `name`. Scopes
+            // are not tracked: one scalar row anywhere refuses every `rel.name`.
             Expr::CompoundIdentifier(parts)
-                if let [row, name] = parts.as_slice()
-                    && let Some(rows) = &self.function_rows
-                    && rows.iter().any(|f| f.eq_ignore_ascii_case(&row.value)) =>
+                if let [_, name] = parts.as_slice()
+                    && self.scalar_rows =>
             {
-                stop(dangerous_name(&name.value))
+                stop(attribute_call(name))
             }
             _ => ControlFlow::Continue(()),
         }
@@ -408,41 +440,39 @@ impl Visitor for DangerousFunctionChecker {
     }
 }
 
-/// Collects the names of a statement's function calls in `FROM`: the alias,
-/// else the function's own name. Scoping is over-approximated.
-struct FunctionRows(Vec<String>);
+/// Breaks at the first `FROM` item whose row may be a scalar.
+///
+/// Only a provable composite row is safe: no dangerous function takes one.
+struct ScalarRows;
 
-impl Visitor for FunctionRows {
+impl Visitor for ScalarRows {
     type Break = ();
 
     fn pre_visit_table_factor(&mut self, table_factor: &TableFactor) -> ControlFlow<Self::Break> {
-        let (alias, name) = match table_factor {
-            TableFactor::Table {
-                name,
-                alias,
-                args: Some(_),
-                ..
-            }
-            | TableFactor::Function { name, alias, .. } => (
-                alias,
-                name.0
-                    .last()
-                    .and_then(|part| part.as_ident())
-                    .map(|ident| ident.value.as_str()),
-            ),
-            TableFactor::UNNEST { alias, .. } => (alias, Some("unnest")),
-            TableFactor::TableFunction { alias, .. } => (alias, None),
-            _ => return ControlFlow::Continue(()),
+        let composite = match table_factor {
+            TableFactor::Table { name, args: None, .. } => !is_value_function(name),
+            // A join's own items are visited one by one.
+            TableFactor::Derived { .. }
+            | TableFactor::NestedJoin { .. }
+            | TableFactor::XmlTable { .. }
+            | TableFactor::JsonTable { .. } => true,
+            _ => false,
         };
-        self.0.extend(
-            alias
-                .as_ref()
-                .map(|alias| alias.name.value.as_str())
-                .or(name)
-                .map(str::to_owned),
-        );
-        ControlFlow::Continue(())
+        if composite {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
     }
+}
+
+/// Whether `name` is one unquoted SQL value-function keyword such as `current_user`.
+fn is_value_function(name: &ObjectName) -> bool {
+    matches!(
+        name.0.as_slice(),
+        [part] if part.as_ident().is_some_and(|ident| ident.quote_style.is_none()
+            && VALUE_FUNCTIONS.iter().any(|kw| ident.value.eq_ignore_ascii_case(kw)))
+    )
 }
 
 #[cfg(test)]
@@ -954,6 +984,7 @@ mod tests {
             "SELECT PG_READ_FILE('/etc/passwd')",
             "SELECT pg_catalog.pg_read_file('/etc/passwd')",
             "SELECT \"pg_read_file\"('/etc/passwd')",
+            "SELECT \"PG_READ_FILE\"('/etc/passwd')",
             "SELECT 1 FROM users WHERE id IN (SELECT setval('s', 1))",
             "WITH c AS (SELECT setval('s', 1)) SELECT * FROM c",
             "SELECT * FROM users, LATERAL pg_ls_dir('/')",
@@ -1060,47 +1091,100 @@ mod tests {
 
     #[test]
     fn postgres_attribute_notation_calls_blocked() {
-        for (sql, func) in [
-            ("SELECT (12345).pg_terminate_backend", "pg_terminate_backend"),
-            ("SELECT ('/etc/passwd').pg_read_file", "pg_read_file"),
-            ("SELECT (16400::oid).lo_unlink", "lo_unlink"),
-            ("SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
-            ("SELECT ((1)).PG_ADVISORY_LOCK", "pg_advisory_lock"),
-            ("SELECT ('/etc/passwd').\"pg_read_file\"", "pg_read_file"),
+        let mut cases = vec![
+            ("SELECT (12345).pg_terminate_backend".to_owned(), "pg_terminate_backend"),
+            ("SELECT ('/etc/passwd').pg_read_file".to_owned(), "pg_read_file"),
+            ("SELECT (16400::oid).lo_unlink".to_owned(), "lo_unlink"),
+            ("SELECT (1).pg_advisory_lock".to_owned(), "pg_advisory_lock"),
+            ("SELECT ((1)).PG_ADVISORY_LOCK".to_owned(), "pg_advisory_lock"),
+            ("SELECT ('/etc/passwd').\"pg_read_file\"".to_owned(), "pg_read_file"),
             // After a subscript or a field, and with a chain after the call.
-            ("SELECT a[1].lo_unlink FROM t", "lo_unlink"),
-            ("SELECT (t).x.pg_read_file FROM t", "pg_read_file"),
-            ("SELECT (x).lo_unlink.y FROM t", "lo_unlink"),
-            ("SELECT (t.*).pg_read_file FROM t", "pg_read_file"),
+            ("SELECT a[1].lo_unlink FROM t".to_owned(), "lo_unlink"),
+            ("SELECT (t).x.pg_read_file FROM t".to_owned(), "pg_read_file"),
+            ("SELECT (x).lo_unlink.y FROM t".to_owned(), "lo_unlink"),
+            ("SELECT (t.*).pg_read_file FROM t".to_owned(), "pg_read_file"),
             // The whole row of a function in `FROM` is its scalar result.
             (
-                "SELECT g.pg_advisory_lock FROM generate_series(7, 7) AS g",
+                "SELECT g.pg_advisory_lock FROM generate_series(7, 7) AS g".to_owned(),
                 "pg_advisory_lock",
             ),
             (
-                "SELECT G.pg_advisory_lock FROM pg_catalog.generate_series(7, 7) g",
+                "SELECT G.pg_advisory_lock FROM pg_catalog.generate_series(7, 7) g".to_owned(),
                 "pg_advisory_lock",
             ),
             (
-                "SELECT generate_series.pg_advisory_lock FROM generate_series(7, 7)",
-                "pg_advisory_lock",
-            ),
-            ("SELECT u.lo_unlink FROM unnest(ARRAY[16400]::oid[]) AS u", "lo_unlink"),
-            ("SELECT unnest.lo_unlink FROM unnest(ARRAY[16400]::oid[])", "lo_unlink"),
-            (
-                "SELECT 1 FROM t, generate_series(1, 1) g WHERE g.pg_advisory_lock IS NULL",
+                "SELECT generate_series.pg_advisory_lock FROM generate_series(7, 7)".to_owned(),
                 "pg_advisory_lock",
             ),
             (
-                "SELECT (SELECT g.pg_advisory_lock) FROM generate_series(7, 7) g",
+                "SELECT u.lo_unlink FROM unnest(ARRAY[16400]::oid[]) AS u".to_owned(),
+                "lo_unlink",
+            ),
+            (
+                "SELECT unnest.lo_unlink FROM unnest(ARRAY[16400]::oid[])".to_owned(),
+                "lo_unlink",
+            ),
+            (
+                "SELECT 1 FROM t, generate_series(1, 1) g WHERE g.pg_advisory_lock IS NULL".to_owned(),
                 "pg_advisory_lock",
             ),
-            ("EXPLAIN SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
-            ("SELECT ('select 1').ts_stat", "ts_stat"),
+            (
+                "SELECT (SELECT g.pg_advisory_lock) FROM generate_series(7, 7) g".to_owned(),
+                "pg_advisory_lock",
+            ),
+            ("EXPLAIN SELECT (1).pg_advisory_lock".to_owned(), "pg_advisory_lock"),
+            ("SELECT ('select 1').ts_stat".to_owned(), "ts_stat"),
+            // SQL value functions in `FROM` yield a scalar, not a table's row.
+            ("SELECT x.pg_read_file FROM CURRENT_USER x".to_owned(), "pg_read_file"),
+            // Any other `FROM` item, e.g. `CAST(…)` or `COALESCE(…)`, may be a scalar too.
+            (
+                "SELECT text.pg_read_file FROM CAST('/etc/passwd' AS text)".to_owned(),
+                "pg_read_file",
+            ),
+            (
+                "SELECT coalesce.pg_read_file FROM COALESCE('/etc/passwd')".to_owned(),
+                "pg_read_file",
+            ),
+            // Fail closed: no scope tracking, so a table beside a function is refused too.
+            (
+                "SELECT t.pg_read_file FROM t, generate_series(1, 1) g".to_owned(),
+                "pg_read_file",
+            ),
+            (
+                "SELECT s.pg_read_file FROM (SELECT * FROM generate_series(1, 1)) s".to_owned(),
+                "pg_read_file",
+            ),
+            // Case, comment and whitespace variants.
+            ("SELECT ('/etc/passwd') . PG_READ_FILE".to_owned(), "pg_read_file"),
+            ("SELECT ('/etc/passwd')./*c*/pg_read_file".to_owned(), "pg_read_file"),
+            ("SELECT x.\nPg_Read_File FROM current_user x".to_owned(), "pg_read_file"),
+            // Quoted names keep their case in the error.
+            ("SELECT (x).\"PG_READ_FILE\" FROM t".to_owned(), "PG_READ_FILE"),
+            (
+                "SELECT g.\"Pg_Read_File\" FROM generate_series(1, 1) g".to_owned(),
+                "Pg_Read_File",
+            ),
+        ];
+        for keyword in [
+            "current_catalog",
+            "current_date",
+            "current_role",
+            "current_schema",
+            "current_time",
+            "current_timestamp",
+            "current_user",
+            "localtime",
+            "localtimestamp",
+            "session_user",
+            "system_user",
+            "user",
         ] {
+            cases.push((format!("SELECT x.pg_read_file FROM {keyword} x"), "pg_read_file"));
+        }
+        for (sql, func) in cases {
             assert_matches!(
-                validate_read(sql, Dialect::Postgres),
-                Err(SqlError::DangerousFunctionBlocked(f)) if f == func,
+                validate_read(&sql, Dialect::Postgres),
+                Err(SqlError::AttributeNotationBlocked(f)) if f == func,
                 "{sql:?}"
             );
         }
@@ -1147,6 +1231,19 @@ mod tests {
             // Only the last name of a dotted name can be a call.
             "SELECT pg_read_file.a FROM pg_read_file",
             "SELECT lo_unlink.t.a FROM lo_unlink.t",
+            // A whole-row reference, not a call.
+            "SELECT (c).relname FROM (SELECT c FROM pg_class c) s",
+            // Quoted or qualified, these name relations, not SQL value functions.
+            "SELECT x.pg_read_file FROM \"current_user\" x",
+            "SELECT x.pg_read_file FROM public.current_user x",
+            "SELECT j.pg_read_file FROM (a JOIN b ON true) j",
+            "SELECT x.pg_read_file FROM XMLTABLE('/r' PASSING '<r/>' COLUMNS a int) x",
+            "SELECT x.pg_read_file FROM JSON_TABLE('[]', '$[*]' COLUMNS (a int PATH '$')) x",
+            // The workarounds the error suggests.
+            "SELECT pg_read_file FROM t, generate_series(1, 1) g",
+            "SELECT to_jsonb(x) ->> 'pg_read_file' FROM t",
+            // Allowed names stay allowed over any `FROM` item.
+            "SELECT g.upper FROM generate_series(1, 1) g",
         ] {
             assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
         }
