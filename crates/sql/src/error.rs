@@ -43,6 +43,16 @@ pub enum SqlError {
     #[error("Operation forbidden: {0}() is not allowed for security reasons")]
     DangerousFunctionBlocked(String),
 
+    /// Name after a dot that PostgreSQL may run as a function call (attribute notation).
+    #[error(
+        "Operation forbidden: .{name} may call {name}() through attribute notation, which is not allowed \
+         for security reasons. If {name} is a column, select it without a qualifier; if it is a field of a \
+         composite x, read it with to_jsonb(x) ->> '{key}'.",
+        name = .0,
+        key = .0.replace('\'', "''")
+    )]
+    AttributeNotationBlocked(String),
+
     /// INTO OUTFILE/DUMPFILE blocked for security.
     #[error("Operation forbidden: SELECT INTO OUTFILE/DUMPFILE is not allowed for security reasons")]
     IntoOutfileBlocked,
@@ -123,6 +133,7 @@ impl SqlError {
             Self::ReadOnlyViolation
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)
+            | Self::AttributeNotationBlocked(_)
             | Self::IntoOutfileBlocked
             | Self::UseBlocked
             | Self::DiagnosticsBlocked
@@ -167,11 +178,18 @@ mod tests {
     }
 
     #[test]
+    fn attribute_notation_hint_is_a_valid_literal() {
+        let message = SqlError::AttributeNotationBlocked("pg_ls_a'b".into()).to_string();
+        assert!(message.contains("to_jsonb(x) ->> 'pg_ls_a''b'"), "{message}");
+    }
+
+    #[test]
     fn every_refusal_is_marked_refused() {
         let refusals = [
             SqlError::ReadOnlyViolation,
             SqlError::LoadFileBlocked,
             SqlError::DangerousFunctionBlocked("pg_read_file".into()),
+            SqlError::AttributeNotationBlocked("pg_read_file".into()),
             SqlError::IntoOutfileBlocked,
             SqlError::UseBlocked,
             SqlError::DiagnosticsBlocked,

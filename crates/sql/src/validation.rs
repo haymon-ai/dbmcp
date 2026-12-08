@@ -325,14 +325,26 @@ const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
     "pg_backup_",
 ];
 
+/// SQL value functions PostgreSQL parses from a bare keyword, in `FROM` too.
+const VALUE_FUNCTIONS: &[&str] = &[
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "localtime",
+    "localtimestamp",
+    "session_user",
+    "system_user",
+    "user",
+];
+
 /// Check for dangerous function calls like `LOAD_FILE()` in the AST.
 fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), SqlError> {
-    let function_rows = (dialect == Dialect::Postgres).then(|| {
-        let mut rows = FunctionRows(Vec::new());
-        let _ = stmt.visit(&mut rows);
-        rows.0
-    });
-    match stmt.visit(&mut DangerousFunctionChecker { function_rows }) {
+    let scalar_rows = dialect == Dialect::Postgres && stmt.visit(&mut ScalarRows).is_break();
+    match stmt.visit(&mut DangerousFunctionChecker { dialect, scalar_rows }) {
         ControlFlow::Break(err) => Err(err),
         ControlFlow::Continue(()) => Ok(()),
     }
@@ -353,11 +365,21 @@ fn dangerous_name(func: &str) -> Option<SqlError> {
     if func == "load_file" {
         return Some(SqlError::LoadFileBlocked);
     }
-    let blocked = DANGEROUS_FUNCTIONS.contains(&func.as_str())
+    blocked(&func).then_some(SqlError::DangerousFunctionBlocked(func))
+}
+
+/// Refuses attribute notation `.name` for a dangerous `name`.
+fn attribute_call(name: &Ident) -> Option<SqlError> {
+    let func = Dialect::Postgres.normalize(name);
+    blocked(&func).then_some(SqlError::AttributeNotationBlocked(func))
+}
+
+/// Whether `func` names a dangerous function.
+fn blocked(func: &str) -> bool {
+    DANGEROUS_FUNCTIONS.contains(&func)
         || DANGEROUS_FUNCTION_PREFIXES
             .iter()
-            .any(|prefix| func.starts_with(prefix));
-    blocked.then_some(SqlError::DangerousFunctionBlocked(func))
+            .any(|prefix| func.starts_with(prefix))
 }
 
 /// Stops a visit with `found`, if any.
@@ -366,8 +388,9 @@ fn stop(found: Option<SqlError>) -> ControlFlow<SqlError> {
 }
 
 struct DangerousFunctionChecker {
-    /// Names of function calls in `FROM`; `Some` only on `PostgreSQL`.
-    function_rows: Option<Vec<String>>,
+    dialect: Dialect,
+    /// A `FROM` item's row may be a scalar.
+    scalar_rows: bool,
 }
 
 impl Visitor for DangerousFunctionChecker {
@@ -377,20 +400,19 @@ impl Visitor for DangerousFunctionChecker {
         match expr {
             Expr::Function(Function { name, .. }) => stop(dangerous_function(name)),
             // `PostgreSQL` attribute notation: `(x).name` calls `name(x)` unless `x` has a field `name`.
-            Expr::CompoundFieldAccess { access_chain, .. } if self.function_rows.is_some() => {
+            Expr::CompoundFieldAccess { access_chain, .. } if self.dialect == Dialect::Postgres => {
                 stop(access_chain.iter().find_map(|access| match access {
-                    AccessExpr::Dot(Expr::Identifier(name)) => dangerous_name(&name.value),
+                    AccessExpr::Dot(Expr::Identifier(name)) => attribute_call(name),
                     _ => None,
                 }))
             }
-            // `rel.name` calls `name(rel)`; only the row of a function in `FROM`
-            // is a scalar that a blocked function takes.
+            // `rel.name` calls `name(rel)` unless `rel` has a column `name`. Scopes
+            // are not tracked: one scalar row anywhere refuses every `rel.name`.
             Expr::CompoundIdentifier(parts)
-                if let [row, name] = parts.as_slice()
-                    && let Some(rows) = &self.function_rows
-                    && rows.iter().any(|f| f.eq_ignore_ascii_case(&row.value)) =>
+                if let [_, name] = parts.as_slice()
+                    && self.scalar_rows =>
             {
-                stop(dangerous_name(&name.value))
+                stop(attribute_call(name))
             }
             _ => ControlFlow::Continue(()),
         }
@@ -408,41 +430,34 @@ impl Visitor for DangerousFunctionChecker {
     }
 }
 
-/// Collects the names of a statement's function calls in `FROM`: the alias,
-/// else the function's own name. Scoping is over-approximated.
-struct FunctionRows(Vec<String>);
+/// Breaks at the first `FROM` item whose row may be a scalar.
+///
+/// Only a provable composite row is safe: no dangerous function takes one.
+struct ScalarRows;
 
-impl Visitor for FunctionRows {
+impl Visitor for ScalarRows {
     type Break = ();
 
     fn pre_visit_table_factor(&mut self, table_factor: &TableFactor) -> ControlFlow<Self::Break> {
-        let (alias, name) = match table_factor {
-            TableFactor::Table {
-                name,
-                alias,
-                args: Some(_),
-                ..
-            }
-            | TableFactor::Function { name, alias, .. } => (
-                alias,
-                name.0
-                    .last()
-                    .and_then(|part| part.as_ident())
-                    .map(|ident| ident.value.as_str()),
-            ),
-            TableFactor::UNNEST { alias, .. } => (alias, Some("unnest")),
-            TableFactor::TableFunction { alias, .. } => (alias, None),
-            _ => return ControlFlow::Continue(()),
-        };
-        self.0.extend(
-            alias
-                .as_ref()
-                .map(|alias| alias.name.value.as_str())
-                .or(name)
-                .map(str::to_owned),
-        );
-        ControlFlow::Continue(())
+        match table_factor {
+            TableFactor::Table { name, args: None, .. } if !is_value_function(name) => ControlFlow::Continue(()),
+            // A join's own items are visited one by one.
+            TableFactor::Derived { .. }
+            | TableFactor::NestedJoin { .. }
+            | TableFactor::XmlTable { .. }
+            | TableFactor::JsonTable { .. } => ControlFlow::Continue(()),
+            _ => ControlFlow::Break(()),
+        }
     }
+}
+
+/// Whether `name` is a bare, unquoted keyword from `VALUE_FUNCTIONS`.
+fn is_value_function(name: &ObjectName) -> bool {
+    matches!(
+        name.0.as_slice(),
+        [part] if part.as_ident().is_some_and(|ident| ident.quote_style.is_none()
+            && VALUE_FUNCTIONS.iter().any(|kw| ident.value.eq_ignore_ascii_case(kw)))
+    )
 }
 
 #[cfg(test)]
@@ -954,6 +969,7 @@ mod tests {
             "SELECT PG_READ_FILE('/etc/passwd')",
             "SELECT pg_catalog.pg_read_file('/etc/passwd')",
             "SELECT \"pg_read_file\"('/etc/passwd')",
+            "SELECT \"PG_READ_FILE\"('/etc/passwd')",
             "SELECT 1 FROM users WHERE id IN (SELECT setval('s', 1))",
             "WITH c AS (SELECT setval('s', 1)) SELECT * FROM c",
             "SELECT * FROM users, LATERAL pg_ls_dir('/')",
@@ -1097,10 +1113,41 @@ mod tests {
             ),
             ("EXPLAIN SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
             ("SELECT ('select 1').ts_stat", "ts_stat"),
+            // SQL value functions in `FROM` yield a scalar, not a table's row.
+            ("SELECT x.pg_read_file FROM CURRENT_USER x", "pg_read_file"),
+            // Any other `FROM` item, e.g. `CAST(…)` or `COALESCE(…)`, may be a scalar too.
+            (
+                "SELECT text.pg_read_file FROM CAST('/etc/passwd' AS text)",
+                "pg_read_file",
+            ),
+            (
+                "SELECT coalesce.pg_read_file FROM COALESCE('/etc/passwd')",
+                "pg_read_file",
+            ),
+            // Fail closed: no scope tracking, so a table beside a function is refused too.
+            ("SELECT t.pg_read_file FROM t, generate_series(1, 1) g", "pg_read_file"),
+            (
+                "SELECT s.pg_read_file FROM (SELECT * FROM generate_series(1, 1)) s",
+                "pg_read_file",
+            ),
+            // Case, comment and whitespace variants.
+            ("SELECT ('/etc/passwd') . PG_READ_FILE", "pg_read_file"),
+            ("SELECT ('/etc/passwd')./*c*/pg_read_file", "pg_read_file"),
+            ("SELECT x.\nPg_Read_File FROM current_user x", "pg_read_file"),
+            ("SELECT (x).\"pg_read_file\" FROM t", "pg_read_file"),
+            ("SELECT g.\"pg_read_file\" FROM generate_series(1, 1) g", "pg_read_file"),
         ] {
             assert_matches!(
                 validate_read(sql, Dialect::Postgres),
-                Err(SqlError::DangerousFunctionBlocked(f)) if f == func,
+                Err(SqlError::AttributeNotationBlocked(f)) if f == func,
+                "{sql:?}"
+            );
+        }
+        for keyword in VALUE_FUNCTIONS {
+            let sql = format!("SELECT x.pg_read_file FROM {keyword} x");
+            assert_matches!(
+                validate_read(&sql, Dialect::Postgres),
+                Err(SqlError::AttributeNotationBlocked(f)) if f == "pg_read_file",
                 "{sql:?}"
             );
         }
@@ -1147,6 +1194,23 @@ mod tests {
             // Only the last name of a dotted name can be a call.
             "SELECT pg_read_file.a FROM pg_read_file",
             "SELECT lo_unlink.t.a FROM lo_unlink.t",
+            // A whole-row reference, not a call.
+            "SELECT (c).relname FROM (SELECT c FROM pg_class c) s",
+            // A quoted name keeps its case, so it names no blocked function.
+            "SELECT (x).\"PG_READ_FILE\" FROM t",
+            "SELECT g.\"Pg_Read_File\" FROM generate_series(1, 1) g",
+            // Quoted or qualified, these name relations, not SQL value functions.
+            "SELECT x.pg_read_file FROM \"current_user\" x",
+            "SELECT x.pg_read_file FROM public.current_user x",
+            // Joins, XMLTABLE and JSON_TABLE yield composite rows.
+            "SELECT j.pg_read_file FROM (a JOIN b ON true) j",
+            "SELECT x.pg_read_file FROM XMLTABLE('/r' PASSING '<r/>' COLUMNS a int) x",
+            "SELECT x.pg_read_file FROM JSON_TABLE('[]', '$[*]' COLUMNS (a int PATH '$')) x",
+            // The workarounds the error suggests.
+            "SELECT pg_read_file FROM t, generate_series(1, 1) g",
+            "SELECT to_jsonb(x) ->> 'pg_read_file' FROM t",
+            // Allowed names stay allowed over any `FROM` item.
+            "SELECT g.upper FROM generate_series(1, 1) g",
         ] {
             assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
         }
