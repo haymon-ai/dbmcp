@@ -14,7 +14,7 @@ pub(crate) const CONTEXT: &[&str] = &[
     "wohnanschrift",
     "lieferadresse",
     "rechnungsadresse",
-    "straße",
+    "strasse",
     "strasse",
     "hausnummer",
     "postfach",

@@ -4,18 +4,19 @@
 //! recognizer's context keywords sits in the prefix / suffix word window
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
-//! lowercase words), plus [`ContextSettings::cue_factor`] for a country cue
+//! folded words), plus [`ContextSettings::cue_factor`] for a country cue
 //! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
 //! `char::is_alphanumeric` scan (Unicode `\w+`-style); a keyword matches a
 //! window word whole or split at `_` and camelCase, as a key is (`nhs_number`
-//! supports `nhs`). No lemmatisation step.
+//! supports `nhs`). Words are lowercased with `ä`, `ö`, `ü`, `ß` spelled `ae`,
+//! `oe`, `ue`, `ss`, so `Straße` matches `strasse`. No lemmatisation step.
 
 use std::borrow::Cow;
 
 use crate::recognizers::Recognizer;
 use crate::result::RecognizerResult;
 use crate::score::{MAX_SCORE, Score};
-use crate::words::{is_word_char, push_camel_words, words};
+use crate::words::{fold, is_word_char, push_camel_words, words};
 
 /// Per-call tuning for the boost pass.
 ///
@@ -55,7 +56,7 @@ const CUE_CAP: f32 = 0.99;
 ///
 /// All `results` MUST originate from `recognizer` — the caller pairs each
 /// per-recognizer batch with its producer. `external_context` is a slice
-/// of already-lowercased word tokens supplied by the integration layer
+/// of already-folded word tokens supplied by the integration layer
 /// (e.g. the redactor's JSON key path). A result whose pattern
 /// [requires context](crate::Pattern::requiring_context) is dropped when no
 /// keyword supports it, whatever its score.
@@ -117,7 +118,7 @@ fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, s
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
 }
 
-/// Lowercase words around a match: each word whole, and split at `_` and camelCase.
+/// [Folded](fold) words around a match: each word whole, and split at `_` and camelCase.
 struct Window {
     whole: Vec<String>,
     split: Vec<String>,
@@ -150,7 +151,7 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
         .iter()
         .chain(&slack)
         .chain(&suffix_words)
-        .map(|w| w.to_lowercase())
+        .map(|w| fold(w))
         .collect();
     Window { whole, split }
 }
@@ -172,8 +173,8 @@ fn safe_right_boundary(text: &str, end: usize) -> usize {
 }
 
 fn find_supportive_keyword(lists: &[&[String]], keywords: &[&'static str]) -> Option<&'static str> {
-    // Every list is already lowercased; recognizer keywords are
-    // pre-lowercased (debug_asserted by `with_context`).
+    // Every list is already folded; recognizer keywords are
+    // pre-folded (debug_asserted by `with_context`).
     keywords
         .iter()
         .copied()

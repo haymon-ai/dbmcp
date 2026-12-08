@@ -14,7 +14,7 @@ const CONTEXT: &[&str] = &[
     "kassenarzt",
     "niedergelassener arzt",
     "kbv",
-    "kassenärztliche vereinigung",
+    "kassenaerztliche vereinigung",
     "kv-nummer",
     "behandelnder arzt",
     "hausarzt",

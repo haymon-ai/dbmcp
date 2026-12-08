@@ -63,8 +63,8 @@ impl Analyzer {
     /// Like [`Self::analyze`] with external context words, but returns raw spans.
     ///
     /// Threads `external_context` into the boost step. Crate-private —
-    /// populated by the redactor's JSON-key path split into lowercase words.
-    /// Words must already be lowercased. Spans may overlap: the caller
+    /// populated by the redactor's JSON-key path split into folded words.
+    /// Words must already be [folded](crate::words::fold). Spans may overlap: the caller
     /// resolves them once, over the full span set (regex and NER), via
     /// [`crate::anonymize`]; resolving the regex spans first would let an NER
     /// span take over a trimmed pattern span.

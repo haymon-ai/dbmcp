@@ -4,20 +4,20 @@ use crate::recognizers::prelude::*;
 
 /// Context keywords for DE Betriebsstättennummer (BSNR).
 const CONTEXT: &[&str] = &[
-    "betriebsstättennummer",
-    "betriebsstätten-nummer",
+    "betriebsstaettennummer",
+    "betriebsstaetten-nummer",
     "bsnr",
-    "betriebsstätte",
+    "betriebsstaette",
     "praxisnummer",
     "arztpraxis",
     "praxis",
-    "kassenärztliche vereinigung",
+    "kassenaerztliche vereinigung",
     "kv-nummer",
     "kv nummer",
     "praxisadresse",
     "praxisstandort",
-    "nebenbetriebsstätte",
-    "hauptbetriebsstätte",
+    "nebenbetriebsstaette",
+    "hauptbetriebsstaette",
     "behandlungsort",
     "vertragsarztpraxis",
 ];

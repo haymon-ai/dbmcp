@@ -47,6 +47,11 @@ const KEPT: &[(&str, &str)] = &[
     ("notes", "SWIFT: REQUIRED"),
     // BIC-shaped values are never VAT numbers.
     ("vat_id", "DEUTDEFF500"),
+    // Grouped Steuer-IDs and 5/5 slash numbers need a keyword.
+    ("notes", "12 345 678 903"),
+    ("reference", "93815/08152"),
+    // Mixed separators are no grouped Steuer-ID.
+    ("steuer_id", "12 345-678.903"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -121,6 +126,18 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("swift_code", "COBADEFFXXX", "BIC_CODE"),
     ("notes", "SWIFT code: BNPAFRPPXXX", "BIC_CODE"),
     ("notes", "VAT and BIC DEUTDEFF500", "BIC_CODE"),
+    // German keywords match with umlauts and ß folded to ae, oe, ue, ss.
+    ("fuehrerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("führerscheinnummer", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("FuehrerscheinNr", "BO12345678A", "DRIVING_LICENCE_DE"),
+    ("notes", "Fuehrerschein BO12345678A", "DRIVING_LICENCE_DE"),
+    ("strasse", "Strasse 5, 10115 Berlin", "POSTCODE_DE"),
+    // Grouped Steuer-IDs and the Baden-Württemberg Steuernummer.
+    ("notes", "Steueridentifikationsnummer: 12 345 678 903", "TAX_ID_DE"),
+    ("steuer_id", "12-345-678-903", "TAX_ID_DE"),
+    ("steuer_id", "12.345.678.903", "TAX_ID_DE"),
+    ("steuernummer", "93815/08152", "TAX_NUMBER_DE"),
+    ("notes", "St.-Nr. 93815/08152", "TAX_NUMBER_DE"),
 ];
 
 /// Redacts one `{column: value}` row with the `replace` operator.

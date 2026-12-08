@@ -1,6 +1,6 @@
 //! `TAX_NUMBER_DE` recognizer (Steuernummer, ELSTER + state-specific slash formats).
 //!
-//! The unchecked 13-digit ELSTER form needs a context keyword.
+//! The unchecked 13-digit ELSTER form and the Baden-Württemberg 5/5 form need a context keyword.
 
 use crate::recognizers::prelude::*;
 
@@ -14,7 +14,7 @@ const CONTEXT: &[&str] = &[
     "finanzamt",
     "umsatzsteuer",
     "einkommensteuer",
-    "körperschaftsteuer",
+    "koerperschaftsteuer",
     "gewerbesteuer",
     "steuerveranlagung",
     "steuerbescheid",
@@ -36,7 +36,14 @@ pub fn tax_number_deu() -> Recognizer {
         .expect("static DE Steuernummer ELSTER pattern compiles")
         .requiring_context(),
         Pattern::new(
-            "DE Steuernummer (Bayern/BW 3/3/5)",
+            "DE Steuernummer (Baden-Württemberg 5/5)",
+            r"(?<![\w/])\d{5}/\d{5}(?![\w/])",
+            Score::from_static(0.4),
+        )
+        .expect("static DE Steuernummer 5/5 pattern compiles")
+        .requiring_context(),
+        Pattern::new(
+            "DE Steuernummer (3/3/5)",
             r"(?<!\w)\d{3}/\d{3}/\d{5}(?!\w)",
             Score::from_static(0.4),
         )
@@ -85,6 +92,10 @@ mod tests {
             ("123/3456/7890", &[("123/3456/7890", 0.2)]),
             ("Steuernummer: 0981508150999 wurde vergeben.", &[("0981508150999", 0.5)]),
             ("St.-Nr. 123/456/78901 bitte angeben.", &[("123/456/78901", 0.4)]),
+            ("93815/08152", &[("93815/08152", 0.4)]),
+            ("1234/56789", &[]),
+            ("93815/081520", &[]),
+            ("93815/08152/1", &[]),
             ("1781508150001", &[]),
             ("0081508150001", &[]),
             ("028150815012", &[]),

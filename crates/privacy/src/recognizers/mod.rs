@@ -54,6 +54,10 @@ fn debug_assert_keywords(words: &[&str], caller: &str) {
         words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
         "{caller}: entries must be lowercase"
     );
+    debug_assert!(
+        words.iter().all(|w| !w.contains(['ä', 'ö', 'ü', 'ß'])),
+        "{caller}: entries must spell ä, ö, ü, ß as ae, oe, ue, ss"
+    );
 }
 
 /// Generic regex/checksum recognizer used by every built-in entity type.
@@ -117,12 +121,12 @@ impl Recognizer {
 
     /// Attach a context keyword list used by the context-aware boost step.
     ///
-    /// Each entry MUST be non-empty and ASCII-lowercase; debug builds assert.
-    /// Calling twice overwrites — last call wins.
+    /// Each entry MUST be non-empty and lowercase, with `ä`, `ö`, `ü`, `ß` spelled
+    /// `ae`, `oe`, `ue`, `ss`; debug builds assert. Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///
-    /// Debug-asserts every keyword is non-empty and lowercase.
+    /// Debug-asserts every keyword is non-empty, lowercase and folded.
     #[must_use]
     pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_context");
@@ -135,12 +139,12 @@ impl Recognizer {
     /// A cue counts as a context keyword and also adds
     /// [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
     /// so on a tie this member wins over the other members of its family.
-    /// Each entry MUST be non-empty and ASCII-lowercase; debug builds assert.
-    /// Calling twice overwrites — last call wins.
+    /// Each entry MUST be non-empty and lowercase, with `ä`, `ö`, `ü`, `ß` spelled
+    /// `ae`, `oe`, `ue`, `ss`; debug builds assert. Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///
-    /// Debug-asserts every cue is non-empty and lowercase.
+    /// Debug-asserts every cue is non-empty, lowercase and folded.
     #[must_use]
     pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");

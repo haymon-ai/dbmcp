@@ -3,9 +3,9 @@
 //! Two flavours:
 //!
 //! * [`push_key_words`] — JSON object keys. Splits on every
-//!   non-alphanumeric ASCII char (`_`, `-`, `.`, whitespace, punctuation,
-//!   any non-ASCII byte), splits camelCase / `PascalCase` at each new word
-//!   (`socialSecurityNumber`, `SSNNumber`), and lowercases the pieces, so
+//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation),
+//!   splits camelCase / `PascalCase` at each new word
+//!   (`socialSecurityNumber`, `SSNNumber`), and [folds](fold) the pieces, so
 //!   snake, kebab, dotted and camel keys all yield matchable words. An
 //!   all-lowercase glued key like `"customerphone"` stays one word.
 //! * [`words`] — free-form text inside the boost window.
@@ -22,19 +22,41 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
 
-/// Push each lowercase word from `key` onto `path`.
+/// Lowercase `word` and spell `ä`, `ö`, `ü`, `ß` as `ae`, `oe`, `ue`, `ss`.
+///
+/// Context keywords use the folded spelling, so `führerschein` and the
+/// ASCII column name `fuehrerschein` match the same keyword.
+pub(crate) fn fold(word: &str) -> String {
+    let lower = word.to_lowercase();
+    if !lower.contains(['ä', 'ö', 'ü', 'ß']) {
+        return lower;
+    }
+    let mut out = String::with_capacity(lower.len() + 4);
+    for c in lower.chars() {
+        match c {
+            'ä' => out.push_str("ae"),
+            'ö' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'ß' => out.push_str("ss"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Push each folded word from `key` onto `path`.
 ///
 /// Returns the number of words pushed so the caller can `truncate` the
 /// path back to its pre-call length when the subtree is done.
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
     let before = path.len();
-    for tok in key.split(|c: char| !c.is_ascii_alphanumeric()) {
+    for tok in key.split(|c: char| !c.is_alphanumeric()) {
         push_camel_words(path, tok);
     }
     path.len() - before
 }
 
-/// Push the lowercase words of `tok`, split at camelCase.
+/// Push the folded words of `tok`, split at camelCase.
 pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
     let mut start = 0;
     let mut prev = None;
@@ -48,13 +70,13 @@ pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
             && cur.is_uppercase()
             && (char::is_lowercase(prev) || char::is_numeric(prev) || (char::is_uppercase(prev) && next_lower))
         {
-            out.push(tok[start..at].to_lowercase());
+            out.push(fold(&tok[start..at]));
             start = at;
         }
         prev = Some(cur);
     }
     if start < tok.len() {
-        out.push(tok[start..].to_lowercase());
+        out.push(fold(&tok[start..]));
     }
 }
 
@@ -117,8 +139,15 @@ mod tests {
     }
 
     #[test]
-    fn non_ascii_acts_as_separator() {
-        // Non-ASCII chars aren't `is_ascii_alphanumeric`, so they split.
-        assert_eq!(words("naïveAPI"), vec!["na", "ve", "api"]);
+    fn non_ascii_letters_stay_in_the_word() {
+        assert_eq!(words("naïveAPI"), vec!["naïve", "api"]);
+        assert_eq!(words("número_documento"), vec!["número", "documento"]);
+    }
+
+    #[test]
+    fn umlauts_and_sharp_s_fold() {
+        assert_eq!(words("führerscheinNummer"), vec!["fuehrerschein", "nummer"]);
+        assert_eq!(words("STRAẞE"), vec!["strasse"]);
+        assert_eq!(words("Körperschaftsteuer_Ärger"), vec!["koerperschaftsteuer", "aerger"]);
     }
 }
