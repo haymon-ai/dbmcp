@@ -3,8 +3,8 @@
 //! Two flavours:
 //!
 //! * [`push_key_words`] — JSON object keys. Splits on every
-//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation),
-//!   splits camelCase / `PascalCase` at each new word
+//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation), where
+//!   Latin letters meet another script (`顧客ssn`), splits camelCase / `PascalCase` at each new word
 //!   (`socialSecurityNumber`, `SSNNumber`), and [folds](fold) the pieces, so
 //!   snake, kebab, dotted and camel keys all yield matchable words. An
 //!   all-lowercase glued key like `"customerphone"` stays one word.
@@ -51,9 +51,23 @@ pub(crate) fn fold(word: &str) -> String {
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
     let before = path.len();
     for tok in key.split(|c: char| !c.is_alphanumeric()) {
-        push_camel_words(path, tok);
+        let mut start = 0;
+        let mut prev = None;
+        for (at, c) in tok.char_indices() {
+            if prev.is_some_and(|p| is_latin(p) != is_latin(c)) {
+                push_camel_words(path, &tok[start..at]);
+                start = at;
+            }
+            prev = Some(c);
+        }
+        push_camel_words(path, &tok[start..]);
     }
     path.len() - before
+}
+
+/// Whether `c` is in a Latin block (through Latin Extended-B, or Latin Extended Additional), ASCII digits included.
+fn is_latin(c: char) -> bool {
+    c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c)
 }
 
 /// Push the folded words of `tok`, split at camelCase.
@@ -142,6 +156,13 @@ mod tests {
     fn non_ascii_letters_stay_in_the_word() {
         assert_eq!(words("naïveAPI"), vec!["naïve", "api"]);
         assert_eq!(words("número_documento"), vec!["número", "documento"]);
+    }
+
+    #[test]
+    fn latin_and_other_scripts_split() {
+        assert_eq!(words("顧客ssn"), vec!["顧客", "ssn"]);
+        assert_eq!(words("телефонPhone"), vec!["телефон", "phone"]);
+        assert_eq!(words("führerschein顧客"), vec!["fuehrerschein", "顧客"]);
     }
 
     #[test]

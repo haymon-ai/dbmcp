@@ -11,7 +11,7 @@ use crate::pattern::Pattern;
 use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::{MAX_SCORE, MIN_SCORE};
 use crate::validators::Validator;
-use crate::words::is_word_char;
+use crate::words::{fold, is_word_char};
 use crate::{Category, Entity, ValidationOutcome};
 
 pub mod can;
@@ -44,19 +44,15 @@ pub use usa::{
     routing_number_usa, ssn_usa, tax_id_ein_usa,
 };
 
-/// Debug-asserts every entry of a keyword list is non-empty and lowercase.
+/// Debug-asserts every entry of a keyword list is non-empty and folded.
 fn debug_assert_keywords(words: &[&str], caller: &str) {
     debug_assert!(
         words.iter().all(|w| !w.is_empty()),
         "{caller}: entries must be non-empty"
     );
     debug_assert!(
-        words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
-        "{caller}: entries must be lowercase"
-    );
-    debug_assert!(
-        words.iter().all(|w| !w.contains(['ä', 'ö', 'ü', 'ß'])),
-        "{caller}: entries must spell ä, ö, ü, ß as ae, oe, ue, ss"
+        words.iter().all(|w| fold(w) == *w),
+        "{caller}: entries must be lowercase, with ä, ö, ü, ß spelled ae, oe, ue, ss"
     );
 }
 

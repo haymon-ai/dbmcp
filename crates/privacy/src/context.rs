@@ -133,7 +133,7 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let mut tokens: Vec<&str> = words(&text[..safe_start]).collect();
     let take = usize::from(prefix).saturating_add(1);
     tokens.drain(..tokens.len().saturating_sub(take));
-    if let Some(i) = tokens.iter().rposition(|w| stops.contains(&w.to_lowercase().as_str())) {
+    if let Some(i) = tokens.iter().rposition(|w| stops.contains(&fold(w).as_str())) {
         tokens.drain(..=i);
     }
 
