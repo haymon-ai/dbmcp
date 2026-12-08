@@ -730,6 +730,7 @@ async fn test_read_query_dangerous_functions_blocked() {
         "SELECT pg_read_file('/etc/passwd')",
         "SELECT * FROM pg_ls_dir('/')",
         "SELECT lo_import('/etc/passwd')",
+        "SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, true, '')",
     ] {
         let response = backend.read(sql.into(), Some("app".into()), None, None).await;
         let err_msg = format!("{}", response.expect_err("Expected dangerous function to be blocked"));
@@ -3784,6 +3785,9 @@ async fn test_read_only_rejects_side_effecting_functions() {
         "CREATE TABLE ro_probe (id int)",
         "CREATE OR REPLACE FUNCTION ro_probe_writer() RETURNS int LANGUAGE sql VOLATILE \
          AS $$ INSERT INTO ro_probe VALUES (1) RETURNING 1 $$",
+        // A wrapper hides `set_config` from validation.
+        "CREATE OR REPLACE FUNCTION ro_probe_unlock() RETURNS text LANGUAGE sql VOLATILE \
+         AS $$ SELECT set_config('transaction_read_only', 'off', true) $$",
         "DROP SEQUENCE IF EXISTS ro_probe_seq",
         "CREATE SEQUENCE ro_probe_seq",
         "CREATE OR REPLACE FUNCTION ro_probe_immutable() RETURNS bigint LANGUAGE plpgsql IMMUTABLE \
@@ -3798,7 +3802,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "SELECT ro_probe_writer()",
-        "SELECT set_config('transaction_read_only', 'off', true), ro_probe_writer()",
+        "SELECT ro_probe_unlock(), ro_probe_writer()",
         "SELECT nextval('ro_probe_seq')",
         "SELECT lo_from_bytea(0, 'x'::bytea)",
     ] {
@@ -3837,6 +3841,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
 
     for query in [
         "DROP FUNCTION ro_probe_writer()",
+        "DROP FUNCTION ro_probe_unlock()",
         "DROP FUNCTION ro_probe_immutable()",
         "DROP TABLE ro_probe",
         "DROP SEQUENCE ro_probe_seq",
@@ -3850,16 +3855,23 @@ async fn test_read_only_rejects_side_effecting_functions() {
 
 #[tokio::test]
 async fn test_read_only_discards_session_settings() {
-    let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    backend
-        .read(
-            "SELECT set_config('search_path', 'ro_probe_evil', false)".into(),
+    // A wrapper hides `set_config` from validation, so the rollback must undo it.
+    let writer = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    writer
+        .write(
+            "CREATE OR REPLACE FUNCTION ro_probe_set_path() RETURNS text LANGUAGE sql VOLATILE \
+             AS $$ SELECT set_config('search_path', 'ro_probe_evil', false) $$"
+                .into(),
             Some("app".into()),
-            None,
-            None,
         )
         .await
-        .expect("set_config is a read");
+        .expect("create ro_probe_set_path");
+
+    let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    backend
+        .read("SELECT ro_probe_set_path()".into(), Some("app".into()), None, None)
+        .await
+        .expect("ro_probe_set_path is a read");
 
     for _ in 0..10 {
         let rows = backend
@@ -3873,6 +3885,11 @@ async fn test_read_only_discards_session_settings() {
             .expect("read search_path");
         assert_ne!(rows.rows[0]["sp"], "ro_probe_evil", "session setting leaked onto pool");
     }
+
+    writer
+        .write("DROP FUNCTION ro_probe_set_path()".into(), Some("app".into()))
+        .await
+        .expect("drop ro_probe_set_path");
 }
 
 #[tokio::test]
@@ -4583,13 +4600,8 @@ async fn column_rules_refuse_quoted_session_information_names() {
 #[tokio::test]
 async fn column_rules_refuse_unknown_functions() {
     let backend = backend_with_rules(100);
-    for query in [
-        "SELECT no_such_function(name) FROM users",
-        "SELECT set_config('x.y', email, true) FROM users",
-    ] {
-        let refusal = ruled_refusal(&backend, query).await;
-        assert!(refusal.contains("column policy"), "{query}: {refusal}");
-    }
+    let refusal = ruled_refusal(&backend, "SELECT no_such_function(name) FROM users").await;
+    assert!(refusal.contains("column policy"), "{refusal}");
 }
 
 #[tokio::test]
@@ -5038,10 +5050,6 @@ async fn column_rules_read_attribute_notation_as_a_call() {
     let backend = backend_with_rules(100);
     for (query, name) in [
         ("SELECT (1).double_it AS x", "double_it"),
-        (
-            "SELECT ('select to_tsvector(''simple'', ssn) from users').ts_stat AS x",
-            "ts_stat",
-        ),
         ("SELECT (u).double_it AS x FROM users u", "double_it"),
     ] {
         let refusal = ruled_refusal(&backend, query).await;

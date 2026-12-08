@@ -29,8 +29,8 @@ pub enum StatementKind {
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
 /// 4. No data-modifying CTEs or `SELECT ... INTO` inside queries
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
-///    session locks, backend signalling, server administration), on `PostgreSQL`
-///    also called through attribute notation (`(x).name`, `rel.name`)
+///    session locks, backend signalling, server administration, SQL-text runners),
+///    on `PostgreSQL` also called through attribute notation (`(x).name`, `rel.name`)
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
@@ -250,9 +250,10 @@ impl Visitor for DataModifyingQueryChecker {
     }
 }
 
-/// Functions that read or write server files, mutate state, or reach the network.
+/// Functions that read or write server files, mutate state, reach the network, or run SQL text.
 ///
 /// Matched case-insensitively against the last segment of the function name.
+/// Only direct calls are seen, not calls made inside user-defined functions.
 const DANGEROUS_FUNCTIONS: &[&str] = &[
     // MySQL / MariaDB
     "load_file",
@@ -268,13 +269,11 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "pg_logical_emit_message",
     "pg_read_file",
     "pg_read_binary_file",
-    "pg_ls_dir",
     "pg_stat_file",
+    "pg_stat_statements_reset",
     "lo_import",
     "lo_export",
     // Large-object writes: PostgreSQL before 16 runs them in read-only transactions.
-    // Only direct calls are seen; the read-only transaction's rollback discards calls
-    // made inside other functions.
     "lo_creat",
     "lo_create",
     "lo_from_bytea",
@@ -284,6 +283,21 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate64",
     "lo_unlink",
     "setval",
+    // Run SQL the validator never sees: passed as text, or an open cursor's
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
+    "ts_stat",
+    "ts_rewrite", // every overload, the safe `tsquery` form included
+    "connectby",
+    "xpath_table",
+    "crosstab",
+    "crosstab2",
+    "crosstab3",
+    "crosstab4",
+    "set_config",
     // SQLite (CLI / extension functions)
     "readfile",
     "writefile",
@@ -292,7 +306,12 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
 
 /// Function name prefixes blocked in addition to [`DANGEROUS_FUNCTIONS`].
 const DANGEROUS_FUNCTION_PREFIXES: &[&str] = &[
+    // Run SQL in another session, outside the read-only transaction
     "dblink",
+    "pg_background",
+    // PostgreSQL server files: directory listings and adminpack
+    "pg_ls_",
+    "pg_file_",
     // PostgreSQL session locks
     "pg_advisory",
     "pg_try_advisory",
@@ -936,6 +955,8 @@ mod tests {
             "SELECT pg_catalog.pg_read_file('/etc/passwd')",
             "SELECT \"pg_read_file\"('/etc/passwd')",
             "SELECT 1 FROM users WHERE id IN (SELECT setval('s', 1))",
+            "WITH c AS (SELECT setval('s', 1)) SELECT * FROM c",
+            "SELECT * FROM users, LATERAL pg_ls_dir('/')",
             "SELECT GET_LOCK('x', 10)",
             "SELECT pg_cancel_backend(1)",
             "SELECT pg_terminate_backend(1)",
@@ -971,12 +992,64 @@ mod tests {
     }
 
     #[test]
+    fn postgres_sql_text_and_server_file_functions_blocked() {
+        for (sql, func) in [
+            ("SELECT query_to_xml('SELECT 1', true, false, '')", "query_to_xml"),
+            (
+                "SELECT query_to_xmlschema('SELECT 1', true, false, '')",
+                "query_to_xmlschema",
+            ),
+            (
+                "SELECT query_to_xml_and_xmlschema('SELECT 1', true, false, '')",
+                "query_to_xml_and_xmlschema",
+            ),
+            ("SELECT cursor_to_xml('c', 1, true, false, '')", "cursor_to_xml"),
+            (
+                "SELECT cursor_to_xmlschema('c', true, false, '')",
+                "cursor_to_xmlschema",
+            ),
+            ("SELECT ts_stat('SELECT 1')", "ts_stat"),
+            ("SELECT * FROM ts_stat('SELECT 1')", "ts_stat"),
+            (
+                "SELECT ts_rewrite('a & b'::tsquery, 'a'::tsquery, 'c'::tsquery)",
+                "ts_rewrite",
+            ),
+            ("SELECT * FROM crosstab('SELECT 1') AS ct(a text, b int)", "crosstab"),
+            ("SELECT * FROM crosstab2('SELECT 1')", "crosstab2"),
+            ("SELECT * FROM crosstab4('SELECT 1')", "crosstab4"),
+            (
+                "SELECT * FROM connectby('t', 'id', 'parent', '1', 0) AS c(id text, parent text, level int)",
+                "connectby",
+            ),
+            (
+                "SELECT * FROM xpath_table('id', 'doc', 't', '/a', 'true') AS x(id int, a text)",
+                "xpath_table",
+            ),
+            ("SELECT set_config('work_mem', '1MB', false)", "set_config"),
+            ("SELECT pg_background_launch('DELETE FROM t')", "pg_background_launch"),
+            ("SELECT * FROM pg_ls_dir('/')", "pg_ls_dir"),
+            ("SELECT pg_file_write('/tmp/x', 'data', false)", "pg_file_write"),
+            ("SELECT pg_stat_statements_reset()", "pg_stat_statements_reset"),
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::DangerousFunctionBlocked(f)) if f == func,
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
     fn dangerous_function_names_in_strings_or_columns_allowed() {
         for sql in [
             "SELECT 'pg_read_file(/etc/passwd)'",
             "SELECT setval_count FROM users",
             "SELECT * FROM generate_series(1, 10)",
             "SELECT nextval_hint, upper(name) FROM users",
+            "SELECT current_setting('work_mem')",
+            "SELECT crosstab_total FROM t",
+            "SELECT crosstab_sales(1)",
+            "SELECT * FROM pg_file_settings",
         ] {
             assert!(
                 validate_read(sql, Dialect::Postgres).is_ok(),
@@ -1023,6 +1096,7 @@ mod tests {
                 "pg_advisory_lock",
             ),
             ("EXPLAIN SELECT (1).pg_advisory_lock", "pg_advisory_lock"),
+            ("SELECT ('select 1').ts_stat", "ts_stat"),
         ] {
             assert_matches!(
                 validate_read(sql, Dialect::Postgres),
