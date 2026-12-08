@@ -80,7 +80,8 @@ impl Dialect {
     }
 
     /// Returns the name the server gives a written identifier.
-    pub(crate) fn normalize(self, ident: &Ident) -> String {
+    #[must_use]
+    pub fn normalize(self, ident: &Ident) -> String {
         match self {
             Self::Postgres if ident.quote_style.is_none() => ident.value.to_ascii_lowercase(),
             _ => ident.value.clone(),
