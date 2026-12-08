@@ -53,9 +53,21 @@ pub enum SqlError {
     )]
     AttributeNotationBlocked(String),
 
+    /// Dotted name ending in `.nextval`, which MariaDB runs as `NEXTVAL()` under `sql_mode=ORACLE`.
+    #[error(
+        "Operation forbidden: .nextval may call NEXTVAL() on MariaDB under sql_mode=ORACLE, which is not allowed \
+         for security reasons. If nextval is a column, select it without a qualifier, or rename it in a derived \
+         table: SELECT x.v FROM (SELECT nextval AS v FROM t) x."
+    )]
+    SequenceNotationBlocked,
+
     /// INTO OUTFILE/DUMPFILE blocked for security.
     #[error("Operation forbidden: SELECT INTO OUTFILE/DUMPFILE is not allowed for security reasons")]
     IntoOutfileBlocked,
+
+    /// Row-locking clause (`FOR UPDATE`, `FOR SHARE`) blocked: it locks rows and needs `UPDATE` privilege.
+    #[error("Query blocked: row-locking clauses (FOR UPDATE, FOR SHARE) are not allowed")]
+    LockClauseBlocked,
 
     /// `USE` blocked: it would change the database of a pooled connection.
     #[error("Query blocked: USE is not allowed")]
@@ -134,7 +146,9 @@ impl SqlError {
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)
             | Self::AttributeNotationBlocked(_)
+            | Self::SequenceNotationBlocked
             | Self::IntoOutfileBlocked
+            | Self::LockClauseBlocked
             | Self::UseBlocked
             | Self::DiagnosticsBlocked
             | Self::UnreadableCharacter
@@ -190,7 +204,9 @@ mod tests {
             SqlError::LoadFileBlocked,
             SqlError::DangerousFunctionBlocked("pg_read_file".into()),
             SqlError::AttributeNotationBlocked("pg_read_file".into()),
+            SqlError::SequenceNotationBlocked,
             SqlError::IntoOutfileBlocked,
+            SqlError::LockClauseBlocked,
             SqlError::UseBlocked,
             SqlError::DiagnosticsBlocked,
             SqlError::UnreadableCharacter,

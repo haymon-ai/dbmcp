@@ -3,8 +3,11 @@
 use crate::SqlError;
 use std::ops::ControlFlow;
 
-use dbmcp_sql_lineage::{Dialect, Show};
-use sqlparser::ast::{AccessExpr, Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
+use dbmcp_sql_lineage::{Dialect, ExplainForm, Show};
+use sqlparser::ast::{
+    AccessExpr, Expr, Function, Ident, ObjectName, Query, Select, Statement, TableFactor, Value, ValueWithSpan, Visit,
+    Visitor,
+};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenizerError, Whitespace};
 
@@ -27,10 +30,13 @@ pub enum StatementKind {
 ///    is rejected because it would leak to later queries on a pooled connection;
 ///    `SHOW WARNINGS` / `SHOW ERRORS` are rejected because warnings quote values
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
-/// 4. No data-modifying CTEs or `SELECT ... INTO` inside queries
+/// 4. No data-modifying CTEs, `SELECT ... INTO` or row-locking clauses
+///    (`FOR UPDATE`, `FOR SHARE`; allowed under `EXPLAIN` without `ANALYZE`);
+///    checks 4 and 5 cover `SHOW ... WHERE` filters too
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
 ///    session locks, backend signalling, server administration, SQL-text runners),
 ///    on `PostgreSQL` also called through attribute notation (`(x).name`, `rel.name`)
+///    and on `MySQL` / `MariaDB` no `s.nextval` (a sequence call under `sql_mode=ORACLE`)
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
@@ -57,20 +63,23 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
     // Must be exactly one statement
     let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadOnlyViolation)?;
 
-    classify(&stmt, trimmed, dialect)
+    classify(&stmt, trimmed, dialect, true)
 }
 
 /// Checks that `stmt`, parsed from `sql`, is read-only and classifies it.
-fn classify(stmt: &Statement, sql: &str, dialect: Dialect) -> Result<StatementKind, SqlError> {
+///
+/// `runs` is false for a statement only planned, by `EXPLAIN` without `ANALYZE`.
+fn classify(stmt: &Statement, sql: &str, dialect: Dialect, runs: bool) -> Result<StatementKind, SqlError> {
     match stmt {
         Statement::Query(_) => {
-            check_data_modifying_queries(stmt)?;
+            check_data_modifying_queries(stmt, runs)?;
             check_dangerous_functions(stmt, dialect)?;
             Ok(StatementKind::Select)
         }
         // `EXPLAIN ANALYZE` executes the wrapped statement, so it must be read-only too.
         Statement::Explain { statement, .. } => {
-            classify(statement, sql, dialect)?;
+            let analyzes = ExplainForm::of(dialect, stmt) == ExplainForm::Analyze;
+            classify(statement, sql, dialect, analyzes)?;
             Ok(StatementKind::NonSelect)
         }
         Statement::ShowVariable { .. }
@@ -93,6 +102,9 @@ fn classify(stmt: &Statement, sql: &str, dialect: Dialect) -> Result<StatementKi
             {
                 Err(SqlError::DiagnosticsBlocked)
             } else {
+                // `SHOW ... WHERE` runs its filter, subqueries included.
+                check_data_modifying_queries(stmt, runs)?;
+                check_dangerous_functions(stmt, dialect)?;
                 Ok(StatementKind::NonSelect)
             }
         }
@@ -219,32 +231,45 @@ fn is_unreadable(token: &Token) -> bool {
     }
 }
 
-/// Rejects data-modifying CTEs and `SELECT ... INTO` anywhere inside a query.
-fn check_data_modifying_queries(stmt: &Statement) -> Result<(), SqlError> {
-    if stmt.visit(&mut DataModifyingQueryChecker).is_break() {
-        return Err(SqlError::ReadOnlyViolation);
+/// Rejects data-modifying CTEs, `SELECT ... INTO` and, if `stmt` runs, row-locking clauses anywhere inside it.
+fn check_data_modifying_queries(stmt: &Statement, runs: bool) -> Result<(), SqlError> {
+    match stmt.visit(&mut DataModifyingQueryChecker { nested: false, runs }) {
+        ControlFlow::Break(err) => Err(err),
+        ControlFlow::Continue(()) => Ok(()),
     }
-    Ok(())
 }
 
-struct DataModifyingQueryChecker;
+struct DataModifyingQueryChecker {
+    /// The checked statement itself was visited; later statements are nested in it.
+    nested: bool,
+    runs: bool,
+}
 
 impl Visitor for DataModifyingQueryChecker {
-    type Break = ();
+    type Break = SqlError;
 
     fn pre_visit_statement(&mut self, stmt: &Statement) -> ControlFlow<Self::Break> {
         // Nested statements (e.g. `WITH x AS (DELETE ... RETURNING *)`) must be queries.
-        if matches!(stmt, Statement::Query(_)) {
+        if !std::mem::replace(&mut self.nested, true) || matches!(stmt, Statement::Query(_)) {
             ControlFlow::Continue(())
         } else {
-            ControlFlow::Break(())
+            ControlFlow::Break(SqlError::ReadOnlyViolation)
+        }
+    }
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
+        // MySQL and MariaDB read-only transactions let shared locks through.
+        if query.locks.is_empty() || !self.runs {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(SqlError::LockClauseBlocked)
         }
     }
 
     fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<Self::Break> {
         // `SELECT ... INTO new_table` creates a table on PostgreSQL.
         if select.into.is_some() {
-            return ControlFlow::Break(());
+            return ControlFlow::Break(SqlError::ReadOnlyViolation);
         }
         ControlFlow::Continue(())
     }
@@ -282,6 +307,8 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate",
     "lo_truncate64",
     "lo_unlink",
+    // Sequence writes
+    "nextval",
     "setval",
     // Run SQL the validator never sees: passed as text, or an open cursor's
     "query_to_xml",
@@ -374,6 +401,25 @@ fn attribute_call(name: &Ident) -> Option<SqlError> {
     blocked(&func).then_some(SqlError::AttributeNotationBlocked(func))
 }
 
+/// The last name of a dotted `expr`: `s.nextval`, or `"s"."nextval"`, whose
+/// double-quoted names the parser reads as strings.
+fn last_dotted_name(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::CompoundIdentifier(parts) if let [_, .., last] = parts.as_slice() => Some(&last.value),
+        Expr::CompoundFieldAccess { access_chain, .. } => match access_chain.last()? {
+            AccessExpr::Dot(
+                Expr::Identifier(Ident { value, .. })
+                | Expr::Value(ValueWithSpan {
+                    value: Value::DoubleQuotedString(value),
+                    ..
+                }),
+            ) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether `func` names a dangerous function.
 fn blocked(func: &str) -> bool {
     DANGEROUS_FUNCTIONS.contains(&func)
@@ -413,6 +459,14 @@ impl Visitor for DangerousFunctionChecker {
                     && self.scalar_rows =>
             {
                 stop(attribute_call(name))
+            }
+            // MariaDB under `sql_mode=ORACLE` runs `s.nextval`, `db.s.nextval` and, with its
+            // `ANSI_QUOTES`, `"s"."nextval"` as `NEXTVAL(…)`, before any column lookup. The
+            // session's mode is unknown, and a `mysql` backend may reach a MariaDB server.
+            _ if matches!(self.dialect, Dialect::Mysql | Dialect::Mariadb)
+                && last_dotted_name(expr).is_some_and(|name| name.eq_ignore_ascii_case("nextval")) =>
+            {
+                ControlFlow::Break(SqlError::SequenceNotationBlocked)
             }
             _ => ControlFlow::Continue(()),
         }
@@ -579,6 +633,53 @@ mod tests {
             validate_read("EXPLAIN SHOW WARNINGS", Dialect::Mysql),
             Err(SqlError::DiagnosticsBlocked)
         );
+    }
+
+    #[test]
+    fn show_filters_are_checked() {
+        for (sql, expected) in [
+            (
+                "SHOW DATABASES WHERE LOAD_FILE('/etc/passwd') IS NOT NULL",
+                SqlError::LoadFileBlocked,
+            ),
+            (
+                "SHOW VARIABLES WHERE GET_LOCK('a', 1)",
+                SqlError::DangerousFunctionBlocked("get_lock".into()),
+            ),
+            (
+                "SHOW TABLES WHERE NEXTVAL(s) > 0",
+                SqlError::DangerousFunctionBlocked("nextval".into()),
+            ),
+            ("SHOW TABLES WHERE s.nextval > 0", SqlError::SequenceNotationBlocked),
+            (
+                "SHOW COLUMNS FROM t WHERE 1 IN (SELECT id FROM t FOR SHARE)",
+                SqlError::LockClauseBlocked,
+            ),
+            (
+                "SHOW STATUS WHERE 1 IN (SELECT LOAD_FILE('/etc/passwd'))",
+                SqlError::LoadFileBlocked,
+            ),
+        ] {
+            for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+                let result = validate_read(sql, dialect);
+                assert_eq!(
+                    result.as_ref().map_err(ToString::to_string),
+                    Err(expected.to_string()),
+                    "{dialect:?} {sql:?}"
+                );
+            }
+        }
+        for sql in [
+            "SHOW TABLES WHERE Tables_in_app LIKE 'a%'",
+            "SHOW VARIABLES WHERE Variable_name = 'version'",
+            "SHOW COLUMNS FROM t WHERE Field IN (SELECT name FROM u)",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Mysql),
+                Ok(StatementKind::NonSelect),
+                "{sql:?}"
+            );
+        }
     }
 
     /// Asserts that both `MySQL` dialects and the single-statement check refuse `sql`.
@@ -1056,6 +1157,76 @@ mod tests {
     }
 
     #[test]
+    fn nextval_blocked() {
+        for sql in [
+            "SELECT nextval('s')",
+            "SELECT * FROM nextval('s')",
+            "EXPLAIN ANALYZE SELECT nextval('s')",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::DangerousFunctionBlocked(f)) if f == "nextval",
+                "{sql:?}"
+            );
+        }
+        assert_matches!(
+            validate_read("SELECT ('s').nextval", Dialect::Postgres),
+            Err(SqlError::AttributeNotationBlocked(f)) if f == "nextval"
+        );
+        assert_matches!(
+            validate_read("SELECT NEXTVAL(s)", Dialect::Mariadb),
+            Err(SqlError::DangerousFunctionBlocked(f)) if f == "nextval"
+        );
+        for sql in [
+            "SELECT currval('s')",
+            "SELECT lastval()",
+            "SELECT pg_sequence_last_value('s')",
+        ] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn oracle_mode_nextval_blocked() {
+        for sql in [
+            "SELECT s.nextval",
+            "SELECT s.NEXTVAL FROM dual",
+            "SELECT db.s.nextval",
+            "SELECT `s`.`NextVal`",
+            "SELECT s . nextval",
+            "SELECT s./* c */nextval",
+            "SELECT * FROM t WHERE id = s.nextval",
+            "SELECT 1 FROM t ORDER BY s.nextval",
+            "SELECT CAST(s.nextval AS CHAR)",
+            "EXPLAIN ANALYZE SELECT s.nextval",
+            // `ANSI_QUOTES`, part of `ORACLE`, makes `"s"` an identifier.
+            "SELECT \"s\".nextval",
+            "SELECT \"s\".\"nextval\"",
+            "SELECT \"db\".\"s\".\"NEXTVAL\"",
+        ] {
+            for dialect in [Dialect::Mariadb, Dialect::Mysql] {
+                assert_matches!(
+                    validate_read(sql, dialect),
+                    Err(SqlError::SequenceNotationBlocked),
+                    "{dialect:?} {sql:?}"
+                );
+            }
+        }
+        // Not a sequence call: `currval`, another last name, an unqualified column.
+        for sql in [
+            "SELECT s.currval",
+            "SELECT t.nextval_x FROM t",
+            "SELECT s.nextval.x",
+            "SELECT nextval FROM t",
+        ] {
+            assert_matches!(validate_read(sql, Dialect::Mariadb), Ok(_), "{sql:?}");
+        }
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            assert_matches!(validate_read("SELECT t.nextval FROM t", dialect), Ok(_), "{dialect:?}");
+        }
+    }
+
+    #[test]
     fn dangerous_function_names_in_strings_or_columns_allowed() {
         for sql in [
             "SELECT 'pg_read_file(/etc/passwd)'",
@@ -1289,6 +1460,61 @@ mod tests {
             validate_read("EXPLAIN ANALYZE SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
             Err(SqlError::LoadFileBlocked)
         );
+    }
+
+    #[test]
+    fn lock_clauses_blocked() {
+        for sql in [
+            "SELECT * FROM t FOR UPDATE",
+            "select * from t for update",
+            "SELECT * FROM t\nFOR/* c */SHARE",
+            "SELECT * FROM t FOR SHARE NOWAIT",
+            "SELECT * FROM t FOR UPDATE SKIP LOCKED",
+            "SELECT * FROM t FOR UPDATE OF t",
+            "SELECT * FROM t LIMIT 1 FOR UPDATE",
+            "SELECT * FROM t FOR UPDATE FOR SHARE",
+            "(SELECT * FROM t) FOR UPDATE",
+            // A locking clause in a subquery or CTE locks rows too.
+            "SELECT * FROM (SELECT * FROM t FOR UPDATE) s",
+            "WITH c AS (SELECT * FROM t FOR SHARE) SELECT * FROM c",
+            "SELECT * FROM t WHERE id IN (SELECT id FROM u FOR UPDATE)",
+            "SELECT 1 UNION SELECT * FROM (SELECT 1 FROM t FOR SHARE) s",
+            "EXPLAIN ANALYZE SELECT * FROM t FOR UPDATE",
+        ] {
+            for dialect in [Dialect::Postgres, Dialect::Mysql, Dialect::Mariadb] {
+                assert_matches!(
+                    validate_read(sql, dialect),
+                    Err(SqlError::LockClauseBlocked),
+                    "{dialect:?} {sql:?}"
+                );
+            }
+        }
+        // Plain `EXPLAIN` plans the query without running it, so it takes no lock.
+        for dialect in [Dialect::Postgres, Dialect::Mysql, Dialect::Mariadb] {
+            assert_matches!(
+                validate_read("EXPLAIN SELECT * FROM (SELECT * FROM t FOR UPDATE) s", dialect),
+                Ok(StatementKind::NonSelect),
+                "{dialect:?}"
+            );
+        }
+        assert_matches!(
+            validate_read("EXPLAIN (FORMAT JSON) SELECT * FROM t FOR SHARE", Dialect::Postgres),
+            Ok(StatementKind::NonSelect)
+        );
+        for sql in [
+            "EXPLAIN (ANALYZE) SELECT * FROM t FOR UPDATE",
+            "EXPLAIN (FORMAT JSON, analyze true) SELECT * FROM t FOR UPDATE",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::LockClauseBlocked),
+                "{sql:?}"
+            );
+        }
+        // Words that only look like a lock clause.
+        for sql in ["SELECT 'FOR UPDATE'", "SELECT \"for update\" FROM t"] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
     }
 
     #[test]
