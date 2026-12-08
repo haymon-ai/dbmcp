@@ -3758,6 +3758,9 @@ async fn test_read_only_rejects_side_effecting_functions() {
         "CREATE TABLE ro_probe (id int)",
         "CREATE OR REPLACE FUNCTION ro_probe_writer() RETURNS int LANGUAGE sql VOLATILE \
          AS $$ INSERT INTO ro_probe VALUES (1) RETURNING 1 $$",
+        // `read` refuses `set_config` by name; a wrapper hides the name from validation.
+        "CREATE OR REPLACE FUNCTION ro_probe_unlock() RETURNS text LANGUAGE sql VOLATILE \
+         AS $$ SELECT set_config('transaction_read_only', 'off', true) $$",
         "DROP SEQUENCE IF EXISTS ro_probe_seq",
         "CREATE SEQUENCE ro_probe_seq",
         "CREATE OR REPLACE FUNCTION ro_probe_immutable() RETURNS bigint LANGUAGE plpgsql IMMUTABLE \
@@ -3772,7 +3775,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "SELECT ro_probe_writer()",
-        "SELECT set_config('transaction_read_only', 'off', true), ro_probe_writer()",
+        "SELECT ro_probe_unlock(), ro_probe_writer()",
         "SELECT nextval('ro_probe_seq')",
         "SELECT lo_from_bytea(0, 'x'::bytea)",
     ] {
@@ -3811,6 +3814,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
 
     for query in [
         "DROP FUNCTION ro_probe_writer()",
+        "DROP FUNCTION ro_probe_unlock()",
         "DROP FUNCTION ro_probe_immutable()",
         "DROP TABLE ro_probe",
         "DROP SEQUENCE ro_probe_seq",
