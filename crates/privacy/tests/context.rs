@@ -245,6 +245,11 @@ fn cvv_after_a_card_keyword_in_text_is_redacted() {
         ),
         ("WHERE cvv > 100 AND id = 1234", "WHERE cvv > <CVV> AND id = 1234"),
         ("WHERE cvv = 123", "WHERE cvv = <CVV>"),
+        (
+            "Key (cvv_on_file)=(123) already exists.",
+            "Key (cvv_on_file)=(<CVV>) already exists.",
+        ),
+        ("cvv updated_by 123", "cvv updated_by <CVV>"),
     ] {
         assert_eq!(redactor.redact_text(text).expect("redacts"), expected, "{text}");
     }
@@ -330,5 +335,46 @@ fn aws_secret_shaped_values_without_a_real_key_stay() {
         format!("secret_key={AWS_SECRET}+cd"),
     ] {
         assert_eq!(redactor.redact_text(&text).expect("redacts"), text);
+    }
+}
+
+/// A PostgreSQL unique-violation message quoting `column` and `value`.
+fn unique_violation(column: &str, value: &str) -> String {
+    format!(
+        "duplicate key value violates unique constraint \"customers_{column}_key\" \
+         DETAIL: Key ({column})=({value}) already exists."
+    )
+}
+
+#[test]
+fn identifiers_after_a_snake_or_camel_case_column_in_text_are_redacted() {
+    let redactor = replacer();
+    for (column, value, entity) in [
+        ("nhs_number", "9434765919", "NHS_NUMBER"),
+        ("dea_number", "AB1234563", "MEDICAL_LICENSE_US"),
+        ("routing_number", "021000021", "ROUTING_NUMBER_US"),
+        ("steuer_id", "12345678903", "TAX_ID_DE"),
+        ("vat_id", "DE123456788", "VAT_NUMBER"),
+        ("zip_code", "75008", "POSTCODE"),
+        ("socialSecurityNumber", "078051121", "US_SSN"),
+        ("\"routingNumber\"", "021000021", "ROUTING_NUMBER_US"),
+        ("\"VatId\"", "DE123456788", "VAT_NUMBER"),
+    ] {
+        let text = unique_violation(column, value);
+        let out = redactor.redact_text(&text).expect("redacts");
+        assert_eq!(out, text.replace(value, &format!("<{entity}>")), "{column}: {value}");
+    }
+}
+
+#[test]
+fn business_numbers_after_a_snake_case_column_in_text_stay() {
+    let redactor = replacer();
+    for (column, value) in [
+        ("order_id", "9434765919"),
+        ("customer_ref", "046454286"),
+        ("sku", "123456789"),
+    ] {
+        let text = unique_violation(column, value);
+        assert_eq!(redactor.redact_text(&text).expect("redacts"), text, "{column}: {value}");
     }
 }

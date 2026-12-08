@@ -6,15 +6,16 @@
 //! integration layer (e.g. the redactor's JSON key path split into
 //! lowercase words), plus [`ContextSettings::cue_factor`] for a country cue
 //! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
-//! `char::is_alphanumeric` scan (Unicode `\w+`-style); no lemmatisation
-//! step.
+//! `char::is_alphanumeric` scan (Unicode `\w+`-style); a keyword matches a
+//! window word whole or split at `_` and camelCase, as a key is (`nhs_number`
+//! supports `nhs`). No lemmatisation step.
 
 use std::borrow::Cow;
 
 use crate::recognizers::Recognizer;
 use crate::result::RecognizerResult;
 use crate::score::{MAX_SCORE, Score};
-use crate::words::{first_word, is_word_char, words};
+use crate::words::{is_word_char, push_camel_words, words};
 
 /// Per-call tuning for the boost pass.
 ///
@@ -85,8 +86,9 @@ pub(crate) fn apply_context_boost(
                 settings.suffix_words,
                 recognizer.window_stops(),
             );
-            let cue = find_supportive_keyword(&window, external_context, cues);
-            let hit = cue.or_else(|| find_supportive_keyword(&window, external_context, keywords));
+            let lists = [&window.whole[..], &window.split[..], external_context];
+            let cue = find_supportive_keyword(&lists, cues);
+            let hit = cue.or_else(|| find_supportive_keyword(&lists, keywords));
             match hit {
                 Some(hit) if result.score < MAX_SCORE => {
                     boost(&mut result, hit, cue.map(|_| settings.cue_factor), settings);
@@ -115,35 +117,42 @@ fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, s
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
 }
 
-fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16, stops: &[&str]) -> Vec<String> {
+/// Lowercase words around a match: each word whole, and split at `_` and camelCase.
+struct Window {
+    whole: Vec<String>,
+    split: Vec<String>,
+}
+
+fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16, stops: &[&str]) -> Window {
     let safe_start = safe_left_boundary(text, start);
     let safe_end = safe_right_boundary(text, end);
-    let mut out = Vec::new();
 
     // Prefix: walk backward from `start` taking up to `prefix + 1` words.
     // The extra slot accommodates concatenated forms (FR-019).
-    let mut prefix_words = words(&text[..safe_start]);
+    let mut tokens: Vec<&str> = words(&text[..safe_start]).collect();
     let take = usize::from(prefix).saturating_add(1);
-    let drop_n = prefix_words.len().saturating_sub(take);
-    prefix_words.drain(..drop_n);
-    if let Some(i) = prefix_words.iter().rposition(|w| stops.contains(&w.as_str())) {
-        prefix_words.drain(..=i);
+    tokens.drain(..tokens.len().saturating_sub(take));
+    if let Some(i) = tokens.iter().rposition(|w| stops.contains(&w.to_lowercase().as_str())) {
+        tokens.drain(..=i);
     }
-    out.extend(prefix_words);
 
     // Slack-slot reaches into the leading characters of the match itself
     // (covers concatenated forms like "card4012..."): include the first
-    // word of the match's own text.
-    if let Some(w) = first_word(&text[safe_start..safe_end]) {
-        out.push(w);
-    }
+    // word of the match's own text, whole only, so its fragments are no keywords.
+    let slack = words(&text[safe_start..safe_end]).next();
+    let suffix_words: Vec<&str> = words(&text[safe_end..]).take(usize::from(suffix)).collect();
 
-    // Suffix: take up to `suffix` words from the tail.
-    if suffix > 0 {
-        out.extend(words(&text[safe_end..]).into_iter().take(usize::from(suffix)));
+    let mut split = Vec::new();
+    for tok in tokens.iter().chain(&suffix_words).flat_map(|w| w.split('_')) {
+        push_camel_words(&mut split, tok);
     }
-
-    out
+    let whole = tokens
+        .iter()
+        .chain(&slack)
+        .chain(&suffix_words)
+        .map(|w| w.to_lowercase())
+        .collect();
+    Window { whole, split }
 }
 
 fn safe_left_boundary(text: &str, start: usize) -> usize {
@@ -162,17 +171,13 @@ fn safe_right_boundary(text: &str, end: usize) -> usize {
     e
 }
 
-fn find_supportive_keyword(
-    window: &[String],
-    external_context: &[String],
-    keywords: &[&'static str],
-) -> Option<&'static str> {
-    // Window words and external_context are already lowercased; recognizer
-    // keywords are pre-lowercased (debug_asserted by `with_context`).
+fn find_supportive_keyword(lists: &[&[String]], keywords: &[&'static str]) -> Option<&'static str> {
+    // Every list is already lowercased; recognizer keywords are
+    // pre-lowercased (debug_asserted by `with_context`).
     keywords
         .iter()
         .copied()
-        .find(|&kw| in_row(window, kw) || in_row(external_context, kw))
+        .find(|&kw| lists.iter().any(|list| in_row(list, kw)))
 }
 
 /// Whether the words of `keyword`, split like the text, appear in a row in `list`.
@@ -516,5 +521,20 @@ mod tests {
         let text = "Steuer-ID: 415";
         let out = apply_context_boost(text, vec![result(0.1, "R", 11, 14)], &rec, &[], &default_settings());
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("steuer-id"));
+    }
+
+    #[test]
+    fn snake_and_camel_case_words_support_their_parts() {
+        let rec = dummy_recognizer("R", &["nhs", "social insurance"]);
+        for text in [
+            "Key (nhs_number)=(415",
+            "Key (\"nhsNumber\")=(415",
+            "social insurance_number 415",
+        ] {
+            assert!(
+                boosted(&rec, text, 0.1, &[]).explanation.supportive_keyword.is_some(),
+                "{text}"
+            );
+        }
     }
 }
