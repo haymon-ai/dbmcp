@@ -24,7 +24,8 @@ pub enum ExplainForm {
 
 impl ExplainForm {
     /// Classifies `statement`'s `EXPLAIN` options under `dialect`; [`Self::Other`] for any other statement.
-    pub(crate) fn of(dialect: Dialect, statement: &Statement) -> Self {
+    #[must_use]
+    pub fn of(dialect: Dialect, statement: &Statement) -> Self {
         let Statement::Explain {
             describe_alias,
             analyze,

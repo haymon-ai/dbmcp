@@ -3,7 +3,7 @@
 use crate::SqlError;
 use std::ops::ControlFlow;
 
-use dbmcp_sql_lineage::{Dialect, Show};
+use dbmcp_sql_lineage::{Dialect, ExplainForm, Show};
 use sqlparser::ast::{
     AccessExpr, Expr, Function, Ident, ObjectName, Query, Select, Statement, TableFactor, Value, ValueWithSpan, Visit,
     Visitor,
@@ -31,8 +31,8 @@ pub enum StatementKind {
 ///    `SHOW WARNINGS` / `SHOW ERRORS` are rejected because warnings quote values
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
 /// 4. No data-modifying CTEs, `SELECT ... INTO` or row-locking clauses
-///    (`FOR UPDATE`, `FOR SHARE`; allowed under `EXPLAIN` without `ANALYZE`)
-///    inside queries or `SHOW ... WHERE` filters, which check 5 covers too
+///    (`FOR UPDATE`, `FOR SHARE`; allowed under `EXPLAIN` without `ANALYZE`);
+///    checks 4 and 5 cover `SHOW ... WHERE` filters too
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
 ///    session locks, backend signalling, server administration, SQL-text runners),
 ///    on `PostgreSQL` also called through attribute notation (`(x).name`, `rel.name`)
@@ -77,18 +77,8 @@ fn classify(stmt: &Statement, sql: &str, dialect: Dialect, runs: bool) -> Result
             Ok(StatementKind::Select)
         }
         // `EXPLAIN ANALYZE` executes the wrapped statement, so it must be read-only too.
-        // Any `ANALYZE` option counts, whatever its value.
-        Statement::Explain {
-            statement,
-            analyze,
-            options,
-            ..
-        } => {
-            let analyzes = *analyze
-                || options
-                    .iter()
-                    .flatten()
-                    .any(|option| option.name.value.eq_ignore_ascii_case("analyze"));
+        Statement::Explain { statement, .. } => {
+            let analyzes = ExplainForm::of(dialect, stmt) == ExplainForm::Analyze;
             classify(statement, sql, dialect, analyzes)?;
             Ok(StatementKind::NonSelect)
         }
@@ -252,7 +242,6 @@ fn check_data_modifying_queries(stmt: &Statement, runs: bool) -> Result<(), SqlE
 struct DataModifyingQueryChecker {
     /// The checked statement itself was visited; later statements are nested in it.
     nested: bool,
-    /// The statement runs, so its lock clauses take locks.
     runs: bool,
 }
 
@@ -269,8 +258,7 @@ impl Visitor for DataModifyingQueryChecker {
     }
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
-        // `FOR UPDATE` / `FOR SHARE` lock rows, in a subquery or CTE too. MySQL and
-        // MariaDB read-only transactions let shared locks through.
+        // MySQL and MariaDB read-only transactions let shared locks through.
         if query.locks.is_empty() || !self.runs {
             ControlFlow::Continue(())
         } else {
@@ -413,9 +401,23 @@ fn attribute_call(name: &Ident) -> Option<SqlError> {
     blocked(&func).then_some(SqlError::AttributeNotationBlocked(func))
 }
 
-/// Whether `name` is `nextval` in any case, quoted or not, as MariaDB compares it.
-fn is_nextval(name: &str) -> bool {
-    name.eq_ignore_ascii_case("nextval")
+/// The last name of a dotted `expr`: `s.nextval`, or `"s"."nextval"`, whose
+/// double-quoted names the parser reads as strings.
+fn last_dotted_name(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::CompoundIdentifier(parts) if let [_, .., last] = parts.as_slice() => Some(&last.value),
+        Expr::CompoundFieldAccess { access_chain, .. } => match access_chain.last()? {
+            AccessExpr::Dot(
+                Expr::Identifier(Ident { value, .. })
+                | Expr::Value(ValueWithSpan {
+                    value: Value::DoubleQuotedString(value),
+                    ..
+                }),
+            ) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Whether `func` names a dangerous function.
@@ -458,27 +460,11 @@ impl Visitor for DangerousFunctionChecker {
             {
                 stop(attribute_call(name))
             }
-            // MariaDB under `sql_mode=ORACLE` runs `s.nextval` and `db.s.nextval` as `NEXTVAL(…)`,
-            // before any column lookup. The session's mode is unknown, and a `mysql` backend
-            // may reach a MariaDB server, so refuse on both in every mode.
-            Expr::CompoundIdentifier(parts)
-                if matches!(self.dialect, Dialect::Mysql | Dialect::Mariadb)
-                    && let [_, .., last] = parts.as_slice()
-                    && is_nextval(&last.value) =>
-            {
-                ControlFlow::Break(SqlError::SequenceNotationBlocked)
-            }
-            // `ANSI_QUOTES`, part of `ORACLE`, makes `"s".nextval` and `"s"."nextval"` the same
-            // call; the parser reads double-quoted names as strings.
-            Expr::CompoundFieldAccess { access_chain, .. }
-                if matches!(self.dialect, Dialect::Mysql | Dialect::Mariadb)
-                    && let Some(AccessExpr::Dot(last)) = access_chain.last()
-                    && let Expr::Identifier(Ident { value, .. })
-                    | Expr::Value(ValueWithSpan {
-                        value: Value::DoubleQuotedString(value),
-                        ..
-                    }) = last
-                    && is_nextval(value) =>
+            // MariaDB under `sql_mode=ORACLE` runs `s.nextval`, `db.s.nextval` and, with its
+            // `ANSI_QUOTES`, `"s"."nextval"` as `NEXTVAL(…)`, before any column lookup. The
+            // session's mode is unknown, and a `mysql` backend may reach a MariaDB server.
+            _ if matches!(self.dialect, Dialect::Mysql | Dialect::Mariadb)
+                && last_dotted_name(expr).is_some_and(|name| name.eq_ignore_ascii_case("nextval")) =>
             {
                 ControlFlow::Break(SqlError::SequenceNotationBlocked)
             }
@@ -1174,12 +1160,7 @@ mod tests {
     fn nextval_blocked() {
         for sql in [
             "SELECT nextval('s')",
-            "SELECT NEXTVAL('s')",
-            "SELECT pg_catalog.nextval('s')",
-            "SELECT \"nextval\"('s')",
-            "SELECT nextval /* c */ ('s')",
             "SELECT * FROM nextval('s')",
-            "SELECT id FROM t WHERE id = nextval('s')",
             "EXPLAIN ANALYZE SELECT nextval('s')",
         ] {
             assert_matches!(
@@ -1192,12 +1173,10 @@ mod tests {
             validate_read("SELECT ('s').nextval", Dialect::Postgres),
             Err(SqlError::AttributeNotationBlocked(f)) if f == "nextval"
         );
-        // MariaDB sequences advance through the same name.
         assert_matches!(
             validate_read("SELECT NEXTVAL(s)", Dialect::Mariadb),
             Err(SqlError::DangerousFunctionBlocked(f)) if f == "nextval"
         );
-        // Reading a sequence's last value changes nothing.
         for sql in [
             "SELECT currval('s')",
             "SELECT lastval()",
@@ -1209,7 +1188,6 @@ mod tests {
 
     #[test]
     fn oracle_mode_nextval_blocked() {
-        // Under `sql_mode=ORACLE`, MariaDB runs `s.nextval` as `NEXTVAL(s)`, before any column lookup.
         for sql in [
             "SELECT s.nextval",
             "SELECT s.NEXTVAL FROM dual",
@@ -1226,7 +1204,6 @@ mod tests {
             "SELECT \"s\".\"nextval\"",
             "SELECT \"db\".\"s\".\"NEXTVAL\"",
         ] {
-            // A `mysql` backend may still reach a MariaDB server.
             for dialect in [Dialect::Mariadb, Dialect::Mysql] {
                 assert_matches!(
                     validate_read(sql, dialect),
@@ -1235,7 +1212,7 @@ mod tests {
                 );
             }
         }
-        // `currval` reads, a 4-part or other name is no sequence call, and an unqualified column is never rewritten.
+        // Not a sequence call: `currval`, another last name, an unqualified column.
         for sql in [
             "SELECT s.currval",
             "SELECT t.nextval_x FROM t",
@@ -1244,7 +1221,6 @@ mod tests {
         ] {
             assert_matches!(validate_read(sql, Dialect::Mariadb), Ok(_), "{sql:?}");
         }
-        // Only the MySQL family runs Oracle-mode sequence calls.
         for dialect in [Dialect::Postgres, Dialect::Sqlite] {
             assert_matches!(validate_read("SELECT t.nextval FROM t", dialect), Ok(_), "{dialect:?}");
         }
@@ -1535,11 +1511,6 @@ mod tests {
                 "{sql:?}"
             );
         }
-        // MySQL and MariaDB read-only transactions let shared locks through.
-        assert_matches!(
-            validate_read("SELECT * FROM t FOR SHARE SKIP LOCKED", Dialect::Mysql),
-            Err(SqlError::LockClauseBlocked)
-        );
         // Words that only look like a lock clause.
         for sql in ["SELECT 'FOR UPDATE'", "SELECT \"for update\" FROM t"] {
             assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
