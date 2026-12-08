@@ -1,6 +1,23 @@
-//! `CVV` recognizer (keyword-context required).
+//! `CVV` recognizer, keyword-gated: 3–4 digits count only after a card-security keyword.
 
 use crate::recognizers::prelude::*;
+
+/// Context keywords for card security codes.
+///
+/// Left out: `cid` (customer or client id), `card id`, and `verification
+/// code` (one-time passcodes), which label far more non-CVV digits than CVVs.
+const CONTEXT: &[&str] = &[
+    "cvv",
+    "cvv2",
+    "cvc",
+    "cvc2",
+    "csc",
+    "cvn",
+    "security code",
+    "card verification",
+    "card validation",
+    "card identification",
+];
 
 /// Build the `CVV` recognizer.
 ///
@@ -9,12 +26,14 @@ use crate::recognizers::prelude::*;
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn cvv() -> Recognizer {
-    let pattern =
-        Pattern::new("CVV (3-4 digits)", r"\b\d{3,4}\b", Score::from_static(0.3)).expect("static CVV pattern compiles");
+    let pattern = Pattern::new("CVV (3-4 digits)", r"\b\d{3,4}\b", Score::from_static(0.3))
+        .expect("static CVV pattern compiles")
+        .requiring_context();
     Recognizer::new(Entity::Cvv, vec![pattern])
         .expect("non-empty pattern list")
         .with_name("CvvRecognizer")
         .with_category(Category::Financial)
+        .with_context(CONTEXT)
 }
 
 #[cfg(test)]

@@ -269,8 +269,10 @@ pub fn all() -> Vec<Recognizer> {
 mod tests {
     use super::{Recognizer, all};
     use crate::Entity;
+    use crate::context::ContextSettings;
     use crate::pattern::Pattern;
     use crate::score::Score;
+    use crate::validators::Validator;
 
     fn dummy_recognizer() -> Recognizer {
         let pat = Pattern::new("dummy", r"\b\d+\b", Score::from_static(0.3)).expect("static");
@@ -325,15 +327,31 @@ mod tests {
     }
 
     #[test]
+    fn every_pattern_below_the_floor_can_rise_above_it() {
+        // A pattern scoring under the floor redacts nothing unless a keyword
+        // boosts it or a validator accepts it. Reject-only validators never lift.
+        let floor = ContextSettings::default().min_score_with_context;
+        for r in all() {
+            let can_validate = !matches!(r.validator, Validator::Noop | Validator::AwsSecret);
+            for p in r.patterns() {
+                assert!(
+                    p.score() >= floor || !r.context().is_empty() || can_validate,
+                    "{} pattern {:?} scores below the floor with no keywords and no accepting validator",
+                    r.name(),
+                    p.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_non_opt_out_recognizer_in_all_has_context() {
         // Opt-out recognizers: entities with no upstream context-keyword
         // reference list in our published source catalogue. The context-aware
         // scoring pass simply does not boost these — matches surface only on
         // their base score / validator outcome.
         const OPT_OUT: &[&str] = &[
-            "CvvRecognizer",
             "ApiKeyRecognizer",
-            "ApiKeyAwsSecretRecognizer",
             "JwtTokenRecognizer",
             "PrivateKeyRecognizer",
             "PasswordHashRecognizer",

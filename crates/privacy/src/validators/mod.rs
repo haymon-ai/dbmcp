@@ -1,6 +1,7 @@
 //! Built-in validators as a tagged enum.
 
 mod aba_routing_usa;
+mod aws_secret;
 mod bic_country;
 mod crypto;
 mod digits;
@@ -32,6 +33,8 @@ use crate::ValidationOutcome;
 pub enum Validator {
     /// Default: abstain on every candidate.
     Noop,
+    /// AWS secret access key: rejects low-entropy strings and AWS's example keys, never accepts.
+    AwsSecret,
     /// US ABA routing-number checksum.
     AbaRoutingUsa,
     /// ISO 9362 BIC country code (ISO 3166 alpha-2 or `XK`).
@@ -94,6 +97,7 @@ impl Validator {
     pub fn validate(&self, candidate: &str) -> ValidationOutcome {
         match self {
             Self::Noop => ValidationOutcome::Unknown,
+            Self::AwsSecret => aws_secret::validate(candidate),
             Self::AbaRoutingUsa => aba_routing_usa::validate(candidate),
             Self::BicCountry => bic_country::validate(candidate),
             Self::Crypto => crypto::validate(candidate),
