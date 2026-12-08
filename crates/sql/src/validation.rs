@@ -370,18 +370,14 @@ fn dangerous_name(func: &str) -> Option<SqlError> {
 
 /// Returns the error for `PostgreSQL` attribute notation `.name` if `name` is dangerous.
 ///
-/// The error names the field as `PostgreSQL` folds it: quoted names keep their case.
+/// Folds `name` as `PostgreSQL` does: a quoted name keeps its case.
 fn attribute_call(name: &Ident) -> Option<SqlError> {
-    let func = name.value.to_ascii_lowercase();
-    if !blocked(&func) {
-        return None;
-    }
-    let field = if name.quote_style.is_some() {
+    let func = if name.quote_style.is_some() {
         name.value.clone()
     } else {
-        func
+        name.value.to_ascii_lowercase()
     };
-    Some(SqlError::AttributeNotationBlocked(field))
+    blocked(&func).then_some(SqlError::AttributeNotationBlocked(func))
 }
 
 /// Whether the lowercased name `func` is a dangerous function.
@@ -1158,11 +1154,10 @@ mod tests {
             ("SELECT ('/etc/passwd') . PG_READ_FILE".to_owned(), "pg_read_file"),
             ("SELECT ('/etc/passwd')./*c*/pg_read_file".to_owned(), "pg_read_file"),
             ("SELECT x.\nPg_Read_File FROM current_user x".to_owned(), "pg_read_file"),
-            // Quoted names keep their case in the error.
-            ("SELECT (x).\"PG_READ_FILE\" FROM t".to_owned(), "PG_READ_FILE"),
+            ("SELECT (x).\"pg_read_file\" FROM t".to_owned(), "pg_read_file"),
             (
-                "SELECT g.\"Pg_Read_File\" FROM generate_series(1, 1) g".to_owned(),
-                "Pg_Read_File",
+                "SELECT g.\"pg_read_file\" FROM generate_series(1, 1) g".to_owned(),
+                "pg_read_file",
             ),
         ];
         for keyword in [
@@ -1233,6 +1228,9 @@ mod tests {
             "SELECT lo_unlink.t.a FROM lo_unlink.t",
             // A whole-row reference, not a call.
             "SELECT (c).relname FROM (SELECT c FROM pg_class c) s",
+            // A quoted name keeps its case, so it names no blocked function.
+            "SELECT (x).\"PG_READ_FILE\" FROM t",
+            "SELECT g.\"Pg_Read_File\" FROM generate_series(1, 1) g",
             // Quoted or qualified, these name relations, not SQL value functions.
             "SELECT x.pg_read_file FROM \"current_user\" x",
             "SELECT x.pg_read_file FROM public.current_user x",
