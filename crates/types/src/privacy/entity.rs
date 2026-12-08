@@ -130,10 +130,14 @@ pub enum Entity {
     UserId,
     /// `USER_AGENT` — rule-only: HTTP user-agent string.
     UserAgent,
-    /// `BANK_ACCOUNT` — bank account number of any country; also the neutral label of the `BANK_ACCOUNT_*` family.
+    /// `BANK_ACCOUNT` — bank account number of any country.
+    ///
+    /// Also the neutral label of the `BANK_ACCOUNT_*` family.
     BankAccount,
-    /// `BANK_CODE` — sort, branch, routing, or bank code of any country, such as the German BLZ;
-    /// also the neutral label of the `ROUTING_NUMBER_US` and `SORT_CODE_UK` family.
+    /// `BANK_CODE` — sort, branch, routing, or bank code of any country.
+    ///
+    /// One example is the German BLZ. Also the neutral label of the
+    /// `ROUTING_NUMBER_US` and `SORT_CODE_UK` family.
     BankCode,
     /// `PAYMENT_TOKEN` — rule-only: payment provider reference to a stored method or agreement.
     PaymentToken,
@@ -143,7 +147,9 @@ pub enum Entity {
     CommercialRegister,
     /// `NATIONAL_ID` — rule-only: national identity number of any country.
     NationalId,
-    /// `PASSPORT` — passport number of any country; also the neutral label of the `PASSPORT_*` family.
+    /// `PASSPORT` — passport number of any country.
+    ///
+    /// Also the neutral label of the `PASSPORT_*` family.
     Passport,
     /// `RESIDENCE_PERMIT` — rule-only: residence or work permit or visa number.
     ResidencePermit,
@@ -516,13 +522,10 @@ mod tests {
             ("OTP_SECRET", Entity::OtpSecret),
             ("USER_ID", Entity::UserId),
             ("USER_AGENT", Entity::UserAgent),
-            ("BANK_ACCOUNT", Entity::BankAccount),
-            ("BANK_CODE", Entity::BankCode),
             ("PAYMENT_TOKEN", Entity::PaymentToken),
             ("TAX_ID", Entity::TaxId),
             ("COMMERCIAL_REGISTER", Entity::CommercialRegister),
             ("NATIONAL_ID", Entity::NationalId),
-            ("PASSPORT", Entity::Passport),
             ("RESIDENCE_PERMIT", Entity::ResidencePermit),
             ("LICENSE_PLATE", Entity::LicensePlate),
             ("SOCIAL_SECURITY", Entity::SocialSecurity),

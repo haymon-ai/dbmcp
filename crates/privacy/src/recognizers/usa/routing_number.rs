@@ -25,6 +25,9 @@ pub fn routing_number_usa() -> Recognizer {
         .with_context(ROUTING_CONTEXT)
 }
 
+/// Words that end the `BANK_CODE` keyword window: a 9-digit value after them is an account number.
+const BANK_CODE_WINDOW_STOPS: &[&str] = &["account", "acct"];
+
 /// Build the `BANK_CODE` recognizer for routing-shaped values with no ABA checksum.
 ///
 /// # Panics
@@ -40,6 +43,7 @@ pub fn bank_code_usa() -> Recognizer {
         .with_name("BankCodeUsaRecognizer")
         .with_category(Category::Financial)
         .with_context(ROUTING_CONTEXT)
+        .with_window_stops(BANK_CODE_WINDOW_STOPS)
 }
 
 #[cfg(test)]

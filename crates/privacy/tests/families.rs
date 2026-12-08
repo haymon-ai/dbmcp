@@ -14,6 +14,10 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     ("account_number", "12345678", "<BANK_ACCOUNT>"),
     ("account_number", "123456789", "<BANK_ACCOUNT_US>"),
     ("checking_account", "12345678", "<BANK_ACCOUNT_US>"),
+    ("checking", "12345678", "<BANK_ACCOUNT_US>"),
+    // Two letters and seven digits: no country member claims the shape.
+    ("passport_number", "AB1234567", "<PASSPORT>"),
+    ("document_number", "A12345678", "<PASSPORT_US>"),
     // Fails the ABA checksum.
     ("bank_routing_number", "123456789", "<BANK_CODE>"),
     ("bank_routing_number", "021000021", "<ROUTING_NUMBER_US>"),
@@ -35,6 +39,18 @@ const PROSE: &[(&str, &str)] = &[
         "sort code <SORT_CODE_UK> account <BANK_ACCOUNT_UK>",
     ),
     ("checking account 12345678", "checking account <BANK_ACCOUNT_US>"),
+    ("checking 12345678", "checking <BANK_ACCOUNT_US>"),
+    ("passport AB1234567", "passport <PASSPORT>"),
+    ("travel 123456789", "travel <PASSPORT>"),
+    // `account` ends the routing window, so the second value is the account.
+    (
+        "routing 021000021 account 123456789",
+        "routing <ROUTING_NUMBER_US> account <BANK_ACCOUNT_US>",
+    ),
+    (
+        "aba 021000021 acct 123456789",
+        "aba <ROUTING_NUMBER_US> acct <BANK_ACCOUNT_US>",
+    ),
     ("bank routing 123456789", "bank routing <BANK_CODE>"),
     // Valid ICAO check digit: `PASSPORT_DE` and `ID_CARD_DE` (same charset and
     // check digit) both validate to the top score. `ID_CARD_DE` has no family,

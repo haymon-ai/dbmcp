@@ -26,7 +26,7 @@ use crate::words::{first_word, is_word_char, words};
 pub struct ContextSettings {
     /// Score increment applied on a successful keyword match.
     pub similarity_factor: Score,
-    /// Score increment added on top of the boost when the keyword is a country cue.
+    /// Extra score increment when the keyword is a country cue.
     pub cue_factor: Score,
     /// Score floor after a boost is applied.
     pub min_score_with_context: Score,
@@ -320,6 +320,9 @@ mod tests {
         let settings = ContextSettings::default();
         assert_eq!(settings.prefix_words, 5);
         assert_eq!(settings.suffix_words, 0);
+        assert_eq!(settings.similarity_factor, Score::from_static(0.35));
+        assert_eq!(settings.cue_factor, Score::from_static(0.02));
+        assert_eq!(settings.min_score_with_context, Score::from_static(0.4));
     }
 
     #[test]

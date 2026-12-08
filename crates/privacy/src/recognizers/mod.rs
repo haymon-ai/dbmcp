@@ -37,7 +37,7 @@ pub use gbr::{
 };
 pub use generic::{
     api_key_aws_secret, api_key_strong, bic_code, credit_card, crypto, cvv, date_of_birth, email, iban, ip_address,
-    jwt_token, mac_address, password_hash, phone_number, postcode, private_key, url,
+    jwt_token, mac_address, passport, password_hash, phone_number, postcode, private_key, url,
 };
 pub use usa::{
     bank_account_usa, bank_code_usa, driver_license_usa, itin_usa, mbi_usa, medical_license_usa, npi_usa, passport_usa,
@@ -305,6 +305,7 @@ pub fn all() -> Vec<Recognizer> {
         nino_gbr(),
         passport_gbr(),
         passport_usa(),
+        passport(),
         sin_can(),
         vat_number_eur(),
         api_key_strong(),

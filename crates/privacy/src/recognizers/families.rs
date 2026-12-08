@@ -5,7 +5,7 @@
 //! with each member (`Recognizer::with_cues`).
 
 /// Generic context words of the `PASSPORT` family.
-pub(crate) const PASSPORT_CONTEXT: &[&str] = &["passport", "travel document"];
+pub(crate) const PASSPORT_CONTEXT: &[&str] = &["passport", "travel", "document"];
 
 /// Generic context words of the `BANK_ACCOUNT` family.
 pub(crate) const BANK_ACCOUNT_CONTEXT: &[&str] = &[

@@ -10,7 +10,7 @@ use crate::recognizers::families::BANK_ACCOUNT_CONTEXT;
 use crate::recognizers::prelude::*;
 
 /// Country cues for US bank account.
-const CUES: &[&str] = &["checking account", "checking acct", "aba", "routing number"];
+const CUES: &[&str] = &["checking", "aba", "routing"];
 
 /// Build the `BANK_ACCOUNT_US` recognizer.
 ///

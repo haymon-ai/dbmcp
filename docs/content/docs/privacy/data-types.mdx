@@ -39,7 +39,7 @@ A keyword-gated recogniser only matches when one of its context keywords sits in
 - `NHS_NUMBER` — UK NHS patient identifiers (mod-11 checksum + keyword-gated)
 - `NINO_UK` — UK National Insurance Numbers (HMRC prefix blocklist; without the suffix letter keyword-gated)
 - `NPI_US` — US National Provider Identifiers (Luhn-validated; unseparated form keyword-gated)
-- `PASSPORT` — passport numbers when no country cue decides (9 digits with a passport keyword; also assigned by column rules)
+- `PASSPORT` — passport numbers when no country cue decides (9 digits, or two letters and seven digits, with a passport keyword; also assigned by column rules)
 - `PASSPORT_DE` — German passport numbers (ICAO 9303 check digit)
 - `PASSPORT_UK` — UK passport numbers (9 digits, keyword-gated)
 - `PASSPORT_US` — US passport numbers (keyword-gated)
@@ -93,7 +93,7 @@ Some numbers have the same shape in more than one country. Three families group 
 | `BANK_CODE` | `ROUTING_NUMBER_US`, `SORT_CODE_UK` |
 
 - A number that two or more members match equally well gets the neutral label: `passport 123456789` becomes `passport <PASSPORT>`.
-- A country word near the value or in the column name selects the country label. For example, `hmpo` or `british passport` gives `PASSPORT_UK`, `sort code` gives `BANK_ACCOUNT_UK`, and `checking account` gives `BANK_ACCOUNT_US`.
+- A country word near the value or in the column name selects the country label. For example, `hmpo` or `british passport` gives `PASSPORT_UK`, `sort code` gives `BANK_ACCOUNT_UK`, and `checking` gives `BANK_ACCOUNT_US`.
 - Under `hash`, a value gets the same token suffix under every label of its family, so `<PASSPORT_UK_…>` and `<PASSPORT_…>` of one number still match.
 
 ## Rule-only
