@@ -4,18 +4,19 @@
 //! recognizer's context keywords sits in the prefix / suffix word window
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
-//! lowercase words), plus [`ContextSettings::cue_factor`] for a country cue
-//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
-//! `char::is_alphanumeric` scan (Unicode `\w+`-style); a keyword matches a
-//! window word whole or split at `_` and camelCase, as a key is (`nhs_number`
-//! supports `nhs`). No lemmatisation step.
+//! folded words), plus [`ContextSettings::cue_factor`] for a country cue
+//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s Unicode
+//! `\w+`-style scan; a keyword matches a window word whole or split at `_`
+//! and camelCase, as a key is (`nhs_number` supports `nhs`). Words are
+//! lowercased and accents on Latin letters dropped, so `Straße` matches
+//! `strasse`. No lemmatisation step.
 
 use std::borrow::Cow;
 
 use crate::recognizers::Recognizer;
 use crate::result::RecognizerResult;
 use crate::score::{MAX_SCORE, Score};
-use crate::words::{is_word_char, push_camel_words, words};
+use crate::words::{fold, is_word_char, push_key_words, words};
 
 /// Per-call tuning for the boost pass.
 ///
@@ -55,7 +56,7 @@ const CUE_CAP: f32 = 0.99;
 ///
 /// All `results` MUST originate from `recognizer` — the caller pairs each
 /// per-recognizer batch with its producer. `external_context` is a slice
-/// of already-lowercased word tokens supplied by the integration layer
+/// of already-folded word tokens supplied by the integration layer
 /// (e.g. the redactor's JSON key path). A result whose pattern
 /// [requires context](crate::Pattern::requiring_context) is dropped when no
 /// keyword supports it, whatever its score.
@@ -117,7 +118,7 @@ fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, s
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
 }
 
-/// Lowercase words around a match: each word whole, and split at `_` and camelCase.
+/// [Folded](fold) words around a match: each word whole, and split at `_` and camelCase.
 struct Window {
     whole: Vec<String>,
     split: Vec<String>,
@@ -129,11 +130,13 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
 
     // Prefix: walk backward from `start` taking up to `prefix + 1` words.
     // The extra slot accommodates concatenated forms (FR-019).
-    let mut tokens: Vec<&str> = words(&text[..safe_start]).collect();
     let take = usize::from(prefix).saturating_add(1);
-    tokens.drain(..tokens.len().saturating_sub(take));
-    if let Some(i) = tokens.iter().rposition(|w| stops.contains(&w.to_lowercase().as_str())) {
+    let mut tokens: Vec<&str> = words(&text[..safe_start]).rev().take(take).collect();
+    tokens.reverse();
+    let mut folded: Vec<String> = tokens.iter().map(|w| fold(w)).collect();
+    if let Some(i) = folded.iter().rposition(|w| stops.contains(&w.as_str())) {
         tokens.drain(..=i);
+        folded.drain(..=i);
     }
 
     // Slack-slot reaches into the leading characters of the match itself
@@ -143,15 +146,11 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let suffix_words: Vec<&str> = words(&text[safe_end..]).take(usize::from(suffix)).collect();
 
     let mut split = Vec::new();
-    for tok in tokens.iter().chain(&suffix_words).flat_map(|w| w.split('_')) {
-        push_camel_words(&mut split, tok);
+    for tok in tokens.iter().chain(&suffix_words) {
+        push_key_words(&mut split, tok);
     }
-    let whole = tokens
-        .iter()
-        .chain(&slack)
-        .chain(&suffix_words)
-        .map(|w| w.to_lowercase())
-        .collect();
+    let mut whole = folded;
+    whole.extend(slack.iter().chain(&suffix_words).map(|w| fold(w)));
     Window { whole, split }
 }
 
@@ -172,8 +171,8 @@ fn safe_right_boundary(text: &str, end: usize) -> usize {
 }
 
 fn find_supportive_keyword(lists: &[&[String]], keywords: &[&'static str]) -> Option<&'static str> {
-    // Every list is already lowercased; recognizer keywords are
-    // pre-lowercased (debug_asserted by `with_context`).
+    // Every list is already folded; recognizer keywords are
+    // pre-folded (debug_asserted by `with_context`).
     keywords
         .iter()
         .copied()

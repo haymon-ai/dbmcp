@@ -9,8 +9,8 @@ const CONTEXT: &[&str] = &[
     "social insurance",
     "social insurance number",
     "nas",
-    "numéro nas",
-    "numéro d'assurance sociale",
+    "numero nas",
+    "numero d'assurance sociale",
     "assurance sociale",
 ];
 

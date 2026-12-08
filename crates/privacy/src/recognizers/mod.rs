@@ -11,7 +11,7 @@ use crate::pattern::Pattern;
 use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::{MAX_SCORE, MIN_SCORE};
 use crate::validators::Validator;
-use crate::words::is_word_char;
+use crate::words::{fold, is_word_char};
 use crate::{Category, Entity, ValidationOutcome};
 
 pub mod can;
@@ -44,15 +44,15 @@ pub use usa::{
     routing_number_usa, ssn_usa, tax_id_ein_usa,
 };
 
-/// Debug-asserts every entry of a keyword list is non-empty and lowercase.
+/// Debug-asserts every entry of a keyword list is non-empty and folded.
 fn debug_assert_keywords(words: &[&str], caller: &str) {
     debug_assert!(
         words.iter().all(|w| !w.is_empty()),
         "{caller}: entries must be non-empty"
     );
     debug_assert!(
-        words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
-        "{caller}: entries must be lowercase"
+        words.iter().all(|w| fold(w) == *w),
+        "{caller}: entries must be folded (see `words::fold`)"
     );
 }
 
@@ -117,12 +117,12 @@ impl Recognizer {
 
     /// Attach a context keyword list used by the context-aware boost step.
     ///
-    /// Each entry MUST be non-empty and ASCII-lowercase; debug builds assert.
-    /// Calling twice overwrites — last call wins.
+    /// Each entry MUST be non-empty, lowercase and free of accents on Latin
+    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///
-    /// Debug-asserts every keyword is non-empty and lowercase.
+    /// Debug-asserts every keyword is non-empty and folded.
     #[must_use]
     pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_context");
@@ -135,12 +135,12 @@ impl Recognizer {
     /// A cue counts as a context keyword and also adds
     /// [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
     /// so on a tie this member wins over the other members of its family.
-    /// Each entry MUST be non-empty and ASCII-lowercase; debug builds assert.
-    /// Calling twice overwrites — last call wins.
+    /// Each entry MUST be non-empty, lowercase and free of accents on Latin
+    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///
-    /// Debug-asserts every cue is non-empty and lowercase.
+    /// Debug-asserts every cue is non-empty and folded.
     #[must_use]
     pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");
@@ -162,11 +162,10 @@ impl Recognizer {
     /// in the window does not reach the match.
     #[must_use]
     pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
+        debug_assert_keywords(stops, "Recognizer::with_window_stops");
         debug_assert!(
-            stops
-                .iter()
-                .all(|s| !s.is_empty() && s.chars().all(|c| is_word_char(c) && !c.is_uppercase())),
-            "window stops must be lowercase single words"
+            stops.iter().all(|s| s.chars().all(is_word_char)),
+            "window stops must be single words"
         );
         self.window_stops = stops;
         self

@@ -9,7 +9,8 @@ const CONTEXT: &[&str] = &[
     "steuerid",
     "steuerliche identifikationsnummer",
     "steuerliche identifikation",
-    "persönliche identifikationsnummer",
+    "persoenliche identifikationsnummer",
+    "personliche identifikationsnummer",
     "steuer identifikation",
     "idnr",
     "steuer-idnr",
@@ -24,14 +25,24 @@ const CONTEXT: &[&str] = &[
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn tax_id_deu() -> Recognizer {
-    let pattern = Pattern::new(
-        "DE Steueridentifikationsnummer",
-        r"\b[1-9]\d{10}\b",
-        Score::from_static(0.5),
-    )
-    .expect("static DE Steuer-ID pattern compiles")
-    .requiring_context();
-    Recognizer::new(Entity::TaxIdDe, vec![pattern])
+    let patterns = vec![
+        Pattern::new(
+            "DE Steueridentifikationsnummer",
+            r"\b[1-9]\d{10}\b",
+            Score::from_static(0.5),
+        )
+        .expect("static DE Steuer-ID pattern compiles")
+        .requiring_context(),
+        // 2-3-3-3 groups with one separator throughout; no digit group next to it.
+        Pattern::new(
+            "DE Steueridentifikationsnummer (grouped)",
+            r"(?<![\w-])(?<!\d[ .])[1-9]\d([ .-])\d{3}\1\d{3}\1\d{3}(?![\w-]|[ .]\d)",
+            Score::from_static(0.5),
+        )
+        .expect("static DE Steuer-ID grouped pattern compiles")
+        .requiring_context(),
+    ];
+    Recognizer::new(Entity::TaxIdDe, patterns)
         .expect("non-empty pattern list")
         .with_name("TaxIdDeuRecognizer")
         .with_validator(Validator::TaxIdDeu)
@@ -58,6 +69,14 @@ mod tests {
             ("98765432106", &[("98765432106", 1.0)]),
             ("Meine Steuer-ID: 12345678903.", &[("12345678903", 1.0)]),
             ("IdNr. 98765432106 liegt vor.", &[("98765432106", 1.0)]),
+            ("12 345 678 903", &[("12 345 678 903", 1.0)]),
+            ("12-345-678-903", &[("12-345-678-903", 1.0)]),
+            ("Steuer-ID: 12.345.678.903.", &[("12.345.678.903", 1.0)]),
+            ("12 345-678.903", &[]),
+            ("1 12 345 678 903", &[]),
+            ("12 345 678 903 4", &[]),
+            ("12 345 678 901", &[]),
+            ("12 3456 78 903", &[]),
             ("12345678901", &[]),
             ("98765432100", &[]),
             ("02345678901", &[]),

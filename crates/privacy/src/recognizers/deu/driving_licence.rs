@@ -4,12 +4,15 @@ use crate::recognizers::prelude::*;
 
 /// Context keywords for DE Führerschein.
 const CONTEXT: &[&str] = &[
-    "führerscheinnummer",
-    "führerschein",
+    "fuehrerscheinnummer",
+    "fuhrerscheinnummer",
+    "fuehrerschein",
+    "fuhrerschein",
     "fahrerlaubnis",
     "fahrerlaubnisnummer",
     "fahrerlaubnisklasse",
-    "führerscheininhaber",
+    "fuehrerscheininhaber",
+    "fuhrerscheininhaber",
     "fev",
     "kba",
     "kraftfahrt-bundesamt",
