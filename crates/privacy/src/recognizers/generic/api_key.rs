@@ -32,16 +32,22 @@ pub fn api_key_strong() -> Recognizer {
 
 /// Context keywords for AWS secret access keys.
 ///
-/// Underscored forms match inline text such as `AWS_SECRET_ACCESS_KEY=…`;
-/// spaced forms match column names, JSON keys and prose. Inline
-/// `aws_secret_key=` is one word and matches none of them.
+/// Underscored forms match inline text such as `AWS_SECRET_ACCESS_KEY=…`
+/// (text words keep `_`); spaced forms match column names, JSON keys and
+/// prose; glued forms match camelCase text such as `aws.secretKey=…` (text
+/// words are not split at camelCase) and all-lowercase column names.
 const AWS_SECRET_CONTEXT: &[&str] = &[
     "aws_secret_access_key",
     "secret_access_key",
     "secretaccesskey",
     "secret access key",
+    "aws_secret_key",
+    "awssecretkey",
     "secret_key",
+    "secretkey",
     "secret key",
+    "aws_secret",
+    "aws secret",
 ];
 
 /// Build the weak-pattern AWS secret-access-key recognizer.
@@ -50,7 +56,8 @@ const AWS_SECRET_CONTEXT: &[&str] = &[
 /// a secret-key keyword (such as `aws_secret_access_key`) in the
 /// [context window](crate::context), and a match without one is dropped.
 /// [`Validator::AwsSecret`] rejects low-entropy values (hex hashes included)
-/// and AWS's example keys.
+/// and AWS's example keys. A JSON-escaped slash (`\/`, as MariaDB and SQLite
+/// JSON text may hold) counts as one character of the run.
 ///
 /// # Panics
 ///
@@ -59,7 +66,7 @@ const AWS_SECRET_CONTEXT: &[&str] = &[
 pub fn api_key_aws_secret() -> Recognizer {
     let pattern = Pattern::new(
         "AWS secret",
-        r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/])",
+        r"(?<![A-Za-z0-9+/\\])(?:[A-Za-z0-9+/]|\\/){40}(?![A-Za-z0-9+/]|\\/)",
         Score::from_static(0.3),
     )
     .expect("AWS secret pattern compiles")
@@ -137,6 +144,12 @@ mod tests {
                 "E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE",
                 &[("E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", 0.3)],
             ),
+            (
+                r#"{"SecretAccessKey":"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGE"}"#,
+                &[(r"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGE", 0.3)],
+            ),
+            (r"E894OSrUjap0KPCYnYh5iF7\/TawspYDuXPEiSoGEx", &[]),
+            (r"ab\/E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", &[]),
             ("ab/E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE", &[]),
             ("E894OSrUjap0KPCYnYh5iF7ZTawspYDuXPEiSoGE+cd", &[]),
             ("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &[]),

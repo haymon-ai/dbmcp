@@ -3,9 +3,11 @@
 //! Walks every reachable [`Value::String`] leaf in each row through the
 //! [`Analyzer`] plus the configured [`Operator`], mutating the input slice
 //! in place. Object keys below the row level are scanned too (regex only)
-//! and renamed over their spans. Column names, non-string scalars (`Number`,
-//! `Bool`, `Null`), and the JSON shape (container ordering, array indexes)
-//! are preserved verbatim. The traversal is iterative — it uses an explicit
+//! and renamed over their spans. A `Number` leaf is scanned (regex only) and
+//! kept unless a span is backed by a keyword in its key path: a bare number
+//! carries no context of its own. A rewritten number becomes a string.
+//! Column names, `Bool`, `Null`, and the JSON shape (container ordering,
+//! array indexes) are preserved verbatim. The traversal is iterative — it uses an explicit
 //! heap-resident stack of `&mut Value` work items, so deeply nested
 //! payloads never blow the call stack.
 //!
@@ -203,7 +205,8 @@ impl Redactor {
     /// and [`Value::Array`] elements at any depth using an iterative
     /// heap stack — call-stack depth does not scale with payload depth.
     /// Column names are kept; nested object keys are renamed over regex
-    /// spans. Non-string scalars pass through unchanged. When an NER engine is attached, each leaf is
+    /// spans. Numbers are rewritten (into strings) only over spans a
+    /// key-path keyword supports; booleans and nulls pass through unchanged. When an NER engine is attached, each leaf is
     /// also run through it and its spans merged with the regex hits. Emits
     /// one `tracing::info!` event per call when at least one span was
     /// rewritten.
@@ -273,6 +276,15 @@ impl Redactor {
                         v
                     }
                 };
+                if let Value::Number(n) = &*v {
+                    let mut text = n.to_string();
+                    let mut regex = analyzer.analyze_with_context(&text, &path, &self.opts);
+                    regex.retain(|r| r.explanation.supportive_keyword.is_some());
+                    if redact_spans(&mut text, regex, Vec::new(), self.opts.min_score, &operator, stats).is_some() {
+                        *v = Value::String(text);
+                    }
+                    continue;
+                }
                 match v {
                     Value::String(s) => {
                         stats.string_leaves_scanned += 1;

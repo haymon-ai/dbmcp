@@ -51,6 +51,7 @@ pub struct Recognizer {
     validator: Validator,
     category: Category,
     context: &'static [&'static str],
+    prefix_words: Option<u16>,
 }
 
 impl Recognizer {
@@ -71,6 +72,7 @@ impl Recognizer {
             validator: Validator::Noop,
             category: Category::Personal,
             context: &[],
+            prefix_words: None,
         })
     }
 
@@ -117,6 +119,16 @@ impl Recognizer {
         self
     }
 
+    /// Narrow the keyword window to `prefix` words before the match.
+    ///
+    /// Overrides [`ContextSettings::prefix_words`](crate::context::ContextSettings::prefix_words)
+    /// for this recognizer only, so a keyword reaches only the values right after it.
+    #[must_use]
+    pub fn with_prefix_words(mut self, prefix: u16) -> Self {
+        self.prefix_words = Some(prefix);
+        self
+    }
+
     /// Recognizer's display name; surfaced in [`crate::AnalysisExplanation`].
     #[must_use]
     pub fn name(&self) -> &str {
@@ -145,6 +157,11 @@ impl Recognizer {
     #[must_use]
     pub fn context(&self) -> &'static [&'static str] {
         self.context
+    }
+
+    /// Keyword window override set by [`Self::with_prefix_words`].
+    pub(crate) fn prefix_words(&self) -> Option<u16> {
+        self.prefix_words
     }
 
     /// Analyze `text` and return the recognizer's own results, pre-overlap.
@@ -272,7 +289,6 @@ mod tests {
     use crate::context::ContextSettings;
     use crate::pattern::Pattern;
     use crate::score::Score;
-    use crate::validators::Validator;
 
     fn dummy_recognizer() -> Recognizer {
         let pat = Pattern::new("dummy", r"\b\d+\b", Score::from_static(0.3)).expect("static");
@@ -329,10 +345,10 @@ mod tests {
     #[test]
     fn every_pattern_below_the_floor_can_rise_above_it() {
         // A pattern scoring under the floor redacts nothing unless a keyword
-        // boosts it or a validator accepts it. Reject-only validators never lift.
+        // boosts it or a validator accepts it.
         let floor = ContextSettings::default().min_score_with_context;
         for r in all() {
-            let can_validate = !matches!(r.validator, Validator::Noop | Validator::AwsSecret);
+            let can_validate = r.validator.can_accept();
             for p in r.patterns() {
                 assert!(
                     p.score() >= floor || !r.context().is_empty() || can_validate,

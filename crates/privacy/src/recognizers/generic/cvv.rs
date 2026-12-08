@@ -1,4 +1,4 @@
-//! `CVV` recognizer, keyword-gated: 3–4 digits count only after a card-security keyword.
+//! `CVV` recognizer, keyword-gated: 3–4 digits count only right after a card-security keyword.
 
 use crate::recognizers::prelude::*;
 
@@ -19,6 +19,12 @@ const CONTEXT: &[&str] = &[
     "card identification",
 ];
 
+/// Words before a match the keyword may sit in (plus one, see [`crate::context`]).
+///
+/// Two reach `card verification value: 123` and `security code is 123`, but
+/// not a year or id later in the same text (`cvv 123 exp 12/2027`).
+const PREFIX_WORDS: u16 = 2;
+
 /// Build the `CVV` recognizer.
 ///
 /// # Panics
@@ -34,6 +40,7 @@ pub fn cvv() -> Recognizer {
         .with_name("CvvRecognizer")
         .with_category(Category::Financial)
         .with_context(CONTEXT)
+        .with_prefix_words(PREFIX_WORDS)
 }
 
 #[cfg(test)]

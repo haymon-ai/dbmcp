@@ -124,4 +124,36 @@ impl Validator {
             Self::Panic => panic!("intentional test panic"),
         }
     }
+
+    /// Whether [`Self::validate`] can return [`ValidationOutcome::Valid`] and so lift a weak match.
+    ///
+    /// Exhaustive on purpose: a new variant must say whether it ever accepts.
+    #[cfg(test)]
+    pub(crate) const fn can_accept(&self) -> bool {
+        match self {
+            Self::Noop | Self::AwsSecret | Self::Panic => false,
+            Self::AbaRoutingUsa
+            | Self::BicCountry
+            | Self::Crypto
+            | Self::EinPrefixUsa
+            | Self::Iban
+            | Self::IpAddress
+            | Self::JwtHeader
+            | Self::Luhn
+            | Self::LuhnSinCan
+            | Self::MedicalLicenseUsaDea
+            | Self::Mod11NhsGbr
+            | Self::NpiUsa
+            | Self::PrivateKeyType
+            | Self::SsnUsa
+            | Self::VatCountryLengthEur
+            | Self::MedicalPracticeIdDeu
+            | Self::HealthInsuranceDeu
+            | Self::IdCardDeu
+            | Self::LifetimePhysicianNumberDeu
+            | Self::SocialSecurityDeu
+            | Self::TaxIdDeu
+            | Self::IcaoMrz9 => true,
+        }
+    }
 }

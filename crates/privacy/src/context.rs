@@ -76,7 +76,7 @@ pub(crate) fn apply_context_boost(
                 text,
                 result.start,
                 result.end,
-                settings.prefix_words,
+                recognizer.prefix_words().unwrap_or(settings.prefix_words),
                 settings.suffix_words,
             );
             match find_supportive_keyword(&window, external_context, keywords) {
