@@ -29,8 +29,8 @@ pub enum StatementKind {
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
 /// 4. No data-modifying CTEs or `SELECT ... INTO` inside queries
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
-///    session locks, backend signalling, server administration), on `PostgreSQL`
-///    also called through attribute notation (`(x).name`, `rel.name`)
+///    session locks, backend signalling, server administration, SQL-text runners),
+///    on `PostgreSQL` also called through attribute notation (`(x).name`, `rel.name`)
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
@@ -253,6 +253,7 @@ impl Visitor for DataModifyingQueryChecker {
 /// Functions that read or write server files, mutate state, reach the network, or run SQL text.
 ///
 /// Matched case-insensitively against the last segment of the function name.
+/// Only direct calls are seen, not calls made inside user-defined functions.
 const DANGEROUS_FUNCTIONS: &[&str] = &[
     // MySQL / MariaDB
     "load_file",
@@ -273,8 +274,6 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_import",
     "lo_export",
     // Large-object writes: PostgreSQL before 16 runs them in read-only transactions.
-    // Only direct calls are seen; the read-only transaction's rollback discards calls
-    // made inside other functions.
     "lo_creat",
     "lo_create",
     "lo_from_bytea",
@@ -284,10 +283,12 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate64",
     "lo_unlink",
     "setval",
-    // Run SQL passed as text
+    // Run SQL the validator never sees: passed as text, or an open cursor's
     "query_to_xml",
     "query_to_xmlschema",
     "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
     "ts_stat",
     "ts_rewrite", // every overload, the safe `tsquery` form included
     "connectby",
@@ -954,6 +955,8 @@ mod tests {
             "SELECT pg_catalog.pg_read_file('/etc/passwd')",
             "SELECT \"pg_read_file\"('/etc/passwd')",
             "SELECT 1 FROM users WHERE id IN (SELECT setval('s', 1))",
+            "WITH c AS (SELECT setval('s', 1)) SELECT * FROM c",
+            "SELECT * FROM users, LATERAL pg_ls_dir('/')",
             "SELECT GET_LOCK('x', 10)",
             "SELECT pg_cancel_backend(1)",
             "SELECT pg_terminate_backend(1)",
@@ -999,6 +1002,11 @@ mod tests {
             (
                 "SELECT query_to_xml_and_xmlschema('SELECT 1', true, false, '')",
                 "query_to_xml_and_xmlschema",
+            ),
+            ("SELECT cursor_to_xml('c', 1, true, false, '')", "cursor_to_xml"),
+            (
+                "SELECT cursor_to_xmlschema('c', true, false, '')",
+                "cursor_to_xmlschema",
             ),
             ("SELECT ts_stat('SELECT 1')", "ts_stat"),
             ("SELECT * FROM ts_stat('SELECT 1')", "ts_stat"),

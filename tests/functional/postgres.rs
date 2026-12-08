@@ -704,6 +704,7 @@ async fn test_read_query_dangerous_functions_blocked() {
         "SELECT pg_read_file('/etc/passwd')",
         "SELECT * FROM pg_ls_dir('/')",
         "SELECT lo_import('/etc/passwd')",
+        "SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, true, '')",
     ] {
         let response = backend.read(sql.into(), Some("app".into()), None, None).await;
         let err_msg = format!("{}", response.expect_err("Expected dangerous function to be blocked"));
