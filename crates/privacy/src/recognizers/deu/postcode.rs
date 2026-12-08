@@ -1,7 +1,6 @@
 //! `POSTCODE_DE` recognizer (Postleitzahl / PLZ, keyword context required).
 //!
-//! German keywords only. `POSTCODE` uses them too; ties between the two are
-//! settled in `recognizers::all()`.
+//! German keywords only; ties with `POSTCODE` are settled in `recognizers::all()`.
 
 use crate::recognizers::prelude::*;
 

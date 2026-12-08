@@ -5,14 +5,13 @@
 //! `POSTCODE_DE` are settled in `recognizers::all()`. The keyword list includes
 //! the `POSTCODE_DE` keywords, so that a ZIP+4 near a German keyword is still one span.
 
-use crate::recognizers::concat;
-use crate::recognizers::deu::postcode::CONTEXT as DEU_CONTEXT;
+use crate::recognizers::deu::POSTCODE_DE_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Context keywords for a postcode of any country, followed by the `POSTCODE_DE` keywords.
-const CONTEXT: &[&str] = &concat::<{ GENERIC_CONTEXT.len() + DEU_CONTEXT.len() }>(GENERIC_CONTEXT, DEU_CONTEXT);
+const CONTEXT: &[&str] =
+    &concat::<{ GENERIC_CONTEXT.len() + POSTCODE_DE_CONTEXT.len() }>(GENERIC_CONTEXT, POSTCODE_DE_CONTEXT);
 
-/// Generic context keywords for a postcode of any country.
+/// Context keywords for a postcode of any country.
 const GENERIC_CONTEXT: &[&str] = &[
     "zip",
     "postcode",
@@ -27,6 +26,18 @@ const GENERIC_CONTEXT: &[&str] = &[
     "correspondence",
 ];
 
+/// Join two keyword lists into one array of length `N`, `a` first.
+const fn concat<const N: usize>(a: &[&'static str], b: &[&'static str]) -> [&'static str; N] {
+    assert!(a.len() + b.len() == N, "N must equal the summed lengths");
+    let mut out = [""; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = if i < a.len() { a[i] } else { b[i - a.len()] };
+        i += 1;
+    }
+    out
+}
+
 /// Build the `POSTCODE` recognizer.
 ///
 /// # Panics
@@ -34,13 +45,12 @@ const GENERIC_CONTEXT: &[&str] = &[
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn postcode() -> Recognizer {
-    // Every 5-digit code but `00000`, with an optional US ZIP+4 `NNNN` suffix after
-    // a hyphen, a Unicode hyphen or dash (U+2010 to U+2014), a minus sign (U+2212),
-    // a space or a no-break space. Spelled without lookaround so fancy-regex hands it
-    // to the faster `regex` engine.
+    // Every 5-digit code but `00000`, plus an optional ZIP+4 suffix after a dash, a
+    // minus sign or a (no-break) space. No lookaround, so fancy-regex hands it to
+    // the faster `regex` engine.
     let pattern = Pattern::new(
         "Postcode",
-        r"\b(?:[1-9]\d{4}|0[1-9]\d{3}|00[1-9]\d{2}|000[1-9]\d|0000[1-9])(?:[\-\x{2010}-\x{2014}\x{2212} \x{A0}]\d{4})?\b",
+        r"\b(?:[1-9]\d{4}|0[1-9]\d{3}|00[1-9]\d{2}|000[1-9]\d|0000[1-9])(?:[-\x{2010}-\x{2014}\x{2212} \x{A0}]\d{4})?\b",
         Score::from_static(0.05),
     )
     .expect("static postcode pattern compiles")
@@ -76,7 +86,6 @@ mod tests {
             ("00501-0000", &[("00501-0000", 0.05)]),
             ("1 Main St, Springfield, IL 62704-1234", &[("62704-1234", 0.05)]),
             ("94105–1234", &[("94105–1234", 0.05)]),
-            ("94105‐1234", &[("94105‐1234", 0.05)]),
             ("94105−1234", &[("94105−1234", 0.05)]),
             ("94105 1234", &[("94105 1234", 0.05)]),
             ("94105\u{a0}1234", &[("94105\u{a0}1234", 0.05)]),

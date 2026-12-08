@@ -203,29 +203,6 @@ impl Recognizer {
     }
 }
 
-/// Join two keyword lists into one array of length `N`, `a` first.
-///
-/// For a `const` list built from another recognizer's list.
-///
-/// # Panics
-///
-/// Panics (at compile time in a `const` item) if `N` is not `a.len() + b.len()`.
-pub(crate) const fn concat<const N: usize>(a: &[&'static str], b: &[&'static str]) -> [&'static str; N] {
-    assert!(a.len() + b.len() == N, "N must equal the summed lengths");
-    let mut out = [""; N];
-    let mut i = 0;
-    while i < a.len() {
-        out[i] = a[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < b.len() {
-        out[i + j] = b[j];
-        j += 1;
-    }
-    out
-}
-
 /// Return all built-in recognizers in registration order.
 ///
 /// Order is load-bearing for overlap tie-breaks. The AWS-secret leg of
@@ -282,9 +259,7 @@ pub fn all() -> Vec<Recognizer> {
         social_security_deu(),
         tax_id_deu(),
         tax_number_deu(),
-        // After `postcode_deu()`: `POSTCODE` includes every `POSTCODE_DE` keyword, so
-        // any German keyword gives both 0.4 on a 5-digit code, and this order makes
-        // it `POSTCODE_DE`.
+        // After `postcode_deu()`: on a tie at 0.4 this order makes it `POSTCODE_DE`.
         postcode(),
     ]
 }

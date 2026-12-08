@@ -51,8 +51,8 @@ A keyword-gated recogniser only matches when one of its context keywords sits in
 
 **contact**
 - `PHONE_NUMBER` — international phone numbers
-- `POSTCODE` — 5-digit postal codes of any country, every code but `00000`, and US ZIP+4 codes (`NNNNN-NNNN`, also with a Unicode dash or a space) as one value (keyword-gated: `zip`, `postcode`, `postal`, `address`, `adresse`, `city`, `shipping`, …, and every `POSTCODE_DE` keyword)
-- `POSTCODE_DE` — German postal codes (PLZ, gated by German keywords such as `plz`, `postleitzahl`, or `straße`). A 5-digit postcode near a German keyword is `POSTCODE_DE`. Near generic keywords only, such as a column named `zip_code`, it is `POSTCODE`. A ZIP+4 code, and a code that is not a valid PLZ such as `99999`, is `POSTCODE`, never `POSTCODE_DE`. Under `hash` the two labels give the same code different tokens, so `plz` and `zip_code` columns cannot be matched by token.
+- `POSTCODE` — 5-digit postal codes of any country, every code but `00000`, and US ZIP+4 codes (`NNNNN-NNNN`, also with a Unicode dash or a space) (keyword-gated: `zip`, `postcode`, `postal`, `address`, `adresse`, `city`, `shipping`, …, and every `POSTCODE_DE` keyword)
+- `POSTCODE_DE` — German postal codes (PLZ, gated by German keywords such as `plz`, `postleitzahl`, or `straße`). A valid 5-digit PLZ near a German keyword is `POSTCODE_DE`. Every other postcode is `POSTCODE`: one near generic keywords only (such as a column named `zip_code`), a ZIP+4 code, or a code that is not a valid PLZ such as `99999`. Under `hash` the two labels give the same code different tokens, so `plz` and `zip_code` columns cannot be matched by token.
 - `POSTCODE_UK` — UK postcodes (keyword-gated)
 
 **network**
