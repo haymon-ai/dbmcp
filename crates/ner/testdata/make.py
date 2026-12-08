@@ -45,16 +45,32 @@ def inputs():
     ]
 
 
-def per_logits(classes):
-    """A graph tagging every token `B-PER`: logits [batch, seq, classes]."""
-    nodes = [
-        helper.make_node("Shape", ["input_ids"], ["batch_seq"]),
-        helper.make_node(
+def per_logits(classes, dynamic=False):
+    """A graph tagging every token `B-PER`: logits [batch, seq, classes].
+
+    With `dynamic`, `per` is an overridable initializer, so ONNX Runtime
+    cannot infer the class count and reports the class dimension as -1.
+    A symbolic output dimension alone is not enough: ONNX Runtime infers
+    the count from a constant and reports it.
+    """
+    per = helper.make_tensor(
+        "per",
+        TensorProto.FLOAT,
+        [classes],
+        [10.0 if i == LABELS.index("B-PER") else 0.0 for i in range(classes)],
+    )
+    if dynamic:
+        count = helper.make_node("Shape", ["per"], ["classes"])
+    else:
+        count = helper.make_node(
             "Constant",
             [],
             ["classes"],
             value=helper.make_tensor("classes", TensorProto.INT64, [1], [classes]),
-        ),
+        )
+    nodes = [
+        helper.make_node("Shape", ["input_ids"], ["batch_seq"]),
+        count,
         helper.make_node("Concat", ["batch_seq", "classes"], ["logits_shape"], axis=0),
         helper.make_node(
             "ConstantOfShape",
@@ -62,23 +78,19 @@ def per_logits(classes):
             ["zeros"],
             value=helper.make_tensor("zero", TensorProto.FLOAT, [1], [0.0]),
         ),
-        helper.make_node(
-            "Constant",
-            [],
-            ["per"],
-            value=helper.make_tensor(
-                "per",
-                TensorProto.FLOAT,
-                [classes],
-                [10.0 if i == LABELS.index("B-PER") else 0.0 for i in range(classes)],
-            ),
-        ),
-        helper.make_node("Add", ["zeros", "per"], ["logits"]),
     ]
+    if not dynamic:
+        nodes.append(helper.make_node("Constant", [], ["per"], value=per))
+    nodes.append(helper.make_node("Add", ["zeros", "per"], ["logits"]))
     output = helper.make_tensor_value_info(
-        "logits", TensorProto.FLOAT, ["batch", "seq", classes]
+        "logits", TensorProto.FLOAT, ["batch", "seq", "classes" if dynamic else classes]
     )
-    return helper.make_graph(nodes, "per_logits", inputs(), [output])
+    if not dynamic:
+        return helper.make_graph(nodes, "per_logits", inputs(), [output])
+    per_input = helper.make_tensor_value_info("per", TensorProto.FLOAT, ["classes"])
+    return helper.make_graph(
+        nodes, "per_logits", inputs() + [per_input], [output], [per]
+    )
 
 
 def no_outputs():
@@ -104,4 +116,5 @@ def write(case, graph):
 
 write("matching", per_logits(len(LABELS)))
 write("extra_class", per_logits(len(LABELS) + 1))
+write("dynamic_extra_class", per_logits(len(LABELS) + 1, dynamic=True))
 write("no_outputs", no_outputs())
