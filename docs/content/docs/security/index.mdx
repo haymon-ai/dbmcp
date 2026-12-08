@@ -9,6 +9,7 @@ description: How dbmcp protects your data
 - [HTTP authentication](/features/transports#authentication): bearer token for the HTTP transport.
 - [SSH host-key verification](/features/ssh-tunnel#host-key-verification): `known_hosts` checks before credentials are sent.
 - [Data privacy](/privacy): on-by-default redaction of sensitive data, personal and business, in query output.
+- [Session reset](/features/database#session-reset): on PostgreSQL, `DISCARD ALL` clears the session state of a pooled connection after every tool call, with listed limitations.
 
 ## Injection Prevention
 

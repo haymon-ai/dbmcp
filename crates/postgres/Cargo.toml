@@ -29,6 +29,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 dbmcp-miniglob = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

@@ -55,3 +55,26 @@ When `database.ssl` is enabled, the server validates that any provided certifica
 |----------|---------|------|---------|-------------|
 | `database.max_pool_size` | `DBMCP_DB_MAX_POOL_SIZE` | integer | `5` | Maximum database connection pool size (at least 1) |
 | `database.connection_timeout` | `DBMCP_DB_CONNECTION_TIMEOUT` | seconds | — | Connection timeout (at least 1; unset uses the driver default) |
+
+### Session reset
+
+On PostgreSQL, <Dbmcp /> resets the session of every connection when the connection goes back to the pool, so no tool call sees the session state that an earlier tool call left behind and that `DISCARD ALL` clears:
+
+- session settings, such as a `SET search_path` or `SET ROLE`;
+- temporary tables;
+- prepared statements, including a user `PREPARE`;
+- session advisory locks;
+- `LISTEN` registrations;
+- sequence state for `currval` and `lastval`.
+
+Before `DISCARD ALL`, the reset turns off `statement_timeout` and `lock_timeout`, so a short timeout from the last tool call cannot cancel it; `DISCARD ALL` then restores the configured timeouts. After it, the reset sets the startup values again (`DateStyle`, `client_encoding`, `TimeZone`, `application_name` when `PGAPPNAME` sets it, and `default_transaction_read_only = on` in [read-only mode](/security/read-only)), because a pooler such as PgBouncer applies them with `SET`, and `DISCARD ALL` reverts those.
+
+The reset is always on and has no setting. It runs in every mode, also after health checks.
+
+If the reset fails, or does not finish within 2 s, <Dbmcp /> closes the connection and logs a `warn` with the SQLSTATE `code` (or an error `kind`) only, never the error text, which can quote values. The tool call that used the connection is not affected.
+
+> **Limitations**:
+> - `DISCARD ALL` does not clear state that extensions and procedural languages keep in the server process: `dblink` named connections, the `postgres_fdw` connection cache, PL/Python `GD` and `SD`, PL/Perl `%_SHARED`, and libraries loaded with `LOAD`. A later tool call, also from another HTTP client, can see this state.
+> - MySQL and MariaDB do not reset sessions yet ([#571](https://github.com/haymon-ai/dbmcp/issues/571)).
+> - PgBouncer and Supavisor in transaction mode cannot isolate tool calls: the reset runs on whatever server connection is free. Use session mode.
+> - Supavisor with `txn_mode_leak_action: error` refuses each reset, so each connection closes after one tool call and logs a warning.
