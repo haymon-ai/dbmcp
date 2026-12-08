@@ -17,7 +17,7 @@ use unicode_normalization::char::is_combining_mark;
 
 /// Whether `c` belongs to a `\w` word, combining marks included (UTS #18).
 pub(crate) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || is_combining_mark(c)
+    c.is_alphanumeric() || c == '_' || (!c.is_ascii() && is_combining_mark(c))
 }
 
 /// Split `text` into Unicode word runs (`\w+`-style), case kept.

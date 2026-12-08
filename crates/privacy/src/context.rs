@@ -130,9 +130,13 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
 
     // Prefix: walk backward from `start` taking up to `prefix + 1` words.
     // The extra slot accommodates concatenated forms (FR-019).
-    let mut tokens: Vec<&str> = words(&text[..safe_start]).collect();
     let take = usize::from(prefix).saturating_add(1);
-    tokens.drain(..tokens.len().saturating_sub(take));
+    let mut tokens: Vec<&str> = text[..safe_start]
+        .rsplit(|c: char| !is_word_char(c))
+        .filter(|w| !w.is_empty())
+        .take(take)
+        .collect();
+    tokens.reverse();
     if let Some(i) = tokens.iter().rposition(|w| stops.contains(&fold(w).as_str())) {
         tokens.drain(..=i);
     }

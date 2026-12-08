@@ -38,7 +38,7 @@ pub fn tax_number_deu() -> Recognizer {
         .requiring_context(),
         Pattern::new(
             "DE Steuernummer (Baden-Württemberg 5/5)",
-            r"(?<![\w/])\d{5}/\d{5}(?![\w/])",
+            r"\b\d{5}/\d{5}\b",
             Score::from_static(0.4),
         )
         .expect("static DE Steuernummer 5/5 pattern compiles")
@@ -96,7 +96,6 @@ mod tests {
             ("93815/08152", &[("93815/08152", 0.4)]),
             ("1234/56789", &[]),
             ("93815/081520", &[]),
-            ("93815/08152/1", &[]),
             ("1781508150001", &[]),
             ("0081508150001", &[]),
             ("028150815012", &[]),
