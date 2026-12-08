@@ -1,8 +1,14 @@
-//! `PostgreSQL` connection: pool cache, pool initialization, and [`Connection`] impl.
+//! `PostgreSQL` connection: pool cache, pool initialization, session reset on release, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
 //! Hides every pool concern from [`PostgresBackend`](crate::PostgresBackend),
 //! which composes one [`PostgresConnection`] as a field.
+//!
+//! Every pool resets the session of a connection in its `after_release` hook
+//! ([`queries::session::reset`]), so no tool call sees session state an earlier
+//! one left. The reset may take [`RESET_TIMEOUT`] (5 s). A failed or late reset
+//! logs a value-free warning (SQLSTATE or error class, never the error text)
+//! and returns `false`, so sqlx closes the connection gracefully.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +27,9 @@ use crate::{queries, version};
 
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
+
+/// Time a session reset may take before the pool closes the connection.
+const RESET_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Owns every `PgPool` the backend uses and the logic that builds them.
 #[derive(Clone)]
@@ -194,6 +203,10 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
             Ok(())
         })
     });
+    let read_only = config.read_only;
+    pool_ops = pool_ops.after_release(move |conn: &mut sqlx::PgConnection, _meta| {
+        Box::pin(async move { Ok(bounded_reset(queries::session::reset(conn, read_only)).await) })
+    });
 
     pool_ops.connect_lazy_with(conn_ops)
 }
@@ -235,9 +248,180 @@ async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, back
     }
 }
 
+/// Runs `reset` for at most [`RESET_TIMEOUT`]; tells whether the pool may keep the connection.
+///
+/// A failed or late reset logs a value-free warning and returns `false`, so
+/// sqlx closes the connection gracefully and no later tool call gets its session.
+async fn bounded_reset(reset: impl Future<Output = Result<(), sqlx::Error>>) -> bool {
+    match tokio::time::timeout(RESET_TIMEOUT, reset).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            match ResetFailure::of(&error) {
+                ResetFailure::Code(code) => warn!(code = %code, "session reset failed; closing the connection"),
+                ResetFailure::Kind(kind) => warn!(kind = %kind, "session reset failed; closing the connection"),
+            }
+            false
+        }
+        Err(_) => {
+            warn!("session reset did not finish within 5s; closing the connection");
+            false
+        }
+    }
+}
+
+/// The value-free part of an error from a failed session reset.
+///
+/// A database error can quote user values, so a warning names only its
+/// SQLSTATE; any other error, only its class.
+#[derive(Debug, PartialEq, Eq)]
+enum ResetFailure {
+    /// The SQLSTATE of a database error, such as `25001`.
+    Code(String),
+    /// The class of any other error: `io`, `tls`, `protocol`, or `other`.
+    Kind(&'static str),
+}
+
+impl ResetFailure {
+    fn of(error: &sqlx::Error) -> Self {
+        match error {
+            sqlx::Error::Database(e) => match e.code() {
+                Some(code) => Self::Code(code.into_owned()),
+                None => Self::Kind("other"),
+            },
+            sqlx::Error::Io(_) => Self::Kind("io"),
+            sqlx::Error::Tls(_) => Self::Kind("tls"),
+            sqlx::Error::Protocol(_) => Self::Kind("protocol"),
+            _ => Self::Kind("other"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A database error that quotes a value, as a constraint error can.
+    #[derive(Debug)]
+    struct QuotingError;
+
+    impl std::fmt::Display for QuotingError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Key (email)=(alice@example.com) already exists.")
+        }
+    }
+
+    impl std::error::Error for QuotingError {}
+
+    impl sqlx::error::DatabaseError for QuotingError {
+        fn message(&self) -> &'static str {
+            "Key (email)=(alice@example.com) already exists."
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some("23505".into())
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::UniqueViolation
+        }
+    }
+
+    /// Captures log output written by `tracing_subscriber::fmt`.
+    #[derive(Clone, Default)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("capture lock").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Capture {
+        /// Sends this thread's log output to the capture until the guard drops.
+        fn install(&self) -> tracing::subscriber::DefaultGuard {
+            let writer = self.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_ansi(false)
+                .finish();
+            tracing::subscriber::set_default(subscriber)
+        }
+
+        fn logs(&self) -> String {
+            String::from_utf8(self.0.lock().expect("capture lock").clone()).expect("utf8")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reset_that_never_finishes_closes_the_connection_after_5s() {
+        let capture = Capture::default();
+        let _guard = capture.install();
+
+        let reuse = bounded_reset(std::future::pending()).await;
+
+        assert!(!reuse, "a hung reset must close the connection");
+        let logs = capture.logs();
+        assert!(logs.contains("WARN"), "{logs}");
+        assert!(
+            logs.contains("session reset did not finish within 5s; closing the connection"),
+            "{logs}"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_reset_closes_the_connection_and_logs_only_the_sqlstate() {
+        let capture = Capture::default();
+        let _guard = capture.install();
+
+        let reuse = bounded_reset(async { Err(sqlx::Error::Database(Box::new(QuotingError))) }).await;
+
+        assert!(!reuse, "a failed reset must close the connection");
+        let logs = capture.logs();
+        assert!(logs.contains("WARN"), "{logs}");
+        assert!(logs.contains("code=23505"), "{logs}");
+        assert!(!logs.contains("alice@example.com"), "{logs}");
+    }
+
+    #[tokio::test]
+    async fn reset_that_succeeds_keeps_the_connection() {
+        assert!(bounded_reset(async { Ok(()) }).await);
+    }
+
+    #[test]
+    fn reset_failure_names_the_sqlstate_of_a_database_error() {
+        let error = sqlx::Error::Database(Box::new(QuotingError));
+        assert_eq!(ResetFailure::of(&error), ResetFailure::Code("23505".into()));
+    }
+
+    #[test]
+    fn reset_failure_names_the_class_of_other_errors() {
+        let cases = [
+            (sqlx::Error::Io(std::io::Error::other("alice@example.com")), "io"),
+            (sqlx::Error::Tls("alice@example.com".into()), "tls"),
+            (sqlx::Error::Protocol("alice@example.com".into()), "protocol"),
+            (sqlx::Error::PoolTimedOut, "other"),
+        ];
+        for (error, kind) in cases {
+            assert_eq!(ResetFailure::of(&error), ResetFailure::Kind(kind), "{error}");
+        }
+    }
 
     fn base_config() -> database::Config {
         database::Config {

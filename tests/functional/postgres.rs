@@ -420,12 +420,10 @@ async fn test_uses_default_pool_for_matching_database() {
 #[tokio::test]
 async fn test_server_timeout_mapped_under_zero() {
     let backend = single_connection_backend(0);
-    backend
-        .write("SET statement_timeout = '1s'".into(), None)
-        .await
-        .expect("session timeout set");
+    // One call: the session reset clears a `SET` before the next call.
+    let sql = format!("SET statement_timeout = '1s'; {}", slow_sql("qt_mapped_zero"));
 
-    let result = backend.read(slow_sql("qt_mapped_zero"), None, None, None).await;
+    let result = backend.write(sql, None).await;
     assert_timed_out(&backend, result, "qt_mapped_zero").await;
 }
 
@@ -5555,4 +5553,198 @@ async fn test_objects_kind_database_rejects_database_parameter() {
         .await
         .expect_err("kind database must refuse a database argument");
     assert!(error.to_string().contains("omit `database`"), "{error}");
+}
+
+/// Runs `sql` through `read` and returns the first row's `v` column.
+async fn read_value(backend: &PostgresBackend, sql: &str) -> Value {
+    let response = backend
+        .read(sql.into(), None, None, None)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    response.rows[0]["v"].clone()
+}
+
+#[tokio::test]
+async fn session_reset_clears_search_path() {
+    let backend = single_connection_backend(0);
+    backend
+        .write("SET search_path = pg_catalog".into(), None)
+        .await
+        .expect("set search_path");
+
+    let path = read_value(&backend, "SELECT current_setting('search_path') AS v").await;
+    assert_eq!(path, "\"$user\", public");
+}
+
+/// Runs `sql` through `write` and panics on an error.
+async fn write_ok(backend: &PostgresBackend, sql: &str) {
+    backend
+        .write(sql.into(), None)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+}
+
+#[tokio::test]
+async fn session_reset_drops_temporary_tables() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "CREATE TEMPORARY TABLE session_reset_tmp (id int)").await;
+
+    let count = read_value(
+        &backend,
+        "SELECT count(*) AS v FROM pg_class WHERE relname = 'session_reset_tmp' AND relpersistence = 't'",
+    )
+    .await;
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn session_reset_drops_prepared_statements() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "PREPARE session_reset_stmt AS SELECT 1").await;
+
+    let count = read_value(
+        &backend,
+        "SELECT count(*) AS v FROM pg_prepared_statements WHERE name = 'session_reset_stmt'",
+    )
+    .await;
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn session_reset_releases_advisory_locks() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "SELECT pg_advisory_lock(57101)").await;
+
+    let count = read_value(
+        &backend,
+        "SELECT count(*) AS v FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()",
+    )
+    .await;
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn session_reset_stops_listening() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "LISTEN session_reset_channel").await;
+
+    let count = read_value(
+        &backend,
+        "SELECT count(*) AS v FROM pg_listening_channels() AS c WHERE c = 'session_reset_channel'",
+    )
+    .await;
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn session_reset_forgets_sequence_values() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "CREATE SEQUENCE IF NOT EXISTS session_reset_seq").await;
+    write_ok(&backend, "SELECT nextval('session_reset_seq')").await;
+
+    let result = backend.read("SELECT lastval() AS v".into(), None, None, None).await;
+    write_ok(&backend, "DROP SEQUENCE session_reset_seq").await;
+    let error = result.expect_err("lastval is undefined in a new session");
+    assert!(error.to_string().contains("not yet defined"), "{error}");
+}
+
+#[tokio::test]
+async fn session_reset_restores_the_role() {
+    let backend = single_connection_backend(0);
+    write_ok(&backend, "DROP ROLE IF EXISTS session_reset_role").await;
+    write_ok(&backend, "CREATE ROLE session_reset_role").await;
+    write_ok(&backend, "SET ROLE session_reset_role").await;
+
+    let user = read_value(&backend, "SELECT current_user::text AS v").await;
+    write_ok(&backend, "DROP ROLE session_reset_role").await;
+    assert_eq!(user, single_connection_config(0).user.as_str());
+}
+
+#[tokio::test]
+async fn session_reset_keeps_read_only_mode() {
+    let backend = backend_with(&database::Config {
+        read_only: true,
+        ..single_connection_config(0)
+    });
+    read_value(&backend, "SELECT 1 AS v").await;
+
+    let setting = read_value(&backend, "SELECT current_setting('default_transaction_read_only') AS v").await;
+    assert_eq!(setting, "on");
+}
+
+#[tokio::test]
+async fn session_reset_keeps_the_statement_timeout() {
+    let backend = single_connection_backend(3);
+    session_timeout(&backend).await;
+
+    let millis = session_timeout(&backend).await;
+    assert!((2900..=3000).contains(&millis), "statement_timeout {millis} ms");
+}
+
+#[tokio::test]
+async fn session_reset_restores_time_zone_and_date_style() {
+    let backend = single_connection_backend(0);
+    write_ok(
+        &backend,
+        "SELECT set_config('TimeZone', 'Europe/Vienna', false), set_config('DateStyle', 'German', false)",
+    )
+    .await;
+
+    let settings = read_value(
+        &backend,
+        "SELECT current_setting('TimeZone') || '|' || current_setting('DateStyle') AS v",
+    )
+    .await;
+    assert_eq!(settings, "UTC|ISO, MDY");
+}
+
+/// Captures log output written by `tracing_subscriber::fmt`.
+#[derive(Clone, Default)]
+struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("capture lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn failed_session_reset_closes_the_connection() {
+    // The pool's release task runs on this current-thread runtime, so it
+    // logs to this thread's subscriber.
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let backend = single_connection_backend(0);
+
+    // sqlx does not roll back a transaction it did not start, so `DISCARD ALL` fails.
+    let response = backend
+        .write("BEGIN; SELECT pg_backend_pid() AS pid".into(), None)
+        .await
+        .expect("begin");
+    let pid = response.rows[0]["pid"].clone();
+
+    let response = backend
+        .write(
+            "SELECT pg_backend_pid() AS pid, now() = statement_timestamp() AS fresh".into(),
+            None,
+        )
+        .await
+        .expect("second call");
+    assert_ne!(response.rows[0]["pid"], pid, "the connection must close");
+    assert_eq!(response.rows[0]["fresh"], true, "no transaction may carry over");
+
+    let logs = String::from_utf8(capture.0.lock().expect("capture lock").clone()).expect("utf8");
+    assert!(logs.contains("WARN"), "{logs}");
+    assert!(logs.contains("code=25001"), "{logs}");
+    assert!(!logs.contains("transaction block"), "{logs}");
 }

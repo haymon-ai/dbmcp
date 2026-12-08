@@ -1,6 +1,8 @@
-//! Connection hook statements: backend pid, timeout, cancel, and version probes.
+//! Connection hook statements: backend pid, timeout, cancel, version probes, and session reset.
 
 use std::time::Duration;
+
+use sqlx::Executor as _;
 
 /// Reads the server process id of the session.
 const ID: &str = "SELECT pg_backend_pid()";
@@ -61,4 +63,58 @@ const AURORA_VERSION: &str = "SELECT pg_catalog.to_regproc('pg_catalog.aurora_ve
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn aurora_version(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(AURORA_VERSION).fetch_one(conn).await
+}
+
+/// Returns the session to its startup state; cannot run in a transaction block.
+const RESET: &str = "DISCARD ALL";
+
+/// Sets the startup values sqlx sends, which `RESET ALL` reverts behind `PgBouncer`.
+const STARTUP: &str = "SELECT set_config('DateStyle', 'ISO, MDY', false), \
+                       set_config('client_encoding', 'UTF8', false), \
+                       set_config('TimeZone', 'UTC', false)";
+
+/// Sets the read-only default that read-only mode sends at startup.
+const READ_ONLY: &str = "SELECT set_config('default_transaction_read_only', 'on', false)";
+
+/// Returns the session of `conn` to a clean state before the pool hands it out again.
+///
+/// Clears sqlx's statement cache first, so that no cached statement names a
+/// prepared statement that `DISCARD ALL` dropped on the server. Then sets the
+/// startup values again, `default_transaction_read_only` too when `read_only`:
+/// a pooler such as `PgBouncer` applies them with `SET`, and `DISCARD ALL`
+/// reverts those. Every step after the cache clear runs unprepared, so
+/// nothing goes back into the cache.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed step, such as `25001` when `conn`
+/// is still in a transaction block.
+pub(crate) async fn reset(conn: &mut sqlx::PgConnection, read_only: bool) -> Result<(), sqlx::Error> {
+    sqlx::Connection::clear_cached_statements(&mut *conn).await?;
+    conn.execute(sqlx::raw_sql(RESET)).await?;
+    conn.execute(sqlx::raw_sql(STARTUP)).await?;
+    if read_only {
+        conn.execute(sqlx::raw_sql(READ_ONLY)).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reapply_sets_the_sqlx_startup_values() {
+        for setting in [
+            "set_config('DateStyle', 'ISO, MDY', false)",
+            "set_config('client_encoding', 'UTF8', false)",
+            "set_config('TimeZone', 'UTC', false)",
+        ] {
+            assert!(STARTUP.contains(setting), "{STARTUP} lacks {setting}");
+        }
+        assert!(
+            READ_ONLY.contains("set_config('default_transaction_read_only', 'on', false)"),
+            "{READ_ONLY}"
+        );
+    }
 }

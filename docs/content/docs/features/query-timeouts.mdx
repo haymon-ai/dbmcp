@@ -44,6 +44,7 @@ Setting `max_query_timeout: 0` removes the cap, up to the hard limit of 2,147,48
 ## Connection Poolers and Proxies
 
 - **PgBouncer transaction mode: not supported for timeouts.** The session timeout can leak to other clients, and the backstop kill can hit another client's statement. Use session mode, or skip dbmcp's timeout (`query_timeout: 0`) and set one on the role: `ALTER ROLE dbmcp SET statement_timeout = '30s'`.
+- **PgBouncer and Supavisor transaction mode** also cannot isolate tool calls: the [session reset](/features/database#session-reset) runs on whatever server connection is free.
 - **RDS Proxy:** the session `SET` pins each connection to one backend, so proxy multiplexing is lost. Timeouts still work. To avoid pinning, use `query_timeout: 0` plus a role- or parameter-group-level timeout.
 - **ProxySQL:** supported. It answers `CONNECTION_ID()` and routes `KILL` itself.
 
