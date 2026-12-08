@@ -4,7 +4,9 @@ use crate::SqlError;
 use std::ops::ControlFlow;
 
 use dbmcp_sql_lineage::{Dialect, Show};
-use sqlparser::ast::{AccessExpr, Expr, Function, Ident, ObjectName, Select, Statement, TableFactor, Visit, Visitor};
+use sqlparser::ast::{
+    AccessExpr, Expr, Function, Ident, ObjectName, Query, Select, Statement, TableFactor, Visit, Visitor,
+};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenizerError, Whitespace};
 
@@ -27,10 +29,12 @@ pub enum StatementKind {
 ///    is rejected because it would leak to later queries on a pooled connection;
 ///    `SHOW WARNINGS` / `SHOW ERRORS` are rejected because warnings quote values
 /// 3. The statement wrapped by `EXPLAIN` is itself read-only
-/// 4. No data-modifying CTEs or `SELECT ... INTO` inside queries
+/// 4. No data-modifying CTEs, `SELECT ... INTO` or row-locking clauses
+///    (`FOR UPDATE`, `FOR SHARE`) inside queries
 /// 5. No dangerous functions (file access, large objects, sequences, extensions,
 ///    session locks, backend signalling, server administration, SQL-text runners),
 ///    on `PostgreSQL` also called through attribute notation (`(x).name`, `rel.name`)
+///    and on `MariaDB` no `s.nextval` (a sequence call under `sql_mode=ORACLE`)
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
@@ -219,32 +223,42 @@ fn is_unreadable(token: &Token) -> bool {
     }
 }
 
-/// Rejects data-modifying CTEs and `SELECT ... INTO` anywhere inside a query.
+/// Rejects data-modifying CTEs, `SELECT ... INTO` and row-locking clauses anywhere inside a query.
 fn check_data_modifying_queries(stmt: &Statement) -> Result<(), SqlError> {
-    if stmt.visit(&mut DataModifyingQueryChecker).is_break() {
-        return Err(SqlError::ReadOnlyViolation);
+    match stmt.visit(&mut DataModifyingQueryChecker) {
+        ControlFlow::Break(err) => Err(err),
+        ControlFlow::Continue(()) => Ok(()),
     }
-    Ok(())
 }
 
 struct DataModifyingQueryChecker;
 
 impl Visitor for DataModifyingQueryChecker {
-    type Break = ();
+    type Break = SqlError;
 
     fn pre_visit_statement(&mut self, stmt: &Statement) -> ControlFlow<Self::Break> {
         // Nested statements (e.g. `WITH x AS (DELETE ... RETURNING *)`) must be queries.
         if matches!(stmt, Statement::Query(_)) {
             ControlFlow::Continue(())
         } else {
-            ControlFlow::Break(())
+            ControlFlow::Break(SqlError::ReadOnlyViolation)
+        }
+    }
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
+        // `FOR UPDATE` / `FOR SHARE` lock rows, in a subquery or CTE too. MySQL and
+        // MariaDB read-only transactions let shared locks through.
+        if query.locks.is_empty() {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(SqlError::LockClauseBlocked)
         }
     }
 
     fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<Self::Break> {
         // `SELECT ... INTO new_table` creates a table on PostgreSQL.
         if select.into.is_some() {
-            return ControlFlow::Break(());
+            return ControlFlow::Break(SqlError::ReadOnlyViolation);
         }
         ControlFlow::Continue(())
     }
@@ -282,6 +296,8 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "lo_truncate",
     "lo_truncate64",
     "lo_unlink",
+    // Sequence writes
+    "nextval",
     "setval",
     // Run SQL the validator never sees: passed as text, or an open cursor's
     "query_to_xml",
@@ -374,6 +390,11 @@ fn attribute_call(name: &Ident) -> Option<SqlError> {
     blocked(&func).then_some(SqlError::AttributeNotationBlocked(func))
 }
 
+/// Whether `name` is `nextval` in any case, quoted or not, as MariaDB compares it.
+fn is_nextval(name: &Ident) -> bool {
+    name.value.eq_ignore_ascii_case("nextval")
+}
+
 /// Whether `func` names a dangerous function.
 fn blocked(func: &str) -> bool {
     DANGEROUS_FUNCTIONS.contains(&func)
@@ -413,6 +434,23 @@ impl Visitor for DangerousFunctionChecker {
                     && self.scalar_rows =>
             {
                 stop(attribute_call(name))
+            }
+            // MariaDB under `sql_mode=ORACLE` runs `s.nextval` and `db.s.nextval` as `NEXTVAL(…)`,
+            // before any column lookup. The session's mode is unknown, so refuse in every mode.
+            Expr::CompoundIdentifier(parts)
+                if self.dialect == Dialect::Mariadb
+                    && let [_, .., last] = parts.as_slice()
+                    && is_nextval(last) =>
+            {
+                ControlFlow::Break(SqlError::SequenceNotationBlocked)
+            }
+            // `ANSI_QUOTES`, part of `ORACLE`, makes `"s".nextval` the same call; the parser reads `"s"` as a string.
+            Expr::CompoundFieldAccess { access_chain, .. }
+                if self.dialect == Dialect::Mariadb
+                    && let Some(AccessExpr::Dot(Expr::Identifier(last))) = access_chain.last()
+                    && is_nextval(last) =>
+            {
+                ControlFlow::Break(SqlError::SequenceNotationBlocked)
             }
             _ => ControlFlow::Continue(()),
         }
@@ -1056,6 +1094,79 @@ mod tests {
     }
 
     #[test]
+    fn nextval_blocked() {
+        for sql in [
+            "SELECT nextval('s')",
+            "SELECT NEXTVAL('s')",
+            "SELECT pg_catalog.nextval('s')",
+            "SELECT \"nextval\"('s')",
+            "SELECT nextval /* c */ ('s')",
+            "SELECT * FROM nextval('s')",
+            "SELECT id FROM t WHERE id = nextval('s')",
+            "EXPLAIN ANALYZE SELECT nextval('s')",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Postgres),
+                Err(SqlError::DangerousFunctionBlocked(f)) if f == "nextval",
+                "{sql:?}"
+            );
+        }
+        assert_matches!(
+            validate_read("SELECT ('s').nextval", Dialect::Postgres),
+            Err(SqlError::AttributeNotationBlocked(f)) if f == "nextval"
+        );
+        // MariaDB sequences advance through the same name.
+        assert_matches!(
+            validate_read("SELECT NEXTVAL(s)", Dialect::Mariadb),
+            Err(SqlError::DangerousFunctionBlocked(f)) if f == "nextval"
+        );
+        // Reading a sequence's last value changes nothing.
+        for sql in [
+            "SELECT currval('s')",
+            "SELECT lastval()",
+            "SELECT pg_sequence_last_value('s')",
+        ] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn mariadb_oracle_mode_nextval_blocked() {
+        // Under `sql_mode=ORACLE`, MariaDB runs `s.nextval` as `NEXTVAL(s)`, before any column lookup.
+        for sql in [
+            "SELECT s.nextval",
+            "SELECT s.NEXTVAL FROM dual",
+            "SELECT db.s.nextval",
+            "SELECT `s`.`NextVal`",
+            "SELECT s . nextval",
+            "SELECT s./* c */nextval",
+            "SELECT * FROM t WHERE id = s.nextval",
+            "SELECT 1 FROM t ORDER BY s.nextval",
+            "SELECT CAST(s.nextval AS CHAR)",
+            "EXPLAIN ANALYZE SELECT s.nextval",
+            // `ANSI_QUOTES`, part of `ORACLE`, makes `"s"` an identifier.
+            "SELECT \"s\".nextval",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Mariadb),
+                Err(SqlError::SequenceNotationBlocked),
+                "{sql:?}"
+            );
+        }
+        // `currval` reads, a 4-part or other name is no sequence call, and an unqualified column is never rewritten.
+        for sql in [
+            "SELECT s.currval",
+            "SELECT t.nextval_x FROM t",
+            "SELECT s.nextval.x",
+            "SELECT nextval FROM t",
+        ] {
+            assert_matches!(validate_read(sql, Dialect::Mariadb), Ok(_), "{sql:?}");
+        }
+        // MySQL has no sequences.
+        assert_matches!(validate_read("SELECT t.nextval FROM t", Dialect::Mysql), Ok(_));
+    }
+
+    #[test]
     fn dangerous_function_names_in_strings_or_columns_allowed() {
         for sql in [
             "SELECT 'pg_read_file(/etc/passwd)'",
@@ -1289,6 +1400,44 @@ mod tests {
             validate_read("EXPLAIN ANALYZE SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
             Err(SqlError::LoadFileBlocked)
         );
+    }
+
+    #[test]
+    fn lock_clauses_blocked() {
+        for sql in [
+            "SELECT * FROM t FOR UPDATE",
+            "select * from t for update",
+            "SELECT * FROM t\nFOR/* c */SHARE",
+            "SELECT * FROM t FOR SHARE NOWAIT",
+            "SELECT * FROM t FOR UPDATE SKIP LOCKED",
+            "SELECT * FROM t FOR UPDATE OF t",
+            "SELECT * FROM t LIMIT 1 FOR UPDATE",
+            "SELECT * FROM t FOR UPDATE FOR SHARE",
+            "(SELECT * FROM t) FOR UPDATE",
+            // A locking clause in a subquery or CTE locks rows too.
+            "SELECT * FROM (SELECT * FROM t FOR UPDATE) s",
+            "WITH c AS (SELECT * FROM t FOR SHARE) SELECT * FROM c",
+            "SELECT * FROM t WHERE id IN (SELECT id FROM u FOR UPDATE)",
+            "SELECT 1 UNION SELECT * FROM (SELECT 1 FROM t FOR SHARE) s",
+            "EXPLAIN ANALYZE SELECT * FROM t FOR UPDATE",
+        ] {
+            for dialect in [Dialect::Postgres, Dialect::Mysql, Dialect::Mariadb] {
+                assert_matches!(
+                    validate_read(sql, dialect),
+                    Err(SqlError::LockClauseBlocked),
+                    "{dialect:?} {sql:?}"
+                );
+            }
+        }
+        // MySQL and MariaDB read-only transactions let shared locks through.
+        assert_matches!(
+            validate_read("SELECT * FROM t FOR SHARE SKIP LOCKED", Dialect::Mysql),
+            Err(SqlError::LockClauseBlocked)
+        );
+        // Words that only look like a lock clause.
+        for sql in ["SELECT 'FOR UPDATE'", "SELECT \"for update\" FROM t"] {
+            assert_matches!(validate_read(sql, Dialect::Postgres), Ok(_), "{sql:?}");
+        }
     }
 
     #[test]
