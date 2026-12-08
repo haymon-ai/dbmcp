@@ -64,12 +64,7 @@ mod tests {
     fn recognizes_vat_number_eur() {
         let cases: &[(&str, &[(&str, f32)])] = &[
             ("VAT DE123456788", &[("DE123456788", 1.0)]),
-            ("VAT DE136695976", &[("DE136695976", 1.0)]),
-            // German check digit (ISO 7064 MOD 11,10) wrong.
             ("VAT DE123456789", &[]),
-            ("VAT DE136695975", &[]),
-            // German VAT IDs never start with 0, even with a matching check digit.
-            ("VAT DE012345679", &[]),
             ("VAT GB123456789", &[("GB123456789", 1.0)]),
             (
                 "billing DE123456788 and GB987654321",

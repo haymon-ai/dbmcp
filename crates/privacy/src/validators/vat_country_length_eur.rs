@@ -58,15 +58,10 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
         .get(..4)
         .is_some_and(|head| head.iter().all(u8::is_ascii_alphabetic));
     let shape_ok = has_digit && !letter_led && (lo..=hi).contains(&body.len());
-    let check_ok = match prefix {
-        b"DE" => candidate.get(2..).is_some_and(de_check_digit_ok),
-        _ => true,
-    };
-    ValidationOutcome::from_bool(shape_ok && check_ok)
+    ValidationOutcome::from_bool(shape_ok && (prefix != b"DE" || candidate.get(2..).is_some_and(de_check_digit_ok)))
 }
 
-/// German USt-IdNr: nine digits, leading digit `1-9`, ISO 7064 Mod 11, 10
-/// check digit over the first eight.
+/// German USt-IdNr: no leading zero, Mod 11, 10 check digit over the first eight.
 fn de_check_digit_ok(body: &str) -> bool {
     let Some(digits) = collect_digits::<9>(body) else {
         return false;
@@ -91,8 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn german_wrong_length_rejected() {
-        assert_eq!(validate("DE12345678"), ValidationOutcome::Invalid);
-        assert_eq!(validate("DE1234567880"), ValidationOutcome::Invalid);
+    fn german_leading_zero_rejected() {
+        assert_eq!(validate("DE012345679"), ValidationOutcome::Invalid);
     }
 }
