@@ -118,7 +118,7 @@ impl Recognizer {
     /// Attach a context keyword list used by the context-aware boost step.
     ///
     /// Each entry MUST be non-empty, lowercase and free of accents on Latin
-    /// letters (`numero`, `strasse`); debug builds assert. Calling twice overwrites — last call wins.
+    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///
@@ -136,7 +136,7 @@ impl Recognizer {
     /// [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
     /// so on a tie this member wins over the other members of its family.
     /// Each entry MUST be non-empty, lowercase and free of accents on Latin
-    /// letters (`numero`, `strasse`); debug builds assert. Calling twice overwrites — last call wins.
+    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
     ///
     /// # Panics
     ///

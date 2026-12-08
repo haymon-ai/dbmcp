@@ -29,20 +29,17 @@ pub use tax_number::tax_number_deu;
 
 #[cfg(test)]
 mod tests {
-    /// German words whose `ae`, `oe` or `ue` is no umlaut.
-    const VOWEL_PAIRS: &[&str] = &["steuer", "neue"];
-
     /// `keyword` with each umlaut spelling `ae`, `oe`, `ue` written as its bare vowel.
+    ///
+    /// Uppercase shields the real vowel pairs in `steuer` and `neue`; keywords are lowercase.
     fn bare(keyword: &str) -> String {
-        let mut out = keyword.to_owned();
-        for (i, pair) in VOWEL_PAIRS.iter().enumerate() {
-            out = out.replace(pair, &format!("#{i}"));
-        }
-        out = out.replace("ae", "a").replace("oe", "o").replace("ue", "u");
-        for (i, pair) in VOWEL_PAIRS.iter().enumerate() {
-            out = out.replace(&format!("#{i}"), pair);
-        }
-        out
+        keyword
+            .replace("steuer", "STEUER")
+            .replace("neue", "NEUE")
+            .replace("ae", "a")
+            .replace("oe", "o")
+            .replace("ue", "u")
+            .to_lowercase()
     }
 
     #[test]

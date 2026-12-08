@@ -21,7 +21,7 @@ pub(crate) fn is_word_char(c: char) -> bool {
 }
 
 /// Split `text` into Unicode word runs (`\w+`-style), case kept.
-pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(text: &str) -> impl DoubleEndedIterator<Item = &str> {
     text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
 
@@ -29,8 +29,8 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
 ///
 /// Decomposes the word, drops each combining mark after a Latin letter or
 /// digit, and spells `ß æ œ þ ø ł đ ð ı` in ASCII. Other letters with no
-/// decomposition (`ħ`) and marks on other scripts (`й`) stay. Context keywords use the
-/// folded spelling, so `numéro` and the column name `numero` match.
+/// decomposition (`ħ`) and marks on other scripts (`й`) stay, so `numéro`
+/// and the column name `numero` match.
 pub(crate) fn fold(word: &str) -> String {
     if word.is_ascii() {
         return word.to_ascii_lowercase();
@@ -78,25 +78,29 @@ fn is_latin(c: char) -> bool {
 }
 
 /// Push the folded words of `tok`, split at camelCase and where Latin meets another script.
-pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
+fn push_camel_words(out: &mut Vec<String>, tok: &str) {
     let mut start = 0;
     let mut prev = None;
     for (at, cur) in tok.char_indices() {
         // A mark belongs to the letter before it.
-        if is_combining_mark(cur) {
+        if !cur.is_ascii() && is_combining_mark(cur) {
             continue;
         }
-        let next_lower = tok[at + cur.len_utf8()..]
-            .chars()
-            .find(|&c| !is_combining_mark(c))
-            .is_some_and(char::is_lowercase);
+        let next_lower = || {
+            tok[at + cur.len_utf8()..]
+                .chars()
+                .find(|&c| !is_combining_mark(c))
+                .is_some_and(char::is_lowercase)
+        };
         // A word starts at a capital after a lower-case letter or a digit
         // (`customerPhone`, `line2Address`), or at the last capital of an
         // acronym that a lower-case run follows (`SSNNumber`).
         if let Some(prev) = prev
             && (is_latin(prev) != is_latin(cur)
                 || cur.is_uppercase()
-                    && (char::is_lowercase(prev) || char::is_numeric(prev) || (char::is_uppercase(prev) && next_lower)))
+                    && (char::is_lowercase(prev)
+                        || char::is_numeric(prev)
+                        || (char::is_uppercase(prev) && next_lower())))
         {
             out.push(fold(&tok[start..at]));
             start = at;
@@ -193,7 +197,14 @@ mod tests {
     fn decomposed_marks_stay_in_the_word() {
         assert_eq!(words("fu\u{308}hrerschein_nr"), vec!["fuhrerschein", "nr"]);
         assert_eq!(words("SSNU\u{308}bersicht"), vec!["ssn", "ubersicht"]);
-        assert_eq!(super::words("u\u{308}ber nr").count(), 2);
+    }
+
+    #[test]
+    fn text_words_keep_decomposed_marks() {
+        assert_eq!(
+            super::words("u\u{308}ber nr").collect::<Vec<_>>(),
+            vec!["u\u{308}ber", "nr"]
+        );
     }
 
     #[test]

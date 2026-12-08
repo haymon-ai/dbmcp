@@ -5,18 +5,18 @@
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
 //! folded words), plus [`ContextSettings::cue_factor`] for a country cue
-//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s
-//! Unicode `\w+`-style scan; a keyword matches a
-//! window word whole or split at `_` and camelCase, as a key is (`nhs_number`
-//! supports `nhs`). Words are lowercased and accents on Latin letters dropped,
-//! so `Straße` matches `strasse`. No lemmatisation step.
+//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s Unicode
+//! `\w+`-style scan; a keyword matches a window word whole or split at `_`
+//! and camelCase, as a key is (`nhs_number` supports `nhs`). Words are
+//! lowercased and accents on Latin letters dropped, so `Straße` matches
+//! `strasse`. No lemmatisation step.
 
 use std::borrow::Cow;
 
 use crate::recognizers::Recognizer;
 use crate::result::RecognizerResult;
 use crate::score::{MAX_SCORE, Score};
-use crate::words::{fold, is_word_char, push_camel_words, words};
+use crate::words::{fold, is_word_char, push_key_words, words};
 
 /// Per-call tuning for the boost pass.
 ///
@@ -131,14 +131,12 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     // Prefix: walk backward from `start` taking up to `prefix + 1` words.
     // The extra slot accommodates concatenated forms (FR-019).
     let take = usize::from(prefix).saturating_add(1);
-    let mut tokens: Vec<&str> = text[..safe_start]
-        .rsplit(|c: char| !is_word_char(c))
-        .filter(|w| !w.is_empty())
-        .take(take)
-        .collect();
+    let mut tokens: Vec<&str> = words(&text[..safe_start]).rev().take(take).collect();
     tokens.reverse();
-    if let Some(i) = tokens.iter().rposition(|w| stops.contains(&fold(w).as_str())) {
+    let mut folded: Vec<String> = tokens.iter().map(|w| fold(w)).collect();
+    if let Some(i) = folded.iter().rposition(|w| stops.contains(&w.as_str())) {
         tokens.drain(..=i);
+        folded.drain(..=i);
     }
 
     // Slack-slot reaches into the leading characters of the match itself
@@ -148,15 +146,11 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let suffix_words: Vec<&str> = words(&text[safe_end..]).take(usize::from(suffix)).collect();
 
     let mut split = Vec::new();
-    for tok in tokens.iter().chain(&suffix_words).flat_map(|w| w.split('_')) {
-        push_camel_words(&mut split, tok);
+    for tok in tokens.iter().chain(&suffix_words) {
+        push_key_words(&mut split, tok);
     }
-    let whole = tokens
-        .iter()
-        .chain(&slack)
-        .chain(&suffix_words)
-        .map(|w| fold(w))
-        .collect();
+    let mut whole = folded;
+    whole.extend(slack.iter().chain(&suffix_words).map(|w| fold(w)));
     Window { whole, split }
 }
 
