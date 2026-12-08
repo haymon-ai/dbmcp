@@ -6,19 +6,11 @@
 //! contains a banking keyword. Matches without a nearby keyword fall below
 //! the redactor's `min_score` floor and are dropped.
 
+use crate::recognizers::families::BANK_ACCOUNT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US bank account.
-const CONTEXT: &[&str] = &[
-    "bank account",
-    "account number",
-    "account no",
-    "acct",
-    "bank",
-    "checking",
-    "savings",
-    "debit",
-];
+/// Country cues for US bank account.
+const CUES: &[&str] = &["checking account", "checking acct", "aba", "routing number"];
 
 /// Build the `BANK_ACCOUNT_US` recognizer.
 ///
@@ -33,7 +25,8 @@ pub fn bank_account_usa() -> Recognizer {
         .expect("non-empty pattern list")
         .with_name("BankAccountUsaRecognizer")
         .with_category(Category::Financial)
-        .with_context(CONTEXT)
+        .with_context(BANK_ACCOUNT_CONTEXT)
+        .with_cues(CUES)
 }
 
 #[cfg(test)]

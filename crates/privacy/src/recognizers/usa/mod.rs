@@ -18,6 +18,6 @@ pub use mbi::mbi_usa;
 pub use medical_license::medical_license_usa;
 pub use npi::npi_usa;
 pub use passport::passport_usa;
-pub use routing_number::routing_number_usa;
+pub use routing_number::{bank_code_usa, routing_number_usa};
 pub use ssn::ssn_usa;
 pub use tax_id_ein::tax_id_ein_usa;

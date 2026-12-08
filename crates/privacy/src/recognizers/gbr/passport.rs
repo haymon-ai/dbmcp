@@ -1,18 +1,17 @@
-//! `PASSPORT_UK` recognizer (post-2015 format: 2 letters + 7 digits).
+//! `PASSPORT_UK` recognizer (HMPO format: 9 digits, keyword-context gated).
 
+use crate::recognizers::families::PASSPORT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK passport.
-const CONTEXT: &[&str] = &[
-    "passport",
-    "passport number",
-    "travel document",
+/// Country cues for UK passport.
+const CUES: &[&str] = &[
     "uk passport",
     "british passport",
-    "her majesty",
-    "his majesty",
     "hm passport",
     "hmpo",
+    "her majesty",
+    "his majesty",
+    "united kingdom",
 ];
 
 /// Build the `PASSPORT_UK` recognizer.
@@ -22,13 +21,14 @@ const CONTEXT: &[&str] = &[
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport_gbr() -> Recognizer {
-    let pattern = Pattern::new("UK Passport (weak)", r"(?i)\b[A-Z]{2}\d{7}\b", Score::from_static(0.1))
+    let pattern = Pattern::new("UK Passport (very weak)", r"\b\d{9}\b", Score::from_static(0.05))
         .expect("static UK passport pattern compiles");
     Recognizer::new(Entity::PassportUk, vec![pattern])
         .expect("non-empty pattern list")
         .with_name("PassportGbrRecognizer")
         .with_category(Category::Government)
-        .with_context(CONTEXT)
+        .with_context(PASSPORT_CONTEXT)
+        .with_cues(CUES)
 }
 
 #[cfg(test)]
@@ -46,25 +46,21 @@ mod tests {
     #[test]
     fn recognizes_passport_gbr() {
         let cases: &[(&str, &[(&str, f32)])] = &[
-            ("AB1234567", &[("AB1234567", 0.1)]),
-            ("XY9876543", &[("XY9876543", 0.1)]),
-            ("ab1234567", &[("ab1234567", 0.1)]),
+            ("123456789", &[("123456789", 0.05)]),
             (
-                "My passport number is CD7654321 and it expires soon",
-                &[("CD7654321", 0.1)],
+                "My passport number is 912803456 and it expires soon",
+                &[("912803456", 0.05)],
             ),
             (
-                "Passports: AB1234567 and XY9876543",
-                &[("AB1234567", 0.1), ("XY9876543", 0.1)],
+                "Passports: 123456789 and 987654321",
+                &[("123456789", 0.05), ("987654321", 0.05)],
             ),
+            ("AB1234567", &[]),
+            ("ab1234567", &[]),
             ("A12345678", &[]),
-            ("ABC123456", &[]),
-            ("AB123456", &[]),
-            ("AB12345678", &[]),
-            ("123456789", &[]),
-            ("AB 1234567", &[]),
-            ("1234567AB", &[]),
-            ("XYZAB1234567QRS", &[]),
+            ("12345678", &[]),
+            ("1234567890", &[]),
+            ("12345 6789", &[]),
             ("", &[]),
         ];
         for (input, expected) in cases {

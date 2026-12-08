@@ -4,7 +4,9 @@
 //! recognizer's context keywords sits in the prefix / suffix word window
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
-//! lowercase words). Word boundaries come from `words`'s
+//! lowercase words). A country cue (see [`Recognizer::with_cues`]) counts as
+//! a keyword and adds [`ContextSettings::cue_factor`] on top of the boost, so
+//! the member of an entity family it names wins on score. Word boundaries come from `words`'s
 //! `char::is_alphanumeric` scan (Unicode `\w+`-style); no lemmatisation
 //! step.
 
@@ -18,12 +20,14 @@ use crate::words::{first_word, is_word_char, words};
 /// Per-call tuning for the boost pass.
 ///
 /// Constructed via [`Default::default`] — values are not user-tunable today.
-/// `similarity_factor=0.35`, `min_score_with_context=0.4`, `prefix_words=5`,
-/// `suffix_words=0`. Keyword comparison is whole-word (case-insensitive).
+/// `similarity_factor=0.35`, `cue_factor=0.02`, `min_score_with_context=0.4`,
+/// `prefix_words=5`, `suffix_words=0`. Keyword comparison is whole-word (case-insensitive).
 #[derive(Debug, Clone)]
 pub struct ContextSettings {
     /// Score increment applied on a successful keyword match.
     pub similarity_factor: Score,
+    /// Score increment added on top of the boost when the keyword is a country cue.
+    pub cue_factor: Score,
     /// Score floor after a boost is applied.
     pub min_score_with_context: Score,
     /// Number of words before the match included in the window.
@@ -36,12 +40,16 @@ impl Default for ContextSettings {
     fn default() -> Self {
         Self {
             similarity_factor: Score::from_static(0.35),
+            cue_factor: Score::from_static(0.02),
             min_score_with_context: Score::from_static(0.4),
             prefix_words: 5,
             suffix_words: 0,
         }
     }
 }
+
+/// Highest score a country cue can lift a result to; a cue never makes a score [`MAX_SCORE`].
+const CUE_CAP: f32 = 0.99;
 
 /// Apply the context boost pass to `results`, returning the kept results.
 ///
@@ -60,7 +68,8 @@ pub(crate) fn apply_context_boost(
     settings: &ContextSettings,
 ) -> Vec<RecognizerResult> {
     let keywords = recognizer.context();
-    if keywords.is_empty() {
+    let cues = recognizer.cues();
+    if keywords.is_empty() && cues.is_empty() {
         return results
             .into_iter()
             .filter(|result| !result.explanation.requires_context)
@@ -77,8 +86,10 @@ pub(crate) fn apply_context_boost(
                 settings.suffix_words,
                 recognizer.window_stops(),
             );
-            match find_supportive_keyword(&window, external_context, keywords) {
-                Some(hit) if result.score < MAX_SCORE => boost(&mut result, hit, settings),
+            let cue = find_supportive_keyword(&window, external_context, cues);
+            let hit = cue.or_else(|| find_supportive_keyword(&window, external_context, keywords));
+            match hit {
+                Some(hit) if result.score < MAX_SCORE => boost(&mut result, hit, cue.is_some(), settings),
                 Some(hit) => result.explanation.supportive_keyword = Some(Cow::Borrowed(hit)),
                 None if result.explanation.requires_context => return None,
                 None => {}
@@ -88,13 +99,16 @@ pub(crate) fn apply_context_boost(
         .collect()
 }
 
-/// Lifts `result` for the keyword `hit`.
-fn boost(result: &mut RecognizerResult, hit: &'static str, settings: &ContextSettings) {
-    let boosted = boost_score(
+/// Lifts `result` for the keyword `hit`, by `cue_factor` more when `hit` is a country cue.
+fn boost(result: &mut RecognizerResult, hit: &'static str, is_cue: bool, settings: &ContextSettings) {
+    let mut boosted = boost_score(
         result.score,
         settings.similarity_factor,
         settings.min_score_with_context,
     );
+    if is_cue {
+        boosted = cue_score(boosted, settings.cue_factor);
+    }
     result.score = boosted;
     result.explanation.final_score = boosted;
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
@@ -174,6 +188,12 @@ fn boost_score(current: Score, factor: Score, floor: Score) -> Score {
     Score::new(clamped).expect("clamp guarantees [0, 1]")
 }
 
+/// Adds `factor` to `boosted`, capped at [`CUE_CAP`]; never lowers `boosted`.
+fn cue_score(boosted: Score, factor: Score) -> Score {
+    let cued = (boosted.as_f32() + factor.as_f32()).min(CUE_CAP);
+    Score::new(cued.max(boosted.as_f32())).expect("max of two scores is a score")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +205,7 @@ mod tests {
     fn default_settings() -> ContextSettings {
         ContextSettings {
             similarity_factor: Score::from_static(0.35),
+            cue_factor: Score::from_static(0.02),
             min_score_with_context: Score::from_static(0.4),
             prefix_words: 5,
             suffix_words: 0,
@@ -217,6 +238,81 @@ mod tests {
             },
             detector: Detector::Pattern,
         }
+    }
+
+    fn cued_recognizer(ctx: &'static [&'static str], cues: &'static [&'static str]) -> Recognizer {
+        dummy_recognizer("R", ctx).with_cues(cues)
+    }
+
+    /// Boosts one result over the last 3 bytes of `text` (the value `415`).
+    fn boosted(rec: &Recognizer, text: &str, base: f32, external: &[String]) -> RecognizerResult {
+        let start = text.len() - 3;
+        let out = apply_context_boost(
+            text,
+            vec![result(base, "R", start, text.len())],
+            rec,
+            external,
+            &default_settings(),
+        );
+        assert_eq!(out.len(), 1, "{text:?}");
+        out.into_iter().next().expect("one result")
+    }
+
+    #[test]
+    fn cue_adds_its_factor_above_the_generic_boost() {
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        let generic = boosted(&rec, "passport 415", 0.05, &[]);
+        assert_eq!(generic.score, Score::from_static(0.4));
+        let cued = boosted(&rec, "hmpo passport 415", 0.05, &[]);
+        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+        assert_eq!(cued.explanation.final_score, cued.score);
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
+    }
+
+    #[test]
+    fn cue_on_a_higher_base() {
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        let cued = boosted(&rec, "hmpo 415", 0.1, &[]);
+        assert_eq!(cued.score, Score::new(0.1 + 0.35 + 0.02).expect("valid"));
+    }
+
+    #[test]
+    fn cue_has_no_effect_at_the_cap() {
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        assert_eq!(boosted(&rec, "passport 415", 0.7, &[]).score, MAX_SCORE);
+        assert_eq!(boosted(&rec, "hmpo 415", 0.7, &[]).score, MAX_SCORE);
+    }
+
+    #[test]
+    fn several_cues_add_the_factor_once() {
+        let rec = cued_recognizer(&["passport"], &["hmpo", "uk passport"]);
+        let cued = boosted(&rec, "uk passport hmpo 415", 0.05, &[]);
+        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
+    }
+
+    #[test]
+    fn cue_alone_boosts_and_is_the_supportive_keyword() {
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        let cued = boosted(&rec, "hmpo 415", 0.05, &[]);
+        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
+    }
+
+    #[test]
+    fn cue_without_generic_list_boosts() {
+        let rec = cued_recognizer(&[], &["hmpo"]);
+        let cued = boosted(&rec, "hmpo 415", 0.05, &[]);
+        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+    }
+
+    #[test]
+    fn cue_in_the_key_path_boosts() {
+        let rec = cued_recognizer(&["passport"], &["uk passport"]);
+        let external = ["uk".to_string(), "passport".to_string()];
+        let cued = boosted(&rec, "415", 0.05, &external);
+        assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("uk passport"));
     }
 
     #[test]
