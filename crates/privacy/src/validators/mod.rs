@@ -11,6 +11,7 @@ mod iban;
 mod icao_mrz9;
 mod id_card_deu;
 mod ip;
+mod iso7064;
 mod jwt_header;
 mod lifetime_physician_number_deu;
 mod luhn;

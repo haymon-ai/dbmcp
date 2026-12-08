@@ -21,16 +21,7 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     if histogram.iter().any(|&c| c > 3) {
         return ValidationOutcome::Invalid;
     }
-    let mut product: u32 = 10;
-    for d in &digits[..10] {
-        let mut total = (d + product) % 10;
-        if total == 0 {
-            total = 10;
-        }
-        product = (total * 2) % 11;
-    }
-    let check = if 11 - product == 10 { 0 } else { 11 - product };
-    ValidationOutcome::from_bool(check == digits[10])
+    ValidationOutcome::from_bool(mod11_10_check_digit(&digits[..10]) == digits[10])
 }
 
 #[cfg(test)]
