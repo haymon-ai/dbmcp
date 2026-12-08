@@ -1662,7 +1662,7 @@ async fn hash_operator_error_token_matches_row_token() {
         timeout: None,
     };
     let error = backend.read(select).await.expect_err("table does not exist");
-    let message = backend.redact_error(&error.to_string());
+    let message = backend.redact_error(&error.to_string()).await;
     assert!(!message.contains("jane.doe@example.com"), "email leaked: {message}");
     assert!(message.contains("<EMAIL_ADDRESS_4e1f0dd69c51e84c>"), "got: {message}");
 }

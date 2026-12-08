@@ -51,7 +51,7 @@ pub trait Backend: Sized + Send + Sync + 'static {
     ///
     /// Backends use this to apply PII redaction to error text. The returned
     /// string is sent verbatim, so implementations must fail closed.
-    fn redact_error(&self, message: &str) -> String;
+    fn redact_error(&self, message: &str) -> impl Future<Output = String> + Send;
 
     /// Resolves to `true` when the default database answers a trivial query.
     fn ping(&self) -> impl Future<Output = bool> + Send;
@@ -335,7 +335,7 @@ async fn call<B: Backend, T: AsyncTool<B>>(
     };
     (
         outcome,
-        CallToolResult::error(vec![ContentBlock::text(backend.redact_error(&message))]),
+        CallToolResult::error(vec![ContentBlock::text(backend.redact_error(&message).await)]),
     )
 }
 
@@ -429,7 +429,7 @@ mod tests {
             &self.router
         }
 
-        fn redact_error(&self, message: &str) -> String {
+        async fn redact_error(&self, message: &str) -> String {
             if self.redact {
                 message.replace("jane@doe.com", "<EMAIL_ADDRESS>")
             } else {
