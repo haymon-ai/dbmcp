@@ -297,8 +297,6 @@ mod tests {
 
     #[test]
     fn valid_validator_keeps_max_and_records_keyword() {
-        // Luhn-valid credit card with "card" nearby: the score stays MAX and
-        // the keyword is recorded.
         let p = Pattern::new("credit_card", r"\b\d{16}\b", Score::from_static(0.3)).expect("static");
         let rec = Recognizer::new(Entity::CreditCard, vec![p])
             .expect("non-empty")

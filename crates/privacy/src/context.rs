@@ -79,7 +79,6 @@ pub(crate) fn apply_context_boost(
             );
             match find_supportive_keyword(&window, external_context, keywords) {
                 Some(hit) if result.score < MAX_SCORE => boost(&mut result, hit, settings),
-                // Already certain: record the keyword, keep the score.
                 Some(hit) => result.explanation.supportive_keyword = Some(Cow::Borrowed(hit)),
                 None if result.explanation.requires_context => return None,
                 None => {}
@@ -112,7 +111,6 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let take = usize::from(prefix).saturating_add(1);
     let drop_n = prefix_words.len().saturating_sub(take);
     prefix_words.drain(..drop_n);
-    // A stop word between a keyword and the match cuts the keyword off.
     if let Some(i) = prefix_words.iter().rposition(|w| stops.contains(&w.as_str())) {
         prefix_words.drain(..=i);
     }

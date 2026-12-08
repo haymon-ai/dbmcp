@@ -58,8 +58,8 @@ pub(crate) enum Frame<'a> {
     Root(&'a mut Value),
     /// Object child — its original (pre-rename) key is split into words on entry.
     KeyedChild(&'a mut Value, Cow<'a, str>),
-    /// Truncates the shared path by `n` words once a subtree is done.
-    Pop(usize),
+    /// Truncates the shared path by the entered key's words once a subtree is done.
+    Pop,
 }
 
 /// One string leaf deferred to the batched NER pass.
@@ -263,42 +263,34 @@ impl Redactor {
             // mutations O(depth) instead of O(depth²) per leaf (no per-child
             // path clone).
             let mut path: Vec<String> = Vec::new();
-            // Word count of each entered key, innermost last: the tail of
-            // `path` that belongs to the nearest key.
             let mut key_lens: Vec<usize> = Vec::new();
             let mut stack = roots;
             while let Some(frame) = stack.pop() {
                 let v = match frame {
-                    Frame::Pop(n) => {
+                    Frame::Pop => {
+                        let n = key_lens.pop().expect("pushed on entry");
                         path.truncate(path.len() - n);
-                        key_lens.pop();
                         continue;
                     }
                     Frame::Root(v) => v,
                     Frame::KeyedChild(v, key) => {
                         // Pop pushed before children → runs after them (LIFO).
-                        // Pop(0) is a no-op for separator-only keys.
                         let n = push_key_words(&mut path, &key);
                         key_lens.push(n);
-                        stack.push(Frame::Pop(n));
+                        stack.push(Frame::Pop);
                         v
                     }
                 };
-                if let Value::Number(n) = &*v {
-                    // Only a whole integer, backed by a keyword in its nearest
-                    // key: an ancestor's key or a decimal's digits say nothing
-                    // about this value.
-                    if n.is_i64() || n.is_u64() {
-                        stats.number_leaves_scanned += 1;
-                        let mut text = n.to_string();
-                        let key = &path[path.len() - key_lens.last().copied().unwrap_or(0)..];
-                        let mut regex = analyzer.analyze_with_context(&text, key, &self.opts);
-                        regex.retain(|r| {
-                            r.start == 0 && r.end == text.len() && r.explanation.supportive_keyword.is_some()
-                        });
-                        if redact_spans(&mut text, regex, Vec::new(), self.opts.min_score, &operator, stats).is_some() {
-                            *v = Value::String(text);
-                        }
+                if let Value::Number(n) = &*v
+                    && (n.is_i64() || n.is_u64())
+                {
+                    stats.number_leaves_scanned += 1;
+                    let mut text = n.to_string();
+                    let key = &path[path.len() - key_lens.last().copied().unwrap_or(0)..];
+                    let mut regex = analyzer.analyze_with_context(&text, key, &self.opts);
+                    regex.retain(|r| r.start == 0 && r.end == text.len() && r.explanation.supportive_keyword.is_some());
+                    if redact_spans(&mut text, regex, Vec::new(), self.opts.min_score, &operator, stats).is_some() {
+                        *v = Value::String(text);
                     }
                     continue;
                 }

@@ -11,6 +11,7 @@ use crate::pattern::Pattern;
 use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::{MAX_SCORE, MIN_SCORE};
 use crate::validators::Validator;
+use crate::words::is_word_char;
 use crate::{Category, Entity, ValidationOutcome};
 
 pub mod can;
@@ -133,14 +134,12 @@ impl Recognizer {
 
     /// Words that cut the keyword window: a keyword before the last of them
     /// in the window does not reach the match.
-    ///
-    /// Stops must be lowercase single words.
     #[must_use]
     pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
         debug_assert!(
             stops
                 .iter()
-                .all(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() && !c.is_uppercase())),
+                .all(|s| !s.is_empty() && s.chars().all(|c| is_word_char(c) && !c.is_uppercase())),
             "window stops must be lowercase single words"
         );
         self.window_stops = stops;

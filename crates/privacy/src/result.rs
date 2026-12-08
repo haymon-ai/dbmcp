@@ -47,8 +47,8 @@ pub struct AnalysisExplanation {
     /// Context keyword found near the match; it boosted the score unless the
     /// score was already [`crate::MAX_SCORE`].
     ///
-    /// `None` when no keyword was found (feature disabled, no nearby keyword,
-    /// or recognizer carries no context list).
+    /// `None` when the feature is disabled, no keyword is nearby, or the
+    /// recognizer carries no context list.
     pub supportive_keyword: Option<Cow<'static, str>>,
     /// Whether the pattern drops matches no context keyword supports.
     pub requires_context: bool,
