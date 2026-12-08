@@ -1,10 +1,11 @@
 //! `Hash` operator: keyed token `<{TYPE}_{16 hex}>` per detected span.
 //!
 //! The suffix is the first 8 bytes of HMAC-SHA-256 under the operator's key,
-//! taken over `Entity::as_str ‖ 0x00 ‖ span`. The span bytes are used as given,
-//! with no canonicalisation, so equal stored text gives equal tokens. The
-//! entity type is part of the identity: one text under two types gives two
-//! unrelated tokens.
+//! taken over `family ‖ 0x00 ‖ span`, where `family` is the neutral label
+//! ([`Entity::neutral`]), else the entity name. The span bytes are used as
+//! given, with no canonicalisation, so equal stored text gives equal tokens.
+//! One text gets one suffix under every label of its family, and two
+//! unrelated tokens under two unrelated types. The token prefix is always the real entity name.
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -20,7 +21,7 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 pub(crate) fn apply(mac: &Hmac<Sha256>, entity: Entity, candidate: &str) -> String {
     let mut mac = mac.clone();
     let name = entity.as_str();
-    mac.update(name.as_bytes());
+    mac.update(entity.neutral().unwrap_or(entity).as_str().as_bytes());
     mac.update(&[0]);
     mac.update(candidate.as_bytes());
     let digest = mac.finalize().into_bytes();
@@ -59,6 +60,36 @@ mod tests {
             "<EMAIL_ADDRESS_4e1f0dd69c51e84c>"
         );
         assert_eq!(apply(&mac(KEY), Entity::Person, SPAN), "<PERSON_a31fec90098295f4>");
+    }
+
+    /// The 16 hex characters after the type prefix.
+    fn suffix(token: &str) -> &str {
+        &token[token.len() - 17..token.len() - 1]
+    }
+
+    #[test]
+    fn family_members_share_the_suffix_and_keep_their_prefix() {
+        let mac = mac(KEY);
+        let neutral = apply(&mac, Entity::Passport, "123456789");
+        assert!(neutral.starts_with("<PASSPORT_"), "{neutral}");
+        for (entity, prefix) in [
+            (Entity::PassportUk, "<PASSPORT_UK_"),
+            (Entity::PassportUs, "<PASSPORT_US_"),
+            (Entity::PassportDe, "<PASSPORT_DE_"),
+        ] {
+            let token = apply(&mac, entity, "123456789");
+            assert!(token.starts_with(prefix), "{token}");
+            assert_eq!(suffix(&token), suffix(&neutral), "{entity}");
+        }
+    }
+
+    #[test]
+    fn different_families_differ() {
+        let mac = mac(KEY);
+        assert_ne!(
+            suffix(&apply(&mac, Entity::BankAccountUk, "123456789")),
+            suffix(&apply(&mac, Entity::PassportUk, "123456789"))
+        );
     }
 
     #[test]

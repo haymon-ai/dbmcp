@@ -17,6 +17,7 @@ use crate::{Category, Entity, ValidationOutcome};
 pub mod can;
 pub mod deu;
 pub mod eur;
+mod families;
 pub mod gbr;
 pub mod generic;
 mod prelude;
@@ -36,12 +37,24 @@ pub use gbr::{
 };
 pub use generic::{
     api_key_aws_secret, api_key_strong, bic_code, credit_card, crypto, cvv, date_of_birth, email, iban, ip_address,
-    jwt_token, mac_address, password_hash, phone_number, postcode, private_key, url,
+    jwt_token, mac_address, passport, password_hash, phone_number, postcode, private_key, url,
 };
 pub use usa::{
-    bank_account_usa, driver_license_usa, itin_usa, mbi_usa, medical_license_usa, npi_usa, passport_usa,
+    bank_account_usa, bank_code_usa, driver_license_usa, itin_usa, mbi_usa, medical_license_usa, npi_usa, passport_usa,
     routing_number_usa, ssn_usa, tax_id_ein_usa,
 };
+
+/// Debug-asserts every entry of a keyword list is non-empty and lowercase.
+fn debug_assert_keywords(words: &[&str], caller: &str) {
+    debug_assert!(
+        words.iter().all(|w| !w.is_empty()),
+        "{caller}: entries must be non-empty"
+    );
+    debug_assert!(
+        words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
+        "{caller}: entries must be lowercase"
+    );
+}
 
 /// Generic regex/checksum recognizer used by every built-in entity type.
 #[derive(Debug)]
@@ -52,6 +65,7 @@ pub struct Recognizer {
     validator: Validator,
     category: Category,
     context: &'static [&'static str],
+    cues: &'static [&'static str],
     prefix_words: Option<u16>,
     window_stops: &'static [&'static str],
 }
@@ -74,6 +88,7 @@ impl Recognizer {
             validator: Validator::Noop,
             category: Category::Personal,
             context: &[],
+            cues: &[],
             prefix_words: None,
             window_stops: &[],
         })
@@ -110,15 +125,26 @@ impl Recognizer {
     /// Debug-asserts every keyword is non-empty and lowercase.
     #[must_use]
     pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
-        debug_assert!(
-            words.iter().all(|w| !w.is_empty()),
-            "Recognizer::with_context: keyword entries must be non-empty"
-        );
-        debug_assert!(
-            words.iter().all(|w| w.chars().all(|c| !c.is_ascii_uppercase())),
-            "Recognizer::with_context: keyword entries must be lowercase"
-        );
+        debug_assert_keywords(words, "Recognizer::with_context");
         self.context = words;
+        self
+    }
+
+    /// Attach country cues: context words that name one country of this entity's family.
+    ///
+    /// A cue counts as a context keyword and also adds
+    /// [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
+    /// so on a tie this member wins over the other members of its family.
+    /// Each entry MUST be non-empty and ASCII-lowercase; debug builds assert.
+    /// Calling twice overwrites — last call wins.
+    ///
+    /// # Panics
+    ///
+    /// Debug-asserts every cue is non-empty and lowercase.
+    #[must_use]
+    pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
+        debug_assert_keywords(words, "Recognizer::with_cues");
+        self.cues = words;
         self
     }
 
@@ -174,6 +200,11 @@ impl Recognizer {
     #[must_use]
     pub fn context(&self) -> &'static [&'static str] {
         self.context
+    }
+
+    /// Country cues set by [`Self::with_cues`], or an empty slice.
+    pub(crate) fn cues(&self) -> &'static [&'static str] {
+        self.cues
     }
 
     /// Keyword window override set by [`Self::with_prefix_words`].
@@ -264,6 +295,7 @@ pub fn all() -> Vec<Recognizer> {
         date_of_birth(),
         sort_code_gbr(),
         routing_number_usa(),
+        bank_code_usa(),
         cvv(),
         itin_usa(),
         tax_id_ein_usa(),
@@ -271,6 +303,7 @@ pub fn all() -> Vec<Recognizer> {
         nino_gbr(),
         passport_gbr(),
         passport_usa(),
+        passport(),
         sin_can(),
         vat_number_eur(),
         api_key_strong(),

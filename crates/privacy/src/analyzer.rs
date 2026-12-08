@@ -200,6 +200,7 @@ mod tests {
     fn ctx_settings() -> ContextSettings {
         ContextSettings {
             similarity_factor: Score::from_static(0.35),
+            cue_factor: Score::from_static(0.02),
             min_score_with_context: Score::from_static(0.4),
             prefix_words: 5,
             suffix_words: 0,

@@ -1,9 +1,10 @@
 //! `PASSPORT_US` recognizer (9-digit weak + Next Generation [letter + 8 digits]).
 
+use crate::recognizers::families::PASSPORT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US passport.
-const CONTEXT: &[&str] = &["us", "united", "states", "passport", "travel", "document"];
+/// Country cues for US passport.
+const CUES: &[&str] = &["us passport", "u s passport", "usa passport", "united states"];
 
 /// Build the `PASSPORT_US` recognizer.
 ///
@@ -26,7 +27,8 @@ pub fn passport_usa() -> Recognizer {
         .expect("non-empty pattern list")
         .with_name("PassportUsaRecognizer")
         .with_category(Category::Government)
-        .with_context(CONTEXT)
+        .with_context(PASSPORT_CONTEXT)
+        .with_cues(CUES)
 }
 
 #[cfg(test)]

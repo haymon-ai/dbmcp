@@ -7,27 +7,34 @@
 //!    came from a pattern recognizer.
 //! 2. A span strictly inside another is dropped; the container wins whatever
 //!    its type, score, or detector.
-//! 3. The rest claim bytes strongest first. Strength: [`Detector::Pattern`]
+//! 3. On one extent, two or more members of one entity family (same
+//!    [`Entity::neutral`]) with the top detector and score in that extent fold
+//!    into one span of the family's neutral label. A neutral span carries the
+//!    explanation of one tied member: the member with the lowest input
+//!    position, whose position the neutral span also takes.
+//! 4. The rest claim bytes strongest first. Strength: [`Detector::Pattern`]
 //!    before [`Detector::Ner`] (scores from different detectors are not
 //!    comparable), then higher score, then longer span, then earlier input
 //!    position (registration order). A span overlapped by a stronger one keeps
 //!    only its unclaimed bytes, whitespace-stripped at both ends, and is dropped
 //!    if nothing is left; equal extents thus go to the stronger span.
-//! 4. Survivors are emitted in start-ascending order.
+//! 5. Survivors are emitted in start-ascending order.
 //!
 //! Touching spans (`a.end == b.start`) do not overlap.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use crate::Entity;
 use crate::result::{Detector, RecognizerResult};
 
 /// Resolves overlaps in `results` into disjoint spans over `text`.
 ///
 /// Every non-whitespace byte covered by an input span is covered by an output
 /// span. Output spans are disjoint, sorted by start, on char boundaries, and
-/// each byte lies inside an input span of the same type. Resolving the output
-/// again returns it unchanged.
+/// each byte lies inside an input span of the same type, or of a type whose
+/// `neutral()` is the output type. Resolving the output again returns it
+/// unchanged.
 #[must_use]
 pub fn resolve(text: &str, mut results: Vec<RecognizerResult>) -> Vec<RecognizerResult> {
     if results.len() <= 1 {
@@ -40,7 +47,7 @@ pub fn resolve(text: &str, mut results: Vec<RecognizerResult>) -> Vec<Recognizer
         results.sort_by_key(|r| r.start);
         return results;
     }
-    let mut ranked: Vec<(usize, RecognizerResult)> = drop_contained(merge_same_type(results));
+    let mut ranked: Vec<(usize, RecognizerResult)> = collapse_families(drop_contained(merge_same_type(results)));
     ranked.sort_by(|(ia, a), (ib, b)| strength(a, b).then(ia.cmp(ib)));
 
     // Claimed byte ranges, disjoint, keyed by start.
@@ -118,6 +125,53 @@ fn drop_contained(mut spans: Vec<(usize, RecognizerResult)>) -> Vec<(usize, Reco
         }
     }
     out
+}
+
+/// Folds tied family members on one extent into a span of their neutral label.
+///
+/// Expects the order of [`drop_contained`], which keeps equal extents adjacent.
+fn collapse_families(spans: Vec<(usize, RecognizerResult)>) -> Vec<(usize, RecognizerResult)> {
+    let mut out = Vec::with_capacity(spans.len());
+    let mut rest = spans.into_iter().peekable();
+    while let Some(first) = rest.next() {
+        let extent = (first.1.start, first.1.end);
+        if !matches!(rest.peek(), Some((_, r)) if (r.start, r.end) == extent) {
+            out.push(first);
+            continue;
+        }
+        let mut group = vec![first];
+        while let Some(next) = rest.next_if(|(_, r)| (r.start, r.end) == extent) {
+            group.push(next);
+        }
+        collapse_group(&mut group);
+        out.extend(group);
+    }
+    out
+}
+
+/// Replaces each family's tied top members in one extent group with one neutral span.
+fn collapse_group(group: &mut Vec<(usize, RecognizerResult)>) {
+    let top = group
+        .iter()
+        .map(|(_, r)| r)
+        .min_by(|a, b| strength(a, b))
+        .map(|r| (r.detector, r.score))
+        .expect("group is not empty");
+    let mut members: BTreeMap<Entity, Vec<usize>> = BTreeMap::new();
+    for (i, r) in group.iter() {
+        if let Some(family) = r.entity_type.neutral().filter(|_| (r.detector, r.score) == top) {
+            members.entry(family).or_default().push(*i);
+        }
+    }
+    for (family, indices) in members.into_iter().filter(|(_, indices)| indices.len() > 1) {
+        let keep = *indices.iter().min().expect("two or more members");
+        group.retain_mut(|(i, r)| {
+            if *i == keep {
+                r.entity_type = family;
+            }
+            *i == keep || !indices.contains(i)
+        });
+    }
 }
 
 /// Orders spans strongest first: Pattern, then score, then length.
@@ -418,6 +472,75 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tied_family_members_collapse_to_the_neutral_label() {
+        let input = [
+            rr(Entity::PassportUk, 0, 9, 0.4, Detector::Pattern),
+            rr(Entity::PassportUs, 0, 9, 0.4, Detector::Pattern),
+        ];
+        let r = resolve(TEXT, input.to_vec());
+        assert_eq!(spans(&r), [(Entity::Passport, 0, 9)]);
+        assert_eq!(r[0].score, Score::from_static(0.4));
+        assert_eq!(r[0].detector, Detector::Pattern);
+        assert_invariants(TEXT, &input);
+    }
+
+    #[test]
+    fn partial_overlap_of_family_members_is_trimmed() {
+        let r = resolve(
+            TEXT,
+            vec![
+                rr(Entity::PassportUk, 0, 9, 0.4, Detector::Pattern),
+                rr(Entity::PassportUs, 3, 12, 0.4, Detector::Pattern),
+            ],
+        );
+        assert_eq!(spans(&r), [(Entity::PassportUk, 0, 9), (Entity::PassportUs, 9, 12)]);
+    }
+
+    #[test]
+    fn neutral_span_tied_across_families_goes_by_input_order() {
+        let members = || {
+            [
+                rr(Entity::PassportUk, 0, 9, 0.4, Detector::Pattern),
+                rr(Entity::PassportUs, 0, 9, 0.4, Detector::Pattern),
+            ]
+        };
+        let account = || rr(Entity::BankAccountUs, 0, 9, 0.4, Detector::Pattern);
+
+        let mut first = members().to_vec();
+        first.push(account());
+        assert_eq!(spans(&resolve(TEXT, first)), [(Entity::Passport, 0, 9)]);
+
+        let mut last = vec![account()];
+        last.extend(members());
+        assert_eq!(spans(&resolve(TEXT, last)), [(Entity::BankAccountUs, 0, 9)]);
+    }
+
+    #[test]
+    fn higher_scoring_member_keeps_its_country_label() {
+        let r = resolve(
+            TEXT,
+            vec![
+                rr(Entity::PassportUs, 0, 9, 0.4, Detector::Pattern),
+                rr(Entity::PassportUk, 0, 9, 0.42, Detector::Pattern),
+                rr(Entity::PassportDe, 0, 9, 0.4, Detector::Pattern),
+            ],
+        );
+        assert_eq!(spans(&r), [(Entity::PassportUk, 0, 9)]);
+        assert_eq!(r[0].score, Score::from_static(0.42));
+    }
+
+    #[test]
+    fn neutral_span_keeps_the_explanation_of_the_earliest_member() {
+        let uk = || rr(Entity::PassportUk, 0, 9, 0.4, Detector::Pattern);
+        let us = || rr(Entity::PassportUs, 0, 9, 0.4, Detector::Pattern);
+        for (input, name) in [(vec![uk(), us()], "PASSPORT_UK"), (vec![us(), uk()], "PASSPORT_US")] {
+            let r = resolve(TEXT, input);
+            assert_eq!(spans(&r), [(Entity::Passport, 0, 9)]);
+            assert_eq!(r[0].explanation.recognizer_name, name);
+        }
+    }
+
     /// Checks the coverage, disjointness, provenance and idempotence invariants.
     fn assert_invariants(text: &str, input: &[RecognizerResult]) {
         let out = resolve(text, input.to_vec());
@@ -443,10 +566,12 @@ mod tests {
             assert!(r.start < r.end, "empty span: {:?} -> {:?}", spans(input), spans(&out));
             for b in r.start..r.end {
                 assert!(
-                    input
-                        .iter()
-                        .any(|i| i.entity_type == r.entity_type && i.start <= b && b < i.end),
-                    "byte {b} of {:?} has no same-type input: {:?}",
+                    input.iter().any(|i| {
+                        (i.entity_type == r.entity_type || i.entity_type.neutral() == Some(r.entity_type))
+                            && i.start <= b
+                            && b < i.end
+                    }),
+                    "byte {b} of {:?} has no same-type or same-family input: {:?}",
                     (r.entity_type, r.start, r.end),
                     spans(input)
                 );

@@ -28,7 +28,7 @@ pub enum Entity {
     UsSsn,
     /// `API_KEY` — provider-prefixed API key plus AWS-secret leg.
     ApiKey,
-    /// `BANK_ACCOUNT_UK` — UK bank account number.
+    /// `BANK_ACCOUNT_UK` — UK bank account number (8 digits).
     BankAccountUk,
     /// `CVV` — credit-card verification value.
     Cvv,
@@ -130,9 +130,14 @@ pub enum Entity {
     UserId,
     /// `USER_AGENT` — rule-only: HTTP user-agent string.
     UserAgent,
-    /// `BANK_ACCOUNT` — rule-only: bank account number in any national format.
+    /// `BANK_ACCOUNT` — bank account number of any country.
+    ///
+    /// Also the neutral label of the `BANK_ACCOUNT_*` family.
     BankAccount,
-    /// `BANK_CODE` — rule-only: sort, branch, or bank code such as the German BLZ.
+    /// `BANK_CODE` — sort, branch, routing, or bank code of any country.
+    ///
+    /// Covers codes such as the German BLZ. Also the neutral label of the
+    /// `ROUTING_NUMBER_US` and `SORT_CODE_UK` family.
     BankCode,
     /// `PAYMENT_TOKEN` — rule-only: payment provider reference to a stored method or agreement.
     PaymentToken,
@@ -142,7 +147,9 @@ pub enum Entity {
     CommercialRegister,
     /// `NATIONAL_ID` — rule-only: national identity number of any country.
     NationalId,
-    /// `PASSPORT` — rule-only: passport number of any country.
+    /// `PASSPORT` — passport number of any country.
+    ///
+    /// Also the neutral label of the `PASSPORT_*` family.
     Passport,
     /// `RESIDENCE_PERMIT` — rule-only: residence or work permit or visa number.
     ResidencePermit,
@@ -226,6 +233,79 @@ impl Entity {
         Entity::LicensePlate,
         Entity::SocialSecurity,
     ];
+
+    /// Neutral label of this entity's country family, or `None` outside a family.
+    #[must_use]
+    pub const fn neutral(self) -> Option<Entity> {
+        match self {
+            Entity::PassportUk | Entity::PassportUs | Entity::PassportDe => Some(Entity::Passport),
+            Entity::BankAccountUk | Entity::BankAccountUs => Some(Entity::BankAccount),
+            Entity::RoutingNumberUs | Entity::SortCodeUk => Some(Entity::BankCode),
+            Entity::EmailAddress
+            | Entity::CreditCard
+            | Entity::IbanCode
+            | Entity::IpAddress
+            | Entity::Url
+            | Entity::PhoneNumber
+            | Entity::Crypto
+            | Entity::UsSsn
+            | Entity::ApiKey
+            | Entity::Cvv
+            | Entity::Itin
+            | Entity::JwtToken
+            | Entity::MacAddress
+            | Entity::NhsNumber
+            | Entity::NinoUk
+            | Entity::PrivateKey
+            | Entity::SinCa
+            | Entity::TaxIdEin
+            | Entity::VatNumber
+            | Entity::MedicalLicenseUs
+            | Entity::DriverLicenseUs
+            | Entity::MbiUs
+            | Entity::NpiUs
+            | Entity::DrivingLicenceUk
+            | Entity::PostcodeUk
+            | Entity::VehicleRegistrationUk
+            | Entity::MedicalPracticeIdDe
+            | Entity::DrivingLicenceDe
+            | Entity::CommercialRegisterDe
+            | Entity::HealthInsuranceDe
+            | Entity::IdCardDe
+            | Entity::LicensePlateDe
+            | Entity::LifetimePhysicianNumberDe
+            | Entity::PostcodeDe
+            | Entity::SocialSecurityDe
+            | Entity::TaxIdDe
+            | Entity::TaxNumberDe
+            | Entity::Postcode
+            | Entity::DateOfBirth
+            | Entity::PasswordHash
+            | Entity::BicCode
+            | Entity::Person
+            | Entity::Location
+            | Entity::Organization
+            | Entity::Nrp
+            | Entity::Facility
+            | Entity::FreeText
+            | Entity::MixedContent
+            | Entity::Password
+            | Entity::AuthToken
+            | Entity::OtpSecret
+            | Entity::UserId
+            | Entity::UserAgent
+            | Entity::BankAccount
+            | Entity::BankCode
+            | Entity::PaymentToken
+            | Entity::TaxId
+            | Entity::CommercialRegister
+            | Entity::NationalId
+            | Entity::Passport
+            | Entity::ResidencePermit
+            | Entity::LicensePlate
+            | Entity::SocialSecurity => None,
+        }
+    }
 
     /// `SCREAMING_SNAKE` wire identifier (e.g. `"EMAIL_ADDRESS"`).
     #[must_use]
@@ -437,19 +517,49 @@ mod tests {
             ("OTP_SECRET", Entity::OtpSecret),
             ("USER_ID", Entity::UserId),
             ("USER_AGENT", Entity::UserAgent),
-            ("BANK_ACCOUNT", Entity::BankAccount),
-            ("BANK_CODE", Entity::BankCode),
             ("PAYMENT_TOKEN", Entity::PaymentToken),
             ("TAX_ID", Entity::TaxId),
             ("COMMERCIAL_REGISTER", Entity::CommercialRegister),
             ("NATIONAL_ID", Entity::NationalId),
-            ("PASSPORT", Entity::Passport),
             ("RESIDENCE_PERMIT", Entity::ResidencePermit),
             ("LICENSE_PLATE", Entity::LicensePlate),
             ("SOCIAL_SECURITY", Entity::SocialSecurity),
         ];
         for (wire, entity) in expected {
             assert_eq!(Entity::from_str(wire).expect("rule-only wire name"), entity);
+        }
+    }
+
+    #[test]
+    fn neutral_maps_each_member_to_its_family() {
+        let families = [
+            (Entity::PassportUk, Entity::Passport),
+            (Entity::PassportUs, Entity::Passport),
+            (Entity::PassportDe, Entity::Passport),
+            (Entity::BankAccountUk, Entity::BankAccount),
+            (Entity::BankAccountUs, Entity::BankAccount),
+            (Entity::RoutingNumberUs, Entity::BankCode),
+            (Entity::SortCodeUk, Entity::BankCode),
+        ];
+        for &e in Entity::ALL {
+            let expected = families.iter().find(|(m, _)| *m == e).map(|&(_, f)| f);
+            assert_eq!(e.neutral(), expected, "{e}");
+        }
+    }
+
+    #[test]
+    fn neutral_labels_have_no_family() {
+        for e in [Entity::Passport, Entity::BankAccount, Entity::BankCode] {
+            assert_eq!(e.neutral(), None, "{e}");
+        }
+    }
+
+    #[test]
+    fn neutral_has_no_chains() {
+        for &e in Entity::ALL {
+            if let Some(f) = e.neutral() {
+                assert_eq!(f.neutral(), None, "{e} -> {f}");
+            }
         }
     }
 

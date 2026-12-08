@@ -1,9 +1,10 @@
-//! `BANK_ACCOUNT_UK` recognizer (weak digit pattern, keyword-context gated).
+//! `BANK_ACCOUNT_UK` recognizer (8 digits, keyword-context gated).
 
+use crate::recognizers::families::BANK_ACCOUNT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK bank account.
-const CONTEXT: &[&str] = &["bank account", "account number", "account no", "acct", "bank", "iban"];
+/// Country cues for UK bank account.
+const CUES: &[&str] = &["sort code", "sortcode", "building society", "current account"];
 
 /// Build the `BANK_ACCOUNT_UK` recognizer.
 ///
@@ -12,17 +13,14 @@ const CONTEXT: &[&str] = &["bank account", "account number", "account no", "acct
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn bank_account_gbr() -> Recognizer {
-    let pattern = Pattern::new(
-        "UK bank account (8-10 digits)",
-        r"\b\d{8,10}\b",
-        Score::from_static(0.05),
-    )
-    .expect("static UK bank-account pattern compiles");
+    let pattern = Pattern::new("UK bank account (8 digits)", r"\b\d{8}\b", Score::from_static(0.05))
+        .expect("static UK bank-account pattern compiles");
     Recognizer::new(Entity::BankAccountUk, vec![pattern])
         .expect("non-empty pattern list")
         .with_name("BankAccountGbrRecognizer")
         .with_category(Category::Financial)
-        .with_context(CONTEXT)
+        .with_context(BANK_ACCOUNT_CONTEXT)
+        .with_cues(CUES)
 }
 
 #[cfg(test)]
@@ -42,11 +40,11 @@ mod tests {
         let cases: &[(&str, &[(&str, f32)])] = &[
             ("acct 12345678", &[("12345678", 0.05)]),
             ("IBAN account 12345678", &[("12345678", 0.05)]),
-            ("1234567890", &[("1234567890", 0.05)]),
-            ("900000000", &[("900000000", 0.05)]),
+            ("12345678", &[("12345678", 0.05)]),
             ("44455512", &[("44455512", 0.05)]),
+            ("900000000", &[]),
+            ("1234567890", &[]),
             ("account 1234567", &[]),
-            ("12345678901", &[]),
             ("123456", &[]),
         ];
         for (input, expected) in cases {
