@@ -158,8 +158,8 @@ impl Backend for MysqlBackend {
         &self.tool_router
     }
 
-    fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message)
+    async fn redact_error(&self, message: &str) -> String {
+        self.redactor.redact_message(message).await
     }
 
     async fn ping(&self) -> bool {

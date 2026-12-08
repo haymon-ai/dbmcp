@@ -385,37 +385,43 @@ impl Redactor {
 
     /// Redacts a single free-text string, such as a tool error message.
     ///
-    /// Runs only the regex recognizers, with no key-path context; under
-    /// `rules` mode (no analyzer) the text comes back unchanged. The NER pass
-    /// is skipped: without column context it rewrites table, column, and
-    /// schema identifiers the caller needs to correct a failing query. Emits
-    /// one `pii.redacted_text` event when at least one span was rewritten.
+    /// Runs the regex recognizers, and the NER pass when attached, with no
+    /// key-path context; under `rules` mode (no analyzer) the text comes back
+    /// unchanged. Blocks on inference when NER is attached; async callers use
+    /// [`Self::redact_message`]. Emits one `pii.redacted_text` event when at
+    /// least one span was rewritten.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactionError::Internal`] when the analyzer pipeline panics;
-    /// the caller must not fall back to the unredacted text (fail-closed).
+    /// See [`Self::apply`]; the caller must not fall back to the unredacted
+    /// text (fail-closed).
     pub fn redact_text(&self, text: &str) -> Result<String, RedactionError> {
-        let Some(analyzer) = self.analyzer.as_deref() else {
-            return Ok(text.to_owned());
-        };
         let mut stats = RedactionStats::default();
-        let mut out = text.to_owned();
-        let operator = self.operator(self.global);
-        catch_unwind(AssertUnwindSafe(|| {
-            let results = analyzer.analyze_with_context(&out, &[], &self.opts);
-            redact_spans(
-                &mut out,
-                results,
-                Vec::new(),
-                self.opts.min_score,
-                &operator,
-                &mut stats,
-            );
-        }))
-        .map_err(|_| RedactionError::Internal("analyzer panicked".into()))?;
+        let mut value = Value::String(text.to_owned());
+        self.walk(vec![Frame::Root(&mut value)], &mut stats)?;
         log_redactions(&stats, None);
+        let Value::String(out) = value else {
+            unreachable!("a string leaf stays a string")
+        };
         Ok(out)
+    }
+
+    /// Redacts free text, keeping the heavier NER pass off the async runtime.
+    ///
+    /// Offloads like [`Self::redact_rows`].
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::redact_text`].
+    pub async fn redact_message(&self, text: &str) -> Result<String, RedactionError> {
+        if self.uses_ner() {
+            let (redactor, text) = (self.clone(), text.to_owned());
+            tokio::task::spawn_blocking(move || redactor.redact_text(&text))
+                .await
+                .map_err(|e| RedactionError::Internal(format!("redaction task panicked: {e}")))?
+        } else {
+            self.redact_text(text)
+        }
     }
 }
 
@@ -436,7 +442,7 @@ pub trait MaybeRedact {
     ///
     /// Fails closed: if redaction fails, the [`RedactionError`] text replaces
     /// the message so the unredacted text is never returned.
-    fn redact_message(&self, message: &str) -> String;
+    async fn redact_message(&self, message: &str) -> String;
 }
 
 impl MaybeRedact for Option<Redactor> {
@@ -447,9 +453,9 @@ impl MaybeRedact for Option<Redactor> {
         }
     }
 
-    fn redact_message(&self, message: &str) -> String {
+    async fn redact_message(&self, message: &str) -> String {
         match self {
-            Some(r) => r.redact_text(message).unwrap_or_else(|e| e.to_string()),
+            Some(r) => r.redact_message(message).await.unwrap_or_else(|e| e.to_string()),
             None => message.to_owned(),
         }
     }
@@ -1494,11 +1500,11 @@ mod tests {
         assert!(!build(&cfg).uses_ner());
     }
 
-    #[test]
-    fn rules_mode_leaves_error_text_unchanged() {
+    #[tokio::test]
+    async fn rules_mode_leaves_error_text_unchanged() {
         let message = "Duplicate entry 'jane@doe.com' for key 'email'";
         let redactor = Some(build(&rules_config()));
-        assert_eq!(redactor.redact_message(message), message);
+        assert_eq!(redactor.redact_message(message).await, message);
     }
 
     #[tokio::test]
@@ -1594,6 +1600,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ner_redactor_redacts_names_in_error_messages() {
+        let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
+            eprintln!("PRIVACY_TEST_MODEL unset; skipping NER redact_text test");
+            return;
+        };
+        let cfg = privacy::Config {
+            model: Some(dir),
+            operator: privacy::Operator::Replace,
+            ..privacy::Config::default()
+        };
+        let r = Redactor::from_config(Some(&cfg)).expect("config ok");
+        let out = r.redact_message("Key (customer_name)=(Jane Doe) already exists.").await;
+        assert!(out.contains("<PERSON>") && !out.contains("Jane"), "{out}");
+        assert!(out.starts_with("Key (customer_name)=("), "{out}");
+    }
+
+    #[tokio::test]
     async fn maybe_redact_none_passes_rows_through_unchanged() {
         let redactor: Option<Redactor> = None;
         let rows = vec![email_row()];
@@ -1615,13 +1638,13 @@ mod tests {
         assert_eq!(out, "Duplicate entry '<EMAIL_ADDRESS>' for key 'email'");
     }
 
-    #[test]
-    fn maybe_redact_message_redacts_or_passes_through() {
+    #[tokio::test]
+    async fn maybe_redact_message_redacts_or_passes_through() {
         let message = "no such table: jane@doe.com";
         let none: Option<Redactor> = None;
-        assert_eq!(none.redact_message(message), message);
+        assert_eq!(none.redact_message(message).await, message);
         let some = Some(Redactor::with_defaults());
-        assert_eq!(some.redact_message(message), "no such table: <EMAIL_ADDRESS>");
+        assert_eq!(some.redact_message(message).await, "no such table: <EMAIL_ADDRESS>");
     }
 
     #[test]
