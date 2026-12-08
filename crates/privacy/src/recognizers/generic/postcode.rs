@@ -34,11 +34,13 @@ const GENERIC_CONTEXT: &[&str] = &[
 /// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn postcode() -> Recognizer {
-    // Every 5-digit code but `00000`, with an optional US ZIP+4 `-NNNN` suffix,
-    // spelled without lookaround so fancy-regex hands it to the faster `regex` engine.
+    // Every 5-digit code but `00000`, with an optional US ZIP+4 `NNNN` suffix after
+    // a hyphen, a Unicode hyphen or dash (U+2010 to U+2014), a minus sign (U+2212),
+    // a space or a no-break space. Spelled without lookaround so fancy-regex hands it
+    // to the faster `regex` engine.
     let pattern = Pattern::new(
         "Postcode",
-        r"\b(?:[1-9]\d{4}|0[1-9]\d{3}|00[1-9]\d{2}|000[1-9]\d|0000[1-9])(?:-\d{4})?\b",
+        r"\b(?:[1-9]\d{4}|0[1-9]\d{3}|00[1-9]\d{2}|000[1-9]\d|0000[1-9])(?:[\-\x{2010}-\x{2014}\x{2212} \x{A0}]\d{4})?\b",
         Score::from_static(0.05),
     )
     .expect("static postcode pattern compiles")
@@ -73,8 +75,13 @@ mod tests {
             ("94105-1234", &[("94105-1234", 0.05)]),
             ("00501-0000", &[("00501-0000", 0.05)]),
             ("1 Main St, Springfield, IL 62704-1234", &[("62704-1234", 0.05)]),
-            ("94105–1234", &[("94105", 0.05)]),
-            ("94105 1234", &[("94105", 0.05)]),
+            ("94105–1234", &[("94105–1234", 0.05)]),
+            ("94105‐1234", &[("94105‐1234", 0.05)]),
+            ("94105−1234", &[("94105−1234", 0.05)]),
+            ("94105 1234", &[("94105 1234", 0.05)]),
+            ("94105\u{a0}1234", &[("94105\u{a0}1234", 0.05)]),
+            ("94105  1234", &[("94105", 0.05)]),
+            ("94105_1234", &[]),
             ("94105-12345", &[("94105", 0.05), ("12345", 0.05)]),
             ("941051234", &[]),
             ("00000-1234", &[]),

@@ -107,6 +107,11 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("address", "Straße 5, 94105-1234", "POSTCODE"),
     // Codes the German pattern rejects: the generic one takes them under German keywords.
     ("plz", "99999", "POSTCODE"),
+    ("plz", "00501", "POSTCODE"),
+    ("plz", "01000", "POSTCODE"),
+    // ZIP+4 with an en dash or a space: one span too.
+    ("zip_code", "94105–1234", "POSTCODE"),
+    ("plz", "94105 1234", "POSTCODE"),
     ("notes", "social insurance 046454286", "SIN_CA"),
     // camelCase and PascalCase column names split into keywords.
     ("socialSecurityNumber", "078051121", "US_SSN"),
