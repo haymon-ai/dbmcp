@@ -3,9 +3,9 @@
 //! Two flavours:
 //!
 //! * [`push_key_words`] — JSON object keys. Splits on every
-//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation), where
-//!   Latin letters meet another script (`顧客ssn`), splits camelCase / `PascalCase` at each new word
-//!   (`socialSecurityNumber`, `SSNNumber`), and [folds](fold) the pieces, so
+//!   non-alphanumeric char (`_`, `-`, `.`, whitespace, punctuation), at
+//!   camelCase / `PascalCase` (`socialSecurityNumber`, `SSNNumber`) and where
+//!   Latin meets another script (`顧客ssn`), and [folds](fold) the pieces, so
 //!   snake, kebab, dotted and camel keys all yield matchable words. An
 //!   all-lowercase glued key like `"customerphone"` stays one word.
 //! * [`words`] — free-form text inside the boost window.
@@ -28,10 +28,7 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
 /// ASCII column name `fuehrerschein` match the same keyword.
 pub(crate) fn fold(word: &str) -> String {
     let lower = word.to_lowercase();
-    if !lower.contains(['ä', 'ö', 'ü', 'ß']) {
-        return lower;
-    }
-    let mut out = String::with_capacity(lower.len() + 4);
+    let mut out = String::with_capacity(lower.len());
     for c in lower.chars() {
         match c {
             'ä' => out.push_str("ae"),
@@ -51,26 +48,17 @@ pub(crate) fn fold(word: &str) -> String {
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
     let before = path.len();
     for tok in key.split(|c: char| !c.is_alphanumeric()) {
-        let mut start = 0;
-        let mut prev = None;
-        for (at, c) in tok.char_indices() {
-            if prev.is_some_and(|p| is_latin(p) != is_latin(c)) {
-                push_camel_words(path, &tok[start..at]);
-                start = at;
-            }
-            prev = Some(c);
-        }
-        push_camel_words(path, &tok[start..]);
+        push_camel_words(path, tok);
     }
     path.len() - before
 }
 
-/// Whether `c` is in a Latin block (through Latin Extended-B, or Latin Extended Additional), ASCII digits included.
+/// Whether `c` is in a Latin block (U+0000–U+024F, U+1E00–U+1EFF).
 fn is_latin(c: char) -> bool {
     c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c)
 }
 
-/// Push the folded words of `tok`, split at camelCase.
+/// Push the folded words of `tok`, split at camelCase and where Latin meets another script.
 pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
     let mut start = 0;
     let mut prev = None;
@@ -81,8 +69,9 @@ pub(crate) fn push_camel_words(out: &mut Vec<String>, tok: &str) {
         // (`customerPhone`, `line2Address`), or at the last capital of an
         // acronym that a lower-case run follows (`SSNNumber`).
         if let Some(prev) = prev
-            && cur.is_uppercase()
-            && (char::is_lowercase(prev) || char::is_numeric(prev) || (char::is_uppercase(prev) && next_lower))
+            && (is_latin(prev) != is_latin(cur)
+                || cur.is_uppercase()
+                    && (char::is_lowercase(prev) || char::is_numeric(prev) || (char::is_uppercase(prev) && next_lower)))
         {
             out.push(fold(&tok[start..at]));
             start = at;

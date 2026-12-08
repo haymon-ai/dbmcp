@@ -52,7 +52,7 @@ fn debug_assert_keywords(words: &[&str], caller: &str) {
     );
     debug_assert!(
         words.iter().all(|w| fold(w) == *w),
-        "{caller}: entries must be lowercase, with ä, ö, ü, ß spelled ae, oe, ue, ss"
+        "{caller}: entries must be folded (see `words::fold`)"
     );
 }
 
@@ -122,7 +122,7 @@ impl Recognizer {
     ///
     /// # Panics
     ///
-    /// Debug-asserts every keyword is non-empty, lowercase and folded.
+    /// Debug-asserts every keyword is non-empty and folded.
     #[must_use]
     pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_context");
@@ -140,7 +140,7 @@ impl Recognizer {
     ///
     /// # Panics
     ///
-    /// Debug-asserts every cue is non-empty, lowercase and folded.
+    /// Debug-asserts every cue is non-empty and folded.
     #[must_use]
     pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");
@@ -162,11 +162,10 @@ impl Recognizer {
     /// in the window does not reach the match.
     #[must_use]
     pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
+        debug_assert_keywords(stops, "Recognizer::with_window_stops");
         debug_assert!(
-            stops
-                .iter()
-                .all(|s| !s.is_empty() && s.chars().all(|c| is_word_char(c) && !c.is_uppercase())),
-            "window stops must be lowercase single words"
+            stops.iter().all(|s| s.chars().all(is_word_char)),
+            "window stops must be single words"
         );
         self.window_stops = stops;
         self
