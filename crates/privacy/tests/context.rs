@@ -23,7 +23,7 @@ const KEPT: &[(&str, &str)] = &[
     ("part_no", "04-1234567"),
     ("order_ref", "AB123456"),
     ("ticket", "T22000129"),
-    ("sku", "DE123456789"),
+    ("sku", "DE123456788"),
     ("barcode", "0081508150001"),
     // Columns whose names hold a generic word, not an identifier's keyword.
     ("provider_id", "1234567893"),
@@ -88,8 +88,8 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("notes", "national insurance number AB123456", "NINO_UK"),
     ("value", "AB123456C", "NINO_UK"),
     ("notes", "Ausweis Nr. T22000129", "ID_CARD_DE"),
-    ("vat_id", "DE123456789", "VAT_NUMBER"),
-    ("notes", "USt-IdNr. DE123456789", "VAT_NUMBER"),
+    ("vat_id", "DE123456788", "VAT_NUMBER"),
+    ("notes", "USt-IdNr. DE123456788", "VAT_NUMBER"),
     // 5-digit postcodes: German keywords label POSTCODE_DE, generic ones POSTCODE.
     ("address", "Hauptstraße 5, 10115 Berlin", "POSTCODE"),
     ("zip_code", "75008", "POSTCODE"),
@@ -112,7 +112,7 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("socialSecurityNumber", "078051121", "US_SSN"),
     ("SSNNumber", "078051121", "US_SSN"),
     ("routingNumber", "021000021", "ROUTING_NUMBER_US"),
-    ("VatId", "DE123456789", "VAT_NUMBER"),
+    ("VatId", "DE123456788", "VAT_NUMBER"),
     // International phone numbers; only a bare `00` digit run needs a keyword.
     ("phone", "0049301234567", "PHONE_NUMBER"),
     ("notes", "+49 30 1234567", "PHONE_NUMBER"),

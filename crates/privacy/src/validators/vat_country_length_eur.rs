@@ -1,4 +1,4 @@
-//! EU / UK VAT-number country-length validator.
+//! EU / UK VAT-number country-length validator, with the German check digit.
 
 use super::prelude::*;
 
@@ -35,12 +35,13 @@ const VAT_COUNTRY_LENGTHS: &[([u8; 2], usize, usize)] = &[
     (*b"XI", 9, 12), // Northern Ireland post-Brexit
 ];
 
-/// EU / UK VAT validator: known prefix, in-window body, at least one digit.
+/// EU / UK VAT validator: prefix, body length, digits, German check digit.
 ///
 /// Format `<ISO2><alphanumeric>`. Returns [`ValidationOutcome::Valid`] only
 /// when the prefix is in the EU / UK / XI table, the body length matches
 /// the per-country window, the body contains at least one ASCII digit, and
 /// the body does not start with four letters (no VAT format does; BICs do).
+/// A `DE` body must also carry a valid ISO 7064 Mod 11, 10 check digit.
 /// All other cases return [`ValidationOutcome::Invalid`]. Unknown prefixes
 /// and digit-less bodies are rejected to avoid all-uppercase English words
 /// (e.g. `CERTIFICATE`, `INFRASTRUCTURE`) being tagged as VAT identifiers.
@@ -56,5 +57,36 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let letter_led = body
         .get(..4)
         .is_some_and(|head| head.iter().all(u8::is_ascii_alphabetic));
-    ValidationOutcome::from_bool(has_digit && !letter_led && (lo..=hi).contains(&body.len()))
+    let shape_ok = has_digit && !letter_led && (lo..=hi).contains(&body.len());
+    ValidationOutcome::from_bool(shape_ok && (prefix != b"DE" || candidate.get(2..).is_some_and(de_check_digit_ok)))
+}
+
+/// German USt-IdNr: no leading zero, Mod 11, 10 check digit over the first eight.
+fn de_check_digit_ok(body: &str) -> bool {
+    let Some(digits) = collect_digits::<9>(body) else {
+        return false;
+    };
+    digits[0] != 0 && mod11_10_check_digit(&digits[..8]) == digits[8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use crate::ValidationOutcome;
+
+    #[test]
+    fn german_check_value_ten_maps_to_zero() {
+        assert_eq!(validate("DE100000090"), ValidationOutcome::Valid);
+        assert_eq!(validate("DE100000091"), ValidationOutcome::Invalid);
+    }
+
+    #[test]
+    fn german_body_with_letter_rejected() {
+        assert_eq!(validate("DE12345678A"), ValidationOutcome::Invalid);
+    }
+
+    #[test]
+    fn german_leading_zero_rejected() {
+        assert_eq!(validate("DE012345679"), ValidationOutcome::Invalid);
+    }
 }

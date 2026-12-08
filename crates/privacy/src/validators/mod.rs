@@ -11,6 +11,7 @@ mod iban;
 mod icao_mrz9;
 mod id_card_deu;
 mod ip;
+mod iso7064;
 mod jwt_header;
 mod lifetime_physician_number_deu;
 mod luhn;
@@ -63,7 +64,7 @@ pub enum Validator {
     PrivateKeyType,
     /// US SSN reserved-value filter.
     SsnUsa,
-    /// EU/UK VAT-number country-length.
+    /// EU/UK VAT-number country-length, plus the German check digit.
     VatCountryLengthEur,
     /// German medical practice ID (Betriebsstättennummer / BSNR) structural check.
     MedicalPracticeIdDeu,
