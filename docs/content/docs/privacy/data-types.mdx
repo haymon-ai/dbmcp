@@ -93,7 +93,8 @@ Some numbers have the same shape in more than one country. Three families group 
 | `BANK_CODE` | `ROUTING_NUMBER_US`, `SORT_CODE_UK` |
 
 - A number that two or more members match equally well gets the neutral label: `passport 123456789` becomes `passport <PASSPORT>`.
-- A country word near the value or in the column name selects the country label. For example, `hmpo` or `british passport` gives `PASSPORT_UK`, `sort code` gives `BANK_ACCOUNT_UK`, and `checking` gives `BANK_ACCOUNT_US`.
+- A country word near the value or in the column name selects the country label. For example, `hmpo` or `british passport` gives `PASSPORT_UK`, `sort code 12-34-56 account 12345678` gives `BANK_ACCOUNT_UK`, and `checking` gives `BANK_ACCOUNT_US`.
+- A country word alone does not make a number personal data: `aba 11939955` and a `routing_number` column holding `11939955` are kept. It needs a word of the entity nearby, such as `passport` or `bank`; a bare `account` counts only together with a country word.
 - Under `hash`, a value gets the same token suffix under every label of its family, so `<PASSPORT_UK_…>` and `<PASSPORT_…>` of one number still match.
 
 ## Rule-only

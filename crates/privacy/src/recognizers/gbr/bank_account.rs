@@ -1,6 +1,6 @@
 //! `BANK_ACCOUNT_UK` recognizer (8 digits, keyword-context gated).
 
-use crate::recognizers::families::BANK_ACCOUNT_CONTEXT;
+use crate::recognizers::families::{BANK_ACCOUNT_CONTEXT, BANK_ACCOUNT_WEAK_CONTEXT};
 use crate::recognizers::prelude::*;
 
 /// Country cues for UK bank account.
@@ -21,6 +21,7 @@ pub fn bank_account_gbr() -> Recognizer {
         .with_category(Category::Financial)
         .with_context(BANK_ACCOUNT_CONTEXT)
         .with_cues(CUES)
+        .with_weak_context(BANK_ACCOUNT_WEAK_CONTEXT)
 }
 
 #[cfg(test)]
