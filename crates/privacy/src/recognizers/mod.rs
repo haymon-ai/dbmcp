@@ -66,6 +66,7 @@ pub struct Recognizer {
     category: Category,
     context: &'static [&'static str],
     cues: &'static [&'static str],
+    weak_context: &'static [&'static str],
     prefix_words: Option<u16>,
     window_stops: &'static [&'static str],
 }
@@ -89,6 +90,7 @@ impl Recognizer {
             category: Category::Personal,
             context: &[],
             cues: &[],
+            weak_context: &[],
             prefix_words: None,
             window_stops: &[],
         })
@@ -132,8 +134,8 @@ impl Recognizer {
 
     /// Attach country cues: context words that name one country of this entity's family.
     ///
-    /// A cue counts as a context keyword and also adds
-    /// [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
+    /// A cue alone supports no match: next to a [context keyword](Self::with_context)
+    /// it adds [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
     /// so on a tie this member wins over the other members of its family.
     /// Each entry MUST be non-empty, lowercase and free of accents on Latin
     /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
@@ -145,6 +147,21 @@ impl Recognizer {
     pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");
         self.cues = words;
+        self
+    }
+
+    /// Attach weak context words: too common to support a match alone.
+    ///
+    /// A weak word supports a match only together with a [country cue](Self::with_cues),
+    /// and the cue then adds its factor as usual. Same entry rules as [`Self::with_context`].
+    ///
+    /// # Panics
+    ///
+    /// Debug-asserts every word is non-empty and folded.
+    #[must_use]
+    pub fn with_weak_context(mut self, words: &'static [&'static str]) -> Self {
+        debug_assert_keywords(words, "Recognizer::with_weak_context");
+        self.weak_context = words;
         self
     }
 
@@ -204,6 +221,11 @@ impl Recognizer {
     /// Country cues set by [`Self::with_cues`], or an empty slice.
     pub(crate) fn cues(&self) -> &'static [&'static str] {
         self.cues
+    }
+
+    /// Weak context words set by [`Self::with_weak_context`], or an empty slice.
+    pub(crate) fn weak_context(&self) -> &'static [&'static str] {
+        self.weak_context
     }
 
     /// Keyword window override set by [`Self::with_prefix_words`].
@@ -391,6 +413,19 @@ mod tests {
                     "{} requires context but has no keywords",
                     r.name()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn every_cue_and_weak_word_has_a_keyword_to_join() {
+        // A cue only adds to a keyword, and a weak word counts only beside a cue.
+        for r in all() {
+            if !r.cues().is_empty() {
+                assert!(!r.context().is_empty(), "{} has cues but no keywords", r.name());
+            }
+            if !r.weak_context().is_empty() {
+                assert!(!r.cues().is_empty(), "{} has weak words but no cues", r.name());
             }
         }
     }

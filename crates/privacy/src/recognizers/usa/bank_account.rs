@@ -6,7 +6,7 @@
 //! contains a banking keyword. Matches without a nearby keyword fall below
 //! the redactor's `min_score` floor and are dropped.
 
-use crate::recognizers::families::BANK_ACCOUNT_CONTEXT;
+use crate::recognizers::families::{BANK_ACCOUNT_CONTEXT, BANK_ACCOUNT_WEAK_CONTEXT};
 use crate::recognizers::prelude::*;
 
 /// Country cues for US bank account.
@@ -27,6 +27,7 @@ pub fn bank_account_usa() -> Recognizer {
         .with_category(Category::Financial)
         .with_context(BANK_ACCOUNT_CONTEXT)
         .with_cues(CUES)
+        .with_weak_context(BANK_ACCOUNT_WEAK_CONTEXT)
 }
 
 #[cfg(test)]

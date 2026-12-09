@@ -4,8 +4,10 @@
 //! recognizer's context keywords sits in the prefix / suffix word window
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
-//! folded words), plus [`ContextSettings::cue_factor`] for a country cue
-//! ([`Recognizer::with_cues`]). Word boundaries come from `words`'s Unicode
+//! folded words), plus [`ContextSettings::cue_factor`] when a country cue
+//! ([`Recognizer::with_cues`]) is there too; a cue alone lifts nothing, but a
+//! cue and a weak word ([`Recognizer::with_weak_context`]) together count as a
+//! keyword. Word boundaries come from `words`'s Unicode
 //! `\w+`-style scan; a keyword matches a window word whole or split at `_`
 //! and camelCase, as a key is (`nhs_number` supports `nhs`). Words are
 //! lowercased and accents on Latin letters dropped, so `Straße` matches
@@ -27,7 +29,7 @@ use crate::words::{fold, is_word_char, push_key_words, words};
 pub struct ContextSettings {
     /// Score increment applied on a successful keyword match.
     pub similarity_factor: Score,
-    /// Extra score increment when the keyword is a country cue.
+    /// Extra score increment when a country cue is beside the supporting keyword.
     pub cue_factor: Score,
     /// Score floor after a boost is applied.
     pub min_score_with_context: Score,
@@ -70,7 +72,8 @@ pub(crate) fn apply_context_boost(
 ) -> Vec<RecognizerResult> {
     let keywords = recognizer.context();
     let cues = recognizer.cues();
-    if keywords.is_empty() && cues.is_empty() {
+    let weak = recognizer.weak_context();
+    if keywords.is_empty() && weak.is_empty() {
         return results
             .into_iter()
             .filter(|result| !result.explanation.requires_context)
@@ -88,9 +91,11 @@ pub(crate) fn apply_context_boost(
                 recognizer.window_stops(),
             );
             let lists = [&window.whole[..], &window.split[..], external_context];
+            // A cue adds to a keyword, or supports the match beside a weak word; alone it supports nothing.
             let cue = find_supportive_keyword(&lists, cues);
-            let hit = cue.or_else(|| find_supportive_keyword(&lists, keywords));
-            match hit {
+            let keyword =
+                find_supportive_keyword(&lists, keywords).or_else(|| cue.and(find_supportive_keyword(&lists, weak)));
+            match keyword.map(|keyword| cue.unwrap_or(keyword)) {
                 Some(hit) if result.score < MAX_SCORE => {
                     boost(&mut result, hit, cue.map(|_| settings.cue_factor), settings);
                 }
@@ -277,7 +282,7 @@ mod tests {
     #[test]
     fn cue_on_a_higher_base() {
         let rec = cued_recognizer(&["passport"], &["hmpo"]);
-        let cued = boosted(&rec, "hmpo 415", 0.1, &[]);
+        let cued = boosted(&rec, "hmpo passport 415", 0.1, &[]);
         assert_eq!(cued.score, Score::new(0.1 + 0.35 + 0.02).expect("valid"));
     }
 
@@ -285,7 +290,7 @@ mod tests {
     fn cue_has_no_effect_at_the_cap() {
         let rec = cued_recognizer(&["passport"], &["hmpo"]);
         assert_eq!(boosted(&rec, "passport 415", 0.7, &[]).score, MAX_SCORE);
-        assert_eq!(boosted(&rec, "hmpo 415", 0.7, &[]).score, MAX_SCORE);
+        assert_eq!(boosted(&rec, "hmpo passport 415", 0.7, &[]).score, MAX_SCORE);
     }
 
     #[test]
@@ -297,19 +302,47 @@ mod tests {
     }
 
     #[test]
-    fn cue_without_generic_list_boosts() {
-        let rec = cued_recognizer(&[], &["hmpo"]);
-        let cued = boosted(&rec, "hmpo 415", 0.05, &[]);
+    fn cue_alone_supports_nothing() {
+        for rec in [
+            cued_recognizer(&["passport"], &["hmpo"]),
+            cued_recognizer(&[], &["hmpo"]),
+        ] {
+            let kept = boosted(&rec, "hmpo 415", 0.05, &[]);
+            assert_eq!(kept.score, Score::from_static(0.05));
+            assert!(kept.explanation.supportive_keyword.is_none());
+        }
+    }
+
+    #[test]
+    fn cue_alone_drops_a_match_that_requires_context() {
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        let out = apply_context_boost("hmpo 415", vec![gated(1.0, 5, 8)], &rec, &[], &default_settings());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn cue_and_weak_word_together_boost() {
+        let rec = cued_recognizer(&["bank"], &["routing"]).with_weak_context(&["account"]);
+        let cued = boosted(&rec, "routing for the account 415", 0.05, &[]);
         assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("routing"));
+    }
+
+    #[test]
+    fn weak_word_alone_supports_nothing() {
+        let rec = cued_recognizer(&["bank"], &["routing"]).with_weak_context(&["account"]);
+        let kept = boosted(&rec, "account 415", 0.05, &[]);
+        assert_eq!(kept.score, Score::from_static(0.05));
+        assert!(kept.explanation.supportive_keyword.is_none());
     }
 
     #[test]
     fn cue_in_the_key_path_boosts() {
-        let rec = cued_recognizer(&["passport"], &["uk passport"]);
-        let external = ["uk".to_string(), "passport".to_string()];
+        let rec = cued_recognizer(&["passport"], &["hmpo"]);
+        let external = ["hmpo".to_string(), "passport".to_string()];
         let cued = boosted(&rec, "415", 0.05, &external);
         assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
-        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("uk passport"));
+        assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
     }
 
     #[test]

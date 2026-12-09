@@ -52,6 +52,11 @@ const PROSE: &[(&str, &str)] = &[
         "aba <ROUTING_NUMBER_US> acct <BANK_ACCOUNT_US>",
     ),
     ("bank routing 123456789", "bank routing <BANK_CODE>"),
+    // `bank` supports the value; the `routing` cue picks the US label.
+    (
+        "The bank routing number for the account is 092107438",
+        "The bank routing number for the account is <BANK_ACCOUNT_US>",
+    ),
     // Valid ICAO check digit: `PASSPORT_DE` and `ID_CARD_DE` (same charset and
     // check digit) both validate to the top score. `ID_CARD_DE` has no family,
     // so the tie stays on registration order, and `ID_CARD_DE` comes first.
@@ -113,6 +118,30 @@ fn json_key_path_picks_the_label() {
             replace(json!({ "data": { outer: { inner: value } } })),
             json!({ "data": { outer: { inner: leaf } } }),
             "{outer}.{inner}: {value}"
+        );
+    }
+}
+
+/// `{column: value}` rows a country cue alone must not redact: no member's own keyword is near.
+const CUE_ONLY: &[(&str, &str)] = &[
+    ("note", "Please update the routing number to 11939955 before Friday."),
+    ("routing_number", "11939955"),
+    ("note", "aba 11939955"),
+    ("note", "reference number 11939955"),
+    ("note", "sort code 12345678"),
+    ("note", "her majesty 123456789"),
+    ("note", "united states 123456789"),
+    ("note", "account created 20240115"),
+    ("account_id", "1029384756"),
+];
+
+#[test]
+fn country_cue_alone_keeps_the_value() {
+    for &(column, value) in CUE_ONLY {
+        assert_eq!(
+            replace(json!({ column: value })),
+            json!({ column: value }),
+            "{column}: {value}"
         );
     }
 }
