@@ -43,7 +43,7 @@ use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
 use crate::PostgresBackend;
-use crate::connection::PostgresConnection;
+use crate::connection::{NONCONFORMING, PostgresConnection};
 use crate::error::ToolError;
 use crate::queries;
 use crate::queries::policy::{Field, Resolved, Shapes, Writes};
@@ -314,7 +314,7 @@ async fn resolve(conn: &mut sqlx::PgConnection, sql: &str) -> Result<(Analyzed, 
     analysis.connected_to(Some(probe.database.clone()));
     analysis.creates_in(probe.creation.clone());
     if conforming != "on" {
-        analysis.mismatch("standard_conforming_strings is off");
+        analysis.mismatch(NONCONFORMING);
     }
     let mut owners = Owners::new();
     let resolved = async {

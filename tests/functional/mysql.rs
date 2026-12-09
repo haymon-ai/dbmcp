@@ -310,6 +310,76 @@ async fn test_executes_sql() {
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
 }
 
+/// Asserts that `read` and `explain` refuse `sql` under `sql_mode` flag `mode` and run none of it.
+async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
+    // One connection: the session `sql_mode` set by `write` is the one `read` runs under.
+    let backend = single_connection_backend(0);
+    backend
+        .write(format!("DROP TABLE IF EXISTS {table}"), None)
+        .await
+        .expect("drop table");
+    backend
+        .write(format!("SET SESSION sql_mode = CONCAT(@@sql_mode, ',{mode}')"), None)
+        .await
+        .expect("set sql_mode");
+    let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
+
+    let err = backend.read(sql.into(), None, None, None).await.expect_err(sql);
+    assert_eq!(err.to_string(), refused, "{sql}");
+    let err = backend.explain(None, sql.into(), false, None).await.expect_err(sql);
+    assert_eq!(err.to_string(), refused, "explain {sql}");
+
+    let tables = backend_with(&base_db_config(true))
+        .read(
+            format!("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' AND TABLE_NAME = '{table}'"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("count tables");
+    assert_eq!(tables.rows[0]["n"], 0, "{table} was created");
+}
+
+#[tokio::test]
+async fn read_and_explain_refuse_under_no_backslash_escapes() {
+    // The parser reads one string; the server ends it at `\'` and runs the rest.
+    assert_mode_refused(
+        "NO_BACKSLASH_ESCAPES",
+        r"SELECT '\'; CREATE TABLE lexical_nbe (id INT); -- ' AS x",
+        "lexical_nbe",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn read_and_explain_refuse_under_ansi_quotes() {
+    // The parser reads one string; the server reads a name `\` and runs the rest.
+    assert_mode_refused(
+        "ANSI_QUOTES",
+        r#"SELECT "\"; CREATE TABLE lexical_ansi (id INT); -- " AS x"#,
+        "lexical_ansi",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn read_refuses_under_a_multibyte_client_charset() {
+    let backend = backend_with(&database::Config {
+        charset: Some("gbk".into()),
+        ..base_db_config(true)
+    });
+
+    let err = backend
+        .read("SELECT 1".into(), None, None, None)
+        .await
+        .expect_err("read refused");
+    assert_eq!(
+        err.to_string(),
+        SqlError::ModeDependent("client charset gbk".into()).to_string()
+    );
+}
+
 #[tokio::test]
 async fn read_refuses_unsafe_sql() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);

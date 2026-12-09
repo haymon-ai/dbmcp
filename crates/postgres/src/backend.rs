@@ -100,7 +100,9 @@ impl PostgresBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// mode, [`SqlError::ModeDependent`] for a read while
+    /// `standard_conforming_strings` is off, the [`SqlError`] of a failed
+    /// statement, [`SqlError::Redaction`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
     pub(crate) async fn execute(
         &self,

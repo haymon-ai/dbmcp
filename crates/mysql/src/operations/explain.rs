@@ -30,6 +30,8 @@ impl MysqlBackend {
     /// `/*! … */` or `/*M! … */` comment.
     /// Returns [`SqlError::UnreadableCharacter`] if the query holds a
     /// character or comment the server reads otherwise.
+    /// Returns [`SqlError::ModeDependent`] under a session `sql_mode` or
+    /// client charset that lexes quotes and escapes otherwise.
     /// Returns [`SqlError::ReadOnlyViolation`] if `analyze` is true and
     /// the query is a write statement.
     /// Returns [`SqlError::ColumnPolicy`] if `analyze` is true on `MariaDB`
@@ -38,6 +40,7 @@ impl MysqlBackend {
     /// a plain `EXPLAIN` of a write statement.
     ///
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation

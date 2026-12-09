@@ -27,8 +27,11 @@ impl PostgresBackend {
     /// one statement.
     /// Returns [`SqlError::ReadOnlyViolation`] if `analyze` is true and
     /// the query is a write statement.
+    /// Returns [`SqlError::ModeDependent`] while `standard_conforming_strings`
+    /// is off.
     /// Returns [`SqlError::Query`] if the backend reports an error.
     ///
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation

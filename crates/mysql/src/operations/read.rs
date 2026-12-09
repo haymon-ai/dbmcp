@@ -34,12 +34,15 @@ impl MysqlBackend {
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
     /// [`SqlError::ExecutableCommentBlocked`] for `/*! … */` / `/*M! … */`,
-    /// [`SqlError::UnreadableCharacter`] for SQL the server reads otherwise, or
+    /// [`SqlError::UnreadableCharacter`] for SQL the server reads otherwise,
+    /// [`SqlError::ModeDependent`] under a session `sql_mode` or client charset
+    /// that lexes quotes and escapes otherwise, or
     /// [`SqlError::Query`] if the backend reports an error. With column
     /// rules, also the policy's rejection or a withheld database error.
     ///
     /// [`SqlError::DiagnosticsBlocked`]: dbmcp_sql::SqlError::DiagnosticsBlocked
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter

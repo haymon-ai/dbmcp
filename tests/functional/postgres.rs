@@ -296,6 +296,48 @@ async fn test_executes_sql() {
 }
 
 #[tokio::test]
+async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
+    // PostgreSQL 19 refuses `standard_conforming_strings = off`.
+    if server_version_num().await >= 190_000 {
+        return;
+    }
+    // A role default survives the session reset, unlike a session `SET`.
+    let admin = single_connection_backend(0);
+    let role = "scs_off_role";
+    let password = "scs_off_pw";
+    for sql in [
+        format!("DROP ROLE IF EXISTS {role}"),
+        format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"),
+        format!("ALTER ROLE {role} SET standard_conforming_strings = off"),
+    ] {
+        admin
+            .write(sql.clone(), None)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let backend = backend_with(&database::Config {
+        user: role.into(),
+        password: Some(password.into()),
+        ..base_db_config(true)
+    });
+    let refused = SqlError::ModeDependent("standard_conforming_strings is off".into()).to_string();
+
+    // The parser reads one string; the server ends it at `\'` and runs the rest.
+    let sql = r"SELECT '\''; SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE; --'";
+    let err = backend.read(sql.into(), None, None, None).await.expect_err(sql);
+    assert_eq!(err.to_string(), refused);
+
+    let err = backend
+        .explain(None, "SELECT 1".into(), false, None)
+        .await
+        .expect_err("explain refused");
+    assert_eq!(err.to_string(), refused);
+
+    drop(backend);
+    admin.write(format!("DROP ROLE {role}"), None).await.expect("drop role");
+}
+
+#[tokio::test]
 async fn read_refuses_unsafe_sql() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for (sql, db, expected) in [

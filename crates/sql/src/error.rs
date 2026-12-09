@@ -89,6 +89,15 @@ pub enum SqlError {
     #[error("Query blocked: only single statements are allowed")]
     MultiStatement,
 
+    /// A session setting makes the server read quotes or escapes unlike the parser.
+    ///
+    /// Holds the setting, such as `sql_mode NO_BACKSLASH_ESCAPES is set`.
+    #[error(
+        "Query blocked: {0}, so the server reads quotes and escapes differently from the validator; \
+         turn the setting off for dbmcp's connections (server, database, or user default, or database.charset)"
+    )]
+    ModeDependent(String),
+
     /// Query exceeded the configured timeout.
     #[error(
         "Query timed out after {elapsed_secs:.1}s: {sql}. Check the plan with the explain tool, filter on indexed \
@@ -154,6 +163,7 @@ impl SqlError {
             | Self::UnreadableCharacter
             | Self::ExecutableCommentBlocked
             | Self::MultiStatement
+            | Self::ModeDependent(_)
             | Self::Parse(_)
             | Self::ColumnPolicy(..) => ErrorKind::Refused,
             Self::Query(_) | Self::Withheld(_) => ErrorKind::DbError,
@@ -212,6 +222,7 @@ mod tests {
             SqlError::UnreadableCharacter,
             SqlError::ExecutableCommentBlocked,
             SqlError::MultiStatement,
+            SqlError::ModeDependent("sql_mode ANSI_QUOTES is set".into()),
             SqlError::Parse("SQL parse error: unexpected token".into()),
             SqlError::ColumnPolicy("denied".into(), Some(Gate::Reference)),
             SqlError::ColumnPolicy("denied".into(), None),

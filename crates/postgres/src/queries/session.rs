@@ -1,8 +1,8 @@
-//! Connection hook statements: backend pid, timeout, cancel, version probes, and session reset.
+//! Connection hook statements: backend pid, timeout, cancel, version and string-literal probes, and session reset.
 
 use std::time::Duration;
 
-use sqlx::Executor as _;
+use sqlx::{Executor as _, Row as _};
 
 /// Reads the server process id of the session.
 const ID: &str = "SELECT pg_backend_pid()";
@@ -14,6 +14,21 @@ const ID: &str = "SELECT pg_backend_pid()";
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn id(conn: &mut sqlx::PgConnection) -> Result<i32, sqlx::Error> {
     sqlx::query_scalar(ID).fetch_one(conn).await
+}
+
+/// Reads `standard_conforming_strings`, `on` or `off`.
+const CONFORMING: &str = "SELECT pg_catalog.current_setting('standard_conforming_strings')";
+
+/// Reads whether `conn` reads `\` in `'…'` literally (`standard_conforming_strings`).
+///
+/// Runs unprepared, so nothing goes into sqlx's statement cache.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed query.
+pub(crate) async fn conforming(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::Error> {
+    let row = sqlx::raw_sql(CONFORMING).fetch_one(conn).await?;
+    Ok(row.try_get::<String, _>(0)? == "on")
 }
 
 /// Sets the session `statement_timeout` to `$1` milliseconds.

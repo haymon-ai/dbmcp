@@ -7,6 +7,7 @@ mod backend;
 mod connection;
 mod error;
 mod flavour;
+mod lexical;
 mod operations;
 mod policy;
 mod queries;

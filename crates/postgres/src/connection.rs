@@ -26,6 +26,9 @@ use tracing::{debug, info, warn};
 
 use crate::{queries, version};
 
+/// Why the server reads `\'` in `'…'` unlike the parser, while `standard_conforming_strings` is off.
+pub(crate) const NONCONFORMING: &str = "standard_conforming_strings is off";
+
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 
@@ -145,6 +148,12 @@ impl Connection for PostgresConnection {
     async fn kill(conn: &mut sqlx::PgConnection, id: u64) -> Result<(), sqlx::Error> {
         let pid = i32::try_from(id).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
         queries::session::kill(conn, pid).await
+    }
+
+    /// Checks `standard_conforming_strings`: while off, the server reads `\'` in `'…'` as an escape.
+    async fn lexing_mismatch(&self, conn: &mut sqlx::PgConnection) -> Result<Option<String>, sqlx::Error> {
+        let conforming = queries::session::conforming(conn).await?;
+        Ok((!conforming).then(|| NONCONFORMING.into()))
     }
 }
 /// Creates a lazy `PostgreSQL` pool for `db_name`.

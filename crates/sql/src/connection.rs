@@ -131,12 +131,33 @@ where
         id: u64,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
 
+    /// Reads why `conn` lexes SQL unlike the parser, if it does; the default never does.
+    ///
+    /// Hook behind [`fetch_read_only`](Connection::fetch_read_only), run
+    /// inside its read-only transaction just before the statement. Under a
+    /// session setting that reads quotes or escapes unlike the parser
+    /// (`MySQL` `NO_BACKSLASH_ESCAPES`, `PostgreSQL`
+    /// `standard_conforming_strings = off`), one statement to the parser can
+    /// be several to the server, and a later one could end the transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the driver error if reading the settings fails.
+    async fn lexing_mismatch(
+        &self,
+        _conn: &mut <Self::DB as sqlx::Database>::Connection,
+    ) -> Result<Option<String>, sqlx::Error> {
+        Ok(None)
+    }
+
     /// Reads every row of `query` on `conn` into `sink`; the database rejects writes.
     ///
     /// Hook behind [`read_json`](Connection::read_json). Each row reaches
     /// `sink` as JSON as soon as the driver yields it, and the stream is
     /// read to the end. The default runs `query` in a
-    /// `START TRANSACTION READ ONLY` transaction and rolls it back.
+    /// `START TRANSACTION READ ONLY` transaction and rolls it back; when
+    /// [`lexing_mismatch`](Connection::lexing_mismatch) reports a reason
+    /// first, it returns that reason without running `query`.
     /// Backends without read-only transactions override it.
     ///
     /// # Errors
@@ -147,8 +168,12 @@ where
         conn: &mut <Self::DB as sqlx::Database>::Connection,
         query: (SqlStr, Option<<Self::DB as sqlx::Database>::Arguments>),
         mut sink: impl FnMut(Value) + Send,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<Option<String>, sqlx::Error> {
         let mut tx = sqlx::Connection::begin_with(conn, SqlStr::from_static("START TRANSACTION READ ONLY")).await?;
+        if let Some(reason) = self.lexing_mismatch(&mut tx).await? {
+            tx.rollback().await?;
+            return Ok(Some(reason));
+        }
         {
             let mut rows = (&mut *tx).fetch(query);
             while let Some(row) = rows.try_next().await? {
@@ -156,7 +181,7 @@ where
             }
         }
         tx.rollback().await?;
-        Ok(())
+        Ok(None)
     }
 
     /// Checks that the default database answers `SELECT 1`.
@@ -304,6 +329,10 @@ where
     /// discards session settings changed by the statement; `MySQL` user
     /// variables persist.
     ///
+    /// The transaction holds only for SQL the server reads as one statement,
+    /// so a session setting [`lexing_mismatch`](Connection::lexing_mismatch)
+    /// reports refuses the statement unrun.
+    ///
     /// Each row reaches `sink` as JSON as soon as the driver yields it, and
     /// the stream is read to the end inside the timed call. The sink
     /// decides which rows to keep.
@@ -313,9 +342,10 @@ where
     ///
     /// # Errors
     ///
-    /// See trait-level documentation. Writes attempted by the statement
-    /// surface as [`SqlError::Query`]. An error after some rows reached
-    /// `sink` still fails the call.
+    /// See trait-level documentation. [`SqlError::ModeDependent`] under a
+    /// setting [`lexing_mismatch`](Connection::lexing_mismatch) reports.
+    /// Writes attempted by the statement surface as [`SqlError::Query`]. An
+    /// error after some rows reached `sink` still fails the call.
     async fn read_json<Q>(
         &self,
         query: Q,
@@ -326,10 +356,11 @@ where
     where
         Q: IntoSafeQuery<Self::DB>,
     {
-        execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
+        let mismatch = execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
             self.fetch_read_only(conn, query, sink).await
         })
-        .await
+        .await?;
+        mismatch.map_or(Ok(()), |reason| Err(SqlError::ModeDependent(reason)))
     }
 
     /// Runs a query and extracts the first column of every row.

@@ -53,17 +53,12 @@ use crate::MysqlBackend;
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::flavour::{self, BackendMismatch};
+use crate::lexical;
 use crate::queries;
 use crate::queries::policy::Match;
 
 /// Catalog name of every `MySQL` relation in rule keys (`TABLE_CATALOG`).
 const CATALOG: &str = "def";
-
-/// `sql_mode` flags under which the server lexes quotes or escapes unlike the parser.
-const LEXICAL_MODES: &[&str] = &["ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"];
-
-/// Client charsets whose multibyte characters may end in a `\` byte, hiding an escape.
-const LEXICAL_CHARSETS: &[&str] = &["big5", "cp932", "gb18030", "gbk", "sjis"];
 
 /// System variables held only per session on a supported `MySQL` or `MariaDB` version.
 ///
@@ -200,18 +195,8 @@ impl Probe {
     /// characters the tokenizer cannot read are refused before analysis, by
     /// [`validate_single_statement`].
     fn mismatch(&self, sql: &str) -> Option<Mismatch> {
-        if let Some(mode) = LEXICAL_MODES.iter().find(|flag| {
-            self.sql_mode
-                .split(',')
-                .any(|set| set.trim().eq_ignore_ascii_case(flag))
-        }) {
-            return Some(Mismatch::Lexical(format!("sql_mode {mode} is set")));
-        }
-        if LEXICAL_CHARSETS
-            .iter()
-            .any(|unsafe_charset| self.charset.eq_ignore_ascii_case(unsafe_charset))
-        {
-            return Some(Mismatch::Lexical(format!("client charset {}", self.charset)));
+        if let Some(reason) = lexical::mismatch(&self.sql_mode, &self.charset) {
+            return Some(Mismatch::Lexical(reason));
         }
         // A tokenizer error fails `analyze` too, which parses with the same dialect.
         let dialect = if self.mariadb { Dialect::Mariadb } else { Dialect::Mysql };
@@ -921,25 +906,11 @@ mod tests {
     }
 
     #[test]
-    fn ansi_quotes_and_no_backslash_escapes_mismatch_the_parser() {
-        let mode = |sql_mode| session(sql_mode, "utf8mb4").mismatch("SELECT 1");
-        assert_eq!(mode("STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION"), None);
+    fn lexical_settings_mismatch_the_parser() {
         assert_eq!(
-            mode("STRICT_TRANS_TABLES,ANSI_QUOTES"),
+            session("STRICT_TRANS_TABLES,ANSI_QUOTES", "utf8mb4").mismatch("SELECT 1"),
             Some(Mismatch::Lexical("sql_mode ANSI_QUOTES is set".into()))
         );
-        // `sql_mode = ANSI` reads back expanded.
-        assert!(mode("REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ONLY_FULL_GROUP_BY,ANSI").is_some());
-        assert!(mode("NO_BACKSLASH_ESCAPES").is_some());
-        assert_eq!(mode("ANSI_QUOTESX"), None);
-    }
-
-    #[test]
-    fn multibyte_client_charsets_mismatch_the_parser() {
-        for charset in ["gbk", "SJIS", "big5", "cp932", "gb18030"] {
-            assert!(session("", charset).mismatch("SELECT 1").is_some(), "{charset}");
-        }
-        assert_eq!(session("", "latin1").mismatch("SELECT 1"), None);
     }
 
     #[test]

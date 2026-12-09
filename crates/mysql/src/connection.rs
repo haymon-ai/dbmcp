@@ -18,6 +18,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlSslMo
 use tracing::{debug, info, warn};
 
 use crate::flavour::{self, BackendMismatch};
+use crate::lexical;
 use crate::queries;
 
 /// Maximum number of cached per-database connection pools.
@@ -250,6 +251,12 @@ impl Connection for MysqlConnection {
 
     async fn kill(conn: &mut sqlx::MySqlConnection, id: u64) -> Result<(), sqlx::Error> {
         queries::session::kill(conn, id).await
+    }
+
+    /// Checks the session's `sql_mode` and client charset, see [`lexical`].
+    async fn lexing_mismatch(&self, conn: &mut sqlx::MySqlConnection) -> Result<Option<String>, sqlx::Error> {
+        let (sql_mode, charset) = queries::session::lexing(conn).await?;
+        Ok(lexical::mismatch(&sql_mode, &charset))
     }
 }
 

@@ -122,7 +122,7 @@ impl Connection for SqliteConnection {
         conn: &mut sqlx::SqliteConnection,
         query: (SqlStr, Option<SqliteArguments>),
         mut sink: impl FnMut(Value) + Send,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<Option<String>, sqlx::Error> {
         if !self.read_only() {
             queries::session::query_only(&mut *conn, true).await?;
         }
@@ -130,7 +130,7 @@ impl Connection for SqliteConnection {
         while let Some(row) = rows.try_next().await? {
             sink(row.to_object());
         }
-        Ok(())
+        Ok(None)
     }
 
     async fn session_id(&self, _conn: &mut sqlx::SqliteConnection) -> Result<Option<u64>, sqlx::Error> {

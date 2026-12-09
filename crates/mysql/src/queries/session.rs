@@ -1,4 +1,4 @@
-//! Connection hook statements: read-only mode, version probes, session id, timeout, and kill.
+//! Connection hook statements: read-only mode, version probes, lexing settings, session id, timeout, and kill.
 
 use std::time::Duration;
 
@@ -40,6 +40,18 @@ const AURORA_VERSION: &str = "SHOW VARIABLES LIKE 'aurora_version'";
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn aurora_version(conn: &mut sqlx::MySqlConnection) -> Result<bool, sqlx::Error> {
     Ok(sqlx::raw_sql(AURORA_VERSION).fetch_optional(conn).await?.is_some())
+}
+
+/// Reads the session's `sql_mode` and client charset.
+const LEXING: &str = "SELECT CAST(@@sql_mode AS CHAR), CAST(@@character_set_client AS CHAR)";
+
+/// Reads the `sql_mode` and client charset `conn` lexes SQL under.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed query.
+pub(crate) async fn lexing(conn: &mut sqlx::MySqlConnection) -> Result<(String, String), sqlx::Error> {
+    sqlx::query_as(LEXING).fetch_one(conn).await
 }
 
 /// Reads the connection id of the session.

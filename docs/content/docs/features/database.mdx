@@ -16,7 +16,7 @@ description: Connect dbmcp to MySQL, MariaDB, PostgreSQL, or SQLite
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `database.charset` | `DBMCP_DB_CHARSET` | string | — | Character set (**MySQL/MariaDB only**) |
+| `database.charset` | `DBMCP_DB_CHARSET` | string | — | Character set (**MySQL/MariaDB only**); `big5`, `cp932`, `gb18030`, `gbk`, and `sjis` make `read` and `explain` [refuse every query](/security/read-only#blocked-operations) |
 
 ## Backend Defaults
 
