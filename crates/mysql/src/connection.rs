@@ -90,10 +90,8 @@ impl MysqlConnection {
     /// options into a single lazy pool that establishes connections on
     /// first use. In read-only mode every new connection runs
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
-    /// through any [`Connection`] method. Until [`support::settled`], a new
-    /// connection also reads the server version: it warns on a
-    /// [`BackendMismatch`], else when the server is outside the Supported
-    /// tier. That check never fails the connection.
+    /// through any [`Connection`] method. A new connection also runs
+    /// [`check_version`], which never fails it.
     ///
     /// Unless read-only, a connection whose default database is no longer
     /// `database` when it returns to the pool is closed, so a `USE` the
@@ -187,11 +185,7 @@ fn same_database(found: Option<&[u8]>, expected: &str, lower_case: i64) -> bool 
     }
 }
 
-/// Reports the server version to [`support::report`] until the check is settled.
-///
-/// A [`BackendMismatch`] reports its warning; otherwise the line and any
-/// fork. A failed read or probe reports nothing, leaving the check to the
-/// next connection.
+/// Reads the server version for [`support::report`].
 async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Backend, rules: bool) {
     if support::settled() {
         return;

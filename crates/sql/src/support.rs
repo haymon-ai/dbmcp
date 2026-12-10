@@ -251,13 +251,10 @@ fn classify(backend: database::Backend, line: Line, variant: Option<Variant>, pr
 /// What a connection learned from a version read that succeeded.
 #[derive(Debug)]
 pub enum Report {
-    /// The server's line, its fork variant if detected, and whether it is a pre-release.
     Classified {
-        /// The server's line.
         line: Line,
-        /// The fork the server identified itself as, if any.
         variant: Option<Variant>,
-        /// Whether the server reports a beta, release candidate, or development build.
+        /// A beta, release candidate, or development build.
         pre_release: bool,
     },
     /// The server is not the configured backend; carries the warning to log.
@@ -266,57 +263,51 @@ pub enum Report {
     Unparsed,
 }
 
-/// How the first [`report`] settled the check.
-#[derive(Debug)]
-enum Outcome {
-    Classified(Observed),
-    Mismatch,
-    Unparsed,
-}
-
-static OUTCOME: OnceLock<Outcome> = OnceLock::new();
+/// The settled check: the classified server, or `None` when it was not classified.
+static OBSERVED: OnceLock<Option<Observed>> = OnceLock::new();
 
 /// Returns whether a [`report`] settled the check, so connections skip the version reads.
 #[must_use]
 pub fn settled() -> bool {
-    OUTCOME.get().is_some()
+    OBSERVED.get().is_some()
 }
 
-/// Settles the check with `report` unless an earlier report did.
-///
-/// Only the report that settles it logs: the tier warning outside Supported
-/// (with `rules`, noting that column-rule guarantees are not claimed), or the
-/// mismatch warning.
+/// Settles the check with `report` unless an earlier report did; only the settling call logs.
 pub fn report(backend: database::Backend, rules: bool, report: Report) {
-    if let Some(warning) = settle(&OUTCOME, backend, rules, report) {
+    if let Some(warning) = settle(&OBSERVED, backend, rules, report) {
         warn!("{warning}");
     }
 }
 
 /// Sets `cell` from `report`; returns the warning to log when this call set it.
-fn settle(cell: &OnceLock<Outcome>, backend: database::Backend, rules: bool, report: Report) -> Option<String> {
-    let (outcome, warning) = match report {
+fn settle(
+    cell: &OnceLock<Option<Observed>>,
+    backend: database::Backend,
+    rules: bool,
+    report: Report,
+) -> Option<String> {
+    if cell.get().is_some() {
+        return None;
+    }
+    let (observed, warning) = match report {
         Report::Classified {
             line,
             variant,
             pre_release,
         } => {
             let tier = classify(backend, line, variant, pre_release);
-            (
-                Outcome::Classified(Observed::new(backend, line, &tier)),
-                tier.warning(rules),
-            )
+            (Some(Observed::new(backend, line, &tier)), tier.warning(rules))
         }
-        Report::Mismatch(warning) => (Outcome::Mismatch, Some(warning)),
+        Report::Mismatch(warning) => (None, Some(warning)),
         Report::Unparsed => {
             debug!(
                 "could not parse the {} version; skipping the version tier check",
                 name(backend)
             );
-            (Outcome::Unparsed, None)
+            (None, None)
         }
     };
-    cell.set(outcome).ok()?;
+    cell.set(observed).ok()?;
     warning
 }
 
@@ -325,7 +316,7 @@ fn settle(cell: &OnceLock<Outcome>, backend: database::Backend, rules: bool, rep
 pub struct Observed {
     /// The server's line when [`supported`] lists it, else `None`.
     pub line: Option<String>,
-    /// The tier: `supported`, `best_effort`, or `unsupported`.
+    /// The tier's spelling.
     pub tier: &'static str,
 }
 
@@ -339,14 +330,9 @@ impl Observed {
 }
 
 /// Returns the server the settling [`report`] classified, if any.
-///
-/// `None` until settled, and after a [`Report::Mismatch`] or [`Report::Unparsed`].
 #[must_use]
 pub fn observed() -> Option<&'static Observed> {
-    match OUTCOME.get() {
-        Some(Outcome::Classified(observed)) => Some(observed),
-        Some(Outcome::Mismatch | Outcome::Unparsed) | None => None,
-    }
+    OBSERVED.get()?.as_ref()
 }
 
 /// Returns the product name of `backend`.
@@ -590,9 +576,12 @@ mod tests {
         assert!(warning.is_some_and(|w| w.starts_with("PostgreSQL 9 is not Supported")));
         assert_eq!(settle(&cell, Postgres, false, classified(Line::major(9), None)), None);
         assert_eq!(settle(&cell, Postgres, false, Report::Mismatch("other".into())), None);
-        assert_matches!(
+        assert_eq!(
             cell.get(),
-            Some(Outcome::Classified(observed)) if *observed == Observed { line: None, tier: "best_effort" }
+            Some(&Some(Observed {
+                line: None,
+                tier: "best_effort",
+            }))
         );
     }
 
@@ -600,18 +589,12 @@ mod tests {
     fn supported_server_settles_without_a_warning() {
         let cell = OnceLock::new();
         assert_eq!(settle(&cell, Postgres, true, classified(Line::major(17), None)), None);
-        assert_matches!(
-            cell.get(),
-            Some(Outcome::Classified(observed)) if *observed == Observed { line: Some("17".to_owned()), tier: "supported" }
-        );
         assert_eq!(
-            settle(
-                &cell,
-                Postgres,
-                true,
-                classified(Line::major(17), Some(Variant::Cockroachdb))
-            ),
-            None
+            cell.get(),
+            Some(&Some(Observed {
+                line: Some("17".to_owned()),
+                tier: "supported",
+            }))
         );
     }
 
@@ -622,7 +605,7 @@ mod tests {
             settle(&cell, Mysql, false, Report::Mismatch("wrong backend".into())),
             Some("wrong backend".into())
         );
-        assert_matches!(cell.get(), Some(Outcome::Mismatch));
+        assert_eq!(cell.get(), Some(&None));
         assert_eq!(settle(&cell, Mysql, false, classified(Line::new(5, 7), None)), None);
     }
 
@@ -630,7 +613,7 @@ mod tests {
     fn unparsed_settles_without_a_warning() {
         let cell = OnceLock::new();
         assert_eq!(settle(&cell, Sqlite, false, Report::Unparsed), None);
-        assert_matches!(cell.get(), Some(Outcome::Unparsed));
+        assert_eq!(cell.get(), Some(&None));
         assert_eq!(settle(&cell, Sqlite, false, classified(Line::new(3, 40), None)), None);
     }
 }

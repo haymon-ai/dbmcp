@@ -227,10 +227,7 @@ fn create_lazy_pool(config: &database::Config, database: &str, rules: bool) -> P
     pool_ops.connect_lazy_with(conn_ops)
 }
 
-/// Reports the server line, any fork, and pre-release to [`support::report`] until the check is settled.
-///
-/// A failed read or probe reports nothing, leaving the check to the next
-/// connection.
+/// Reads the server version for [`support::report`].
 async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend, rules: bool) {
     if support::settled() {
         return;

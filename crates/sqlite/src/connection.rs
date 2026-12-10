@@ -195,14 +195,11 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
                 debug!("could not read the SQLite version; checking again on the next connection");
                 return Ok(());
             };
-            let report = match Line::parse(&version) {
-                Some(line) => Report::Classified {
-                    line,
-                    variant: None,
-                    pre_release: false,
-                },
-                None => Report::Unparsed,
-            };
+            let report = Line::parse(&version).map_or(Report::Unparsed, |line| Report::Classified {
+                line,
+                variant: None,
+                pre_release: false,
+            });
             support::report(backend, rules, report);
             Ok(())
         })
