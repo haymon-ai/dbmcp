@@ -1043,16 +1043,33 @@ async fn test_write_query_use_statement_rejected() {
     );
 
     // A comment the server reads otherwise must not hide a USE.
-    let error = backend
-        .write("SELECT 1 --\u{a0}; USE analytics".into(), Some("app".into()))
-        .await
-        .expect_err("a hidden USE must be rejected by writeQuery");
-    assert!(
-        error
-            .to_string()
-            .contains("characters the parser and the server read differently"),
-        "expected unreadable-character rejection, got: {error}"
-    );
+    for sql in [
+        "SELECT 1 --\u{a0}; USE analytics",
+        "SELECT 1 /*!50000 # */ , 'x\n*/; USE analytics; -- '",
+    ] {
+        let error = backend
+            .write(sql.into(), Some("app".into()))
+            .await
+            .expect_err("a hidden USE must be rejected by writeQuery");
+        assert!(
+            error
+                .to_string()
+                .contains("characters the parser and the server read differently"),
+            "expected unreadable-character rejection for {sql:?}, got: {error}"
+        );
+    }
+
+    // A statement the parser cannot read must not let a USE beside it through.
+    for sql in ["DO 1; USE analytics", "DO 1; /*M! USE analytics */"] {
+        let error = backend
+            .write(sql.into(), Some("app".into()))
+            .await
+            .expect_err("a USE beside unparseable SQL must be rejected by writeQuery");
+        assert!(
+            error.to_string().contains("USE is not allowed"),
+            "expected USE rejection for {sql:?}, got: {error}"
+        );
+    }
 
     let response = backend
         .read("SELECT DATABASE() AS db".into(), None, None, None)

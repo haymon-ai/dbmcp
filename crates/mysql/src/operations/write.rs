@@ -20,7 +20,8 @@ impl MysqlBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::UnreadableCharacter`] for SQL the server reads
+    /// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
+    /// [`SqlError::UnreadableCharacter`] for SQL the server reads
     /// otherwise, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::ReadOnlyViolation`] in read-only mode, or [`SqlError`]
     /// if the query fails. With column rules, also
@@ -30,6 +31,7 @@ impl MysqlBackend {
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
+    /// [`SqlError::Parse`]: dbmcp_sql::SqlError::Parse
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
