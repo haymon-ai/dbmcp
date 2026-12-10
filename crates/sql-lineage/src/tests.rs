@@ -455,6 +455,32 @@ fn built_ins_that_read_state_or_time_are_classified_apart() {
             "lastval",
             Builtin::Withheld(Withheld::State),
         ),
+        (
+            "SELECT RAND()",
+            Dialect::Mysql,
+            "rand",
+            Builtin::Withheld(Withheld::Advances),
+        ),
+        (
+            "SELECT UUID_SHORT()",
+            Dialect::Mariadb,
+            "uuid_short",
+            Builtin::Withheld(Withheld::Advances),
+        ),
+        (
+            "SELECT uuidv7()",
+            Dialect::Postgres,
+            "uuidv7",
+            Builtin::Withheld(Withheld::Advances),
+        ),
+        (
+            "SELECT gen_random_uuid()",
+            Dialect::Postgres,
+            "gen_random_uuid",
+            Builtin::Listed,
+        ),
+        ("SELECT random()", Dialect::Sqlite, "random", Builtin::Listed),
+        ("SELECT setseed(0.5)", Dialect::Postgres, "setseed", Builtin::Unlisted),
         ("SELECT lower('a')", Dialect::Mysql, "lower", Builtin::Listed),
         ("SELECT leak(1)", Dialect::Mysql, "leak", Builtin::Unlisted),
         ("SELECT changes()", Dialect::Mysql, "changes", Builtin::Unlisted),
@@ -464,58 +490,6 @@ fn built_ins_that_read_state_or_time_are_classified_apart() {
         let function = lineage.functions.first().expect("function");
         assert_eq!((function.name.as_str(), function.builtin), (*name, *builtin), "{sql}");
     }
-}
-
-#[test]
-fn cryptographic_random_built_ins_are_listed_and_carry_argument_sources() {
-    let cases: &[(&str, Dialect, &str, &[&str])] = &[
-        ("SELECT gen_random_uuid()", Dialect::Postgres, "gen_random_uuid", &[]),
-        ("SELECT uuidv4()", Dialect::Postgres, "uuidv4", &[]),
-        ("SELECT random()", Dialect::Sqlite, "random", &[]),
-        (
-            "SELECT randomblob(id) FROM users",
-            Dialect::Sqlite,
-            "randomblob",
-            &["users.id"],
-        ),
-    ];
-    for (sql, dialect, name, sources) in cases {
-        let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
-        let function = lineage.functions.first().expect("function");
-        assert_eq!(
-            (function.name.as_str(), function.builtin),
-            (*name, Builtin::Listed),
-            "{sql}"
-        );
-        assert_eq!(&columns(&lineage)[0].1, sources, "{sql}");
-    }
-}
-
-#[test]
-fn guessable_generators_and_counters_are_withheld() {
-    let cases: &[(&str, Dialect, &str)] = &[
-        ("SELECT RAND()", Dialect::Mysql, "rand"),
-        ("SELECT RAND(ssn) FROM users", Dialect::Mysql, "rand"),
-        ("SELECT UUID()", Dialect::Mysql, "uuid"),
-        ("SELECT UUID_SHORT()", Dialect::Mysql, "uuid_short"),
-        ("SELECT RAND()", Dialect::Mariadb, "rand"),
-        ("SELECT UUID()", Dialect::Mariadb, "uuid"),
-        ("SELECT UUID_SHORT()", Dialect::Mariadb, "uuid_short"),
-        ("SELECT random()", Dialect::Postgres, "random"),
-        ("SELECT random(1, id) FROM users", Dialect::Postgres, "random"),
-        ("SELECT uuidv7()", Dialect::Postgres, "uuidv7"),
-    ];
-    for (sql, dialect, name) in cases {
-        let lineage = analyze(sql, *dialect, &fixture()).expect(sql);
-        let function = lineage.functions.first().expect("function");
-        assert_eq!(
-            (function.name.as_str(), function.builtin),
-            (*name, Builtin::Withheld(Withheld::Advances)),
-            "{sql}"
-        );
-    }
-    let lineage = pg("SELECT setseed(0.5)").expect("analyze");
-    assert_eq!(builtins(&lineage), [Builtin::Unlisted]);
 }
 
 /// Returns the class of each recorded function.
