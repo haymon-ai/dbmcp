@@ -1,13 +1,11 @@
 //! Logic of the `read` tool.
 
-use std::borrow::Cow;
-
 use dbmcp_policy::Access;
 use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
 use dbmcp_sql::StatementKind;
-use dbmcp_sql::pagination::{Page, plan};
+use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
@@ -59,19 +57,9 @@ impl MysqlBackend {
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 
         let start = cursor.map_or_default(|c| c.offset);
-        let page_size = Some(usize::from(self.config.page_size));
-        let (sql, offset, size) = match kind {
-            StatementKind::Select => {
-                let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, self.dialect, limit, start) {
-                    Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
-                    Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
-                }
-            }
-            StatementKind::NonSelect => (Cow::Borrowed(query.as_str()), 0, None),
-        };
+        let Fetch { sql, skip, take } = paginate(&query, self.dialect, kind, self.config.page_size, start);
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(offset, size, caps);
+        let mut window = Window::new(skip, take, caps);
         let rows = self
             .execute(&sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?

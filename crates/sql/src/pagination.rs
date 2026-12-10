@@ -1,14 +1,17 @@
 //! Page window planning for server-side `SELECT` pagination.
 //!
 //! MCP cursor decoding and offset arithmetic live in the server crate.
-//! This module owns the SQL side: [`plan`] fits a page window into a
-//! caller-owned statement by splicing the statement's own top-level
-//! `LIMIT` / `OFFSET` (or appending one). Shapes it cannot splice safely
-//! come back as [`Page::Skip`], and the caller cuts the page client-side.
+//! This module owns the SQL side: [`paginate`] decides how the read tool runs
+//! one page. It fits the page window into a caller-owned statement by
+//! splicing the statement's own top-level `LIMIT` / `OFFSET` (or appending
+//! one); shapes it cannot splice safely run unchanged, and the caller cuts
+//! the page client-side.
 //!
 //! The splice never re-renders the statement through `Display`: every
 //! byte before the limit keyword is the caller's own, so column names,
 //! literals, comments, and hints stay exact.
+
+use std::borrow::Cow;
 
 use dbmcp_sql_lineage::Dialect;
 use sqlparser::ast::{Expr, LimitClause, Offset, OffsetRows, SetExpr, Spanned, Statement, Value, ValueWithSpan};
@@ -16,9 +19,53 @@ use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
+use crate::StatementKind;
+
+/// How the read tool runs one page: the statement, then the rows of its
+/// result to skip and to take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetch<'a> {
+    /// The statement to run.
+    pub sql: Cow<'a, str>,
+    /// Rows of the result to skip.
+    pub skip: u64,
+    /// Rows to take after the skip; `None` takes all.
+    pub take: Option<usize>,
+}
+
+/// Plans the page of `sql` that starts `start` rows in.
+///
+/// A `Select` gets pages of `page_size` rows. Its window is spliced into
+/// the statement with one row of lookahead, so the database skips the
+/// rows; when it cannot be, the statement runs unchanged and the caller
+/// skips them. A `NonSelect` runs unchanged, in one page.
+#[must_use]
+pub fn paginate(sql: &str, dialect: Dialect, kind: StatementKind, page_size: u16, start: u64) -> Fetch<'_> {
+    let take = Some(usize::from(page_size));
+    match kind {
+        StatementKind::Select => match plan(sql, dialect, u64::from(page_size) + 1, start) {
+            Page::Merged(merged) => Fetch {
+                sql: Cow::Owned(merged),
+                skip: 0,
+                take,
+            },
+            Page::Skip => Fetch {
+                sql: Cow::Borrowed(sql),
+                skip: start,
+                take,
+            },
+        },
+        StatementKind::NonSelect => Fetch {
+            sql: Cow::Borrowed(sql),
+            skip: 0,
+            take: None,
+        },
+    }
+}
+
 /// How to run one page of a caller-owned statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Page {
+enum Page {
     /// The statement with the page window spliced into its top-level `LIMIT`.
     Merged(String),
     /// The statement cannot be spliced; run it unchanged and cut the page.
@@ -40,8 +87,7 @@ pub enum Page {
 /// non-literal or out-of-range limit, `LIMIT NULL`, `LIMIT ALL`, a
 /// top-level `VALUES`, and a spliced text that does not re-parse to the
 /// original statement with only its limit replaced.
-#[must_use]
-pub fn plan(sql: &str, dialect: Dialect, limit: u64, offset: u64) -> Page {
+fn plan(sql: &str, dialect: Dialect, limit: u64, offset: u64) -> Page {
     let dialect = dialect.parser();
     let Ok(statements) = Parser::parse_sql(dialect, sql) else {
         return Page::Skip;
@@ -210,10 +256,13 @@ fn byte_offset(sql: &str, location: Location) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use dbmcp_sql_lineage::Dialect;
     use sqlparser::parser::Parser;
 
-    use super::{Page, plan};
+    use super::{Fetch, Page, paginate, plan};
+    use crate::StatementKind;
 
     const ALL: &[Dialect] = &[Dialect::Mysql, Dialect::Postgres, Dialect::Sqlite];
     const COMMA: &[Dialect] = &[Dialect::Mysql, Dialect::Sqlite];
@@ -467,5 +516,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn select_page_merges_with_lookahead() {
+        assert_eq!(
+            paginate("SELECT id FROM t", Dialect::Postgres, StatementKind::Select, 10, 20),
+            Fetch {
+                sql: Cow::Owned("SELECT id FROM t\nLIMIT 11 OFFSET 20".to_owned()),
+                skip: 0,
+                take: Some(10),
+            }
+        );
+    }
+
+    #[test]
+    fn select_page_skips_rows_when_not_merged() {
+        let sql = "SELECT id FROM t FOR UPDATE";
+        assert_eq!(
+            paginate(sql, Dialect::Postgres, StatementKind::Select, 10, 20),
+            Fetch {
+                sql: Cow::Borrowed(sql),
+                skip: 20,
+                take: Some(10),
+            }
+        );
+    }
+
+    #[test]
+    fn non_select_runs_in_one_page() {
+        let sql = "SHOW TABLES";
+        assert_eq!(
+            paginate(sql, Dialect::Mysql, StatementKind::NonSelect, 10, 20),
+            Fetch {
+                sql: Cow::Borrowed(sql),
+                skip: 0,
+                take: None,
+            }
+        );
     }
 }
