@@ -1,4 +1,4 @@
-//! Connection hook statements: read-only mode, version probes, lexing settings, session id, timeout, and kill.
+//! Connection hook statements: read-only mode, version probes, lexing settings, default database, session id, timeout, and kill.
 
 use std::time::Duration;
 
@@ -52,6 +52,20 @@ const LEXING: &str = "SELECT CAST(@@sql_mode AS CHAR), CAST(@@character_set_clie
 /// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn lexing(conn: &mut sqlx::MySqlConnection) -> Result<(String, String), sqlx::Error> {
     sqlx::query_as(LEXING).fetch_one(conn).await
+}
+
+/// Reads the session's default database as UTF-8 bytes, and `lower_case_table_names`.
+const DATABASE: &str = "SELECT CAST(DATABASE() AS BINARY), CAST(@@lower_case_table_names AS SIGNED)";
+
+/// Reads the default database of `conn` (`None` when none) and `lower_case_table_names`.
+///
+/// Bytes skip conversion to the client charset, which the session may have changed.
+///
+/// # Errors
+///
+/// Returns the [`sqlx::Error`] of a failed query.
+pub(crate) async fn database(conn: &mut sqlx::MySqlConnection) -> Result<(Option<Vec<u8>>, i64), sqlx::Error> {
+    sqlx::query_as(DATABASE).fetch_one(conn).await
 }
 
 /// Reads the connection id of the session.
