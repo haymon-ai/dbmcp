@@ -57,12 +57,10 @@ const PROSE: &[(&str, &str)] = &[
         "The bank routing number for the account is 092107438",
         "The bank routing number for the account is <BANK_ACCOUNT_US>",
     ),
-    // Valid ICAO check digit: `PASSPORT_DE` and `ID_CARD_DE` (same charset and
-    // check digit) both validate to the top score. `ID_CARD_DE` has no family,
-    // so the tie stays on registration order, and `ID_CARD_DE` comes first.
-    ("passport C01234565", "passport <ID_CARD_DE>"),
-    // Invalid check digit: `PASSPORT_DE` drops it, `PASSPORT_US` keeps it.
-    ("passport C01234567", "passport <PASSPORT_US>"),
+    // A letter and eight digits fit both the German and the US shape.
+    ("passport C01234567", "passport <PASSPORT>"),
+    ("U.S. passport C01234567", "U.S. passport <PASSPORT_US>"),
+    ("Reisepass C01234567", "Reisepass <PASSPORT_DE>"),
 ];
 
 /// Nested JSON values in a `data` column, the path to the leaf, and the leaf.
