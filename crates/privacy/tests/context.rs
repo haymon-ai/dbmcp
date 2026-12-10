@@ -52,6 +52,13 @@ const KEPT: &[(&str, &str)] = &[
     ("reference", "93815/08152"),
     // Mixed separators are no grouped Steuer-ID.
     ("steuer_id", "12 345-678.903"),
+    // Printed passport and ID card numbers carry no check digit and need a keyword.
+    ("order_id", "K34L6GT77"),
+    ("reference", "WRNK9L4K9"),
+    ("notes", "boarding pass FC7H9R2K1"),
+    // Letter and nine digits with a passing ICAO check digit, without a keyword.
+    ("sku", "G123456786"),
+    ("reference", "L123456781"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -142,6 +149,21 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("steuer_id", "12.345.678.903", "TAX_ID_DE"),
     ("steuernummer", "93815/08152", "TAX_NUMBER_DE"),
     ("notes", "St.-Nr. 93815/08152", "TAX_NUMBER_DE"),
+    ("reisepassnummer", "K34L6GT77", "PASSPORT_DE"),
+    ("notes", "Reisepass C01X00T47", "PASSPORT_DE"),
+    ("notes", "Pass-Nr.: F12345671", "PASSPORT_DE"),
+    ("mrz", "C01X00T478", "PASSPORT_DE"),
+    (
+        "notes",
+        "Please update the Ausweisnummer to WRNK9L4K9 before Friday.",
+        "ID_CARD_DE",
+    ),
+    ("ausweisnummer", "L01X00T47", "ID_CARD_DE"),
+    ("ausweisnummer", "L01X00T471", "ID_CARD_DE"),
+    ("ausweisnummer", "ZNK6C44H5", "ID_CARD_DE"),
+    // The keyword, not the first letter, tells a passport from an ID card.
+    ("ausweisnummer", "C01X00T47", "ID_CARD_DE"),
+    ("reisepassnummer", "L01X00T47", "PASSPORT_DE"),
 ];
 
 /// Redacts one `{column: value}` row with the `replace` operator.

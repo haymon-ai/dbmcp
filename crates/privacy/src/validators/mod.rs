@@ -8,8 +8,7 @@ mod digits;
 mod ein_prefix_usa;
 mod health_insurance_deu;
 mod iban;
-mod icao_mrz9;
-mod id_card_deu;
+mod icao_check_digit;
 mod ip;
 mod iso7064;
 mod jwt_header;
@@ -70,16 +69,14 @@ pub enum Validator {
     MedicalPracticeIdDeu,
     /// German Krankenversicherungsnummer (KVNR) checksum.
     HealthInsuranceDeu,
-    /// German Personalausweis ICAO check (legacy T-format passes through).
-    IdCardDeu,
     /// German lifetime physician number (Lebenslange Arztnummer / LANR) checksum.
     LifetimePhysicianNumberDeu,
     /// German Rentenversicherungsnummer (RVNR) checksum.
     SocialSecurityDeu,
     /// German Steueridentifikationsnummer ISO 7064 Mod 11, 10 checksum.
     TaxIdDeu,
-    /// ICAO Doc 9303 9-character MRZ check digit (German passport).
-    IcaoMrz9,
+    /// ICAO Doc 9303 check digit of a ten-character document number; abstains on other lengths.
+    IcaoCheckDigit,
     /// Test-only: panics when invoked. Used to verify the redactor's
     /// fail-closed `catch_unwind` branch.
     #[cfg(test)]
@@ -116,11 +113,10 @@ impl Validator {
             Self::VatCountryLengthEur => vat_country_length_eur::validate(candidate),
             Self::MedicalPracticeIdDeu => medical_practice_id_deu::validate(candidate),
             Self::HealthInsuranceDeu => health_insurance_deu::validate(candidate),
-            Self::IdCardDeu => id_card_deu::validate(candidate),
             Self::LifetimePhysicianNumberDeu => lifetime_physician_number_deu::validate(candidate),
             Self::SocialSecurityDeu => social_security_deu::validate(candidate),
             Self::TaxIdDeu => tax_id_deu::validate(candidate),
-            Self::IcaoMrz9 => icao_mrz9::validate(candidate),
+            Self::IcaoCheckDigit => icao_check_digit::validate(candidate),
             #[cfg(test)]
             Self::Panic => panic!("intentional test panic"),
         }
@@ -150,11 +146,10 @@ impl Validator {
             | Self::VatCountryLengthEur
             | Self::MedicalPracticeIdDeu
             | Self::HealthInsuranceDeu
-            | Self::IdCardDeu
             | Self::LifetimePhysicianNumberDeu
             | Self::SocialSecurityDeu
             | Self::TaxIdDeu
-            | Self::IcaoMrz9 => true,
+            | Self::IcaoCheckDigit => true,
         }
     }
 }

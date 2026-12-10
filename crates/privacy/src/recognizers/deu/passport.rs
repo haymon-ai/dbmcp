@@ -1,11 +1,14 @@
-//! `PASSPORT_DE` recognizer (Reisepassnummer, ICAO Doc 9303 9-character format).
+//! `PASSPORT_DE` recognizer (Reisepassnummer).
+//!
+//! The printed nine-character number has no check digit; the ten-character
+//! form adds the ICAO check digit of the machine-readable zone. Both need a
+//! context keyword.
 
 use crate::recognizers::prelude::*;
 
 /// Context keywords for DE Reisepass.
 const CONTEXT: &[&str] = &[
     "reisepass",
-    "pass",
     "passnummer",
     "reisepassnummer",
     "passport",
@@ -21,19 +24,29 @@ const CONTEXT: &[&str] = &[
 ///
 /// # Panics
 ///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
+/// Panics only if either bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport_deu() -> Recognizer {
-    let pattern = Pattern::new(
-        "DE Reisepassnummer (ICAO charset)",
-        r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{7}[0-9]\b",
-        Score::from_static(0.4),
-    )
-    .expect("static DE passport pattern compiles");
-    Recognizer::new(Entity::PassportDe, vec![pattern])
+    let patterns = vec![
+        Pattern::new(
+            "DE Reisepassnummer",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
+            Score::from_static(0.1),
+        )
+        .expect("static DE passport pattern compiles")
+        .requiring_context(),
+        Pattern::new(
+            "DE Reisepassnummer (ICAO check digit)",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
+            Score::from_static(0.4),
+        )
+        .expect("static DE passport check-digit pattern compiles")
+        .requiring_context(),
+    ];
+    Recognizer::new(Entity::PassportDe, patterns)
         .expect("non-empty pattern list")
         .with_name("PassportDeuRecognizer")
-        .with_validator(Validator::IcaoMrz9)
+        .with_validator(Validator::IcaoCheckDigit)
         .with_category(Category::Government)
         .with_context(CONTEXT)
 }
@@ -53,21 +66,21 @@ mod tests {
     #[test]
     fn recognizes_passport_deu() {
         let cases: &[(&str, &[(&str, f32)])] = &[
-            ("C01234565", &[("C01234565", 1.0)]),
-            ("F12345671", &[("F12345671", 1.0)]),
-            ("L01X00T44", &[("L01X00T44", 1.0)]),
-            ("CZ6311T03", &[("CZ6311T03", 1.0)]),
-            ("G00000002", &[("G00000002", 1.0)]),
-            ("C01X00T41", &[("C01X00T41", 1.0)]),
-            ("Reisepass C01234565 ausgestellt am 01.01.2020.", &[("C01234565", 1.0)]),
-            ("Pass-Nr.: F12345671", &[("F12345671", 1.0)]),
-            ("C01234567", &[]),
-            ("F12345678", &[]),
-            ("L01X00T47", &[]),
-            ("c01234565", &[("c01234565", 1.0)]),
-            ("C0123456", &[]),
-            ("C012345678", &[]),
+            ("C01X00T47", &[("C01X00T47", 0.1)]),
+            ("K34L6GT77", &[("K34L6GT77", 0.1)]),
+            ("CZ6311T4Z", &[("CZ6311T4Z", 0.1)]),
+            ("c01x00t47", &[("c01x00t47", 0.1)]),
+            ("Reisepass C01X00T47 ausgestellt am 01.01.2020.", &[("C01X00T47", 0.1)]),
+            ("C01X00T478", &[("C01X00T478", 1.0)]),
+            ("CZ6311T472", &[("CZ6311T472", 1.0)]),
+            ("C01X00T477", &[]),
+            ("L01X00T47", &[("L01X00T47", 0.1)]),
+            ("A01X00T47", &[]),
+            ("C01O00T47", &[]),
             ("901234567", &[]),
+            ("C0123456", &[]),
+            ("C01X00T47A", &[]),
+            ("C01X00T4781", &[]),
             ("", &[]),
         ];
         for (input, expected) in cases {
