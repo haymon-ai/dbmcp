@@ -62,8 +62,7 @@ impl SqliteBackend {
     /// lazy pool) and the MCP tool router. No file I/O happens here.
     /// # Errors
     ///
-    /// Returns the [`RedactorInitError`] from
-    /// [`Redactor::from_config`] (fail-closed startup).
+    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
     pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {

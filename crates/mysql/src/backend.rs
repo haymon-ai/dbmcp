@@ -72,8 +72,7 @@ impl MysqlBackend {
     /// lazy pool) and the MCP tool router. No network I/O happens here.
     /// # Errors
     ///
-    /// Returns the [`RedactorInitError`] from
-    /// [`Redactor::from_config`] (fail-closed startup).
+    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
     pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
