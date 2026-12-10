@@ -1,11 +1,7 @@
 //! Page window planning for server-side `SELECT` pagination.
 //!
-//! MCP cursor decoding and offset arithmetic live in the server crate.
-//! This module owns the SQL side: [`paginate`] decides how the read tool runs
-//! one page. It fits the page window into a caller-owned statement by
-//! splicing the statement's own top-level `LIMIT` / `OFFSET` (or appending
-//! one); shapes it cannot splice safely run unchanged, and the caller cuts
-//! the page client-side.
+//! MCP cursor decoding and offset arithmetic live in the server crate;
+//! this module owns the SQL side, [`paginate`].
 //!
 //! The splice never re-renders the statement through `Display`: every
 //! byte before the limit keyword is the caller's own, so column names,
@@ -21,8 +17,7 @@ use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
 use crate::StatementKind;
 
-/// How the read tool runs one page: the statement, then the rows of its
-/// result to skip and to take.
+/// How the read tool runs one page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fetch<'a> {
     /// The statement to run.
@@ -31,6 +26,9 @@ pub struct Fetch<'a> {
     pub skip: u64,
     /// Rows to take after the skip; `None` takes all.
     pub take: Option<usize>,
+    /// The page's start row and size; `None` when the statement runs in one
+    /// page.
+    pub page: Option<(u64, u16)>,
 }
 
 /// Plans the page of `sql` that starts `start` rows in.
@@ -41,25 +39,23 @@ pub struct Fetch<'a> {
 /// skips them. A `NonSelect` runs unchanged, in one page.
 #[must_use]
 pub fn paginate(sql: &str, dialect: Dialect, kind: StatementKind, page_size: u16, start: u64) -> Fetch<'_> {
-    let take = Some(usize::from(page_size));
-    match kind {
-        StatementKind::Select => match plan(sql, dialect, u64::from(page_size) + 1, start) {
-            Page::Merged(merged) => Fetch {
-                sql: Cow::Owned(merged),
-                skip: 0,
-                take,
-            },
-            Page::Skip => Fetch {
-                sql: Cow::Borrowed(sql),
-                skip: start,
-                take,
-            },
-        },
-        StatementKind::NonSelect => Fetch {
+    if kind == StatementKind::NonSelect {
+        return Fetch {
             sql: Cow::Borrowed(sql),
             skip: 0,
             take: None,
-        },
+            page: None,
+        };
+    }
+    let (sql, skip) = match plan(sql, dialect, u64::from(page_size) + 1, start) {
+        Page::Merged(merged) => (Cow::Owned(merged), 0),
+        Page::Skip => (Cow::Borrowed(sql), start),
+    };
+    Fetch {
+        sql,
+        skip,
+        take: Some(usize::from(page_size)),
+        page: Some((start, page_size)),
     }
 }
 
@@ -526,6 +522,7 @@ mod tests {
                 sql: Cow::Owned("SELECT id FROM t\nLIMIT 11 OFFSET 20".to_owned()),
                 skip: 0,
                 take: Some(10),
+                page: Some((20, 10)),
             }
         );
     }
@@ -539,6 +536,7 @@ mod tests {
                 sql: Cow::Borrowed(sql),
                 skip: 20,
                 take: Some(10),
+                page: Some((20, 10)),
             }
         );
     }
@@ -552,6 +550,7 @@ mod tests {
                 sql: Cow::Borrowed(sql),
                 skip: 0,
                 take: None,
+                page: None,
             }
         );
     }
