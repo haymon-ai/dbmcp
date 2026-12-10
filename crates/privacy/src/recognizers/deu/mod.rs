@@ -13,7 +13,7 @@ mod social_security;
 mod tax_id;
 mod tax_number;
 #[cfg(test)]
-mod umlauts;
+mod tests;
 
 pub use commercial_register::commercial_register_deu;
 pub use driving_licence::driving_licence_deu;

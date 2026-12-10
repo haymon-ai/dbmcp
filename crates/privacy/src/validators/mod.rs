@@ -1,4 +1,4 @@
-//! Built-in validators as a tagged enum.
+//! Checksum and shape validators, dispatched by [`Validator`].
 
 mod aba_routing_usa;
 mod aws_secret;

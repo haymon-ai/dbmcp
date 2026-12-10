@@ -113,10 +113,7 @@ mod tests {
 
     #[test]
     fn every_non_opt_out_recognizer_in_all_has_context() {
-        // Opt-out recognizers: entities with no upstream context-keyword
-        // reference list in our published source catalogue. The context-aware
-        // scoring pass simply does not boost these — matches surface only on
-        // their base score / validator outcome.
+        // No keyword list: matches stand on base score and validator alone.
         const OPT_OUT: &[&str] = &[
             "ApiKeyRecognizer",
             "JwtTokenRecognizer",

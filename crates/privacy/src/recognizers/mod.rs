@@ -1,7 +1,4 @@
 //! Recognizer catalog: region-based grouping (`generic/`, `{usa,gbr,can,eur,deu}/`).
-//!
-//! [`Recognizer`] is the generic regex/checksum recognizer used by every
-//! built-in entity type. [`all`] returns the deterministic registration order.
 
 pub mod can;
 pub mod deu;

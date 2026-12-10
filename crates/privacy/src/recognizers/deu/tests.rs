@@ -1,4 +1,4 @@
-//! Umlaut keywords of the German recognizers need their bare-vowel twin.
+//! Unit tests for the German recognizers' keyword lists.
 
 /// `keyword` with each umlaut spelling `ae`, `oe`, `ue` written as its bare vowel.
 ///

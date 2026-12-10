@@ -11,7 +11,6 @@ use crate::validators::Validator;
 use crate::words::{fold, is_word_char};
 use crate::{Category, Entity, ValidationOutcome};
 
-/// Debug-asserts every entry of a keyword list is non-empty and folded.
 fn debug_assert_keywords(words: &[&str], caller: &str) {
     debug_assert!(
         words.iter().all(|w| !w.is_empty()),
@@ -173,7 +172,6 @@ impl Recognizer {
         self.category
     }
 
-    /// Patterns in match order.
     #[cfg(test)]
     pub(crate) fn patterns(&self) -> &[Pattern] {
         &self.regexes
