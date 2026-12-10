@@ -312,22 +312,39 @@ async fn test_executes_sql() {
 
 /// Asserts that `read` and `explain` refuse `sql` under `sql_mode` flag `mode` and run none of it.
 async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
-    // One connection: the session `sql_mode` set by `write` is the one `read` runs under.
-    let backend = single_connection_backend(0);
-    backend
+    // A `write` session ends with its call, so the mode comes from the global
+    // default; database tests run one at a time, and it is restored before asserting.
+    let admin = single_connection_backend(0);
+    admin
         .write(format!("DROP TABLE IF EXISTS {table}"), None)
         .await
         .expect("drop table");
-    backend
-        .write(format!("SET SESSION sql_mode = CONCAT(@@sql_mode, ',{mode}')"), None)
+    let global = admin
+        .read("SELECT @@GLOBAL.sql_mode AS m".into(), None, None, None)
         .await
-        .expect("set sql_mode");
-    let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
+        .expect("read global sql_mode")
+        .rows[0]["m"]
+        .clone();
+    let global = global.as_str().expect("sql_mode is a string");
+    admin
+        .write(
+            format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
+            None,
+        )
+        .await
+        .expect("set global sql_mode");
 
-    let err = backend.read(sql.into(), None, None, None).await.expect_err(sql);
-    assert_eq!(err.to_string(), refused, "{sql}");
-    let err = backend.explain(None, sql.into(), false, None).await.expect_err(sql);
-    assert_eq!(err.to_string(), refused, "explain {sql}");
+    let backend = single_connection_backend(0);
+    let read = backend.read(sql.into(), None, None, None).await;
+    let explain = backend.explain(None, sql.into(), false, None).await;
+    admin
+        .write(format!("SET GLOBAL sql_mode = '{global}'"), None)
+        .await
+        .expect("restore global sql_mode");
+
+    let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
+    assert_eq!(read.expect_err(sql).to_string(), refused, "{sql}");
+    assert_eq!(explain.expect_err(sql).to_string(), refused, "explain {sql}");
 
     let tables = backend_with(&base_db_config(true))
         .read(
