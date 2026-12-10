@@ -33,7 +33,7 @@ impl PostgresBackend {
         let search = search.as_deref();
         match kind {
             ObjectKind::Table => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -43,7 +43,7 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::View => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -53,7 +53,7 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::MaterializedView => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -63,7 +63,7 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::Trigger => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -73,7 +73,7 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::Function => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -83,7 +83,7 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::Procedure => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -105,11 +105,10 @@ impl PostgresBackend {
                     .into());
                 }
                 // Server-wide catalog: the default pool lists every database.
-                listing::paginate(cursor, page_size, async |page| {
+                listing::names(cursor, page_size, async |page| {
                     queries::databases::names(&self.connection, page).await
                 })
                 .await
-                .map(|(names, next_cursor)| ListObjectsResponse::brief(names, next_cursor))
             }
         }
         .map_err(Into::into)

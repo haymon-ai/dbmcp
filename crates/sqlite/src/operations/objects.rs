@@ -29,7 +29,7 @@ impl SqliteBackend {
         let search = search.as_deref();
         match kind {
             ObjectKind::Table => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
@@ -40,14 +40,13 @@ impl SqliteBackend {
             }
             ObjectKind::View => {
                 names_only("view", search, detail)?;
-                listing::paginate(cursor, page_size, async |page| {
+                listing::names(cursor, page_size, async |page| {
                     queries::views::names(&self.connection, page).await
                 })
                 .await
-                .map(|(names, next_cursor)| ListObjectsResponse::brief(names, next_cursor))
             }
             ObjectKind::Trigger => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
                     detail,
