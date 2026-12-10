@@ -12,6 +12,8 @@ mod postcode;
 mod social_security;
 mod tax_id;
 mod tax_number;
+#[cfg(test)]
+mod umlauts;
 
 pub use commercial_register::commercial_register_deu;
 pub use driving_licence::driving_licence_deu;
@@ -26,35 +28,3 @@ pub use postcode::postcode_deu;
 pub use social_security::social_security_deu;
 pub use tax_id::tax_id_deu;
 pub use tax_number::tax_number_deu;
-
-#[cfg(test)]
-mod tests {
-    /// `keyword` with each umlaut spelling `ae`, `oe`, `ue` written as its bare vowel.
-    ///
-    /// Uppercase shields the real vowel pairs in `steuer` and `neue`; keywords are lowercase.
-    fn bare(keyword: &str) -> String {
-        keyword
-            .replace("steuer", "STEUER")
-            .replace("neue", "NEUE")
-            .replace("ae", "a")
-            .replace("oe", "o")
-            .replace("ue", "u")
-            .to_lowercase()
-    }
-
-    #[test]
-    fn umlaut_keywords_have_their_bare_vowel_twin() {
-        for recognizer in crate::recognizers::all().iter().filter(|r| r.name().contains("Deu")) {
-            for keywords in [recognizer.context(), recognizer.cues()] {
-                for keyword in keywords {
-                    let twin = bare(keyword);
-                    assert!(
-                        twin == *keyword || keywords.contains(&twin.as_str()),
-                        "{}: {keyword:?} needs {twin:?}",
-                        recognizer.name()
-                    );
-                }
-            }
-        }
-    }
-}
