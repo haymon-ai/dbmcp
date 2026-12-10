@@ -1,14 +1,11 @@
 //! Logic of the `read` tool.
 
-use std::borrow::Cow;
-
 use dbmcp_policy::Access;
 use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
 use dbmcp_sql::Dialect;
-use dbmcp_sql::StatementKind;
-use dbmcp_sql::pagination::{Page, plan};
+use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
@@ -20,13 +17,10 @@ impl PostgresBackend {
     ///
     /// Validates that the query is read-only and runs it in a read-only
     /// transaction, so the database rejects writes the validator misses.
-    /// It then dispatches on the classified [`StatementKind`]: `Select` gets
-    /// the page window spliced into its own top-level `LIMIT`/`OFFSET`, or
-    /// runs unchanged with the page cut client-side when it cannot be spliced;
-    /// `NonSelect` (`SHOW`, `EXPLAIN` under the PG dialect) is executed
-    /// as-is and returned in a single page. A malformed `cursor` is
-    /// rejected by the serde deserializer before this method is called,
-    /// which rmcp reports as a tool result with `isError: true`.
+    /// `SELECT` rows come back in pages ([`paginate`]); `SHOW` and `EXPLAIN`
+    /// in one. A malformed `cursor` is rejected by the serde deserializer
+    /// before this method is called, which rmcp reports as a tool result
+    /// with `isError: true`.
     ///
     /// # Errors
     ///
@@ -54,24 +48,13 @@ impl PostgresBackend {
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 
         let start = cursor.map_or_default(|c| c.offset);
-        let page_size = Some(usize::from(self.config.page_size));
-        let (sql, offset, size) = match kind {
-            StatementKind::Select => {
-                let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, Dialect::Postgres, limit, start) {
-                    Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
-                    Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
-                }
-            }
-            StatementKind::NonSelect => (Cow::Borrowed(query.as_str()), 0, None),
-        };
+        let Fetch { sql, skip, take, page } = paginate(&query, Dialect::Postgres, kind, self.config.page_size, start);
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(offset, size, caps);
+        let mut window = Window::new(skip, take, caps);
         let rows = self
             .execute(&sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
-        let page = matches!(kind, StatementKind::Select).then_some((start, self.config.page_size));
         let Finished {
             rows,
             next_cursor,
