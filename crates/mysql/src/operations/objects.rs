@@ -37,10 +37,9 @@ impl MysqlBackend {
                 listing::list_objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::tables::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::tables::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::tables::names(&self.connection, page, search, database).await,
+                    async |page| queries::tables::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
@@ -48,10 +47,9 @@ impl MysqlBackend {
                 listing::list_objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::views::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::views::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::views::names(&self.connection, page, search, database).await,
+                    async |page| queries::views::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
@@ -59,10 +57,9 @@ impl MysqlBackend {
                 listing::list_objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::triggers::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::triggers::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::triggers::names(&self.connection, page, search, database).await,
+                    async |page| queries::triggers::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
@@ -70,10 +67,9 @@ impl MysqlBackend {
                 listing::list_objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::functions::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::functions::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::functions::names(&self.connection, page, search, database).await,
+                    async |page| queries::functions::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
@@ -81,10 +77,9 @@ impl MysqlBackend {
                 listing::list_objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::procedures::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::procedures::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::procedures::names(&self.connection, page, search, database).await,
+                    async |page| queries::procedures::details(&self.connection, page, search, database).await,
                 )
                 .await
             }

@@ -155,17 +155,16 @@ pub async fn paginate<T, E>(
 pub async fn list_objects<E>(
     cursor: Option<Cursor>,
     page_size: u16,
-    search: Option<&str>,
     detail: Detail,
-    brief: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<String>, E>,
-    full: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<(String, Value)>, E>,
+    brief: impl AsyncFnOnce(Page) -> Result<Vec<String>, E>,
+    full: impl AsyncFnOnce(Page) -> Result<Vec<(String, Value)>, E>,
 ) -> Result<ListObjectsResponse, E> {
     if detail == Detail::Full {
-        let (rows, next_cursor) = paginate(cursor, page_size, |page| full(page, search)).await?;
+        let (rows, next_cursor) = paginate(cursor, page_size, full).await?;
         return Ok(ListObjectsResponse::detailed(rows.into_iter().collect(), next_cursor));
     }
 
-    let (names, next_cursor) = paginate(cursor, page_size, |page| brief(page, search)).await?;
+    let (names, next_cursor) = paginate(cursor, page_size, brief).await?;
     Ok(ListObjectsResponse::brief(names, next_cursor))
 }
 
@@ -369,10 +368,9 @@ mod tests {
         let response = list_objects(
             None,
             2,
-            None,
             Detail::Names,
-            async |_, _| Ok::<_, Infallible>(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]),
-            async |_, _| panic!("detailed closure must not run in brief mode"),
+            async |_| Ok::<_, Infallible>(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]),
+            async |_| panic!("detailed closure must not run in brief mode"),
         )
         .await
         .expect("infallible");
@@ -385,10 +383,9 @@ mod tests {
         let response = list_objects(
             None,
             5,
-            None,
             Detail::Full,
-            async |_, _| panic!("brief closure must not run in detailed mode"),
-            async |_, _| Ok::<_, Infallible>(vec![("b".to_owned(), json!(1)), ("a".to_owned(), json!(2))]),
+            async |_| panic!("brief closure must not run in detailed mode"),
+            async |_| Ok::<_, Infallible>(vec![("b".to_owned(), json!(1)), ("a".to_owned(), json!(2))]),
         )
         .await
         .expect("infallible");
