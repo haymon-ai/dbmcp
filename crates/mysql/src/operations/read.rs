@@ -6,9 +6,9 @@ use dbmcp_policy::Access;
 use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::{ReadResponse, resolve_timeout};
+use dbmcp_sql::StatementKind;
 use dbmcp_sql::pagination::{Page, plan};
 use dbmcp_sql::validation::validate_read;
-use dbmcp_sql::{StatementKind, dialect};
 use dbmcp_truncate::Window;
 
 use crate::MysqlBackend;
@@ -54,7 +54,7 @@ impl MysqlBackend {
         cursor: Option<Cursor>,
         timeout: Option<u64>,
     ) -> Result<ReadResponse, ToolError> {
-        let kind = validate_read(&query, dialect(self.config.backend))?;
+        let kind = validate_read(&query, self.dialect)?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 
@@ -63,7 +63,7 @@ impl MysqlBackend {
         let (sql, offset, size) = match kind {
             StatementKind::Select => {
                 let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, dialect(self.config.backend), limit, start) {
+                match plan(&query, self.dialect, limit, start) {
                     Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
                     Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
                 }

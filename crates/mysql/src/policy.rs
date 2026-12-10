@@ -39,8 +39,8 @@ use dbmcp_policy::{
     WrittenName, admit, settle,
 };
 use dbmcp_sql::Connection as _;
+use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
-use dbmcp_sql::{Dialect, dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
@@ -382,7 +382,7 @@ impl MysqlBackend {
     ) -> Result<Enforced, ToolError> {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
-        validate_single_statement(sql, dialect(self.config.backend))?;
+        validate_single_statement(sql, self.dialect)?;
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let backend = self.config.backend;
         let ran = self
