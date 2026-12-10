@@ -34,7 +34,7 @@ The `read` tool enforces AST-based SQL validation as defence-in-depth. Only the 
 
 `write` checks each statement of a call for `USE`, also beside statements the parser does not support (for example `DO 1; USE other`) and inside MariaDB's `/*M! ... */` comments, because database connections accept multi-statement queries (see [Multi-Statement Blocking](/security#multi-statement-blocking)). `write` rejects SQL it cannot split into statements, such as an unterminated string.
 
-> **Limitation**: `write` splits statements the way the server does under the default `sql_mode` and a client charset such as `utf8mb4`. Under `ANSI_QUOTES`, `NO_BACKSLASH_ESCAPES`, or a multibyte client charset (`big5`, `cp932`, `gb18030`, `gbk`, `sjis`), including one a statement of the same call sets, the server can read a `USE` the check does not see.
+`write` splits statements the way the server does under the default `sql_mode` and a client charset such as `utf8mb4`. Under `ANSI_QUOTES`, `NO_BACKSLASH_ESCAPES`, or a multibyte client charset (`big5`, `cp932`, `gb18030`, `gbk`, `sjis`), including one a statement of the same call sets, the server can read a `USE` the check does not see. That `USE` applies only to the rest of its call: a connection whose default database changed is closed when the call returns it to the pool.
 
 This validation is always enforced, even when read-only mode is disabled, preventing write statements from being smuggled through the read tool.
 

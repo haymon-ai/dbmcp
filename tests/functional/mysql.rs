@@ -1079,6 +1079,27 @@ async fn test_write_query_use_statement_rejected() {
 }
 
 #[tokio::test]
+async fn test_write_query_hidden_use_does_not_stick_to_the_connection() {
+    // A size-1 pool: every call reuses the connection a leaked USE would taint.
+    let backend = single_connection_backend(0);
+
+    // The parser reads one string from `'a\'` to the final `'`; the server ends it at `\'` and runs the `USE`.
+    backend
+        .write(
+            r"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\'; USE analytics; -- '".into(),
+            Some("app".into()),
+        )
+        .await
+        .expect("the parser sees no USE");
+
+    let response = backend
+        .read("SELECT DATABASE() AS db".into(), None, None, None)
+        .await
+        .expect("SELECT DATABASE() runs");
+    assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
+}
+
+#[tokio::test]
 async fn test_explain_query_cross_database() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
