@@ -203,6 +203,24 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
     Ok(())
 }
 
+/// Validates the query the explain tool wraps in `EXPLAIN [ANALYZE]`.
+///
+/// `ANALYZE` executes the query, so it must pass [`validate_read`]; a plan
+/// alone needs one statement only, and the database rejects writes.
+///
+/// # Errors
+///
+/// Returns the [`SqlError`] of [`validate_read`] when `analyze` is true,
+/// else that of [`validate_single_statement`].
+pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
+    if analyze {
+        validate_read(sql, dialect)?;
+        Ok(())
+    } else {
+        validate_single_statement(sql, dialect)
+    }
+}
+
 /// Parses `sql` and returns its only statement, `None` if it has none.
 ///
 /// First rejects SQL the server may read differently: on `MySQL`/`MariaDB`,
@@ -1550,6 +1568,57 @@ mod tests {
             validate_read("EXPLAIN ANALYZE SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
             Err(SqlError::LoadFileBlocked)
         );
+    }
+
+    // === explain tool ===
+
+    #[test]
+    fn explain_analyze_rejects_writes() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres] {
+            for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "DROP TABLE users"] {
+                assert_matches!(
+                    validate_explain(sql, dialect, true),
+                    Err(SqlError::ReadOnlyViolation),
+                    "{dialect:?}: {sql:?}"
+                );
+            }
+            validate_explain("SELECT * FROM users", dialect, true).expect("query is valid");
+        }
+    }
+
+    #[test]
+    fn explain_without_analyze_allows_writes() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
+            for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "SELECT 1"] {
+                validate_explain(sql, dialect, false).unwrap_or_else(|e| panic!("{dialect:?}: {sql:?}: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn explain_rejects_several_statements() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
+            for analyze in [false, true] {
+                assert_matches!(
+                    validate_explain("SELECT 1; DELETE FROM users", dialect, analyze),
+                    Err(SqlError::MultiStatement),
+                    "{dialect:?}, analyze {analyze}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explain_rejects_executable_comments() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+            for analyze in [false, true] {
+                assert_matches!(
+                    validate_explain("SELECT 1 /*!50000 , 2 */", dialect, analyze),
+                    Err(SqlError::ExecutableCommentBlocked),
+                    "{dialect:?}, analyze {analyze}"
+                );
+            }
+        }
     }
 
     #[test]
