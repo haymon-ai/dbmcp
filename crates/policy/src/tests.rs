@@ -354,6 +354,11 @@ fn withheld_built_ins_reject_with_their_reason() {
             Builtin::Withheld(Withheld::Delay),
             r#"column policy: function "sleep" is refused while column rules exist (it delays the statement)"#,
         ),
+        (
+            "random",
+            Builtin::Withheld(Withheld::Advances),
+            r#"column policy: function "random" is refused while column rules exist (it advances state that later calls read)"#,
+        ),
     ];
     for (name, builtin, message) in cases {
         let mut lineage = select(vec![vec![]]);

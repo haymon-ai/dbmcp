@@ -230,9 +230,11 @@ pub(super) const NAMES: &[&str] = &[
     "netmask",
     "network",
     // UUIDs and types.
+    "gen_random_uuid",
     "pg_typeof",
     "uuid_extract_timestamp",
     "uuid_extract_version",
+    "uuidv4",
     // Grouping.
     "grouping",
     // Aggregate functions.
@@ -356,4 +358,6 @@ pub(super) const WITHHELD: &[(&str, Withheld)] = &[
     ("pg_sleep", Withheld::Delay),
     ("pg_sleep_for", Withheld::Delay),
     ("pg_sleep_until", Withheld::Delay),
+    ("random", Withheld::Advances),
+    ("uuidv7", Withheld::Advances),
 ];

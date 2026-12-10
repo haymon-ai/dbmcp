@@ -32,6 +32,8 @@ pub(super) const NAMES: &[&str] = &[
     "octet_length",
     "printf",
     "quote",
+    "random",
+    "randomblob",
     "replace",
     "round",
     "rtrim",
