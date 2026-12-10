@@ -6,7 +6,7 @@
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_privacy::{MaybeRedact, Redactor};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
-use dbmcp_sql::{Connection, Dialect, SqlError};
+use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -71,6 +71,9 @@ impl MysqlBackend {
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router. No network I/O happens here.
+    /// A `backend` other than `mariadb` is stored as `mysql`, so user SQL is
+    /// always validated under a `MySQL`-family dialect.
+    ///
     /// # Errors
     ///
     /// Returns the [`dbmcp_privacy::RedactorInitError`] from
@@ -79,22 +82,18 @@ impl MysqlBackend {
         database: &database::Config,
         privacy: Option<&privacy::Config>,
     ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+        let mut config = database.clone();
+        if config.backend != database::Backend::Mariadb {
+            config.backend = database::Backend::Mysql;
+        }
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
-            config: database.clone(),
-            connection: MysqlConnection::new(database, policy.is_some()),
+            connection: MysqlConnection::new(&config, policy.is_some()),
             redactor: Redactor::from_config(privacy)?,
             policy,
-            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
+            tool_router: ToolRouter::from_specs(TOOLS, config.read_only, config.name.is_some()),
+            config,
         })
-    }
-
-    /// Returns the dialect user SQL is validated under; always `MySQL`-family.
-    pub(crate) fn dialect(&self) -> Dialect {
-        match self.config.backend {
-            database::Backend::Mariadb => Dialect::Mariadb,
-            _ => Dialect::Mysql,
-        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
