@@ -184,46 +184,53 @@ fn within(elapsed: Duration, low: u64, high: u64) {
     );
 }
 
-/// Case, addresses, deadline ms, outcome, elapsed ms range, attempts.
+/// Case, addresses, deadline ms, outcome, least elapsed ms, attempts.
 ///
-/// Ceilings are loose: a loaded runner oversleeps; the counts pin the logic.
+/// The ceiling is the floor plus [`SLACK_MS`], since a loaded runner
+/// oversleeps; fixtures make a regressed race overshoot the slack.
 type Case<'a> = (
     &'a str,
     &'a [SocketAddr],
     Option<u64>,
     Result<SocketAddr, io::ErrorKind>,
-    (u64, u64),
+    u64,
     usize,
 );
+
+const SLACK_MS: u64 = 2000;
 
 #[test]
 fn race_outcomes() {
     use io::ErrorKind::{ConnectionRefused, TimedOut};
     let staggered = interleave(&[v6(3, 0), v6(3, 0), v4(1, 10)]);
+    let refusals_then_ok: Vec<_> = [refused(5); 11].into_iter().chain([ok(10)]).collect();
     #[rustfmt::skip]
     let cases: [Case<'_>; 13] = [
-        ("single fast address", &[ok(10)], Some(3000), Ok(ok(10)), (10, 300), 1),
-        ("answer before the delay", &[ok(100), ok(10)], Some(3000), Ok(ok(100)), (100, 390), 1),
-        ("slow first, staggered second", &[ok(1000), ok(10)], Some(3000), Ok(ok(10)), (255, 600), 2),
-        ("first to finish wins", &[ok(700), ok(600)], Some(3000), Ok(ok(700)), (695, 940), 2),
-        ("failure starts the next", &[refused(5), ok(10)], Some(3000), Ok(ok(10)), (15, 300), 2),
-        ("older failure starts the next", &[refused(400), hang(), ok(10)], Some(3000), Ok(ok(10)), (405, 640), 3),
-        ("two dead, then good", &[hang(), hang(), ok(10)], Some(3000), Ok(ok(10)), (505, 850), 3),
-        ("dead v6 interleaved before v4", &staggered, Some(3000), Ok(v4(1, 10)), (255, 600), 2),
-        ("all refused", &[refused(5), refused(5), refused(5)], Some(3000), Err(ConnectionRefused), (15, 350), 3),
-        ("all refused, no deadline", &[refused(5), refused(5)], None, Err(ConnectionRefused), (10, 350), 2),
-        ("all dead", &[hang(), hang()], Some(600), Err(TimedOut), (595, 950), 2),
-        ("success after the deadline", &[ok(900)], Some(500), Err(TimedOut), (495, 850), 1),
-        ("no address", &[], Some(1000), Err(ConnectionRefused), (0, 200), 0),
+        ("single fast address", &[ok(10)], Some(3000), Ok(ok(10)), 10, 1),
+        ("answer before the delay", &[ok(100), ok(10)], Some(3000), Ok(ok(100)), 100, 1),
+        ("slow first, staggered second", &[ok(9000), ok(10)], Some(3000), Ok(ok(10)), 255, 2),
+        ("first to finish wins", &[ok(700), ok(600)], Some(3000), Ok(ok(700)), 695, 2),
+        ("failure starts the next", &refusals_then_ok, Some(3000), Ok(ok(10)), 65, 12),
+        ("older failure starts the next", &[refused(400), hang(), ok(10)], Some(3000), Ok(ok(10)), 405, 3),
+        ("two dead, then good", &[hang(), hang(), ok(10)], Some(3000), Ok(ok(10)), 505, 3),
+        ("dead v6 interleaved before v4", &staggered, Some(3000), Ok(v4(1, 10)), 255, 2),
+        ("all refused", &[refused(5); 12], Some(3000), Err(ConnectionRefused), 60, 12),
+        ("all refused, no deadline", &[refused(5), refused(5)], None, Err(ConnectionRefused), 10, 2),
+        ("all dead", &[hang(), hang()], Some(600), Err(TimedOut), 595, 2),
+        ("success after the deadline", &[ok(9000)], Some(500), Err(TimedOut), 495, 1),
+        ("no address", &[], Some(1000), Err(ConnectionRefused), 0, 0),
     ];
-    for (case, addrs, deadline, expected, (low, high), count) in cases {
+    for (case, addrs, deadline, expected, low, count) in cases {
         let (result, elapsed, attempts) = simulate(addrs, deadline.map(ms));
         match (result, expected) {
             (Ok(won), Ok(want)) => assert_eq!(won, want, "{case}"),
             (Err(error), Err(want)) => assert_eq!(error.kind(), want, "{case}"),
             (result, _) => panic!("{case}: {result:?}"),
         }
-        assert!(elapsed >= ms(low) && elapsed <= ms(high), "{case}: elapsed {elapsed:?}");
+        assert!(
+            elapsed >= ms(low) && elapsed <= ms(low + SLACK_MS),
+            "{case}: elapsed {elapsed:?}"
+        );
         assert_eq!(attempts.len(), count, "{case}");
     }
 }
