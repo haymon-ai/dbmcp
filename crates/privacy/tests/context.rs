@@ -161,6 +161,9 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("ausweisnummer", "L01X00T47", "ID_CARD_DE"),
     ("ausweisnummer", "L01X00T471", "ID_CARD_DE"),
     ("ausweisnummer", "ZNK6C44H5", "ID_CARD_DE"),
+    // The keyword, not the first letter, tells a passport from an ID card.
+    ("ausweisnummer", "C01X00T47", "ID_CARD_DE"),
+    ("reisepassnummer", "L01X00T47", "PASSPORT_DE"),
 ];
 
 /// Redacts one `{column: value}` row with the `replace` operator.

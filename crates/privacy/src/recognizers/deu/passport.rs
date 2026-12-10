@@ -30,14 +30,14 @@ pub fn passport_deu() -> Recognizer {
     let patterns = vec![
         Pattern::new(
             "DE Reisepassnummer",
-            r"(?i)\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
             Score::from_static(0.1),
         )
         .expect("static DE passport pattern compiles")
         .requiring_context(),
         Pattern::new(
             "DE Reisepassnummer (ICAO check digit)",
-            r"(?i)\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
             Score::from_static(0.4),
         )
         .expect("static DE passport check-digit pattern compiles")
@@ -74,7 +74,7 @@ mod tests {
             ("C01X00T478", &[("C01X00T478", 1.0)]),
             ("CZ6311T472", &[("CZ6311T472", 1.0)]),
             ("C01X00T477", &[]),
-            ("L01X00T47", &[]),
+            ("L01X00T47", &[("L01X00T47", 0.1)]),
             ("A01X00T47", &[]),
             ("C01O00T47", &[]),
             ("901234567", &[]),

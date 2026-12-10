@@ -33,14 +33,14 @@ pub fn id_card_deu() -> Recognizer {
     let patterns = vec![
         Pattern::new(
             "DE Personalausweisnummer",
-            r"(?i)\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
             Score::from_static(0.4),
         )
         .expect("static DE ID card pattern compiles")
         .requiring_context(),
         Pattern::new(
             "DE Personalausweisnummer (ICAO check digit)",
-            r"(?i)\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
+            r"(?i)\b[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
             Score::from_static(0.4),
         )
         .expect("static DE ID card check-digit pattern compiles")
@@ -79,7 +79,7 @@ mod tests {
             ("L01X00T471", &[("L01X00T471", 1.0)]),
             ("T220001293", &[("T220001293", 1.0)]),
             ("L01X00T477", &[]),
-            ("C01X00T47", &[]),
+            ("C01X00T47", &[("C01X00T47", 0.4)]),
             ("A01X00T47", &[]),
             ("L01O00T47", &[]),
             ("123456789", &[]),
