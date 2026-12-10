@@ -88,7 +88,7 @@ impl SqliteBackend {
         let admitted = admit(self.redactor.as_ref(), access, read_only)?;
         let ran = self
             .connection
-            .with_connection(sql, None, timeout_secs, async |conn| {
+            .with_connection(sql, None, timeout_secs, access == Access::Write, async |conn| {
                 Stop::split(run(conn, read_only, policy, sql, access, &mut |row| window.push(row)).await)
             })
             .await;

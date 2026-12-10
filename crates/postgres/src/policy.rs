@@ -152,7 +152,7 @@ impl PostgresBackend {
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let ran = self
             .connection
-            .with_connection(sql, database, timeout_secs, async |conn| {
+            .with_connection(sql, database, timeout_secs, access == Access::Write, async |conn| {
                 Stop::split(run(conn, policy, sql, access, &mut |row| window.push(row)).await)
             })
             .await;

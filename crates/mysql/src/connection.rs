@@ -4,7 +4,6 @@
 //! Hides every pool concern from [`MysqlBackend`](crate::MysqlBackend),
 //! which composes one [`MysqlConnection`] as a field.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
@@ -22,9 +21,6 @@ use crate::queries;
 
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
-
-/// Longest a released connection's default database check may take.
-const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Owns every `MySqlPool` the backend uses and the logic that builds them.
 #[derive(Clone)]
@@ -92,10 +88,6 @@ impl MysqlConnection {
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
     /// through any [`Connection`] method. A new connection also runs
     /// [`check_version`], which never fails it.
-    ///
-    /// Unless read-only, a connection whose default database is no longer
-    /// `database` when it returns to the pool is closed, so a `USE` the
-    /// validator missed never reaches a later call.
     fn lazy_pool(&self, database: &str) -> MySqlPool {
         let config = &self.config;
         let mut conn_ops = MySqlConnectOptions::new()
@@ -152,36 +144,8 @@ impl MysqlConnection {
                 Ok(())
             })
         });
-        if !read_only {
-            let expected: Arc<str> = database.into();
-            pool_ops = pool_ops.after_release(move |conn, _meta| {
-                let expected = Arc::clone(&expected);
-                Box::pin(async move {
-                    match tokio::time::timeout(RELEASE_TIMEOUT, queries::session::database(conn)).await {
-                        Ok(Ok((found, lower_case))) => Ok(same_database(found.as_deref(), &expected, lower_case)),
-                        // sqlx logs this error: keep it free of a drained statement's error text.
-                        _ => Err(sqlx::Error::Protocol("default database check failed".into())),
-                    }
-                })
-            });
-        }
 
         pool_ops.connect_lazy_with(conn_ops)
-    }
-}
-
-/// Tells whether the default database `found` is the pool's `expected` one (`""` = none).
-///
-/// Under `lower_case_table_names` 1 or 2 the server compares names lowercased.
-fn same_database(found: Option<&[u8]>, expected: &str, lower_case: i64) -> bool {
-    let found = String::from_utf8_lossy(found.unwrap_or_default());
-    if lower_case == 0 {
-        found == expected
-    } else {
-        found
-            .chars()
-            .flat_map(char::to_lowercase)
-            .eq(expected.chars().flat_map(char::to_lowercase))
     }
 }
 
@@ -228,6 +192,9 @@ async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Back
 
 impl Connection for MysqlConnection {
     type DB = sqlx::MySql;
+
+    /// sqlx cannot send `COM_RESET_CONNECTION`; closing ends the session on the server.
+    const CLOSE_AFTER_WRITE: bool = true;
 
     async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB> {
         let database = match target {
@@ -290,18 +257,6 @@ mod tests {
             name: Some("mydb".into()),
             ..database::Config::default()
         }
-    }
-
-    #[test]
-    fn same_database_compares_as_the_server_names_databases() {
-        assert!(same_database(Some(b"App"), "App", 0));
-        assert!(!same_database(Some(b"app"), "App", 0));
-        assert!(same_database(Some(b"app"), "App", 1));
-        assert!(same_database(Some("café".as_bytes()), "CAFÉ", 2));
-        assert!(!same_database(Some(b"other"), "app", 1));
-        assert!(same_database(None, "", 0));
-        assert!(!same_database(Some(b"app"), "", 0));
-        assert!(!same_database(None, "app", 0));
     }
 
     #[tokio::test]

@@ -312,22 +312,39 @@ async fn test_executes_sql() {
 
 /// Asserts that `read` and `explain` refuse `sql` under `sql_mode` flag `mode` and run none of it.
 async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
-    // One connection: the session `sql_mode` set by `write` is the one `read` runs under.
-    let backend = single_connection_backend(0);
-    backend
+    // A `write` session ends with its call, so the mode comes from the global
+    // default; database tests run one at a time, and it is restored before asserting.
+    let admin = single_connection_backend(0);
+    admin
         .write(format!("DROP TABLE IF EXISTS {table}"), None)
         .await
         .expect("drop table");
-    backend
-        .write(format!("SET SESSION sql_mode = CONCAT(@@sql_mode, ',{mode}')"), None)
+    let global = admin
+        .read("SELECT @@GLOBAL.sql_mode AS m".into(), None, None, None)
         .await
-        .expect("set sql_mode");
-    let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
+        .expect("read global sql_mode")
+        .rows[0]["m"]
+        .clone();
+    let global = global.as_str().expect("sql_mode is a string");
+    admin
+        .write(
+            format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
+            None,
+        )
+        .await
+        .expect("set global sql_mode");
 
-    let err = backend.read(sql.into(), None, None, None).await.expect_err(sql);
-    assert_eq!(err.to_string(), refused, "{sql}");
-    let err = backend.explain(None, sql.into(), false, None).await.expect_err(sql);
-    assert_eq!(err.to_string(), refused, "explain {sql}");
+    let backend = single_connection_backend(0);
+    let read = backend.read(sql.into(), None, None, None).await;
+    let explain = backend.explain(None, sql.into(), false, None).await;
+    admin
+        .write(format!("SET GLOBAL sql_mode = '{global}'"), None)
+        .await
+        .expect("restore global sql_mode");
+
+    let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
+    assert_eq!(read.expect_err(sql).to_string(), refused, "{sql}");
+    assert_eq!(explain.expect_err(sql).to_string(), refused, "explain {sql}");
 
     let tables = backend_with(&base_db_config(true))
         .read(
@@ -505,12 +522,9 @@ async fn test_server_timeout_mapped_under_zero() {
         return;
     }
     let backend = single_connection_backend(0);
-    backend
-        .write("SET SESSION max_statement_time = 1".into(), None)
-        .await
-        .expect("session timeout set");
-
-    let result = backend.read(slow_sql("qt_mapped_zero"), None, None, None).await;
+    // A write's session ends with its call: set the timeout in the same call.
+    let sql = format!("SET SESSION max_statement_time = 1; {}", slow_sql("qt_mapped_zero"));
+    let result = backend.write(sql, None).await;
     assert_timed_out(&backend, result, "qt_mapped_zero").await;
 }
 
@@ -1097,6 +1111,77 @@ async fn test_write_query_hidden_use_does_not_stick_to_the_connection() {
         .await
         .expect("SELECT DATABASE() runs");
     assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
+}
+
+#[tokio::test]
+async fn test_write_session_variables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend
+        .write(
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0".into(),
+            None,
+        )
+        .await
+        .expect("SET runs");
+
+    let response = backend
+        .read("SELECT @@SESSION.autocommit AS v".into(), None, None, None)
+        .await
+        .expect("a later read sees the default sql_mode");
+    assert_eq!(response.rows[0]["v"], 1, "autocommit must be back on");
+}
+
+#[tokio::test]
+async fn test_write_user_variables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend.write("SET @leak = 42".into(), None).await.expect("SET runs");
+
+    let response = backend
+        .read("SELECT @leak AS v".into(), None, None, None)
+        .await
+        .expect("SELECT @leak runs");
+    assert_eq!(response.rows[0]["v"], Value::Null, "@leak must be unset");
+}
+
+#[tokio::test]
+async fn test_write_temporary_tables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend
+        .write("CREATE TEMPORARY TABLE leak_probe (id INT)".into(), None)
+        .await
+        .expect("CREATE TEMPORARY TABLE runs");
+
+    let error = backend
+        .write("DROP TEMPORARY TABLE leak_probe".into(), None)
+        .await
+        .expect_err("the temporary table must be gone");
+    assert!(error.to_string().contains("leak_probe"), "{error}");
+}
+
+#[tokio::test]
+async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
+    let backend = MysqlBackend::new(
+        &single_connection_config(0),
+        Some(&privacy::Config {
+            key: Some(PRIVACY_TEST_KEY.into()),
+            rules: privacy::Rules::new(standard_rules()),
+            ..privacy::Config::default()
+        }),
+    )
+    .expect("backend builds");
+    let session = async || {
+        ruled_read(&backend, "SELECT CONNECTION_ID() AS id")
+            .await
+            .expect("read")[0]["id"]
+            .clone()
+    };
+
+    let before = session().await;
+    backend
+        .write("DELETE FROM audit WHERE 1 = 0".into(), None)
+        .await
+        .expect("ruled write runs");
+    assert_ne!(session().await, before, "the write's session must not be reused");
 }
 
 #[tokio::test]

@@ -83,6 +83,12 @@ where
     /// The sqlx database driver type (e.g. `sqlx::MySql`).
     type DB: sqlx::Database;
 
+    /// Whether a connection that ran a write is closed instead of returned to the pool.
+    ///
+    /// For backends whose pool cannot reset what a write left in the
+    /// session (variables, temporary tables, transactions, locks).
+    const CLOSE_AFTER_WRITE: bool = false;
+
     /// Resolves the connection pool for the given target database.
     ///
     /// Pools connect lazily, so connection failures surface from the query methods.
@@ -199,9 +205,14 @@ where
         if pool.size() > 0 && pool.num_idle() == 0 {
             return Ok(());
         }
-        execute_with_timeout(self, None, self.query_timeout(), "SELECT 1", async |conn, query| {
-            conn.execute(query).await.map(|_| ())
-        })
+        execute_with_timeout(
+            self,
+            None,
+            self.query_timeout(),
+            false,
+            "SELECT 1",
+            async |conn, query| conn.execute(query).await.map(|_| ()),
+        )
         .await
     }
 
@@ -233,18 +244,25 @@ where
         if self.read_only() {
             return Err(SqlError::ReadOnlyViolation);
         }
-        execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
-            let sql = query.0.clone();
-            let mut stream = conn.fetch_many(query);
-            let mut results = Vec::new();
-            while let Some(item) = stream.try_next().await? {
-                match item {
-                    Either::Left(result) => results.push(result),
-                    Either::Right(row) => sink(row.to_object()),
+        execute_with_timeout(
+            self,
+            database,
+            timeout_secs,
+            Self::CLOSE_AFTER_WRITE,
+            query,
+            async |conn, query| {
+                let sql = query.0.clone();
+                let mut stream = conn.fetch_many(query);
+                let mut results = Vec::new();
+                while let Some(item) = stream.try_next().await? {
+                    match item {
+                        Either::Left(result) => results.push(result),
+                        Either::Right(row) => sink(row.to_object()),
+                    }
                 }
-            }
-            Ok(Self::counts(sql.as_str(), &results))
-        })
+                Ok(Self::counts(sql.as_str(), &results))
+            },
+        )
         .await
     }
 
@@ -299,7 +317,8 @@ where
     ///
     /// Every statement `op` sends shares the connection and one deadline,
     /// so a multi-step exchange (transaction, catalog reads, the statement)
-    /// is bounded as a whole. `sql` only labels a timeout error.
+    /// is bounded as a whole. `sql` only labels a timeout error. `write`
+    /// tells whether `op` may write, for [`CLOSE_AFTER_WRITE`](Connection::CLOSE_AFTER_WRITE).
     ///
     /// Neither read-only mode nor the read-only mechanism of
     /// [`read_json`](Connection::read_json) applies; the caller enforces both.
@@ -313,9 +332,14 @@ where
         sql: &str,
         database: Option<&str>,
         timeout_secs: u64,
+        write: bool,
         op: impl AsyncFnOnce(&mut <Self::DB as sqlx::Database>::Connection) -> Result<T, sqlx::Error>,
     ) -> Result<T, SqlError> {
-        execute_with_timeout(self, database, timeout_secs, sql, async |conn, _query| op(conn).await).await
+        let close = write && Self::CLOSE_AFTER_WRITE;
+        execute_with_timeout(self, database, timeout_secs, close, sql, async |conn, _query| {
+            op(conn).await
+        })
+        .await
     }
 
     /// Runs a statement the database must not let write, feeding its rows to `sink`.
@@ -356,7 +380,7 @@ where
     where
         Q: IntoSafeQuery<Self::DB>,
     {
-        let mismatch = execute_with_timeout(self, database, timeout_secs, query, async |conn, query| {
+        let mismatch = execute_with_timeout(self, database, timeout_secs, false, query, async |conn, query| {
             self.fetch_read_only(conn, query, sink).await
         })
         .await?;
@@ -373,10 +397,17 @@ where
         Q: IntoSafeQuery<Self::DB>,
         T: for<'r> Decode<'r, Self::DB> + Type<Self::DB> + Send + Unpin,
     {
-        execute_with_timeout(self, database, self.query_timeout(), query, async |conn, query| {
-            let rows = conn.fetch_all(query).await?;
-            rows.iter().map(|r| r.try_get(0usize)).collect()
-        })
+        execute_with_timeout(
+            self,
+            database,
+            self.query_timeout(),
+            false,
+            query,
+            async |conn, query| {
+                let rows = conn.fetch_all(query).await?;
+                rows.iter().map(|r| r.try_get(0usize)).collect()
+            },
+        )
         .await
     }
 
@@ -392,10 +423,17 @@ where
         Q: IntoSafeQuery<Self::DB>,
         T: for<'r> FromRow<'r, <Self::DB as sqlx::Database>::Row> + Send + Unpin,
     {
-        execute_with_timeout(self, database, self.query_timeout(), query, async |conn, query| {
-            let rows = conn.fetch_all(query).await?;
-            rows.iter().map(T::from_row).collect()
-        })
+        execute_with_timeout(
+            self,
+            database,
+            self.query_timeout(),
+            false,
+            query,
+            async |conn, query| {
+                let rows = conn.fetch_all(query).await?;
+                rows.iter().map(T::from_row).collect()
+            },
+        )
         .await
     }
 }

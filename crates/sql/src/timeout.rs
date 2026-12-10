@@ -37,6 +37,7 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// the query future, spawns a kill of the session (if it has an id) from a
 /// one-off connection capped at [`GRACE`], and returns
 /// [`SqlError::QueryTimeout`].
+/// With `close`, the connection is closed afterwards instead of returned to the pool.
 /// A backend timeout error ([`Connection::is_timeout`]) also maps to
 /// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm, timer, and kill.
 ///
@@ -51,6 +52,7 @@ pub(crate) async fn execute_with_timeout<C, Q, T>(
     connection: &C,
     database: Option<&str>,
     timeout_secs: u64,
+    close: bool,
     query: Q,
     op: impl AsyncFnOnce(
         &mut <C::DB as sqlx::Database>::Connection,
@@ -95,6 +97,9 @@ where
     let backstop = start.checked_add(limit.saturating_add(GRACE));
     let Some(deadline) = backstop.filter(|_| timeout_secs > 0) else {
         let mut conn = pool.acquire().await.map_err(map_error)?;
+        if close {
+            conn.close_on_drop();
+        }
         return op(&mut conn, (sql, arguments)).await.map_err(map_error);
     };
 
@@ -102,6 +107,9 @@ where
         .await
         .map_err(|_| timed_out())?
         .map_err(map_error)?;
+    if close {
+        conn.close_on_drop();
+    }
     let Ok(id) = tokio::time::timeout_at(deadline, connection.session_id(&mut conn)).await else {
         // The lookup was dropped mid-flight: keep the connection out of the pool.
         drop(conn.detach());
@@ -344,6 +352,7 @@ mod tests {
                 &Stub::new(&pool, Mode::Server, timeout_secs),
                 None,
                 timeout_secs,
+                false,
                 "SELECT slow",
                 async |_, _| Err(server_timeout()),
             )
@@ -358,7 +367,8 @@ mod tests {
         // `0` disables the limit; `u64::MAX` overflows an `Instant` and runs without a timer.
         for timeout_secs in [0, 5, u64::MAX] {
             let stub = Stub::new(&pool, Mode::Server, timeout_secs);
-            let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT 1", async |_, _| Ok(42)).await;
+            let result =
+                execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT 1", async |_, _| Ok(42)).await;
             assert_eq!(result.expect("should succeed"), 42, "timeout {timeout_secs}");
         }
     }
@@ -368,7 +378,7 @@ mod tests {
         let pool = pool().await;
         let stub = Stub::new(&pool, Mode::Server, 5);
         let result: Result<i32, SqlError> =
-            execute_with_timeout(&stub, None, stub.timeout_secs, "BAD SQL", async |_, _| {
+            execute_with_timeout(&stub, None, stub.timeout_secs, false, "BAD SQL", async |_, _| {
                 Err(sqlx::Error::Configuration("syntax error".into()))
             })
             .await;
@@ -384,11 +394,15 @@ mod tests {
         let pool = pool().await;
         let error = sqlx::Error::Protocol("unknown column type 0xf3".into());
         let message = error.to_string();
-        let result: Result<i32, SqlError> =
-            execute_with_timeout(&Stub::new(&pool, Mode::Server, 0), None, 0, "SELECT 1", async |_, _| {
-                Err(error)
-            })
-            .await;
+        let result: Result<i32, SqlError> = execute_with_timeout(
+            &Stub::new(&pool, Mode::Server, 0),
+            None,
+            0,
+            false,
+            "SELECT 1",
+            async |_, _| Err(error),
+        )
+        .await;
         let err = result.expect_err("should fail");
         assert_matches!(err, SqlError::Query(ref m) if *m == message);
     }
@@ -405,11 +419,15 @@ mod tests {
             sqlx::Error::WorkerCrashed,
         ] {
             let message = error.to_string();
-            let result: Result<i32, SqlError> =
-                execute_with_timeout(&Stub::new(&pool, Mode::Server, 0), None, 0, "SELECT 1", async |_, _| {
-                    Err(error)
-                })
-                .await;
+            let result: Result<i32, SqlError> = execute_with_timeout(
+                &Stub::new(&pool, Mode::Server, 0),
+                None,
+                0,
+                false,
+                "SELECT 1",
+                async |_, _| Err(error),
+            )
+            .await;
             let err = result.expect_err("should fail");
             assert_matches!(err, SqlError::Connection(ref m) if *m == message);
             assert_eq!(err.to_string(), format!("Database error: {message}"));
@@ -420,7 +438,7 @@ mod tests {
     async fn backstop_fires_after_grace_and_kills_session() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::Server, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
         assert_killed(SESSION).await;
     }
@@ -429,7 +447,7 @@ mod tests {
     async fn unarmed_deadline_has_no_grace_and_kills_session() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::Unarmed, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 1.0, 1.5);
         assert_killed(UNARMED_SESSION).await;
     }
@@ -438,7 +456,7 @@ mod tests {
     async fn no_session_sets_timeout_with_grace() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::NoSession, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
         assert!(stub.set_called(), "set_timeout not called without a session id");
     }
@@ -448,7 +466,7 @@ mod tests {
         let pool = pool().await;
         let stub = Stub::new(&pool, Mode::FailedLookup, 5);
         let result: Result<i32, SqlError> =
-            execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT 1", async |_, _| Ok(42)).await;
+            execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT 1", async |_, _| Ok(42)).await;
         let err = result.expect_err("should fail");
         assert_matches!(
             err, SqlError::Query(ref msg) if msg.contains("lookup failed"),
@@ -461,7 +479,7 @@ mod tests {
     async fn lookup_expiry_times_out() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::SlowLookup, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
     }
 
@@ -469,7 +487,7 @@ mod tests {
     async fn set_expiry_times_out() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::SlowSet, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
         assert_eq!(pool.size(), 0, "server connection must be detached");
     }
@@ -478,7 +496,7 @@ mod tests {
     async fn set_expiry_without_session_keeps_connection_pooled() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::NoSessionSlowSet, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
         assert_eq!(pool.size(), 1, "detaching would let the pool open a second connection");
     }
@@ -493,7 +511,7 @@ mod tests {
             drop(busy);
         });
         let stub = Stub::new(&pool, Mode::Server, 2);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT 1", async |_, _| Ok(42)).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT 1", async |_, _| Ok(42)).await;
         assert_eq!(result.expect("should succeed"), 42);
         let limit = stub.set_limit().expect("set_timeout called");
         assert!(
@@ -507,7 +525,7 @@ mod tests {
         let pool = paused_pool().await;
         let _busy = pool.acquire().await.expect("hold the only connection");
         let stub = Stub::new(&pool, Mode::Server, 1);
-        let result = execute_with_timeout(&stub, None, stub.timeout_secs, "SELECT slow", never).await;
+        let result = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never).await;
         assert_timed_out(result, 6.0, 6.5);
     }
 }
