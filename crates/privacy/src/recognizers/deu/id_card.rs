@@ -1,7 +1,8 @@
 //! `ID_CARD_DE` recognizer (Personalausweisnummer).
 //!
-//! The printed nine-character number has no check digit and needs a context
-//! keyword; the ten-character form with the ICAO check digit does not.
+//! The printed nine-character number has no check digit; the ten-character
+//! form adds the ICAO check digit of the machine-readable zone. Both need a
+//! context keyword.
 
 use crate::recognizers::prelude::*;
 
@@ -32,17 +33,18 @@ pub fn id_card_deu() -> Recognizer {
     let patterns = vec![
         Pattern::new(
             "DE Personalausweisnummer",
-            r"(?i)\b[LMNPRTVWXY][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
+            r"(?i)\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\b",
             Score::from_static(0.4),
         )
         .expect("static DE ID card pattern compiles")
         .requiring_context(),
         Pattern::new(
             "DE Personalausweisnummer (ICAO check digit)",
-            r"(?i)\b[LMNPRTVWXY][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
+            r"(?i)\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
             Score::from_static(0.4),
         )
-        .expect("static DE ID card check-digit pattern compiles"),
+        .expect("static DE ID card check-digit pattern compiles")
+        .requiring_context(),
     ];
     Recognizer::new(Entity::IdCardDe, patterns)
         .expect("non-empty pattern list")
@@ -73,6 +75,7 @@ mod tests {
             ("T22000129", &[("T22000129", 0.4)]),
             ("l01x00t47", &[("l01x00t47", 0.4)]),
             ("Ausweis Nr. T22000129 gültig bis 2025.", &[("T22000129", 0.4)]),
+            ("ZNK6C44H5", &[("ZNK6C44H5", 0.4)]),
             ("L01X00T471", &[("L01X00T471", 1.0)]),
             ("T220001293", &[("T220001293", 1.0)]),
             ("L01X00T477", &[]),

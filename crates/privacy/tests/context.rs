@@ -56,6 +56,9 @@ const KEPT: &[(&str, &str)] = &[
     ("order_id", "K34L6GT77"),
     ("reference", "WRNK9L4K9"),
     ("notes", "boarding pass FC7H9R2K1"),
+    // Letter and nine digits with a passing ICAO check digit, without a keyword.
+    ("sku", "G123456786"),
+    ("reference", "L123456781"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -149,14 +152,15 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("reisepassnummer", "K34L6GT77", "PASSPORT_DE"),
     ("notes", "Reisepass C01X00T47", "PASSPORT_DE"),
     ("notes", "Pass-Nr.: F12345671", "PASSPORT_DE"),
-    ("value", "C01X00T478", "PASSPORT_DE"),
+    ("mrz", "C01X00T478", "PASSPORT_DE"),
     (
         "notes",
         "Please update the Ausweisnummer to WRNK9L4K9 before Friday.",
         "ID_CARD_DE",
     ),
     ("ausweisnummer", "L01X00T47", "ID_CARD_DE"),
-    ("value", "L01X00T471", "ID_CARD_DE"),
+    ("ausweisnummer", "L01X00T471", "ID_CARD_DE"),
+    ("ausweisnummer", "ZNK6C44H5", "ID_CARD_DE"),
 ];
 
 /// Redacts one `{column: value}` row with the `replace` operator.

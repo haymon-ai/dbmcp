@@ -1,7 +1,8 @@
 //! `PASSPORT_DE` recognizer (Reisepassnummer).
 //!
-//! The printed nine-character number has no check digit and needs a context
-//! keyword; the ten-character form with the ICAO check digit does not.
+//! The printed nine-character number has no check digit; the ten-character
+//! form adds the ICAO check digit of the machine-readable zone. Both need a
+//! context keyword.
 
 use crate::recognizers::prelude::*;
 
@@ -39,7 +40,8 @@ pub fn passport_deu() -> Recognizer {
             r"(?i)\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b",
             Score::from_static(0.4),
         )
-        .expect("static DE passport check-digit pattern compiles"),
+        .expect("static DE passport check-digit pattern compiles")
+        .requiring_context(),
     ];
     Recognizer::new(Entity::PassportDe, patterns)
         .expect("non-empty pattern list")
