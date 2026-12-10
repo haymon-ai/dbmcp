@@ -11,9 +11,9 @@
 //! errors surface as serde errors, which rmcp reports as a tool result
 //! with `isError: true` when parsing tool arguments.
 //!
-//! Backends page their results through two entry points: [`paginate`]
-//! for any row type, and [`list_objects`] for the brief/detailed `objects`
-//! tool. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
+//! Backends page their results through two entry points: [`objects`]
+//! for a brief/detailed `objects` kind, and [`names`] for a names-only
+//! one. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
 //! `OFFSET`, then trim the one-row lookahead and derive the next cursor.
 
 use std::borrow::Cow;
@@ -79,7 +79,7 @@ impl JsonSchema for Cursor {
 
 /// Row window a paginated fetch reads, bound as `LIMIT` / `OFFSET`.
 ///
-/// Handed to the fetch closure of [`paginate`] and [`list_objects`].
+/// Handed to the fetch closure of [`objects`] and [`names`].
 /// [`Self::limit`] already includes a one-row lookahead used to detect a
 /// following page, so bind both values unchanged and return every row.
 #[derive(Debug, Clone, Copy)]
@@ -131,7 +131,7 @@ impl Page {
 /// # Errors
 ///
 /// Returns whatever error `fetch` returns, unchanged.
-pub async fn paginate<T, E>(
+async fn paginate<T, E>(
     cursor: Option<Cursor>,
     page_size: u16,
     fetch: impl AsyncFnOnce(Page) -> Result<Vec<T>, E>,
@@ -147,25 +147,37 @@ pub async fn paginate<T, E>(
 /// Fetches one page of a brief/detailed `objects` tool response.
 ///
 /// Runs `brief` (names) or `full` (name → metadata, in `ORDER BY` order)
-/// per `detail`; paging follows [`paginate`].
+/// per `detail`.
 ///
 /// # Errors
 ///
 /// Returns whatever error the selected closure returns, unchanged.
-pub async fn list_objects<E>(
+pub async fn objects<E>(
     cursor: Option<Cursor>,
     page_size: u16,
-    search: Option<&str>,
     detail: Detail,
-    brief: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<String>, E>,
-    full: impl AsyncFnOnce(Page, Option<&str>) -> Result<Vec<(String, Value)>, E>,
+    brief: impl AsyncFnOnce(Page) -> Result<Vec<String>, E>,
+    full: impl AsyncFnOnce(Page) -> Result<Vec<(String, Value)>, E>,
 ) -> Result<ListObjectsResponse, E> {
     if detail == Detail::Full {
-        let (rows, next_cursor) = paginate(cursor, page_size, |page| full(page, search)).await?;
+        let (rows, next_cursor) = paginate(cursor, page_size, full).await?;
         return Ok(ListObjectsResponse::detailed(rows.into_iter().collect(), next_cursor));
     }
 
-    let (names, next_cursor) = paginate(cursor, page_size, |page| brief(page, search)).await?;
+    names(cursor, page_size, brief).await
+}
+
+/// Fetches one page of a brief `objects` tool response.
+///
+/// # Errors
+///
+/// Returns whatever error `fetch` returns, unchanged.
+pub async fn names<E>(
+    cursor: Option<Cursor>,
+    page_size: u16,
+    fetch: impl AsyncFnOnce(Page) -> Result<Vec<String>, E>,
+) -> Result<ListObjectsResponse, E> {
+    let (names, next_cursor) = paginate(cursor, page_size, fetch).await?;
     Ok(ListObjectsResponse::brief(names, next_cursor))
 }
 
@@ -194,7 +206,7 @@ mod tests {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::{Value, json};
 
-    use super::{Cursor, decode_cursor, encode_cursor, list_objects, paginate};
+    use super::{Cursor, decode_cursor, encode_cursor, objects, paginate};
     use crate::types::Detail;
 
     #[test]
@@ -365,14 +377,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_objects_brief_runs_brief_closure_and_pages() {
-        let response = list_objects(
+    async fn objects_brief_runs_brief_closure_and_pages() {
+        let response = objects(
             None,
             2,
-            None,
             Detail::Names,
-            async |_, _| Ok::<_, Infallible>(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]),
-            async |_, _| panic!("detailed closure must not run in brief mode"),
+            async |_| Ok::<_, Infallible>(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]),
+            async |_| panic!("detailed closure must not run in brief mode"),
         )
         .await
         .expect("infallible");
@@ -381,14 +392,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_objects_detailed_runs_full_closure_and_keeps_order() {
-        let response = list_objects(
+    async fn objects_detailed_runs_full_closure_and_keeps_order() {
+        let response = objects(
             None,
             5,
-            None,
             Detail::Full,
-            async |_, _| panic!("brief closure must not run in detailed mode"),
-            async |_, _| Ok::<_, Infallible>(vec![("b".to_owned(), json!(1)), ("a".to_owned(), json!(2))]),
+            async |_| panic!("brief closure must not run in detailed mode"),
+            async |_| Ok::<_, Infallible>(vec![("b".to_owned(), json!(1)), ("a".to_owned(), json!(2))]),
         )
         .await
         .expect("infallible");

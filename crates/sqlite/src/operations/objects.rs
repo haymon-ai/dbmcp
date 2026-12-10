@@ -29,32 +29,29 @@ impl SqliteBackend {
         let search = search.as_deref();
         match kind {
             ObjectKind::Table => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::tables::names(&self.connection, page, pattern).await,
-                    async |page, pattern| queries::tables::details(&self.connection, page, pattern).await,
+                    async |page| queries::tables::names(&self.connection, page, search).await,
+                    async |page| queries::tables::details(&self.connection, page, search).await,
                 )
                 .await
             }
             ObjectKind::View => {
                 names_only("view", search, detail)?;
-                listing::paginate(cursor, page_size, async |page| {
+                listing::names(cursor, page_size, async |page| {
                     queries::views::names(&self.connection, page).await
                 })
                 .await
-                .map(|(names, next_cursor)| ListObjectsResponse::brief(names, next_cursor))
             }
             ObjectKind::Trigger => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::triggers::names(&self.connection, page, pattern).await,
-                    async |page, pattern| queries::triggers::details(&self.connection, page, pattern).await,
+                    async |page| queries::triggers::names(&self.connection, page, search).await,
+                    async |page| queries::triggers::details(&self.connection, page, search).await,
                 )
                 .await
             }

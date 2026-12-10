@@ -33,72 +33,62 @@ impl PostgresBackend {
         let search = search.as_deref();
         match kind {
             ObjectKind::Table => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::tables::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::tables::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::tables::names(&self.connection, page, search, database).await,
+                    async |page| queries::tables::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
             ObjectKind::View => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::views::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::views::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::views::names(&self.connection, page, search, database).await,
+                    async |page| queries::views::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
             ObjectKind::MaterializedView => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| {
-                        queries::materialized_views::names(&self.connection, page, pattern, database).await
-                    },
-                    async |page, pattern| {
-                        queries::materialized_views::details(&self.connection, page, pattern, database).await
-                    },
+                    async |page| queries::materialized_views::names(&self.connection, page, search, database).await,
+                    async |page| queries::materialized_views::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
             ObjectKind::Trigger => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::triggers::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::triggers::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::triggers::names(&self.connection, page, search, database).await,
+                    async |page| queries::triggers::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
             ObjectKind::Function => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::functions::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::functions::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::functions::names(&self.connection, page, search, database).await,
+                    async |page| queries::functions::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
             ObjectKind::Procedure => {
-                listing::list_objects(
+                listing::objects(
                     cursor,
                     page_size,
-                    search,
                     detail,
-                    async |page, pattern| queries::procedures::names(&self.connection, page, pattern, database).await,
-                    async |page, pattern| queries::procedures::details(&self.connection, page, pattern, database).await,
+                    async |page| queries::procedures::names(&self.connection, page, search, database).await,
+                    async |page| queries::procedures::details(&self.connection, page, search, database).await,
                 )
                 .await
             }
@@ -115,11 +105,10 @@ impl PostgresBackend {
                     .into());
                 }
                 // Server-wide catalog: the default pool lists every database.
-                listing::paginate(cursor, page_size, async |page| {
+                listing::names(cursor, page_size, async |page| {
                     queries::databases::names(&self.connection, page).await
                 })
                 .await
-                .map(|(names, next_cursor)| ListObjectsResponse::brief(names, next_cursor))
             }
         }
         .map_err(Into::into)
