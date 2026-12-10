@@ -382,7 +382,7 @@ impl MysqlBackend {
     ) -> Result<Enforced, ToolError> {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
-        validate_single_statement(sql, self.dialect())?;
+        validate_single_statement(sql, self.dialect)?;
         let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
         let backend = self.config.backend;
         let ran = self

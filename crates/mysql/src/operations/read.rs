@@ -54,7 +54,7 @@ impl MysqlBackend {
         cursor: Option<Cursor>,
         timeout: Option<u64>,
     ) -> Result<ReadResponse, ToolError> {
-        let kind = validate_read(&query, self.dialect())?;
+        let kind = validate_read(&query, self.dialect)?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 
@@ -63,7 +63,7 @@ impl MysqlBackend {
         let (sql, offset, size) = match kind {
             StatementKind::Select => {
                 let limit = u64::from(self.config.page_size) + 1;
-                match plan(&query, self.dialect(), limit, start) {
+                match plan(&query, self.dialect, limit, start) {
                     Page::Merged(sql) => (Cow::Owned(sql), 0, page_size),
                     Page::Skip => (Cow::Borrowed(query.as_str()), start, page_size),
                 }

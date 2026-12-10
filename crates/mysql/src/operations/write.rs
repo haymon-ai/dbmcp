@@ -36,7 +36,7 @@ impl MysqlBackend {
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
-        validate_write(&query, self.dialect())?;
+        validate_write(&query, self.dialect)?;
 
         let database = database.as_deref();
 

@@ -48,9 +48,9 @@ const TOOLS: &[ToolSpec<MysqlBackend>] = &[
 #[derive(Clone)]
 pub struct MysqlBackend {
     pub(crate) config: database::Config,
+    pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) redactor: Option<Redactor>,
-    /// PII settings with column rules; `None` without rules.
     pub(crate) policy: Option<privacy::Config>,
     tool_router: ToolRouter<Self>,
 }
@@ -79,22 +79,19 @@ impl MysqlBackend {
         database: &database::Config,
         privacy: Option<&privacy::Config>,
     ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+        let dialect = match database.backend {
+            database::Backend::Mariadb => Dialect::Mariadb,
+            _ => Dialect::Mysql,
+        };
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
             config: database.clone(),
+            dialect,
             connection: MysqlConnection::new(database, policy.is_some()),
             redactor: Redactor::from_config(privacy)?,
             policy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         })
-    }
-
-    /// Returns the dialect user SQL is validated under; always `MySQL`-family.
-    pub(crate) fn dialect(&self) -> Dialect {
-        match self.config.backend {
-            database::Backend::Mariadb => Dialect::Mariadb,
-            _ => Dialect::Mysql,
-        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
