@@ -1,6 +1,6 @@
 //! Column-rules (`privacy.rules`) policy planner for `dbmcp`.
 //!
-//! Backends reach SQL lineage only through this crate. An [`Analysis`]
+//! Backends reach SQL lineage and `dbmcp-privacy` only through this crate. An [`Analysis`]
 //! analyzes one statement, asking the backend for each relation it names
 //! that the catalog lacks; the backend looks the names up on its own
 //! connection and passes back an [`Entry`] for each. The finished
@@ -78,6 +78,7 @@ mod relation;
 #[cfg(test)]
 mod tests;
 
+pub use dbmcp_privacy::{MaybeRedact, Redactor, RedactorInitError, ShapeError};
 pub use dbmcp_sql_lineage::{
     Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, Withheld,
     WrittenName,

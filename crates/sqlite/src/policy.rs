@@ -387,8 +387,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_policy::{NamePart, Unfit};
-    use dbmcp_privacy::ShapeError;
+    use dbmcp_policy::{NamePart, ShapeError, Unfit};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;

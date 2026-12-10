@@ -3,8 +3,7 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced};
-use dbmcp_privacy::{MaybeRedact, Redactor};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor, RedactorInitError};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
@@ -73,12 +72,8 @@ impl MysqlBackend {
     /// lazy pool) and the MCP tool router. No network I/O happens here.
     /// # Errors
     ///
-    /// Returns the [`dbmcp_privacy::RedactorInitError`] from
-    /// [`dbmcp_privacy::Redactor::from_config`] (fail-closed startup).
-    pub fn new(
-        database: &database::Config,
-        privacy: Option<&privacy::Config>,
-    ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
+    pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
