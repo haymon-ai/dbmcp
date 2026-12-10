@@ -6,11 +6,9 @@
 //! `SQLITE_OPEN_READONLY`, so `SQLite` itself rejects every write.
 //! A progress handler interrupts statements that outlive the query timeout.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use dbmcp_sql::support::{self, Line};
+use dbmcp_sql::support::{self, Line, Report};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
 use futures_util::TryStreamExt as _;
@@ -21,7 +19,7 @@ use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePool, SqliteQueryResult};
 use sqlx::{Executor as _, SqlStr};
 use sqlx_json::RowExt as _;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::queries;
 
@@ -188,29 +186,21 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
     }
     let backend = config.backend;
-    let checked = Arc::new(AtomicBool::new(false));
     pool_ops = pool_ops.after_connect(move |conn, _meta| {
-        let checked = Arc::clone(&checked);
         Box::pin(async move {
-            if checked.load(Ordering::Acquire) {
+            if support::settled() {
                 return Ok(());
             }
             let Ok(version) = queries::session::version(&mut *conn).await else {
                 debug!("could not read the SQLite version; checking again on the next connection");
                 return Ok(());
             };
-            if checked.swap(true, Ordering::AcqRel) {
-                return Ok(());
-            }
-            let Some(line) = Line::parse(&version) else {
-                debug!("could not parse the SQLite version; skipping the version tier check");
-                return Ok(());
-            };
-            let tier = support::classify(backend, line, None, false);
-            support::observe(backend, line, &tier);
-            if let Some(warning) = tier.warning(rules) {
-                warn!("{warning}");
-            }
+            let report = Line::parse(&version).map_or(Report::Unparsed, |line| Report::Classified {
+                line,
+                variant: None,
+                pre_release: false,
+            });
+            support::report(backend, rules, report);
             Ok(())
         })
     });

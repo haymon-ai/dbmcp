@@ -5,17 +5,16 @@
 //! which composes one [`MysqlConnection`] as a field.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
-use dbmcp_sql::support::{self, Variant};
+use dbmcp_sql::support::{self, Report, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
 use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlSslMode};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::flavour::{self, BackendMismatch};
 use crate::lexical;
@@ -32,8 +31,6 @@ const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) struct MysqlConnection {
     config: database::Config,
     pools: Cache<String, MySqlPool>,
-    /// Set once a connection read the server version, shared by every pool.
-    checked: Arc<AtomicBool>,
     /// Whether `privacy.rules` exist, for the version tier warning.
     rules: bool,
 }
@@ -62,7 +59,6 @@ impl MysqlConnection {
         Self {
             config: config.clone(),
             pools,
-            checked: Arc::new(AtomicBool::new(false)),
             rules,
         }
     }
@@ -94,17 +90,14 @@ impl MysqlConnection {
     /// options into a single lazy pool that establishes connections on
     /// first use. In read-only mode every new connection runs
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
-    /// through any [`Connection`] method. Until `checked` is set, a new
-    /// connection also reads the server version: it warns on a
-    /// [`BackendMismatch`], else when the server is outside the Supported
-    /// tier. That check never fails the connection.
+    /// through any [`Connection`] method. A new connection also runs
+    /// [`check_version`], which never fails it.
     ///
     /// Unless read-only, a connection whose default database is no longer
     /// `database` when it returns to the pool is closed, so a `USE` the
     /// validator missed never reaches a later call.
     fn lazy_pool(&self, database: &str) -> MySqlPool {
         let config = &self.config;
-        let checked = Arc::clone(&self.checked);
         let mut conn_ops = MySqlConnectOptions::new()
             .host(&config.host)
             .port(config.port)
@@ -151,12 +144,11 @@ impl MysqlConnection {
         let backend = config.backend;
         let rules = self.rules;
         pool_ops = pool_ops.after_connect(move |conn, _meta| {
-            let checked = Arc::clone(&checked);
             Box::pin(async move {
                 if read_only {
                     queries::session::read_only(&mut *conn).await?;
                 }
-                check_version(conn, &checked, backend, rules).await;
+                check_version(conn, backend, rules).await;
                 Ok(())
             })
         });
@@ -193,17 +185,9 @@ fn same_database(found: Option<&[u8]>, expected: &str, lower_case: i64) -> bool 
     }
 }
 
-/// Warns once per process on a [`BackendMismatch`] or a server outside Supported.
-///
-/// Sets `checked` only once every read succeeded, so a failed read or probe
-/// leaves the check to the next connection.
-async fn check_version(
-    conn: &mut sqlx::MySqlConnection,
-    checked: &AtomicBool,
-    backend: database::Backend,
-    rules: bool,
-) {
-    if checked.load(Ordering::Acquire) {
+/// Reads the server version for [`support::report`].
+async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Backend, rules: bool) {
+    if support::settled() {
         return;
     }
     let Ok(version) = queries::session::version(&mut *conn).await else {
@@ -211,8 +195,8 @@ async fn check_version(
         return;
     };
     let server = flavour::of(&version);
-    let message = if server != backend {
-        Some(
+    let report = if server != backend {
+        Report::Mismatch(
             BackendMismatch {
                 configured: backend,
                 server,
@@ -231,18 +215,15 @@ async fn check_version(
             },
             None => None,
         };
-        let tier = support::classify(backend, line, variant, false);
-        support::observe(backend, line, &tier);
-        tier.warning(rules)
+        Report::Classified {
+            line,
+            variant,
+            pre_release: false,
+        }
     } else {
-        debug!("could not parse the server version; skipping the version tier check");
-        None
+        Report::Unparsed
     };
-    if !checked.swap(true, Ordering::AcqRel)
-        && let Some(message) = message
-    {
-        warn!("{message}");
-    }
+    support::report(backend, rules, report);
 }
 
 impl Connection for MysqlConnection {
