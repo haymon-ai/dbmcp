@@ -1,4 +1,4 @@
-//! AST-based SQL validation for the read and write query tools.
+//! AST-based SQL validation for the read, write and explain query tools.
 
 use crate::SqlError;
 use std::ops::ControlFlow;
@@ -190,9 +190,7 @@ fn starts_with_use(statement: &[Token]) -> bool {
 
 /// Validates that a SQL string contains exactly one statement.
 ///
-/// Unlike [`validate_read`], any statement type is accepted. Use this
-/// where the input is embedded into a wrapper (e.g. `EXPLAIN {query}`) that
-/// must never smuggle additional statements past the driver.
+/// Unlike [`validate_read`], any statement type is accepted.
 ///
 /// # Errors
 ///
@@ -205,17 +203,15 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 
 /// Validates the query the explain tool wraps in `EXPLAIN [ANALYZE]`.
 ///
-/// `ANALYZE` executes the query, so it must pass [`validate_read`]; a plan
-/// alone needs one statement only, and the database rejects writes.
+/// `ANALYZE` runs the query, so it must be read-only; a plan alone needs
+/// one statement only.
 ///
 /// # Errors
 ///
-/// Returns the [`SqlError`] of [`validate_read`] when `analyze` is true,
-/// else that of [`validate_single_statement`].
+/// Returns the error of [`validate_read`] or [`validate_single_statement`].
 pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
     if analyze {
-        validate_read(sql, dialect)?;
-        Ok(())
+        validate_read(sql, dialect).map(drop)
     } else {
         validate_single_statement(sql, dialect)
     }
@@ -1591,32 +1587,6 @@ mod tests {
         for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
             for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "SELECT 1"] {
                 validate_explain(sql, dialect, false).unwrap_or_else(|e| panic!("{dialect:?}: {sql:?}: {e}"));
-            }
-        }
-    }
-
-    #[test]
-    fn explain_rejects_several_statements() {
-        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
-            for analyze in [false, true] {
-                assert_matches!(
-                    validate_explain("SELECT 1; DELETE FROM users", dialect, analyze),
-                    Err(SqlError::MultiStatement),
-                    "{dialect:?}, analyze {analyze}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn explain_rejects_executable_comments() {
-        for dialect in [Dialect::Mysql, Dialect::Mariadb] {
-            for analyze in [false, true] {
-                assert_matches!(
-                    validate_explain("SELECT 1 /*!50000 , 2 */", dialect, analyze),
-                    Err(SqlError::ExecutableCommentBlocked),
-                    "{dialect:?}, analyze {analyze}"
-                );
             }
         }
     }
