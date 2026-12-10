@@ -4,7 +4,7 @@ use dbmcp_policy::Access;
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::{ExplainResponse, resolve_timeout};
 use dbmcp_sql::Dialect;
-use dbmcp_sql::validation::{validate_read, validate_single_statement};
+use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
 use crate::PostgresBackend;
@@ -42,11 +42,7 @@ impl PostgresBackend {
         analyze: bool,
         timeout: Option<u64>,
     ) -> Result<ExplainResponse, ToolError> {
-        if analyze {
-            let _ = validate_read(&query, Dialect::Postgres)?;
-        } else {
-            validate_single_statement(&query, Dialect::Postgres)?;
-        }
+        validate_explain(&query, Dialect::Postgres, analyze)?;
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
 

@@ -1,4 +1,4 @@
-//! AST-based SQL validation for the read and write query tools.
+//! AST-based SQL validation for the read, write and explain query tools.
 
 use crate::SqlError;
 use std::ops::ControlFlow;
@@ -190,9 +190,7 @@ fn starts_with_use(statement: &[Token]) -> bool {
 
 /// Validates that a SQL string contains exactly one statement.
 ///
-/// Unlike [`validate_read`], any statement type is accepted. Use this
-/// where the input is embedded into a wrapper (e.g. `EXPLAIN {query}`) that
-/// must never smuggle additional statements past the driver.
+/// Unlike [`validate_read`], any statement type is accepted.
 ///
 /// # Errors
 ///
@@ -201,6 +199,22 @@ fn starts_with_use(statement: &[Token]) -> bool {
 pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))?;
     Ok(())
+}
+
+/// Validates the query the explain tool wraps in `EXPLAIN [ANALYZE]`.
+///
+/// `ANALYZE` runs the query, so it must be read-only; a plan alone needs
+/// one statement only.
+///
+/// # Errors
+///
+/// Returns the error of [`validate_read`] or [`validate_single_statement`].
+pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
+    if analyze {
+        validate_read(sql, dialect).map(drop)
+    } else {
+        validate_single_statement(sql, dialect)
+    }
 }
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
@@ -1550,6 +1564,31 @@ mod tests {
             validate_read("EXPLAIN ANALYZE SELECT LOAD_FILE('/etc/passwd')", Dialect::Mysql),
             Err(SqlError::LoadFileBlocked)
         );
+    }
+
+    // === explain tool ===
+
+    #[test]
+    fn explain_analyze_rejects_writes() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres] {
+            for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "DROP TABLE users"] {
+                assert_matches!(
+                    validate_explain(sql, dialect, true),
+                    Err(SqlError::ReadOnlyViolation),
+                    "{dialect:?}: {sql:?}"
+                );
+            }
+            validate_explain("SELECT * FROM users", dialect, true).expect("query is valid");
+        }
+    }
+
+    #[test]
+    fn explain_without_analyze_allows_writes() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
+            for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "SELECT 1"] {
+                validate_explain(sql, dialect, false).unwrap_or_else(|e| panic!("{dialect:?}: {sql:?}: {e}"));
+            }
+        }
     }
 
     #[test]

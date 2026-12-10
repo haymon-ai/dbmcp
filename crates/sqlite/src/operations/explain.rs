@@ -4,7 +4,7 @@ use dbmcp_policy::Access;
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::ExplainResponse;
 use dbmcp_sql::Dialect;
-use dbmcp_sql::validation::validate_single_statement;
+use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
 use crate::SqliteBackend;
@@ -28,7 +28,7 @@ impl SqliteBackend {
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     pub async fn explain(&self, ExplainRequest { query }: ExplainRequest) -> Result<ExplainResponse, ToolError> {
-        validate_single_statement(&query, Dialect::Sqlite)?;
+        validate_explain(&query, Dialect::Sqlite, false)?;
 
         let explain_sql = queries::explain::statement(&query);
 
