@@ -522,12 +522,9 @@ async fn test_server_timeout_mapped_under_zero() {
         return;
     }
     let backend = single_connection_backend(0);
-    backend
-        .write("SET SESSION max_statement_time = 1".into(), None)
-        .await
-        .expect("session timeout set");
-
-    let result = backend.read(slow_sql("qt_mapped_zero"), None, None, None).await;
+    // A write's session ends with its call: set the timeout in the same call.
+    let sql = format!("SET SESSION max_statement_time = 1; {}", slow_sql("qt_mapped_zero"));
+    let result = backend.write(sql, None).await;
     assert_timed_out(&backend, result, "qt_mapped_zero").await;
 }
 
