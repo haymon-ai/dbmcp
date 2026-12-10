@@ -288,4 +288,7 @@ pub(super) const WITHHELD: &[(&str, Withheld)] = &[
     ("row_count", Withheld::State),
     ("benchmark", Withheld::Delay),
     ("sleep", Withheld::Delay),
+    ("rand", Withheld::Advances),
+    ("uuid", Withheld::Advances),
+    ("uuid_short", Withheld::Advances),
 ];

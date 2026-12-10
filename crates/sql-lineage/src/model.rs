@@ -149,6 +149,8 @@ pub enum Withheld {
     State,
     /// It delays the statement, so its duration can carry a value.
     Delay,
+    /// It advances generator state or a counter that later calls read.
+    Advances,
 }
 
 impl Withheld {
@@ -158,6 +160,7 @@ impl Withheld {
         match self {
             Self::State => "it reports state outside the statement",
             Self::Delay => "it delays the statement",
+            Self::Advances => "it advances state that later calls read",
         }
     }
 }
