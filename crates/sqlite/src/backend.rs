@@ -3,8 +3,7 @@
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced};
-use dbmcp_privacy::{MaybeRedact, Redactor};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
@@ -63,12 +62,12 @@ impl SqliteBackend {
     /// lazy pool) and the MCP tool router. No file I/O happens here.
     /// # Errors
     ///
-    /// Returns the [`dbmcp_privacy::RedactorInitError`] from
-    /// [`dbmcp_privacy::Redactor::from_config`] (fail-closed startup).
+    /// Returns the [`dbmcp_policy::RedactorInitError`] from
+    /// [`dbmcp_policy::Redactor::from_config`] (fail-closed startup).
     pub fn new(
         database: &database::Config,
         privacy: Option<&privacy::Config>,
-    ) -> Result<Self, dbmcp_privacy::RedactorInitError> {
+    ) -> Result<Self, dbmcp_policy::RedactorInitError> {
         let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
         Ok(Self {
             config: database.clone(),

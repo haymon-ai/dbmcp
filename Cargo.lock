@@ -1026,7 +1026,6 @@ version = "0.24.0"
 dependencies = [
  "dbmcp-miniglob",
  "dbmcp-policy",
- "dbmcp-privacy",
  "dbmcp-server",
  "dbmcp-sql",
  "dbmcp-truncate",
@@ -1078,7 +1077,6 @@ version = "0.24.0"
 dependencies = [
  "dbmcp-miniglob",
  "dbmcp-policy",
- "dbmcp-privacy",
  "dbmcp-server",
  "dbmcp-sql",
  "dbmcp-truncate",
@@ -1179,7 +1177,6 @@ version = "0.24.0"
 dependencies = [
  "dbmcp-miniglob",
  "dbmcp-policy",
- "dbmcp-privacy",
  "dbmcp-server",
  "dbmcp-sql",
  "dbmcp-truncate",
