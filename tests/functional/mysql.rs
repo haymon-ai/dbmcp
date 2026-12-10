@@ -1100,6 +1100,77 @@ async fn test_write_query_hidden_use_does_not_stick_to_the_connection() {
 }
 
 #[tokio::test]
+async fn test_write_session_variables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend
+        .write(
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0".into(),
+            None,
+        )
+        .await
+        .expect("SET runs");
+
+    let response = backend
+        .read("SELECT @@SESSION.autocommit AS v".into(), None, None, None)
+        .await
+        .expect("a later read sees the default sql_mode");
+    assert_eq!(response.rows[0]["v"], 1, "autocommit must be back on");
+}
+
+#[tokio::test]
+async fn test_write_user_variables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend.write("SET @leak = 42".into(), None).await.expect("SET runs");
+
+    let response = backend
+        .read("SELECT @leak AS v".into(), None, None, None)
+        .await
+        .expect("SELECT @leak runs");
+    assert_eq!(response.rows[0]["v"], Value::Null, "@leak must be unset");
+}
+
+#[tokio::test]
+async fn test_write_temporary_tables_do_not_reach_later_calls() {
+    let backend = single_connection_backend(0);
+    backend
+        .write("CREATE TEMPORARY TABLE leak_probe (id INT)".into(), None)
+        .await
+        .expect("CREATE TEMPORARY TABLE runs");
+
+    let error = backend
+        .write("DROP TEMPORARY TABLE leak_probe".into(), None)
+        .await
+        .expect_err("the temporary table must be gone");
+    assert!(error.to_string().contains("leak_probe"), "{error}");
+}
+
+#[tokio::test]
+async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
+    let backend = MysqlBackend::new(
+        &single_connection_config(0),
+        Some(&privacy::Config {
+            key: Some(PRIVACY_TEST_KEY.into()),
+            rules: privacy::Rules::new(standard_rules()),
+            ..privacy::Config::default()
+        }),
+    )
+    .expect("backend builds");
+    let session = async || {
+        ruled_read(&backend, "SELECT CONNECTION_ID() AS id")
+            .await
+            .expect("read")[0]["id"]
+            .clone()
+    };
+
+    let before = session().await;
+    backend
+        .write("DELETE FROM audit WHERE 1 = 0".into(), None)
+        .await
+        .expect("ruled write runs");
+    assert_ne!(session().await, before, "the write's session must not be reused");
+}
+
+#[tokio::test]
 async fn test_explain_query_cross_database() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 

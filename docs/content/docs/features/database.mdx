@@ -73,8 +73,10 @@ The reset is always on and has no setting. It runs in every mode, also after hea
 
 If the reset fails, or does not finish within 2 s, <Dbmcp /> closes the connection and logs a `warn` with the SQLSTATE `code` (or an error `kind`) only, never the error text, which can quote values. The tool call that used the connection is not affected.
 
+On MySQL and MariaDB, <Dbmcp /> closes the connection a `write` call used instead of returning it to the pool, and the pool opens a new one when it needs it. The server ends the session: it rolls back an open transaction, releases table locks and `GET_LOCK()` locks, and drops temporary tables, user variables and session settings, such as a `SET SESSION sql_mode`. This costs one new connection per `write` call (with [SSH](/features/ssh-tunnel), one new channel through the tunnel). Connections that `read`, `explain` and `objects` used go back to the pool without a reset.
+
 > **Limitations**:
 > - `DISCARD ALL` does not clear state that extensions and procedural languages keep in the server process: `dblink` named connections, the `postgres_fdw` connection cache, PL/Python `GD` and `SD`, PL/Perl `%_SHARED`, and libraries loaded with `LOAD`. A later tool call, also from another HTTP client, can see this state.
-> - MySQL and MariaDB do not reset sessions yet ([#571](https://github.com/haymon-ai/dbmcp/issues/571)).
+> - MySQL and MariaDB do not reset the session after `read`, `explain` and `objects` calls yet ([#571](https://github.com/haymon-ai/dbmcp/issues/571)).
 > - PgBouncer and Supavisor in transaction mode cannot isolate tool calls: the reset runs on whatever server connection is free. Use session mode.
 > - Supavisor with `txn_mode_leak_action: error` refuses each reset, so each connection closes after one tool call and logs a warning.

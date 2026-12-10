@@ -248,6 +248,9 @@ async fn check_version(
 impl Connection for MysqlConnection {
     type DB = sqlx::MySql;
 
+    /// sqlx cannot send `COM_RESET_CONNECTION`; closing ends the session on the server.
+    const CLOSE_AFTER_WRITE: bool = true;
+
     async fn pool(&self, target: Option<&str>) -> sqlx::Pool<Self::DB> {
         let database = match target {
             Some(name) if !name.is_empty() => name,
