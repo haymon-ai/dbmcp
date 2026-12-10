@@ -12,11 +12,10 @@
 //! error, hard after any other failure.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
-use dbmcp_sql::support::{self, Line, Variant};
+use dbmcp_sql::support::{self, Line, Report, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
@@ -43,8 +42,6 @@ const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) struct PostgresConnection {
     config: database::Config,
     pools: Cache<String, PgPool>,
-    /// Set once a connection read the server version, shared by every pool.
-    checked: Arc<AtomicBool>,
     /// Whether `privacy.rules` exist, for the version tier warning.
     rules: bool,
 }
@@ -73,7 +70,6 @@ impl PostgresConnection {
         Self {
             config: config.clone(),
             pools,
-            checked: Arc::new(AtomicBool::new(false)),
             rules,
         }
     }
@@ -114,9 +110,7 @@ impl Connection for PostgresConnection {
         };
 
         self.pools
-            .get_with_by_ref(database, async {
-                create_lazy_pool(&self.config, database, Arc::clone(&self.checked), self.rules)
-            })
+            .get_with_by_ref(database, async { create_lazy_pool(&self.config, database, self.rules) })
             .await
     }
 
@@ -167,7 +161,7 @@ impl Connection for PostgresConnection {
 /// [`Connection`] method. Also warns once
 /// when the server is outside Supported; that check never fails the
 /// connection.
-fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<AtomicBool>, rules: bool) -> PgPool {
+fn create_lazy_pool(config: &database::Config, database: &str, rules: bool) -> PgPool {
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
         .port(config.port)
@@ -213,12 +207,11 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
     let backend = config.backend;
     let read_only = config.read_only;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
-        let checked = Arc::clone(&checked);
         Box::pin(async move {
             if read_only {
                 queries::session::read_only(&mut *conn).await?;
             }
-            check_version(conn, &checked, backend, rules).await;
+            check_version(conn, backend, rules).await;
             Ok(())
         })
     });
@@ -234,12 +227,12 @@ fn create_lazy_pool(config: &database::Config, database: &str, checked: Arc<Atom
     pool_ops.connect_lazy_with(conn_ops)
 }
 
-/// Warns once per process when the server is outside Supported.
+/// Reports the server line, any fork, and pre-release to [`support::report`] until the check is settled.
 ///
-/// Sets `checked` only once every read succeeded, so a failed read or probe
-/// leaves the check to the next connection.
-async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, backend: database::Backend, rules: bool) {
-    if checked.load(Ordering::Acquire) {
+/// A failed read or probe reports nothing, leaving the check to the next
+/// connection.
+async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend, rules: bool) {
+    if support::settled() {
         return;
     }
     let Some(num) = conn.server_version_num() else {
@@ -260,15 +253,12 @@ async fn check_version(conn: &mut sqlx::PgConnection, checked: &AtomicBool, back
             }
         },
     };
-    if checked.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let line = Line::from_version_num(num);
-    let tier = support::classify(backend, line, variant, version::pre_release(&text));
-    support::observe(backend, line, &tier);
-    if let Some(warning) = tier.warning(rules) {
-        warn!("{warning}");
-    }
+    let report = Report::Classified {
+        line: Line::from_version_num(num),
+        variant,
+        pre_release: version::pre_release(&text),
+    };
+    support::report(backend, rules, report);
 }
 
 /// Runs `reset` for at most [`RESET_TIMEOUT`]; tells sqlx how to treat the connection.
@@ -482,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_lazy_pool_returns_idle_pool() {
-        let pool = create_lazy_pool(&base_config(), "mydb", Arc::default(), false);
+        let pool = create_lazy_pool(&base_config(), "mydb", false);
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
