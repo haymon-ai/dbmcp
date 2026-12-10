@@ -8,6 +8,7 @@ use sqlparser::ast::{
     AccessExpr, Expr, Function, Ident, ObjectName, Query, Select, Statement, TableFactor, Value, ValueWithSpan, Visit,
     Visitor,
 };
+use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenizerError, Whitespace};
 
@@ -129,27 +130,62 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
 /// Validates SQL for the write tool, rejecting `USE`.
 ///
 /// `USE` would change the database of a pooled connection for later
-/// queries. Every other statement is allowed. SQL that fails to parse passes
-/// through, so the database reports its own error for syntax the parser
-/// does not know (e.g. `MySQL` routine bodies, `DO`). Only `MySQL` and
+/// queries. The SQL is not parsed, so the database reports its own error for
+/// syntax the parser does not know (e.g. `MySQL` routine bodies, `DO`).
+/// Instead the tokens, executable comments (`/*! … */`, `/*M! … */`)
+/// expanded, are split at `;` and any part starting with `USE` is refused;
+/// the server refuses `USE` inside stored programs anyway. Only `MySQL` and
 /// `MariaDB` have `USE`, so only their write tool calls this. Comments the
 /// server reads otherwise are rejected first, so they cannot hide a `USE`.
 ///
 /// # Errors
 ///
-/// Returns [`SqlError::UnreadableCharacter`] for SQL the server reads
-/// otherwise, or [`SqlError::UseBlocked`] if any parsed statement is `USE`.
+/// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
+/// [`SqlError::UnreadableCharacter`] for SQL the server reads otherwise,
+/// or [`SqlError::UseBlocked`] if any statement starts with `USE`.
 pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
-    if has_hints(dialect) && unreadable(sql, dialect).unwrap_or(false) {
-        return Err(SqlError::UnreadableCharacter);
+    let parse_error = |e: TokenizerError| SqlError::Parse(format!("SQL parse error: {e}"));
+    let mut tokens = dialect.tokenize(sql).map_err(parse_error)?;
+    if has_hints(dialect) {
+        tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
+        if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
+            return Err(SqlError::UnreadableCharacter);
+        }
     }
-    let Ok(statements) = Parser::parse_sql(dialect.parser(), sql) else {
-        return Ok(());
-    };
-    if statements.iter().any(|stmt| matches!(stmt, Statement::Use(_))) {
+    if tokens.split(|token| *token == Token::SemiColon).any(starts_with_use) {
         return Err(SqlError::UseBlocked);
     }
     Ok(())
+}
+
+/// Replaces each `/*M! … */` comment with its tokens, as the tokenizer does for `/*! … */`.
+fn expand_mariadb_hints(tokens: Vec<Token>, dialect: Dialect) -> Result<Vec<Token>, TokenizerError> {
+    let mut expanded = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if let Token::Whitespace(Whitespace::MultiLineComment(comment)) = &token
+            && let Some(hint) = comment.strip_prefix("M!").or_else(|| comment.strip_prefix("m!"))
+        {
+            expanded.extend(dialect.tokenize(hint.trim_start_matches(|c: char| c.is_ascii_digit()))?);
+        } else {
+            expanded.push(token);
+        }
+    }
+    Ok(expanded)
+}
+
+/// Reports whether `pair` is a `#` or `--` comment that an executable comment's `*/` ended.
+///
+/// The server ends such a comment only at a newline, so it reads past the `*/`.
+fn is_cut_comment(pair: &[Token]) -> bool {
+    matches!(pair, [Token::Whitespace(Whitespace::SingleLineComment { .. }), next] if *next != Token::Whitespace(Whitespace::Newline))
+}
+
+/// Reports whether the first token of `statement` that is not whitespace is `USE`.
+fn starts_with_use(statement: &[Token]) -> bool {
+    matches!(
+        statement.iter().find(|token| !matches!(token, Token::Whitespace(_))),
+        Some(Token::Word(word)) if word.keyword == Keyword::USE
+    )
 }
 
 /// Validates that a SQL string contains exactly one statement.
@@ -834,6 +870,60 @@ mod tests {
             validate_write("DO 1", Dialect::Mysql).is_ok(),
             "unparseable SQL passes through"
         );
+    }
+
+    #[test]
+    fn write_rejects_use_beside_unparseable_statements() {
+        for sql in [
+            "DO 1; USE other",
+            "USE other; DO 1",
+            "DO 1;\n  -- note\n  use `other`",
+            "DO 1; /*!50000 USE other */",
+        ] {
+            assert_matches!(
+                validate_write(sql, Dialect::Mysql),
+                Err(SqlError::UseBlocked),
+                "{sql:?}"
+            );
+        }
+        assert_matches!(
+            validate_write("DO 1; USE other; SELECT 'unterminated", Dialect::Mysql),
+            Err(SqlError::Parse(_))
+        );
+        assert!(validate_write("DO 1; SELECT 'USE other'", Dialect::Mysql).is_ok());
+        assert!(validate_write("DO 1; /* USE other */ SELECT 1", Dialect::Mysql).is_ok());
+        assert!(validate_write("DO 1; SELECT `use` FROM t", Dialect::Mysql).is_ok());
+    }
+
+    #[test]
+    fn write_rejects_use_in_mariadb_executable_comments() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+            for sql in [
+                "DO 1; /*M! USE other */",
+                "INSERT INTO t VALUES (1); /*M!100100 use other */",
+                "DO 1; /* plain */ /*m! USE other */",
+            ] {
+                assert_matches!(validate_write(sql, dialect), Err(SqlError::UseBlocked), "{sql:?}");
+            }
+            assert!(validate_write("/*M!999999\\- enable the sandbox mode */ DO 1", dialect).is_ok());
+        }
+    }
+
+    #[test]
+    fn write_rejects_line_comments_cut_by_executable_comments() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb] {
+            for sql in [
+                "SELECT 1 /*M! # */ , 'x\n*/; USE other; -- '",
+                "SELECT 1 /*!50000 -- */ , 'x\n*/; USE other; -- '",
+            ] {
+                assert_matches!(
+                    validate_write(sql, dialect),
+                    Err(SqlError::UnreadableCharacter),
+                    "{sql:?}"
+                );
+            }
+            assert!(validate_write("DO 1 /*M! # x\n */ -- end", dialect).is_ok());
+        }
     }
 
     // === Comment bypass attacks ===
