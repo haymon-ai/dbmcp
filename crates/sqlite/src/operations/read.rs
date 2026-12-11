@@ -27,11 +27,13 @@ impl SqliteBackend {
     /// Returns an invalid-params error if [`resolve_timeout`] rejects `timeout`.
     /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
-    /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`, or
+    /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
+    /// [`SqlError::PragmaBlocked`] for a `PRAGMA` outside the read allowlist, or
     /// [`SqlError::Query`] if the backend reports an error. With column
     /// rules, also the policy's rejection or a withheld database error.
     ///
     /// [`SqlError::DiagnosticsBlocked`]: dbmcp_sql::SqlError::DiagnosticsBlocked
+    /// [`SqlError::PragmaBlocked`]: dbmcp_sql::SqlError::PragmaBlocked
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked

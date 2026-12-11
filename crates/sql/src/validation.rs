@@ -18,7 +18,7 @@ pub enum StatementKind {
     /// `SELECT`, `WITH ... SELECT`, or compound queries (`UNION`/`INTERSECT`/`EXCEPT`).
     /// Composable inside a subquery wrap with an appended `LIMIT` / `OFFSET`.
     Select,
-    /// `SHOW`, `DESC` / `DESCRIBE`, or `EXPLAIN` — read-only but not
+    /// `SHOW`, `DESC` / `DESCRIBE`, `EXPLAIN`, or a `SQLite` `PRAGMA` — read-only but not
     /// composable as a subquery source. Returned in a single response.
     NonSelect,
 }
@@ -41,6 +41,7 @@ pub enum StatementKind {
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
+/// 8. On `SQLite`, a `PRAGMA` only in a listed read form
 ///
 /// Returns the classified [`StatementKind`] on success so callers that
 /// paginate can dispatch `Select` to a paged fetch and route `NonSelect`
@@ -61,10 +62,97 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
         return Err(SqlError::IntoOutfileBlocked);
     }
 
+    if dialect == Dialect::Sqlite
+        && let Some(pragma) = sqlite_pragma(trimmed)
+    {
+        return pragma;
+    }
+
     // Must be exactly one statement
     let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadOnlyViolation)?;
 
     classify(&stmt, trimmed, dialect, true)
+}
+
+/// `SQLite` pragmas `read` runs in bare form, where they only report.
+const PRAGMA_READS: &[&str] = &[
+    // Database header
+    "user_version",
+    "application_id",
+    "schema_version",
+    "data_version",
+    "freelist_count",
+    "page_count",
+    "page_size",
+    "encoding",
+    "journal_mode",
+    "foreign_keys",
+    "auto_vacuum",
+    // Lists
+    "database_list",
+    "collation_list",
+    "function_list",
+    "module_list",
+    "pragma_list",
+    "compile_options",
+    "table_list",
+];
+
+/// `SQLite` pragmas `read` runs with one name argument, where they only report.
+const PRAGMA_NAME_READS: &[&str] = &[
+    "table_info",
+    "table_xinfo",
+    "index_info",
+    "index_xinfo",
+    "index_list",
+    "foreign_key_list",
+    "table_list",
+];
+
+/// Checks a `SQLite` `PRAGMA` against the read allowlist; `None` if `sql` is no `PRAGMA`.
+///
+/// Matches tokens, since the parser rejects an identifier argument. Only
+/// `PRAGMA [schema.]name` with a name from [`PRAGMA_READS`], or
+/// `PRAGMA [schema.]name(arg)` with one from [`PRAGMA_NAME_READS`] and a
+/// name or string `arg`, passes; `SQLite` reads `name = arg` as `name(arg)`.
+fn sqlite_pragma(sql: &str) -> Option<Result<StatementKind, SqlError>> {
+    if !sql
+        .as_bytes()
+        .windows(6)
+        .any(|word| word.eq_ignore_ascii_case(b"PRAGMA"))
+    {
+        return None;
+    }
+    let tokens = Dialect::Sqlite.tokenize(sql).ok()?;
+    let words: Vec<&Token> = tokens
+        .iter()
+        .filter(|token| !matches!(token, Token::Whitespace(_)))
+        .collect();
+    let [Token::Word(pragma), rest @ ..] = words.as_slice() else {
+        return None;
+    };
+    if pragma.keyword != Keyword::PRAGMA {
+        return None;
+    }
+    let rest = rest.strip_suffix(&[&Token::SemiColon]).unwrap_or(rest);
+    if rest.contains(&&Token::SemiColon) {
+        return Some(Err(SqlError::MultiStatement));
+    }
+    let rest = match rest {
+        [Token::Word(_), Token::Period, rest @ ..] => rest,
+        _ => rest,
+    };
+    let listed = |list: &[&str], name: &str| list.iter().any(|read| name.eq_ignore_ascii_case(read));
+    Some(match rest {
+        [Token::Word(name)] if listed(PRAGMA_READS, &name.value) => Ok(StatementKind::NonSelect),
+        [
+            Token::Word(name),
+            Token::LParen,
+            Token::Word(_) | Token::SingleQuotedString(_) | Token::DoubleQuotedString(_),
+            Token::RParen,
+        ] if listed(PRAGMA_NAME_READS, &name.value) => Ok(StatementKind::NonSelect),
+        _ => Err(SqlError::PragmaBlocked),
+    })
 }
 
 /// Checks that `stmt`, parsed from `sql`, is read-only and classifies it.
@@ -111,6 +199,7 @@ fn classify(stmt: &Statement, sql: &str, dialect: Dialect, runs: bool) -> Result
         }
         Statement::ExplainTable { .. } => Ok(StatementKind::NonSelect),
         Statement::Use(_) => Err(SqlError::UseBlocked),
+        Statement::Pragma { .. } => Err(SqlError::PragmaBlocked),
         _ => Err(SqlError::ReadOnlyViolation),
     }
 }
@@ -212,6 +301,9 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
     if analyze {
         return validate_read(sql, dialect).map(drop);
+    }
+    if dialect == Dialect::Sqlite && sqlite_pragma(sql).is_some() {
+        return Err(SqlError::PragmaBlocked);
     }
     match parse_one(sql, dialect)? {
         Statement::Pragma { .. } => Err(SqlError::PragmaBlocked),
@@ -386,6 +478,7 @@ const DANGEROUS_FUNCTIONS: &[&str] = &[
     "readfile",
     "writefile",
     "load_extension",
+    "pragma_optimize", // runs ANALYZE
 ];
 
 /// Function name prefixes blocked in addition to [`DANGEROUS_FUNCTIONS`].
@@ -536,6 +629,11 @@ impl Visitor for DangerousFunctionChecker {
                 name, args: Some(_), ..
             }
             | TableFactor::Function { name, .. } => stop(dangerous_function(name)),
+            // `SQLite` also runs a pragma function without parentheses.
+            TableFactor::Table { name, args: None, .. } if self.dialect == Dialect::Sqlite => stop(
+                dangerous_function(name)
+                    .filter(|error| matches!(error, SqlError::DangerousFunctionBlocked(f) if f.starts_with("pragma_"))),
+            ),
             _ => ControlFlow::Continue(()),
         }
     }
@@ -1617,6 +1715,148 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sqlite_read_allows_bare_pragma_reads() {
+        for name in [
+            "user_version",
+            "application_id",
+            "schema_version",
+            "data_version",
+            "freelist_count",
+            "page_count",
+            "page_size",
+            "encoding",
+            "journal_mode",
+            "foreign_keys",
+            "auto_vacuum",
+            "database_list",
+            "collation_list",
+            "function_list",
+            "module_list",
+            "pragma_list",
+            "compile_options",
+            "table_list",
+            "main.user_version;",
+        ] {
+            let sql = format!("PRAGMA {name}");
+            assert_eq!(
+                validate_read(&sql, Dialect::Sqlite).ok(),
+                Some(StatementKind::NonSelect),
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_read_allows_pragma_reads_of_a_name() {
+        for sql in [
+            "PRAGMA table_info(users)",
+            "PRAGMA table_info('users')",
+            "PRAGMA table_info(\"users\")",
+            "PRAGMA table_info([users])",
+            "PRAGMA table_info(`users`)",
+            "PRAGMA main.table_info(users)",
+            "pragma Index_List ( users ) ;",
+            "/* columns */ PRAGMA foreign_key_list(orders) -- done",
+            "PRAGMA table_list(users)",
+            "PRAGMA table_xinfo(users)",
+            "PRAGMA index_info(idx_users_email)",
+            "PRAGMA index_xinfo(idx_users_email)",
+        ] {
+            assert_eq!(
+                validate_read(sql, Dialect::Sqlite).ok(),
+                Some(StatementKind::NonSelect),
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_read_refuses_malformed_pragma_reads() {
+        for sql in [
+            "PRAGMA table_info(1)",
+            "PRAGMA table_info(users, orders)",
+            "PRAGMA table_info()",
+            "PRAGMA table_info(users) users",
+            "PRAGMA table_info = users",
+            "PRAGMA a.b.user_version",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Sqlite),
+                Err(SqlError::PragmaBlocked),
+                "{sql:?}"
+            );
+        }
+        assert_matches!(
+            validate_read("PRAGMA user_version; DROP TABLE users", Dialect::Sqlite),
+            Err(SqlError::MultiStatement)
+        );
+    }
+
+    #[test]
+    fn sqlite_read_refuses_pragma_optimize_function() {
+        for sql in [
+            "SELECT * FROM pragma_optimize(0x10002)",
+            "SELECT * FROM pragma_optimize",
+            "SELECT * FROM main.PRAGMA_OPTIMIZE",
+            "SELECT 1 WHERE EXISTS (SELECT * FROM pragma_optimize)",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Sqlite),
+                Err(SqlError::DangerousFunctionBlocked(name)) if name == "pragma_optimize",
+                "{sql:?}"
+            );
+        }
+        for sql in [
+            "SELECT * FROM pragma_table_info('users')",
+            "SELECT * FROM dblink_targets",
+            "SELECT * FROM load_file",
+            "WITH setval AS (SELECT 1) SELECT * FROM setval",
+        ] {
+            assert_eq!(
+                validate_read(sql, Dialect::Sqlite).ok(),
+                Some(StatementKind::Select),
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_read_refuses_other_pragmas() {
+        for sql in [
+            "PRAGMA user_version = 5",
+            "PRAGMA user_version(5)",
+            "PRAGMA query_only(0)",
+            "PRAGMA journal_mode(WAL)",
+            "PRAGMA foreign_keys = ON",
+            "PRAGMA hard_heap_limit = 1",
+            "PRAGMA case_sensitive_like = 1",
+            "PRAGMA optimize",
+            "PRAGMA wal_checkpoint(TRUNCATE)",
+            "PRAGMA shrink_memory",
+            "PRAGMA integrity_check",
+            "PRAGMA nosuch",
+            "PRAGMA table_info",
+            "PRAGMA",
+            "EXPLAIN PRAGMA user_version",
+            "EXPLAIN QUERY PLAN PRAGMA user_version",
+        ] {
+            assert_matches!(
+                validate_read(sql, Dialect::Sqlite),
+                Err(SqlError::PragmaBlocked),
+                "{sql:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_explain_rejects_pragmas_the_parser_cannot_read() {
+        assert_matches!(
+            validate_explain("PRAGMA table_info(users)", Dialect::Sqlite, false),
+            Err(SqlError::PragmaBlocked)
+        );
     }
 
     #[test]

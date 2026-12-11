@@ -27,6 +27,9 @@ The `read` tool enforces AST-based SQL validation as defence-in-depth. Only the 
 - `SHOW` — view database and table metadata
 - `DESCRIBE` / `DESC` — inspect table structure
 - `EXPLAIN` — view query execution plans
+- `PRAGMA` (SQLite) — only the reads listed below
+
+On SQLite, `read` runs these pragmas in bare form (`PRAGMA user_version`): `user_version`, `application_id`, `schema_version`, `data_version`, `freelist_count`, `page_count`, `page_size`, `encoding`, `journal_mode`, `foreign_keys`, `auto_vacuum`, `database_list`, `collation_list`, `function_list`, `module_list`, `pragma_list`, `compile_options`, and `table_list`. These take one table or index name (`PRAGMA table_info(users)`): `table_info`, `table_xinfo`, `index_info`, `index_xinfo`, `index_list`, `foreign_key_list`, and `table_list`. An optional schema prefix (`PRAGMA main.table_info(users)`) is allowed. Every other pragma or form is refused, including `name = value` and any other argument: in SQLite, `name(value)` and `name = value` mean the same. The read-only file open and `query_only` stop file writes, but not pragmas that change connection or process settings, such as `case_sensitive_like` or `hard_heap_limit`, so the list is the only guard against those. While [column rules](/privacy/rules) exist, every `PRAGMA` is refused.
 
 `USE` is rejected, in `read` and in `write`: it would change the database of a pooled connection for later queries. Pass the `database` argument to target another database.
 
@@ -58,6 +61,7 @@ SQLite has no read-only transactions. Instead, in read-only mode the database fi
 - PostgreSQL functions that run SQL passed as text (`query_to_xml*`, `ts_stat`, `ts_rewrite`, extension `crosstab`, `crosstab2` to `crosstab4`, `connectby`, `xpath_table`) or an open cursor's query (`cursor_to_xml*`), plus `set_config`, the function form of `SET`
 - PostgreSQL functions that run SQL in another session, outside the read-only transaction: `dblink*` and `pg_background*`
 - PostgreSQL functions that touch server files: `pg_read_file`, `pg_stat_file`, every `pg_ls_*` directory listing, and adminpack's `pg_file_*` (the rollback does not undo their writes)
+- SQLite `pragma_optimize`, with or without parentheses: it runs `ANALYZE`
 
 > **Limitation**: Validation sees only direct calls. Calls made inside user-defined functions (PL/pgSQL `EXECUTE`, MySQL and MariaDB stored functions, `sys` schema routines and views that call them) can still take locks or change session state. While [column rules](/privacy/rules) exist, every user-defined function is refused.
 

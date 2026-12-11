@@ -10,6 +10,7 @@ Use when:
 <when_not_to_use>
 - Running actual queries → use `read`, or `write` for data changes (not available in read-only mode)
 - Checking table structure → use objects with `detail: "full"`
+- PRAGMA statements are refused here; run the allowed PRAGMA reads through `read`
 </when_not_to_use>
 
 <examples>
