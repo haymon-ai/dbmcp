@@ -197,30 +197,31 @@ fn starts_with_use(statement: &[Token]) -> bool {
 /// Returns [`SqlError::MultiStatement`] if the input holds more than one
 /// statement, or [`SqlError::Parse`] if it is empty or fails to parse.
 pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
-    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))?;
-    Ok(())
+    parse_one(sql, dialect).map(drop)
 }
 
 /// Validates the query the explain tool wraps in `EXPLAIN [ANALYZE]`.
 ///
 /// `ANALYZE` runs the query, so it must be read-only; a plan alone needs
-/// one statement that is not a `PRAGMA`: `SQLite` applies many pragmas
-/// while preparing the statement, so `EXPLAIN QUERY PLAN` does not stop them.
+/// one statement that is not a `PRAGMA`.
 ///
 /// # Errors
 ///
-/// Returns the error of [`validate_read`] when `analyze` is set, otherwise
-/// [`SqlError::PragmaBlocked`] for a `PRAGMA` and the error of
-/// [`validate_single_statement`] for any other query.
+/// Returns the error of [`validate_read`] or [`validate_single_statement`],
+/// or [`SqlError::PragmaBlocked`] for a `PRAGMA`.
 pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
     if analyze {
         return validate_read(sql, dialect).map(drop);
     }
-    match parse_single(sql.trim(), dialect)? {
-        Some(Statement::Pragma { .. }) => Err(SqlError::PragmaBlocked),
-        Some(_) => Ok(()),
-        None => Err(SqlError::Parse("Query must contain a statement".into())),
+    match parse_one(sql, dialect)? {
+        Statement::Pragma { .. } => Err(SqlError::PragmaBlocked),
+        _ => Ok(()),
     }
+}
+
+/// Parses `sql` and returns its only statement, rejecting empty input.
+fn parse_one(sql: &str, dialect: Dialect) -> Result<Statement, SqlError> {
+    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))
 }
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
