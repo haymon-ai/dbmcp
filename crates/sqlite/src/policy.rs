@@ -387,7 +387,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_policy::{NamePart, ShapeError, Unfit};
+    use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
@@ -465,9 +465,8 @@ mod tests {
                 read_only,
                 ..database::Config::default()
             },
-            Some(&privacy),
-        )
-        .expect("backend builds");
+            Privacy::from_config(Some(&privacy)).expect("privacy builds"),
+        );
         if !read_only {
             sqlx::raw_sql(SETUP)
                 .execute(&backend.connection.pool(None).await)

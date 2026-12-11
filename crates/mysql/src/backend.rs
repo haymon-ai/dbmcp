@@ -3,7 +3,7 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor, RedactorInitError};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy, Redactor};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
@@ -70,23 +70,21 @@ impl MysqlBackend {
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router. No network I/O happens here.
-    /// # Errors
-    ///
-    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
-    pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
+    #[must_use]
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         };
-        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
-        Ok(Self {
+        let (redactor, policy) = privacy.into_parts();
+        Self {
             config: database.clone(),
             dialect,
             connection: MysqlConnection::new(database, policy.is_some()),
-            redactor: Redactor::from_config(privacy)?,
+            redactor,
             policy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
-        })
+        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
@@ -190,9 +188,8 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            None,
+            Privacy::from_config(None).expect("privacy builds"),
         )
-        .expect("backend builds in test")
     }
 
     /// Backend whose config pins a specific database name.
@@ -203,9 +200,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
+            Privacy::from_config(None).expect("privacy builds"),
         )
-        .expect("backend builds in test")
     }
 
     #[test]
@@ -213,13 +209,13 @@ mod tests {
         let with = |rules| {
             MysqlBackend::new(
                 &base_config(),
-                Some(&privacy::Config {
+                Privacy::from_config(Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
                     rules: privacy::Rules::new(rules),
                     ..privacy::Config::default()
-                }),
+                }))
+                .expect("privacy builds"),
             )
-            .expect("backend builds in test")
         };
         assert!(backend(false).policy.is_none());
         assert!(with(Vec::new()).policy.is_none());
@@ -297,9 +293,8 @@ mod tests {
                     read_only: false,
                     ..base_config()
                 },
-                None,
-            )
-            .expect("backend builds in test");
+                Privacy::from_config(None).expect("privacy builds"),
+            );
             let write = backend
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
                 .await

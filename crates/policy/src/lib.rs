@@ -63,6 +63,9 @@
 //! touches a database. Rejection messages name only catalog identifiers,
 //! never a rule's name, entity, or operator, nor a value.
 //!
+//! [`Privacy`] carries the redactor and the ruled `privacy` section into a
+//! backend; the composition root builds it once, so backends cannot fail to start.
+//!
 //! [`privacy::Config`]: dbmcp_types::privacy::Config
 //! [`Position`]: dbmcp_privacy::cells::Position
 
@@ -74,6 +77,7 @@ mod error;
 mod explain;
 mod plan;
 mod planned;
+mod privacy;
 mod relation;
 #[cfg(test)]
 mod tests;
@@ -89,4 +93,5 @@ pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Me
 pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
 pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit, Variable};
 pub use self::planned::Planned;
+pub use self::privacy::Privacy;
 pub use self::relation::RelationRef;

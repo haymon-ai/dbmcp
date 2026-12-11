@@ -176,6 +176,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 dbmcp-config = { workspace = true }
 dbmcp-miniglob = { workspace = true }
 dbmcp-mysql = { workspace = true }
+dbmcp-policy = { workspace = true }
 dbmcp-postgres = { workspace = true }
 dbmcp-server = { workspace = true }
 dbmcp-sql = { workspace = true }

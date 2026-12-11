@@ -5,6 +5,7 @@
 mod common;
 
 use dbmcp_mysql::MysqlBackend;
+use dbmcp_policy::Privacy;
 use dbmcp_server::Server;
 use dbmcp_types::database;
 
@@ -23,7 +24,10 @@ fn server(read_only: bool, pinned: bool) -> Server<MysqlBackend> {
         read_only,
         ..database::Config::default()
     };
-    Server::new(MysqlBackend::new(&database, None).expect("backend builds"))
+    Server::new(MysqlBackend::new(
+        &database,
+        Privacy::from_config(None).expect("privacy builds"),
+    ))
 }
 
 #[tokio::test]

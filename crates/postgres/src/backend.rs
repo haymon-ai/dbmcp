@@ -3,7 +3,7 @@
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor, RedactorInitError};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy, Redactor};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
@@ -73,18 +73,16 @@ impl PostgresBackend {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
     /// tool router. No network I/O happens here.
-    /// # Errors
-    ///
-    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
-    pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
-        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
-        Ok(Self {
+    #[must_use]
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+        let (redactor, policy) = privacy.into_parts();
+        Self {
             config: database.clone(),
             connection: PostgresConnection::new(database, policy.is_some()),
-            redactor: Redactor::from_config(privacy)?,
+            redactor,
             policy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
-        })
+        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
@@ -185,9 +183,8 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            None,
+            Privacy::from_config(None).expect("privacy builds"),
         )
-        .expect("backend builds in test")
     }
 
     /// Backend whose config pins a specific database name.
@@ -198,9 +195,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
+            Privacy::from_config(None).expect("privacy builds"),
         )
-        .expect("backend builds in test")
     }
 
     #[tokio::test]
@@ -210,9 +206,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
-        )
-        .expect("backend builds in test");
+            Privacy::from_config(None).expect("privacy builds"),
+        );
         assert_eq!(backend.connection.default_database_name(), "mydb");
     }
 

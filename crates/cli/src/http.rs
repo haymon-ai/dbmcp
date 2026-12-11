@@ -191,6 +191,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
+    use dbmcp_policy::Privacy;
     use dbmcp_sqlite::SqliteBackend;
     use dbmcp_types::database;
     use secrecy::SecretString;
@@ -223,7 +224,10 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(SqliteBackend::new(&sqlite_memory_db_config(), None).expect("server builds in test"));
+        let server = Server::new(SqliteBackend::new(
+            &sqlite_memory_db_config(),
+            Privacy::from_config(None).expect("privacy builds"),
+        ));
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }

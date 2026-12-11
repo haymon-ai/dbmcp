@@ -89,7 +89,7 @@ mod tests {
     use std::collections::HashMap;
 
     use dbmcp_config::LoadOptions;
-    use dbmcp_sqlite::RedactorInitError;
+    use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
     use dbmcp_types::{database, privacy, telemetry};
 
