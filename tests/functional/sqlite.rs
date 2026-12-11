@@ -303,6 +303,30 @@ async fn test_explain_query_multi_statement_blocked() {
 }
 
 #[tokio::test]
+async fn test_explain_query_pragma_blocked() {
+    let backend = backend(false);
+    for query in ["PRAGMA case_sensitive_like=1", "PRAGMA hard_heap_limit=123456789"] {
+        let error = backend
+            .explain(ExplainRequest { query: query.into() })
+            .await
+            .expect_err("explain must refuse a PRAGMA");
+        assert!(
+            error.to_string().contains("PRAGMA statements are not allowed"),
+            "{query}: {error}"
+        );
+    }
+
+    let check = ReadRequest {
+        query: "SELECT 'a' LIKE 'A' AS ci, (SELECT hard_heap_limit FROM pragma_hard_heap_limit) AS hhl".into(),
+        cursor: None,
+        timeout: None,
+    };
+    let rows = backend.read(check).await.expect("settings query runs").rows;
+    assert_eq!(rows[0]["ci"], 1, "case_sensitive_like must stay off");
+    assert_eq!(rows[0]["hhl"], 0, "hard_heap_limit must stay unset");
+}
+
+#[tokio::test]
 async fn test_read_query_explain_write_blocked() {
     let backend = backend(false);
     for sql in [
