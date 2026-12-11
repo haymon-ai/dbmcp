@@ -42,8 +42,6 @@ const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) struct PostgresConnection {
     config: database::Config,
     pools: Cache<String, PgPool>,
-    /// Whether `privacy.rules` exist, for the version tier warning.
-    rules: bool,
 }
 
 impl std::fmt::Debug for PostgresConnection {
@@ -59,7 +57,7 @@ impl PostgresConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    pub(crate) fn new(config: &database::Config, rules: bool) -> Self {
+    pub(crate) fn new(config: &database::Config) -> Self {
         info!(
             "PostgreSQL lazy connection pool created (max size: {})",
             config.max_pool_size
@@ -70,7 +68,6 @@ impl PostgresConnection {
         Self {
             config: config.clone(),
             pools,
-            rules,
         }
     }
 
@@ -110,7 +107,7 @@ impl Connection for PostgresConnection {
         };
 
         self.pools
-            .get_with_by_ref(database, async { create_lazy_pool(&self.config, database, self.rules) })
+            .get_with_by_ref(database, async { create_lazy_pool(&self.config, database) })
             .await
     }
 
@@ -161,7 +158,7 @@ impl Connection for PostgresConnection {
 /// [`Connection`] method. Also warns once
 /// when the server is outside Supported; that check never fails the
 /// connection.
-fn create_lazy_pool(config: &database::Config, database: &str, rules: bool) -> PgPool {
+fn create_lazy_pool(config: &database::Config, database: &str) -> PgPool {
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
         .port(config.port)
@@ -211,7 +208,7 @@ fn create_lazy_pool(config: &database::Config, database: &str, rules: bool) -> P
             if read_only {
                 queries::session::read_only(&mut *conn).await?;
             }
-            check_version(conn, backend, rules).await;
+            check_version(conn, backend).await;
             Ok(())
         })
     });
@@ -228,7 +225,7 @@ fn create_lazy_pool(config: &database::Config, database: &str, rules: bool) -> P
 }
 
 /// Reads the server version for [`support::report`].
-async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend, rules: bool) {
+async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend) {
     if support::settled() {
         return;
     }
@@ -255,7 +252,7 @@ async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend
         variant,
         pre_release: version::pre_release(&text),
     };
-    support::report(backend, rules, report);
+    support::report(backend, report);
 }
 
 /// Runs `reset` for at most [`RESET_TIMEOUT`]; tells sqlx how to treat the connection.
@@ -469,31 +466,28 @@ mod tests {
 
     #[tokio::test]
     async fn create_lazy_pool_returns_idle_pool() {
-        let pool = create_lazy_pool(&base_config(), "mydb", false);
+        let pool = create_lazy_pool(&base_config(), "mydb");
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
     #[tokio::test]
     async fn default_database_name_derived_from_config() {
-        let connection = PostgresConnection::new(&base_config(), false);
+        let connection = PostgresConnection::new(&base_config());
         assert_eq!(connection.default_database_name(), "mydb");
     }
 
     #[tokio::test]
     async fn defaults_db_to_username_when_name_missing() {
-        let connection = PostgresConnection::new(
-            &database::Config {
-                name: None,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = PostgresConnection::new(&database::Config {
+            name: None,
+            ..base_config()
+        });
         assert_eq!(connection.default_database_name(), "pgadmin");
     }
 
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pools() {
-        let connection = PostgresConnection::new(&base_config(), false);
+        let connection = PostgresConnection::new(&base_config());
         connection.pool(Some("a")).await;
         connection.pool(Some("b")).await;
         connection.shutdown().await;
@@ -502,7 +496,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_lookup_reuses_the_cached_pool() {
-        let connection = PostgresConnection::new(&base_config(), false);
+        let connection = PostgresConnection::new(&base_config());
         let first = connection.pool(Some("a")).await;
         let second = connection.pool(Some("a")).await;
         connection.pools.run_pending_tasks().await;
@@ -514,7 +508,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_database_pool_stays_open_when_the_cache_is_full_of_hot_pools() {
-        let connection = PostgresConnection::new(&base_config(), false);
+        let connection = PostgresConnection::new(&base_config());
         for _ in 0..5 {
             for i in 0..POOL_CACHE_CAPACITY {
                 connection.pool(Some(&format!("hot_{i}"))).await;
@@ -531,7 +525,7 @@ mod tests {
 
     #[tokio::test]
     async fn pool_cache_respects_capacity_const() {
-        let connection = PostgresConnection::new(&base_config(), false);
+        let connection = PostgresConnection::new(&base_config());
 
         // Insert one more pool than the cap; moka should evict the
         // oldest so the cached count stays at or below POOL_CACHE_CAPACITY.

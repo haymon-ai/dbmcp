@@ -74,7 +74,7 @@ impl PostgresBackend {
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         Self {
             config: database.clone(),
-            connection: PostgresConnection::new(database, privacy.ruled().is_some()),
+            connection: PostgresConnection::new(database),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         }

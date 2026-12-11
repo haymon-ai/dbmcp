@@ -31,17 +31,16 @@ A version becomes Supported in the first <Dbmcp /> release whose CI is green on 
 
 ## Other versions
 
-<Dbmcp /> never refuses a server because of its version. Outside Supported, it logs one `WARN` line per process, in every [privacy mode](/privacy#modes), from the first database connection that reads the server version. While [column rules](/privacy/rules) exist, the line adds that column-rule guarantees are not claimed. A Supported server logs nothing.
+<Dbmcp /> never refuses a server because of its version. Outside Supported, it logs one `WARN` line per process, in every [privacy mode](/privacy#modes), from the first database connection that reads the server version. The line ends by saying that [column-rule](/privacy/rules) guarantees are not claimed. A Supported server logs nothing.
 
 Example messages:
 
 | Server | Logged |
 |--------|--------|
-| A detected fork | `server is Aurora MySQL, an Unsupported fork` |
-| Newer than tested | `MySQL 27.4 is newer than the versions tested (Best effort); latest tested is 26.10` |
-| End of life or untested | `PostgreSQL 14 is not Supported (Best effort: end of life or untested); Supported: 15, 16, 17, 18, 19` |
-| A pre-release | `PostgreSQL 20 is a pre-release (Best effort)` |
-| Any of the above, with column rules | The same text, ending in `; column-rule guarantees not claimed` |
+| A detected fork | `server is Aurora MySQL, an Unsupported fork; column-rule guarantees not claimed` |
+| Newer than tested | `MySQL 27.4 is newer than the versions tested (Best effort); latest tested is 26.10; column-rule guarantees not claimed` |
+| End of life or untested | `PostgreSQL 14 is not Supported (Best effort: end of life or untested); Supported: 15, 16, 17, 18, 19; column-rule guarantees not claimed` |
+| A pre-release | `PostgreSQL 20 is a pre-release (Best effort); column-rule guarantees not claimed` |
 | Supported | Nothing |
 
 ### What is detected

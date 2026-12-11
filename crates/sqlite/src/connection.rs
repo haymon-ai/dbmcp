@@ -41,14 +41,12 @@ impl std::fmt::Debug for SqliteConnection {
 
 impl SqliteConnection {
     /// Builds the connection and its lazy pool.
-    ///
-    /// `rules` tells whether `privacy.rules` exist, for the version tier warning.
-    pub(crate) fn new(config: &database::Config, rules: bool) -> Self {
+    pub(crate) fn new(config: &database::Config) -> Self {
         info!("SQLite lazy connection pool created");
 
         Self {
             config: config.clone(),
-            pool: create_lazy_pool(config, rules),
+            pool: create_lazy_pool(config),
         }
     }
 
@@ -162,7 +160,7 @@ impl Connection for SqliteConnection {
 /// Otherwise switches `query_only` off on every acquire, undoing
 /// [`fetch_read_only`](Connection::fetch_read_only). Also warns once when
 /// the library is outside Supported; that check never fails the connection.
-fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
+fn create_lazy_pool(config: &database::Config) -> SqlitePool {
     let conn_ops = SqliteConnectOptions::new()
         .filename(config.name.as_deref().unwrap_or_default())
         .read_only(config.read_only)
@@ -200,7 +198,7 @@ fn create_lazy_pool(config: &database::Config, rules: bool) -> SqlitePool {
                 variant: None,
                 pre_release: false,
             });
-            support::report(backend, rules, report);
+            support::report(backend, report);
             Ok(())
         })
     });
@@ -227,19 +225,16 @@ mod tests {
 
     #[tokio::test]
     async fn create_lazy_pool_returns_idle_pool() {
-        let pool = create_lazy_pool(&base_config(), false);
+        let pool = create_lazy_pool(&base_config());
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
     #[tokio::test]
     async fn bundled_sqlite_is_supported() {
-        let pool = create_lazy_pool(
-            &database::Config {
-                name: Some(":memory:".into()),
-                ..base_config()
-            },
-            false,
-        );
+        let pool = create_lazy_pool(&database::Config {
+            name: Some(":memory:".into()),
+            ..base_config()
+        });
         let version: String = sqlx::query_scalar("SELECT sqlite_version()")
             .fetch_one(&pool)
             .await
@@ -253,25 +248,19 @@ mod tests {
 
     #[tokio::test]
     async fn ping_succeeds_on_memory_db() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            ..base_config()
+        });
         connection.ping().await.expect("in-memory database answers");
     }
 
     #[tokio::test]
     async fn ping_succeeds_while_connection_busy() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            ..base_config()
+        });
         let _busy = connection.pool.acquire().await.expect("acquire the single connection");
         tokio::time::timeout(Duration::from_millis(500), connection.ping())
             .await
@@ -281,26 +270,20 @@ mod tests {
 
     #[tokio::test]
     async fn ping_fails_on_missing_file() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some("/nonexistent-dbmcp-dir/missing.db".into()),
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some("/nonexistent-dbmcp-dir/missing.db".into()),
+            ..base_config()
+        });
         assert!(connection.ping().await.is_err(), "missing file must not ping");
     }
 
     #[tokio::test]
     async fn read_only_connection_rejects_writes() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                read_only: true,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            read_only: true,
+            ..base_config()
+        });
         let error = connection
             .execute_json("CREATE TABLE t (id INTEGER)", None, 0, |_| {})
             .await
@@ -370,14 +353,11 @@ mod tests {
 
     #[tokio::test]
     async fn read_json_reads_in_read_only_mode() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                read_only: true,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            read_only: true,
+            ..base_config()
+        });
         let mut rows = Vec::new();
         connection
             .read_json("SELECT 1 AS v", None, 0, |row| rows.push(row))
@@ -389,14 +369,11 @@ mod tests {
     #[tokio::test]
     async fn read_json_rejects_writes_in_read_only_mode() {
         // Without `query_only`, only the read-only file stops this write.
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                read_only: true,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            read_only: true,
+            ..base_config()
+        });
         let error = connection
             .read_json("CREATE TABLE t (id INTEGER)", None, 0, |_| {})
             .await
@@ -423,14 +400,11 @@ mod tests {
 
     #[tokio::test]
     async fn timed_out_statement_stops_and_frees_connection() {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                query_timeout: 1,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            query_timeout: 1,
+            ..base_config()
+        });
         assert_endless_times_out(&connection).await;
         // Each statement gets a fresh deadline.
         assert_endless_times_out(&connection).await;
@@ -447,7 +421,7 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pool() {
-        let connection = SqliteConnection::new(&base_config(), false);
+        let connection = SqliteConnection::new(&base_config());
         connection.shutdown().await;
         connection.shutdown().await;
     }
@@ -457,14 +431,11 @@ mod tests {
     /// The pool's single connection keeps the change count and rowid
     /// between statements, as in production.
     async fn memory_with_table() -> SqliteConnection {
-        let connection = SqliteConnection::new(
-            &database::Config {
-                name: Some(":memory:".into()),
-                read_only: false,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = SqliteConnection::new(&database::Config {
+            name: Some(":memory:".into()),
+            read_only: false,
+            ..base_config()
+        });
         connection
             .execute_json("CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER)", None, 0, |_| {})
             .await
