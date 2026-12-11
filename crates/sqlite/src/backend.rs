@@ -3,7 +3,7 @@
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
@@ -38,7 +38,6 @@ const TOOLS: &[ToolSpec<SqliteBackend>] = &[
 pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
-    /// The redactor and, when rules exist, the ruled `privacy` section.
     pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
@@ -62,7 +61,7 @@ impl SqliteBackend {
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         Self {
             config: database.clone(),
-            connection: SqliteConnection::new(database, privacy.policy().is_some()),
+            connection: SqliteConnection::new(database, privacy.ruled().is_some()),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
         }
@@ -85,8 +84,8 @@ impl SqliteBackend {
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = self.privacy.policy() {
-            return self.enforce(policy, sql, access, timeout_secs, window).await;
+        if let Some(ruled) = self.privacy.ruled() {
+            return self.enforce(ruled, sql, access, timeout_secs, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {

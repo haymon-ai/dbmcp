@@ -1,9 +1,10 @@
 //! Server construction and process lifecycle helpers.
 //!
-//! [`serve`] builds the [`Privacy`] state, starts the SSH tunnel when configured, maps the configured
-//! [`database::Backend`] onto its `MysqlBackend`, `PostgresBackend` or
-//! `SqliteBackend`, and serves it over the selected transport until the first
-//! shutdown signal from [`dbmcp_shutdown::signal`].
+//! [`serve`] builds the [`Privacy`] state, starts the SSH tunnel when
+//! configured, maps the configured [`database::Backend`] onto its
+//! `MysqlBackend`, `PostgresBackend` or `SqliteBackend`, and serves it over
+//! the selected transport until the first shutdown signal from
+//! [`dbmcp_shutdown::signal`].
 
 use std::borrow::Cow;
 use std::io::Write as _;
@@ -60,13 +61,14 @@ const _: () =
 /// set, it then starts the SSH tunnel and points the adapter at its
 /// loopback address. While the tunnel reports a failure, tool errors
 /// caused by an unreachable database gain a `(SSH tunnel: <cause>)` suffix
-/// before PII redaction; other errors are left alone. The pools and telemetry shut down on every exit path once
-/// the transport stops, including when it fails.
+/// before PII redaction; other errors are left alone. The pools and
+/// telemetry shut down on every exit path once the transport stops,
+/// including when it fails.
 ///
 /// # Errors
 ///
 /// Returns [`ErrorKind::Privacy`] when the redactor cannot be built (e.g. a
-/// fail-closed NER model load, checked before the SSH tunnel starts),
+/// fail-closed NER model load),
 /// [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
 /// [`ErrorKind::Bind`] when the HTTP listener cannot bind, and the
 /// transport's error when it fails to start or serve.
@@ -91,7 +93,6 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    // Before the tunnel, so a model that does not load opens no connection.
     let privacy = match Privacy::from_config(config.privacy.as_ref()) {
         Ok(privacy) => privacy,
         Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
@@ -104,10 +105,10 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        database::Backend::Sqlite => run(config, telemetry, tunnel, privacy, SqliteBackend::new).await,
-        database::Backend::Postgres => run(config, telemetry, tunnel, privacy, PostgresBackend::new).await,
+        database::Backend::Sqlite => run(config, telemetry, privacy, tunnel, SqliteBackend::new).await,
+        database::Backend::Postgres => run(config, telemetry, privacy, tunnel, PostgresBackend::new).await,
         database::Backend::Mysql | database::Backend::Mariadb => {
-            run(config, telemetry, tunnel, privacy, MysqlBackend::new).await
+            run(config, telemetry, privacy, tunnel, MysqlBackend::new).await
         }
     }
 }
@@ -116,8 +117,8 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
 async fn run<B: Backend>(
     config: &Config,
     telemetry: Telemetry,
-    tunnel: Option<TunnelHandle>,
     privacy: Privacy,
+    tunnel: Option<TunnelHandle>,
     factory: fn(&database::Config, Privacy) -> B,
 ) -> Result<(), ErrorKind> {
     let backend = {

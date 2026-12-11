@@ -24,7 +24,7 @@ use std::convert::Infallible;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Origin,
-    Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, Step, WrittenName, admit, settle,
+    Planned, Relation, RelationId, RelationKind, RelationRef, Ruled, Run, SourceRef, Step, WrittenName, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
@@ -65,7 +65,7 @@ struct Listed {
 }
 
 impl SqliteBackend {
-    /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
+    /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs. The window holds each row as a JSON
     /// array of its values; the kept rows come back redacted, as objects.
@@ -77,14 +77,15 @@ impl SqliteBackend {
     /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
-        policy: &privacy::Config,
+        ruled: Ruled<'_>,
         sql: &str,
         access: Access,
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
         let read_only = self.connection.read_only();
-        let admitted = admit(self.privacy.redactor(), access, read_only)?;
+        let admitted = ruled.admit(access, read_only)?;
+        let policy = ruled.policy();
         let ran = self
             .connection
             .with_connection(sql, None, timeout_secs, access == Access::Write, async |conn| {
@@ -827,12 +828,12 @@ mod tests {
 
     #[tokio::test]
     async fn policy_exists_only_with_rules() {
-        assert!(backend(false, rules_config()).await.privacy.policy().is_some());
+        assert!(backend(false, rules_config()).await.privacy.ruled().is_some());
         assert!(
             backend(false, privacy::Config::default())
                 .await
                 .privacy
-                .policy()
+                .ruled()
                 .is_none()
         );
     }

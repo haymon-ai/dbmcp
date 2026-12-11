@@ -59,7 +59,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> PostgresBackend {
 }
 
 fn backend_with(database: &database::Config) -> PostgresBackend {
-    PostgresBackend::new(database, Privacy::from_config(None).expect("privacy builds"))
+    PostgresBackend::new(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.

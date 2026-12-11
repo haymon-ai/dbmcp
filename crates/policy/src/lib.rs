@@ -64,7 +64,7 @@
 //! never a rule's name, entity, or operator, nor a value.
 //!
 //! [`Privacy`] carries the redactor and the ruled `privacy` section into a
-//! backend; the composition root builds it once, so backends cannot fail to start.
+//! backend.
 //!
 //! [`privacy::Config`]: dbmcp_types::privacy::Config
 //! [`Position`]: dbmcp_privacy::cells::Position
@@ -82,7 +82,7 @@ mod relation;
 #[cfg(test)]
 mod tests;
 
-pub use dbmcp_privacy::{MaybeRedact, Redactor, RedactorInitError, ShapeError};
+pub use dbmcp_privacy::{RedactorInitError, ShapeError};
 pub use dbmcp_sql_lineage::{
     Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, Withheld,
     WrittenName,
@@ -90,7 +90,7 @@ pub use dbmcp_sql_lineage::{
 
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
-pub use self::enforce::{Access, Admitted, Enforced, Executed, Run, Stop, admit, settle};
+pub use self::enforce::{Access, Admitted, Enforced, Executed, Ruled, Run, Stop, settle};
 pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit, Variable};
 pub use self::planned::Planned;
 pub use self::privacy::Privacy;

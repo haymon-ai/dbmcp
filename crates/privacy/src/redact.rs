@@ -425,43 +425,6 @@ impl Redactor {
     }
 }
 
-/// Redaction that passes values through when no redactor is set.
-///
-/// Centralizes the "redact when enabled, pass through when not" branch so
-/// each query tool calls one method instead of matching on the option;
-/// `dbmcp_policy::Privacy`, the field every backend holds, delegates to it.
-#[allow(async_fn_in_trait)]
-pub trait MaybeRedact {
-    /// Redacts `rows` when a redactor is present, else returns them unchanged.
-    ///
-    /// # Errors
-    ///
-    /// Propagates [`RedactionError`] from [`Redactor::redact_rows`].
-    async fn redact_rows(&self, rows: Vec<Value>) -> Result<Vec<Value>, RedactionError>;
-
-    /// Redacts a free-text message when a redactor is present, else returns it unchanged.
-    ///
-    /// Fails closed: if redaction fails, the [`RedactionError`] text replaces
-    /// the message so the unredacted text is never returned.
-    async fn redact_message(&self, message: &str) -> String;
-}
-
-impl MaybeRedact for Option<Redactor> {
-    async fn redact_rows(&self, rows: Vec<Value>) -> Result<Vec<Value>, RedactionError> {
-        match self {
-            Some(r) => r.redact_rows(rows).await,
-            None => Ok(rows),
-        }
-    }
-
-    async fn redact_message(&self, message: &str) -> String {
-        match self {
-            Some(r) => r.redact_message(message).await.unwrap_or_else(|e| e.to_string()),
-            None => message.to_owned(),
-        }
-    }
-}
-
 /// Emits one `tracing::info!` event when at least one span was rewritten.
 ///
 /// `row_count` is `Some` for row payloads (`pii.redacted`) and `None` for
@@ -1504,13 +1467,13 @@ mod tests {
     #[tokio::test]
     async fn rules_mode_leaves_error_text_unchanged() {
         let message = "Duplicate entry 'jane@doe.com' for key 'email'";
-        let redactor = Some(build(&rules_config()));
-        assert_eq!(redactor.redact_message(message).await, message);
+        let redactor = build(&rules_config());
+        assert_eq!(redactor.redact_message(message).await.expect("redacts"), message);
     }
 
     #[tokio::test]
     async fn rules_mode_leaves_rows_unchanged() {
-        let redactor = Some(build(&rules_config()));
+        let redactor = build(&rules_config());
         let out = redactor.redact_rows(vec![email_row()]).await.expect("passes through");
         assert_eq!(out, [email_row()]);
     }
@@ -1611,25 +1574,13 @@ mod tests {
             operator: privacy::Operator::Replace,
             ..privacy::Config::default()
         };
-        let r = Redactor::from_config(Some(&cfg)).expect("config ok");
-        let out = r.redact_message("Key (customer_name)=(Jane Doe) already exists.").await;
+        let r = Redactor::from_config(Some(&cfg)).expect("config ok").expect("redactor");
+        let out = r
+            .redact_message("Key (customer_name)=(Jane Doe) already exists.")
+            .await
+            .expect("redacts");
         assert!(out.contains("<PERSON>") && !out.contains("Jane"), "{out}");
         assert!(out.starts_with("Key (customer_name)=("), "{out}");
-    }
-
-    #[tokio::test]
-    async fn maybe_redact_none_passes_rows_through_unchanged() {
-        let redactor: Option<Redactor> = None;
-        let rows = vec![email_row()];
-        let out = redactor.redact_rows(rows.clone()).await.expect("none passes through");
-        assert_eq!(out, rows);
-    }
-
-    #[tokio::test]
-    async fn maybe_redact_some_redacts_like_the_inner_redactor() {
-        let redactor = Some(Redactor::with_defaults());
-        let out = redactor.redact_rows(vec![email_row()]).await.expect("some redacts");
-        assert_eq!(out[0]["msg"], "ping me at <EMAIL_ADDRESS>");
     }
 
     #[test]
@@ -1637,15 +1588,6 @@ mod tests {
         let text = "Duplicate entry 'jane@doe.com' for key 'email'";
         let out = Redactor::with_defaults().redact_text(text).expect("redacts");
         assert_eq!(out, "Duplicate entry '<EMAIL_ADDRESS>' for key 'email'");
-    }
-
-    #[tokio::test]
-    async fn maybe_redact_message_redacts_or_passes_through() {
-        let message = "no such table: jane@doe.com";
-        let none: Option<Redactor> = None;
-        assert_eq!(none.redact_message(message).await, message);
-        let some = Some(Redactor::with_defaults());
-        assert_eq!(some.redact_message(message).await, "no such table: <EMAIL_ADDRESS>");
     }
 
     #[test]

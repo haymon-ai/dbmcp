@@ -39,7 +39,7 @@ fn backend(read_only: bool) -> SqliteBackend {
 }
 
 fn backend_with(database: &database::Config) -> SqliteBackend {
-    SqliteBackend::new(database, Privacy::from_config(None).expect("privacy builds"))
+    SqliteBackend::new(database, Privacy::default())
 }
 
 fn backend_with_page_size(page_size: u16) -> SqliteBackend {

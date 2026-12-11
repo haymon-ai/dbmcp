@@ -66,7 +66,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> MysqlBackend {
 }
 
 fn backend_with(database: &database::Config) -> MysqlBackend {
-    MysqlBackend::new(database, Privacy::from_config(None).expect("privacy builds"))
+    MysqlBackend::new(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.

@@ -3,7 +3,7 @@
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
@@ -50,7 +50,6 @@ const TOOLS: &[ToolSpec<PostgresBackend>] = &[
 pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
-    /// The redactor and, when rules exist, the ruled `privacy` section.
     pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
@@ -75,7 +74,7 @@ impl PostgresBackend {
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         Self {
             config: database.clone(),
-            connection: PostgresConnection::new(database, privacy.policy().is_some()),
+            connection: PostgresConnection::new(database, privacy.ruled().is_some()),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         }
@@ -101,8 +100,8 @@ impl PostgresBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = self.privacy.policy() {
-            return self.enforce(policy, sql, access, timeout_secs, database, window).await;
+        if let Some(ruled) = self.privacy.ruled() {
+            return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {
@@ -179,7 +178,7 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            Privacy::from_config(None).expect("privacy builds"),
+            Privacy::default(),
         )
     }
 
@@ -191,7 +190,7 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            Privacy::from_config(None).expect("privacy builds"),
+            Privacy::default(),
         )
     }
 
@@ -202,7 +201,7 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            Privacy::from_config(None).expect("privacy builds"),
+            Privacy::default(),
         );
         assert_eq!(backend.connection.default_database_name(), "mydb");
     }

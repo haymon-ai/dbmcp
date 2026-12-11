@@ -3,7 +3,7 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
@@ -49,7 +49,6 @@ pub struct MysqlBackend {
     pub(crate) config: database::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
-    /// The redactor and, when rules exist, the ruled `privacy` section.
     pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
@@ -78,7 +77,7 @@ impl MysqlBackend {
         Self {
             config: database.clone(),
             dialect,
-            connection: MysqlConnection::new(database, privacy.policy().is_some()),
+            connection: MysqlConnection::new(database, privacy.ruled().is_some()),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         }
@@ -104,8 +103,8 @@ impl MysqlBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = self.privacy.policy() {
-            return self.enforce(policy, sql, access, timeout_secs, database, window).await;
+        if let Some(ruled) = self.privacy.ruled() {
+            return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {
@@ -186,7 +185,7 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            Privacy::from_config(None).expect("privacy builds"),
+            Privacy::default(),
         )
     }
 
@@ -198,7 +197,7 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            Privacy::from_config(None).expect("privacy builds"),
+            Privacy::default(),
         )
     }
 
@@ -215,8 +214,8 @@ mod tests {
                 .expect("privacy builds"),
             )
         };
-        assert!(backend(false).privacy.policy().is_none());
-        assert!(with(Vec::new()).privacy.policy().is_none());
+        assert!(backend(false).privacy.ruled().is_none());
+        assert!(with(Vec::new()).privacy.ruled().is_none());
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
             item: 0,
@@ -224,7 +223,7 @@ mod tests {
             entity: dbmcp_types::privacy::Entity::EmailAddress,
             operator: dbmcp_types::privacy::Operator::Mask,
         };
-        assert!(with(vec![rule]).privacy.policy().is_some());
+        assert!(with(vec![rule]).privacy.ruled().is_some());
     }
 
     fn tool_names(router: &ToolRouter<MysqlBackend>) -> Vec<String> {
@@ -291,7 +290,7 @@ mod tests {
                     read_only: false,
                     ..base_config()
                 },
-                Privacy::from_config(None).expect("privacy builds"),
+                Privacy::default(),
             );
             let write = backend
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)

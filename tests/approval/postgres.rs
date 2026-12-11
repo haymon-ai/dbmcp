@@ -25,10 +25,7 @@ fn server(read_only: bool, pinned: bool) -> Server<PostgresBackend> {
         read_only,
         ..database::Config::default()
     };
-    Server::new(PostgresBackend::new(
-        &database,
-        Privacy::from_config(None).expect("privacy builds"),
-    ))
+    Server::new(PostgresBackend::new(&database, Privacy::default()))
 }
 
 #[tokio::test]

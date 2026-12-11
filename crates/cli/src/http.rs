@@ -224,10 +224,7 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(SqliteBackend::new(
-            &sqlite_memory_db_config(),
-            Privacy::from_config(None).expect("privacy builds"),
-        ));
+        let server = Server::new(SqliteBackend::new(&sqlite_memory_db_config(), Privacy::default()));
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }
