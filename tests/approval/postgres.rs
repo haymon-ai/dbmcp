@@ -4,6 +4,7 @@
 
 mod common;
 
+use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresBackend;
 use dbmcp_server::Server;
 use dbmcp_types::database;
@@ -24,7 +25,7 @@ fn server(read_only: bool, pinned: bool) -> Server<PostgresBackend> {
         read_only,
         ..database::Config::default()
     };
-    Server::new(PostgresBackend::new(&database, None).expect("backend builds"))
+    Server::new(PostgresBackend::new(&database, Privacy::default()))
 }
 
 #[tokio::test]

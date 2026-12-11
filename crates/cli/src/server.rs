@@ -1,22 +1,24 @@
 //! Server construction and process lifecycle helpers.
 //!
-//! [`serve`] starts the SSH tunnel when configured, maps the configured
-//! [`database::Backend`] onto its `MysqlBackend`, `PostgresBackend` or
-//! `SqliteBackend`, and serves it over the selected transport until the first
-//! shutdown signal from [`dbmcp_shutdown::signal`].
+//! [`serve`] builds the [`Privacy`] state, starts the SSH tunnel when
+//! configured, maps the configured [`database::Backend`] onto its
+//! `MysqlBackend`, `PostgresBackend` or `SqliteBackend`, and serves it over
+//! the selected transport until the first shutdown signal from
+//! [`dbmcp_shutdown::signal`].
 
 use std::borrow::Cow;
 use std::io::Write as _;
 use std::time::Duration;
 
 use dbmcp_mysql::MysqlBackend;
+use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresBackend;
 use dbmcp_server::{Backend, ErrorContext, Server};
 use dbmcp_sql::support;
-use dbmcp_sqlite::{RedactorInitError, SqliteBackend};
+use dbmcp_sqlite::SqliteBackend;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
-use dbmcp_types::{Config, Transport, database, privacy};
+use dbmcp_types::{Config, Transport, database};
 use tracing::{info, warn};
 
 use crate::answer::Answer;
@@ -54,19 +56,22 @@ const _: () =
 /// database is unreachable. The caller is expected to pass a fully
 /// validated [`Config`].
 ///
-/// When `config.ssh` is set, starts the SSH tunnel first and points the
-/// adapter at its loopback address. While the tunnel reports a failure,
-/// tool errors caused by an unreachable database gain a
-/// `(SSH tunnel: <cause>)` suffix before PII redaction; other errors are
-/// left alone. The pools and telemetry shut down on every exit path once
-/// the transport stops, including when it fails.
+/// Builds the [`Privacy`] state before the SSH tunnel, so a model that
+/// does not load stops startup before any connection. When `config.ssh` is
+/// set, it then starts the SSH tunnel and points the adapter at its
+/// loopback address. While the tunnel reports a failure, tool errors
+/// caused by an unreachable database gain a `(SSH tunnel: <cause>)` suffix
+/// before PII redaction; other errors are left alone. The pools and
+/// telemetry shut down on every exit path once the transport stops,
+/// including when it fails.
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
-/// [`ErrorKind::Privacy`] when a backend fails to initialise (e.g. a
-/// fail-closed NER model load), [`ErrorKind::Bind`] when the HTTP listener
-/// cannot bind, and the transport's error when it fails to start or serve.
+/// Returns [`ErrorKind::Privacy`] when the redactor cannot be built (e.g. a
+/// fail-closed NER model load),
+/// [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
+/// [`ErrorKind::Bind`] when the HTTP listener cannot bind, and the
+/// transport's error when it fails to start or serve.
 ///
 /// # Panics
 ///
@@ -88,6 +93,10 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
+    let privacy = match Privacy::from_config(config.privacy.as_ref()) {
+        Ok(privacy) => privacy,
+        Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
+    };
     let tunnel = match &config.ssh {
         None => None,
         Some(ssh) => match Tunnel::start(ssh, &config.database.host, config.database.port).await {
@@ -96,10 +105,10 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        database::Backend::Sqlite => run(config, telemetry, tunnel, SqliteBackend::new).await,
-        database::Backend::Postgres => run(config, telemetry, tunnel, PostgresBackend::new).await,
+        database::Backend::Sqlite => run(config, telemetry, privacy, tunnel, SqliteBackend::new).await,
+        database::Backend::Postgres => run(config, telemetry, privacy, tunnel, PostgresBackend::new).await,
         database::Backend::Mysql | database::Backend::Mariadb => {
-            run(config, telemetry, tunnel, MysqlBackend::new).await
+            run(config, telemetry, privacy, tunnel, MysqlBackend::new).await
         }
     }
 }
@@ -108,8 +117,9 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
 async fn run<B: Backend>(
     config: &Config,
     telemetry: Telemetry,
+    privacy: Privacy,
     tunnel: Option<TunnelHandle>,
-    factory: fn(&database::Config, Option<&privacy::Config>) -> Result<B, RedactorInitError>,
+    factory: fn(&database::Config, Privacy) -> B,
 ) -> Result<(), ErrorKind> {
     let backend = {
         let mut database = Cow::Borrowed(&config.database);
@@ -119,14 +129,7 @@ async fn run<B: Backend>(
             database.host = local_addr.ip().to_string();
             database.port = local_addr.port();
         }
-        factory(&database, config.privacy.as_ref())
-    };
-    let backend = match backend {
-        Ok(backend) => backend,
-        Err(error) => {
-            drop(tunnel);
-            return fail(config, telemetry, ErrorKind::Privacy(error)).await;
-        }
+        factory(&database, privacy)
     };
     let mut server = Server::new(backend);
     if let Some(tunnel) = &tunnel {
@@ -240,7 +243,7 @@ mod tests {
                 ExitReason::Ssh,
             ),
             (
-                Err(ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner(
+                Err(ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner(
                     "model failed to load".into(),
                 ))),
                 ExitReason::Privacy,

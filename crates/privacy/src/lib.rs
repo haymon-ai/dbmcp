@@ -48,7 +48,7 @@ pub use crate::context::ContextSettings;
 pub use crate::error::{NerError, RedactionError, RedactorInitError, ShapeError};
 pub use crate::ner::NerEngine;
 pub use crate::operators::{ChunkCount, Operator};
-pub use crate::redact::{MaybeRedact, RedactionStats, Redactor};
+pub use crate::redact::{RedactionStats, Redactor};
 pub use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 pub use crate::score::{MAX_SCORE, Score};
 pub use crate::validation::ValidationOutcome;

@@ -3,11 +3,11 @@
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor, RedactorInitError};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
 
 use crate::connection::PostgresConnection;
@@ -50,9 +50,7 @@ const TOOLS: &[ToolSpec<PostgresBackend>] = &[
 pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
-    pub(crate) redactor: Option<Redactor>,
-    /// PII settings with column rules; `None` without rules.
-    pub(crate) policy: Option<privacy::Config>,
+    pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
 
@@ -60,8 +58,7 @@ impl std::fmt::Debug for PostgresBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PostgresBackend")
             .field("read_only", &self.config.read_only)
-            .field("redact_pii", &self.redactor.is_some())
-            .field("column_rules", &self.policy.is_some())
+            .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
     }
@@ -73,18 +70,14 @@ impl PostgresBackend {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
     /// tool router. No network I/O happens here.
-    /// # Errors
-    ///
-    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
-    pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
-        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
-        Ok(Self {
+    #[must_use]
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+        Self {
             config: database.clone(),
-            connection: PostgresConnection::new(database, policy.is_some()),
-            redactor: Redactor::from_config(privacy)?,
-            policy,
+            connection: PostgresConnection::new(database, privacy.ruled().is_some()),
+            privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
-        })
+        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
@@ -107,8 +100,8 @@ impl PostgresBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = &self.policy {
-            return self.enforce(policy, sql, access, timeout_secs, database, window).await;
+        if let Some(ruled) = self.privacy.ruled() {
+            return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {
@@ -124,7 +117,7 @@ impl PostgresBackend {
             }
         };
         let rows = self
-            .redactor
+            .privacy
             .redact_rows(std::mem::take(&mut window.items))
             .await
             .map_err(|error| SqlError::Redaction(error.to_string()))?;
@@ -151,7 +144,7 @@ impl Backend for PostgresBackend {
     }
 
     async fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message).await
+        self.privacy.redact_message(message).await
     }
 
     async fn ping(&self) -> bool {
@@ -185,9 +178,8 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            None,
+            Privacy::default(),
         )
-        .expect("backend builds in test")
     }
 
     /// Backend whose config pins a specific database name.
@@ -198,9 +190,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
+            Privacy::default(),
         )
-        .expect("backend builds in test")
     }
 
     #[tokio::test]
@@ -210,9 +201,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
-        )
-        .expect("backend builds in test");
+            Privacy::default(),
+        );
         assert_eq!(backend.connection.default_database_name(), "mydb");
     }
 

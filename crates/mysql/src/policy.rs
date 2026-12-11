@@ -35,8 +35,8 @@ use std::collections::BTreeMap;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Origin,
-    Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, StatementKind, Step, Variable,
-    WrittenName, admit, settle,
+    Planned, Relation, RelationId, RelationKind, RelationRef, Ruled, Run, SourceRef, StatementKind, Step, Variable,
+    WrittenName, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
@@ -358,7 +358,7 @@ struct Owner {
 }
 
 impl MysqlBackend {
-    /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
+    /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// The window holds raw rows as JSON arrays; the kept rows return redacted, as objects.
     ///
@@ -368,12 +368,11 @@ impl MysqlBackend {
     /// [`SqlError::ExecutableCommentBlocked`], or
     /// [`SqlError::UnreadableCharacter`] for SQL the parser would read
     /// unlike the server, [`SqlError::ReadOnlyViolation`] for a write in
-    /// read-only mode, a refusal when the backend has no redactor, the
-    /// reason the column rules stopped the statement, or the [`SqlError`]
-    /// of anything else that failed.
+    /// read-only mode, the reason the column rules stopped the statement,
+    /// or the [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
-        policy: &privacy::Config,
+        ruled: Ruled<'_>,
         sql: &str,
         access: Access,
         timeout_secs: u64,
@@ -383,12 +382,12 @@ impl MysqlBackend {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
         validate_single_statement(sql, self.dialect)?;
-        let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
+        let admitted = ruled.admit(access, self.connection.read_only())?;
         let backend = self.config.backend;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, access == Access::Write, async |conn| {
-                Stop::split(run(conn, policy, backend, sql, access, &mut |row| window.push(row)).await)
+                Stop::split(run(conn, ruled.policy(), backend, sql, access, &mut |row| window.push(row)).await)
             })
             .await;
         Ok(admitted.finish(ran, window).await?)

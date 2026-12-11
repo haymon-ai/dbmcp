@@ -24,7 +24,7 @@ use std::convert::Infallible;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Enforced, Entry, Executed, Family, Origin,
-    Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef, Step, WrittenName, admit, settle,
+    Planned, Relation, RelationId, RelationKind, RelationRef, Ruled, Run, SourceRef, Step, WrittenName, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
@@ -65,7 +65,7 @@ struct Listed {
 }
 
 impl SqliteBackend {
-    /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
+    /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs. The window holds each row as a JSON
     /// array of its values; the kept rows come back redacted, as objects.
@@ -73,19 +73,19 @@ impl SqliteBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the backend has no redactor, the reason the
-    /// column rules stopped the statement, or the [`SqlError`] of anything
-    /// else that failed.
+    /// mode, the reason the column rules stopped the statement, or the
+    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
-        policy: &privacy::Config,
+        ruled: Ruled<'_>,
         sql: &str,
         access: Access,
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
         let read_only = self.connection.read_only();
-        let admitted = admit(self.redactor.as_ref(), access, read_only)?;
+        let admitted = ruled.admit(access, read_only)?;
+        let policy = ruled.policy();
         let ran = self
             .connection
             .with_connection(sql, None, timeout_secs, access == Access::Write, async |conn| {
@@ -387,7 +387,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_policy::{NamePart, ShapeError, Unfit};
+    use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
@@ -465,9 +465,8 @@ mod tests {
                 read_only,
                 ..database::Config::default()
             },
-            Some(&privacy),
-        )
-        .expect("backend builds");
+            Privacy::from_config(Some(&privacy)).expect("privacy builds"),
+        );
         if !read_only {
             sqlx::raw_sql(SETUP)
                 .execute(&backend.connection.pool(None).await)
@@ -475,17 +474,6 @@ mod tests {
                 .expect("setup");
         }
         backend
-    }
-
-    async fn read(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
-        backend
-            .read(ReadRequest {
-                query: query.into(),
-                cursor: None,
-                timeout: None,
-            })
-            .await
-            .map(|response| response.rows)
     }
 
     async fn write(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
@@ -759,14 +747,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rules_without_a_redactor_refuse_every_statement() {
-        let mut backend = backend(false, rules_config()).await;
-        backend.redactor = None;
-        let error = read(&backend, "SELECT note FROM audit").await.expect_err("fail closed");
-        assert!(error.to_string().contains("column policy"), "{error}");
-    }
-
-    #[tokio::test]
     async fn reads_run_under_query_only() {
         let mut conn = memory(SETUP).await;
         let error = run(
@@ -848,7 +828,13 @@ mod tests {
 
     #[tokio::test]
     async fn policy_exists_only_with_rules() {
-        assert!(backend(false, rules_config()).await.policy.is_some());
-        assert!(backend(false, privacy::Config::default()).await.policy.is_none());
+        assert!(backend(false, rules_config()).await.privacy.ruled().is_some());
+        assert!(
+            backend(false, privacy::Config::default())
+                .await
+                .privacy
+                .ruled()
+                .is_none()
+        );
     }
 }

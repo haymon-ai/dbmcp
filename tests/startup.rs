@@ -316,6 +316,26 @@ async fn ssh_key_parse_failure_answers_with_a_fixed_reason() {
     );
 }
 
+#[tokio::test]
+async fn ner_model_failure_stops_startup_before_the_ssh_tunnel() {
+    let home = temp_home();
+    let model = home.path().join("ner");
+    std::fs::create_dir(&model).expect("model dir");
+    let mut command = broken_ssh_key(home.path());
+    command.env("DBMCP_PRIVACY_MODEL", &model);
+    let output = run(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let message = last_message(&output);
+    assert!(
+        message.starts_with("dbmcp could not start: privacy: NER model load failed (~/ner)"),
+        "{message}"
+    );
+    assert!(
+        !stderr(&output).contains("failed to parse SSH key"),
+        "the tunnel never starts"
+    );
+}
+
 /// Returns an SSH start that fails on a key that does not parse.
 fn broken_ssh_key(home: &Path) -> Command {
     let key = write(home, "id_test", "not a key\n");

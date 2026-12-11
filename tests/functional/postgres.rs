@@ -11,6 +11,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
+use dbmcp_policy::Privacy;
 use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresBackend, ToolError};
 use dbmcp_sql::SqlError;
@@ -58,7 +59,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> PostgresBackend {
 }
 
 fn backend_with(database: &database::Config) -> PostgresBackend {
-    PostgresBackend::new(database, None).expect("backend builds")
+    PostgresBackend::new(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -3345,7 +3346,10 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> PostgresBackend {
-    PostgresBackend::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("backend builds")
+    PostgresBackend::new(
+        &base_db_config(false),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+    )
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
@@ -3354,13 +3358,13 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn backend_with_operator(operator: privacy::Operator) -> PostgresBackend {
     PostgresBackend::new(
         &base_db_config(false),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -4020,9 +4024,8 @@ fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pr
             max_response_chars,
             ..base_db_config(false)
         },
-        replace_privacy(redact_privacy).as_ref(),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -4326,13 +4329,13 @@ fn ruled_backend(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnR
             user: user.map_or(base.user.clone(), Into::into),
             ..base
         },
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 fn backend_with_rules(page_size: u16) -> PostgresBackend {
@@ -5310,13 +5313,13 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
                 name: None,
                 ..base_db_config(false)
             },
-            Some(&privacy::Config {
+            Privacy::from_config(Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
                 rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
-            }),
+            }))
+            .expect("privacy builds"),
         )
-        .expect("backend builds")
     };
     let analytics = || Some("analytics".into());
     let query = "SELECT id, name FROM events ORDER BY id";

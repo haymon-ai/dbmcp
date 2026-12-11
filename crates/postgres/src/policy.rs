@@ -32,8 +32,8 @@ use std::sync::Arc;
 
 use dbmcp_policy::{
     Access, Analysis, Analyzed, Cascade, CascadeAction, CatalogColumn, Composite, CompositeField, Enforced, Entry,
-    Executed, Family, Member, Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Run, SourceRef,
-    StatementKind, Step, WrittenName, admit, settle,
+    Executed, Family, Member, Origin, Planned, Relation, RelationId, RelationKind, RelationRef, Ruled, Run, SourceRef,
+    StatementKind, Step, WrittenName, settle,
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_truncate::Window;
@@ -128,7 +128,7 @@ struct Owner {
 type Owners = HashMap<u32, Owner>;
 
 impl PostgresBackend {
-    /// Plans `sql` under `policy`'s rules, runs it into `window`, and redacts the kept rows.
+    /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs, on one connection to `database`. The
     /// window holds each row as a JSON array of its values; the kept rows
@@ -137,23 +137,22 @@ impl PostgresBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the backend has no redactor, the reason the
-    /// column rules stopped the statement, or the [`SqlError`] of anything
-    /// else that failed.
+    /// mode, the reason the column rules stopped the statement, or the
+    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
-        policy: &privacy::Config,
+        ruled: Ruled<'_>,
         sql: &str,
         access: Access,
         timeout_secs: u64,
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
+        let admitted = ruled.admit(access, self.connection.read_only())?;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, access == Access::Write, async |conn| {
-                Stop::split(run(conn, policy, sql, access, &mut |row| window.push(row)).await)
+                Stop::split(run(conn, ruled.policy(), sql, access, &mut |row| window.push(row)).await)
             })
             .await;
         Ok(admitted.finish(ran, window).await?)

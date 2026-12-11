@@ -1,9 +1,9 @@
 //! The fail-closed envelope every backend runs a planned statement in.
 //!
-//! Only [`admit`] builds an [`Admitted`] and only [`settle`] a [`Run`], so
-//! no backend skips the ordering:
+//! Only [`Ruled::admit`] builds an [`Admitted`] and only [`settle`] a
+//! [`Run`], so no backend skips the ordering:
 //!
-//! 1. no redactor, or a write in read-only mode: nothing runs,
+//! 1. a write in read-only mode: nothing runs,
 //! 2. a refusal ([`Stop::Rejected`], [`Stop::Unfit`], [`Stop::Refused`])
 //!    rolls the transaction back,
 //! 3. a database error, at `COMMIT` too, is withheld when it may echo a
@@ -17,7 +17,7 @@ use std::mem;
 use dbmcp_privacy::Redactor;
 use dbmcp_sql::SqlError;
 use dbmcp_truncate::Window;
-use dbmcp_types::privacy::Gate;
+use dbmcp_types::privacy::{self, Gate};
 use serde_json::Value;
 use sqlx::{Database, Transaction};
 
@@ -134,25 +134,35 @@ pub struct Admitted<'r> {
     redactor: &'r Redactor,
 }
 
-/// Lets a statement with `access` run under the column rules.
-///
-/// `read_only` is the connection's read-only mode.
-///
-/// # Errors
-///
-/// Returns [`SqlError::ColumnPolicy`] when there is no redactor, or
-/// [`SqlError::ReadOnlyViolation`] for a write in read-only mode.
-pub fn admit(redactor: Option<&Redactor>, access: Access, read_only: bool) -> Result<Admitted<'_>, SqlError> {
-    let Some(redactor) = redactor else {
-        return Err(SqlError::ColumnPolicy(
-            "column policy: column rules need PII redaction enabled".into(),
-            None,
-        ));
-    };
-    if access == Access::Write && read_only {
-        return Err(SqlError::ReadOnlyViolation);
+/// The column rules of a process and the redactor that always comes with them.
+#[derive(Debug, Clone, Copy)]
+pub struct Ruled<'p> {
+    pub(crate) policy: &'p privacy::Config,
+    pub(crate) redactor: &'p Redactor,
+}
+
+impl<'p> Ruled<'p> {
+    /// Returns the whole `privacy` section the planner reads.
+    #[must_use]
+    pub fn policy(self) -> &'p privacy::Config {
+        self.policy
     }
-    Ok(Admitted { redactor })
+
+    /// Lets a statement with `access` run under the column rules.
+    ///
+    /// `read_only` is the connection's read-only mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only mode.
+    pub fn admit(self, access: Access, read_only: bool) -> Result<Admitted<'p>, SqlError> {
+        if access == Access::Write && read_only {
+            return Err(SqlError::ReadOnlyViolation);
+        }
+        Ok(Admitted {
+            redactor: self.redactor,
+        })
+    }
 }
 
 impl<E> Stop<E> {
@@ -223,7 +233,6 @@ mod tests {
     use std::convert::Infallible;
 
     use dbmcp_truncate::Caps;
-    use dbmcp_types::privacy;
     use serde_json::json;
     use sqlx::{Connection as _, SqliteConnection};
 
@@ -280,6 +289,10 @@ mod tests {
             .fetch_one(conn)
             .await
             .expect("counts")
+    }
+
+    fn ruled<'p>(policy: &'p privacy::Config, redactor: &'p Redactor) -> Ruled<'p> {
+        Ruled { policy, redactor }
     }
 
     fn redactor(config: &privacy::Config) -> Redactor {
@@ -375,18 +388,15 @@ mod tests {
     }
 
     #[test]
-    fn admission_needs_a_redactor_and_a_writable_connection_for_writes() {
+    fn admission_needs_a_writable_connection_for_writes() {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
-        let missing = admit(None, Access::Read, false).expect_err("no redactor");
-        assert_matches!(
-            missing, SqlError::ColumnPolicy(ref message, None) if message.contains("column policy"),
-            "{missing}"
-        );
-        let write = admit(Some(&redactor), Access::Write, true).expect_err("read-only");
+        let write = ruled(&config, &redactor)
+            .admit(Access::Write, true)
+            .expect_err("read-only");
         assert_matches!(write, SqlError::ReadOnlyViolation, "{write}");
-        assert!(admit(Some(&redactor), Access::Read, true).is_ok());
-        assert!(admit(Some(&redactor), Access::Write, false).is_ok());
+        assert!(ruled(&config, &redactor).admit(Access::Read, true).is_ok());
+        assert!(ruled(&config, &redactor).admit(Access::Write, false).is_ok());
     }
 
     #[test]
@@ -409,7 +419,7 @@ mod tests {
             planned: planned(&config, true),
             executed: executed(),
         };
-        let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+        let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
         let enforced = admitted
             .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
             .await
@@ -418,7 +428,7 @@ mod tests {
         assert_eq!((enforced.rows_affected, enforced.last_insert_id), (1, Some(7)));
         assert!(window.items.is_empty());
 
-        let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+        let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
         let refused = Err(TestStop::Unfit(Unfit::Unplanned(3)));
         let error = admitted.finish(Ok(refused), &mut window).await.expect_err("stopped");
         assert_eq!(error.to_string(), Unfit::Unplanned(3).to_string());
@@ -434,7 +444,7 @@ mod tests {
             TestStop::Sql(sqlx::Error::RowNotFound),
         ] {
             let text = stop.to_string();
-            let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+            let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
             assert_matches!(error, SqlError::Withheld(_));
             assert_eq!(error.to_string(), text);
@@ -462,7 +472,7 @@ mod tests {
             (Stop::Refused(Refused), privacy::Gate::Changed),
         ] {
             let text = stop.to_string();
-            let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+            let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
             assert_matches!(
                 error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate);
@@ -484,7 +494,7 @@ mod tests {
             ),
             executed: executed(),
         };
-        let admitted = admit(Some(&redactor), Access::Read, false).expect("admitted");
+        let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
         let error = admitted
             .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
             .await

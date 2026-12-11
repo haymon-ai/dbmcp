@@ -75,9 +75,9 @@ pub(crate) enum ErrorKind {
     #[error("server initialisation failed: {0}")]
     Ssh(dbmcp_ssh::SshError),
 
-    /// A backend failed to initialise its redactor (e.g. fail-closed NER model load).
+    /// The redactor failed to initialise (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
-    Privacy(dbmcp_sqlite::RedactorInitError),
+    Privacy(dbmcp_policy::RedactorInitError),
 }
 
 #[cfg(test)]
@@ -132,7 +132,7 @@ mod tests {
             ErrorKind::Config(load_error()),
             ErrorKind::Task(panicked),
             ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
-            ErrorKind::Privacy(dbmcp_sqlite::RedactorInitError::Ner("model".into())),
+            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
             assert_cause_shown_once(kind);
         }

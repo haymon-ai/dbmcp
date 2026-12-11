@@ -3,11 +3,11 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Redactor, RedactorInitError};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
 
 use crate::connection::MysqlConnection;
@@ -49,8 +49,7 @@ pub struct MysqlBackend {
     pub(crate) config: database::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
-    pub(crate) redactor: Option<Redactor>,
-    pub(crate) policy: Option<privacy::Config>,
+    pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
 
@@ -58,8 +57,7 @@ impl std::fmt::Debug for MysqlBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MysqlBackend")
             .field("read_only", &self.config.read_only)
-            .field("redact_pii", &self.redactor.is_some())
-            .field("column_rules", &self.policy.is_some())
+            .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
     }
@@ -70,23 +68,19 @@ impl MysqlBackend {
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router. No network I/O happens here.
-    /// # Errors
-    ///
-    /// Returns the [`RedactorInitError`] from [`Redactor::from_config`] (fail-closed startup).
-    pub fn new(database: &database::Config, privacy: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
+    #[must_use]
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         };
-        let policy = privacy.filter(|privacy| !privacy.rules.is_empty()).cloned();
-        Ok(Self {
+        Self {
             config: database.clone(),
             dialect,
-            connection: MysqlConnection::new(database, policy.is_some()),
-            redactor: Redactor::from_config(privacy)?,
-            policy,
+            connection: MysqlConnection::new(database, privacy.ruled().is_some()),
+            privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
-        })
+        }
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.
@@ -109,8 +103,8 @@ impl MysqlBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = &self.policy {
-            return self.enforce(policy, sql, access, timeout_secs, database, window).await;
+        if let Some(ruled) = self.privacy.ruled() {
+            return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {
@@ -126,7 +120,7 @@ impl MysqlBackend {
             }
         };
         let rows = self
-            .redactor
+            .privacy
             .redact_rows(std::mem::take(&mut window.items))
             .await
             .map_err(|error| SqlError::Redaction(error.to_string()))?;
@@ -153,7 +147,7 @@ impl Backend for MysqlBackend {
     }
 
     async fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message).await
+        self.privacy.redact_message(message).await
     }
 
     async fn ping(&self) -> bool {
@@ -168,6 +162,7 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_types::privacy;
     use std::assert_matches;
 
     use super::*;
@@ -190,9 +185,8 @@ mod tests {
                 read_only,
                 ..base_config()
             },
-            None,
+            Privacy::default(),
         )
-        .expect("backend builds in test")
     }
 
     /// Backend whose config pins a specific database name.
@@ -203,9 +197,8 @@ mod tests {
                 name: Some("mydb".into()),
                 ..base_config()
             },
-            None,
+            Privacy::default(),
         )
-        .expect("backend builds in test")
     }
 
     #[test]
@@ -213,16 +206,16 @@ mod tests {
         let with = |rules| {
             MysqlBackend::new(
                 &base_config(),
-                Some(&privacy::Config {
+                Privacy::from_config(Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
                     rules: privacy::Rules::new(rules),
                     ..privacy::Config::default()
-                }),
+                }))
+                .expect("privacy builds"),
             )
-            .expect("backend builds in test")
         };
-        assert!(backend(false).policy.is_none());
-        assert!(with(Vec::new()).policy.is_none());
+        assert!(backend(false).privacy.ruled().is_none());
+        assert!(with(Vec::new()).privacy.ruled().is_none());
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
             item: 0,
@@ -230,7 +223,7 @@ mod tests {
             entity: dbmcp_types::privacy::Entity::EmailAddress,
             operator: dbmcp_types::privacy::Operator::Mask,
         };
-        assert!(with(vec![rule]).policy.is_some());
+        assert!(with(vec![rule]).privacy.ruled().is_some());
     }
 
     fn tool_names(router: &ToolRouter<MysqlBackend>) -> Vec<String> {
@@ -297,9 +290,8 @@ mod tests {
                     read_only: false,
                     ..base_config()
                 },
-                None,
-            )
-            .expect("backend builds in test");
+                Privacy::default(),
+            );
             let write = backend
                 .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
                 .await

@@ -14,6 +14,7 @@ mod rows;
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
 use dbmcp_mysql::{MysqlBackend, ToolError};
+use dbmcp_policy::Privacy;
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
@@ -65,7 +66,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> MysqlBackend {
 }
 
 fn backend_with(database: &database::Config) -> MysqlBackend {
-    MysqlBackend::new(database, None).expect("backend builds")
+    MysqlBackend::new(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -1162,13 +1163,13 @@ async fn test_write_temporary_tables_do_not_reach_later_calls() {
 async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
     let backend = MysqlBackend::new(
         &single_connection_config(0),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }),
-    )
-    .expect("backend builds");
+        }))
+        .expect("privacy builds"),
+    );
     let session = async || {
         ruled_read(&backend, "SELECT CONNECTION_ID() AS id")
             .await
@@ -4304,7 +4305,10 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> MysqlBackend {
-    MysqlBackend::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("backend builds")
+    MysqlBackend::new(
+        &base_db_config(false),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+    )
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
@@ -4313,13 +4317,13 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn backend_with_operator(operator: privacy::Operator) -> MysqlBackend {
     MysqlBackend::new(
         &base_db_config(false),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -4792,9 +4796,8 @@ fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pr
             max_response_chars,
             ..base_db_config(false)
         },
-        replace_privacy(redact_privacy).as_ref(),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -5052,13 +5055,13 @@ fn ruled_backend(user: Option<&str>, page_size: u16) -> MysqlBackend {
     };
     MysqlBackend::new(
         &database,
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 async fn ruled_read(backend: &MysqlBackend, query: &str) -> Result<Vec<Value>, ToolError> {
@@ -5118,7 +5121,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
 async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
     let backend = MysqlBackend::new(
         &base_db_config(false),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
@@ -5128,9 +5131,9 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
                 operator: privacy::Operator::Hash,
             }]),
             ..privacy::Config::default()
-        }),
-    )
-    .expect("backend builds");
+        }))
+        .expect("privacy builds"),
+    );
     let rows = ruled_read(
         &backend,
         "SELECT p.user_id, e.name FROM app.posts p, analytics.events e WHERE p.id = 1 AND e.id = 1",
@@ -5688,13 +5691,13 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
             max_pool_size: 1,
             ..base_db_config(false)
         },
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }),
-    )
-    .expect("backend builds");
+        }))
+        .expect("privacy builds"),
+    );
     let unruled = async |backend: &MysqlBackend| {
         let response = backend
             .explain(None, "SELECT note FROM audit".into(), false, None)

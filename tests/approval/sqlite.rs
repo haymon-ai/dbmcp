@@ -5,6 +5,7 @@
 
 mod common;
 
+use dbmcp_policy::Privacy;
 use dbmcp_server::Server;
 use dbmcp_sqlite::SqliteBackend;
 use dbmcp_types::{database, privacy};
@@ -29,7 +30,10 @@ fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Se
         read_only,
         ..database::Config::default()
     };
-    Server::new(SqliteBackend::new(&database, privacy).expect("backend builds"))
+    Server::new(SqliteBackend::new(
+        &database,
+        Privacy::from_config(privacy).expect("privacy builds"),
+    ))
 }
 
 /// Calls tool `name` through the client and returns its completed result.

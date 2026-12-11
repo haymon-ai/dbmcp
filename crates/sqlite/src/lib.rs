@@ -13,5 +13,4 @@ mod tools;
 pub mod types;
 
 pub use backend::SqliteBackend;
-pub use dbmcp_policy::RedactorInitError;
 pub use error::ToolError;

@@ -55,7 +55,7 @@ impl MysqlBackend {
         validate_explain(&query, self.dialect, analyze)?;
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.
-        if analyze && self.config.backend == database::Backend::Mariadb && self.policy.is_some() {
+        if analyze && self.config.backend == database::Backend::Mariadb && self.privacy.ruled().is_some() {
             return Err(SqlError::ColumnPolicy(
                 "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE".into(),
                 Some(privacy::Gate::ExplainAnalyze),

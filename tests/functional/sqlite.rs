@@ -14,6 +14,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
+use dbmcp_policy::Privacy;
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
 use dbmcp_sqlite::{SqliteBackend, ToolError};
@@ -38,7 +39,7 @@ fn backend(read_only: bool) -> SqliteBackend {
 }
 
 fn backend_with(database: &database::Config) -> SqliteBackend {
-    SqliteBackend::new(database, None).expect("backend builds")
+    SqliteBackend::new(database, Privacy::default())
 }
 
 fn backend_with_page_size(page_size: u16) -> SqliteBackend {
@@ -1531,7 +1532,10 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> SqliteBackend {
-    SqliteBackend::new(&base_db_config(false), replace_privacy(redact_privacy).as_ref()).expect("backend builds")
+    SqliteBackend::new(
+        &base_db_config(false),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+    )
 }
 
 /// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
@@ -1540,13 +1544,13 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn backend_with_operator(operator: privacy::Operator) -> SqliteBackend {
     SqliteBackend::new(
         &base_db_config(false),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -2574,9 +2578,8 @@ fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pr
             max_response_chars,
             ..base_db_config(false)
         },
-        replace_privacy(redact_privacy).as_ref(),
+        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 #[tokio::test]
@@ -2792,7 +2795,7 @@ fn backend_with_rules(page_size: u16) -> SqliteBackend {
             page_size,
             ..base_db_config(false)
         },
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![
                 column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash),
@@ -2830,9 +2833,9 @@ fn backend_with_rules(page_size: u16) -> SqliteBackend {
                 column_rule("policy_ruled_id_copy", "id", "US_SSN", privacy::Operator::Redact),
             ]),
             ..privacy::Config::default()
-        }),
+        }))
+        .expect("privacy builds"),
     )
-    .expect("backend builds")
 }
 
 async fn ruled_read(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
@@ -3322,7 +3325,7 @@ async fn ruled_write(backend: &SqliteBackend, query: &str) -> Result<u64, ToolEr
 async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     let backend = SqliteBackend::new(
         &base_db_config(false),
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
@@ -3332,9 +3335,9 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
                 operator: privacy::Operator::Hash,
             }]),
             ..privacy::Config::default()
-        }),
-    )
-    .expect("backend builds");
+        }))
+        .expect("privacy builds"),
+    );
     let rows = ruled_read(&backend, "SELECT p.user_id, p.title FROM posts p WHERE p.id = 1")
         .await
         .expect("read");
@@ -3603,7 +3606,7 @@ async fn column_rules_replace_and_drop_views() {
             name: Some(copy.display().to_string()),
             ..base_db_config(false)
         },
-        Some(&privacy::Config {
+        Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![column_rule(
                 "users",
@@ -3612,9 +3615,9 @@ async fn column_rules_replace_and_drop_views() {
                 privacy::Operator::Hash,
             )]),
             ..privacy::Config::default()
-        }),
-    )
-    .expect("backend builds");
+        }))
+        .expect("privacy builds"),
+    );
     // SQLite has no `CREATE OR REPLACE VIEW`: a view is replaced by dropping and recreating it.
     for query in [
         "CREATE VIEW policy_audit_view AS SELECT id FROM audit",

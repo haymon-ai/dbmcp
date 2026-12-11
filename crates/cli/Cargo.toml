@@ -13,6 +13,7 @@ axum = { workspace = true }
 clap = { workspace = true }
 dbmcp-config = { workspace = true }
 dbmcp-mysql = { workspace = true }
+dbmcp-policy = { workspace = true }
 dbmcp-postgres = { workspace = true }
 dbmcp-server = { workspace = true }
 dbmcp-shutdown = { workspace = true }
