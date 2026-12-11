@@ -173,6 +173,8 @@ async fn read_refuses_unsafe_sql() {
             "SELECT * FROM users INTO OUTFILE '/tmp/out'",
             SqlError::IntoOutfileBlocked,
         ),
+        ("PRAGMA user_version(5)", SqlError::PragmaBlocked),
+        ("PRAGMA user_version = 5", SqlError::PragmaBlocked),
     ] {
         let request = ReadRequest {
             query: sql.into(),
@@ -182,6 +184,29 @@ async fn read_refuses_unsafe_sql() {
         let err = backend.read(request).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
+}
+
+#[tokio::test]
+async fn read_runs_pragma_reads() {
+    let backend = backend(false);
+    let read = |query: &str| {
+        backend.read(ReadRequest {
+            query: query.into(),
+            cursor: None,
+            timeout: None,
+        })
+    };
+
+    let columns = read("PRAGMA table_info(users)").await.expect("table_info runs").rows;
+    let names: Vec<&Value> = columns.iter().map(|column| &column["name"]).collect();
+    assert_eq!(names[..3], ["id", "name", "email"], "{columns:?}");
+
+    let header = read("pragma main.USER_VERSION;").await.expect("user_version runs").rows;
+    assert_eq!(header, [serde_json::json!({ "user_version": 0 })]);
+
+    read("PRAGMA user_version(5)").await.expect_err("setter refused");
+    let header = read("PRAGMA user_version").await.expect("user_version runs").rows;
+    assert_eq!(header[0]["user_version"], 0, "user_version must stay unset");
 }
 
 #[tokio::test]
@@ -311,7 +336,7 @@ async fn test_explain_query_pragma_blocked() {
             .await
             .expect_err("explain must refuse a PRAGMA");
         assert!(
-            error.to_string().contains("PRAGMA statements are not allowed"),
+            error.to_string().contains("this PRAGMA is not allowed"),
             "{query}: {error}"
         );
     }
@@ -365,6 +390,7 @@ async fn test_read_query_dangerous_functions_blocked() {
     for sql in [
         "SELECT load_extension('/tmp/evil.so')",
         "SELECT writefile('/tmp/x', 'data')",
+        "SELECT * FROM pragma_optimize",
     ] {
         let request = ReadRequest {
             query: sql.into(),
@@ -2875,6 +2901,18 @@ async fn ruled_read(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, 
 
 async fn ruled_refusal(backend: &SqliteBackend, query: &str) -> String {
     ruled_read(backend, query).await.expect_err(query).to_string()
+}
+
+#[tokio::test]
+async fn column_rules_refuse_pragma_reads() {
+    let backend = backend_with_rules(100);
+    for query in ["PRAGMA table_info(users)", "PRAGMA user_version"] {
+        let refusal = ruled_refusal(&backend, query).await;
+        assert!(
+            refusal.contains("column policy: statement could not be analyzed"),
+            "{query}: {refusal}"
+        );
+    }
 }
 
 fn is_email_token(value: &Value) -> bool {

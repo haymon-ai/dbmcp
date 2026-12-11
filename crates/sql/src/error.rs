@@ -85,8 +85,8 @@ pub enum SqlError {
     #[error("Query blocked: executable comments (/*! ... */, /*M! ... */) are not allowed")]
     ExecutableCommentBlocked,
 
-    /// `PRAGMA` blocked: `SQLite` applies many pragmas while preparing, even under `EXPLAIN`.
-    #[error("Query blocked: PRAGMA statements are not allowed")]
+    /// `PRAGMA` blocked: not a listed read, or under `explain`, since `SQLite` applies pragmas while preparing.
+    #[error("Query blocked: this PRAGMA is not allowed")]
     PragmaBlocked,
 
     /// Multiple SQL statements blocked.
