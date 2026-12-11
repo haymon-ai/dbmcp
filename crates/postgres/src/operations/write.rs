@@ -4,6 +4,7 @@ use dbmcp_policy::{Access, Enforced};
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
 use dbmcp_sql::Dialect;
+use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
@@ -16,13 +17,16 @@ impl PostgresBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] in read-only mode, or
+    /// Returns [`SqlError::ReadOnlyViolation`] in read-only mode,
+    /// [`SqlError::UnreadableCharacter`] for a NUL byte, or
     /// [`SqlError`] if the query fails. With column rules, also the
     /// policy's rejection or a withheld database error.
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
+        validate_write(&query, Dialect::Postgres)?;
         let database = database.as_deref();
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);

@@ -28,7 +28,8 @@ impl PostgresBackend {
     /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
-    /// [`SqlError::ModeDependent`] while `standard_conforming_strings` is off, or
+    /// [`SqlError::ModeDependent`] while `standard_conforming_strings` is off,
+    /// [`SqlError::UnreadableCharacter`] for a NUL byte, or
     /// [`SqlError::Query`] if the backend reports an error. With column
     /// rules, also the policy's rejection or a withheld database error.
     ///
@@ -36,6 +37,7 @@ impl PostgresBackend {
     /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn read(
         &self,

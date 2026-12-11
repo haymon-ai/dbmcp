@@ -3,6 +3,8 @@
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_server::truncate::{Finished, caps, finish};
 use dbmcp_server::types::WriteResponse;
+use dbmcp_sql::Dialect;
+use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
 
 use crate::SqliteBackend;
@@ -23,6 +25,7 @@ impl SqliteBackend {
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn write(&self, WriteRequest { query }: WriteRequest) -> Result<WriteResponse, ToolError> {
+        validate_write(&query, Dialect::Sqlite)?;
         let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
         let mut window = Window::new(0, None, caps);
         let Enforced {
