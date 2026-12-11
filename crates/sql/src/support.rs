@@ -179,8 +179,6 @@ impl Tier {
     }
 
     /// Returns the startup warning, or `None` when Supported.
-    ///
-    /// The text ends by saying column-rule guarantees are not claimed.
     fn warning(&self) -> Option<String> {
         let text = match *self {
             Self::Supported => return None,
@@ -477,8 +475,11 @@ mod tests {
         );
         assert_eq!(
             classify(Mysql, Line::new(27, 4), None, false).warning(),
-            Some("MySQL 27.4 is newer than the versions tested (Best effort); latest tested is 26.10; column-rule guarantees not claimed"
-                    .into())
+            Some(
+                "MySQL 27.4 is newer than the versions tested (Best effort); \
+                 latest tested is 26.10; column-rule guarantees not claimed"
+                    .into()
+            )
         );
         assert_eq!(
             classify(Mysql, Line::new(9, 5), None, false).warning(),
