@@ -73,6 +73,8 @@ On MySQL and MariaDB, `read` and `explain` reject executable comments (`/*! ... 
 
 `explain` refuses `PRAGMA` statements. SQLite applies many pragmas while it prepares a statement, so wrapping one in EXPLAIN QUERY PLAN would still change settings such as `case_sensitive_like`, `query_only`, or the process-wide `hard_heap_limit`, which the read-only file open does not prevent.
 
+On SQLite, `read`, `explain`, and `write` refuse SQL that holds a NUL byte, even inside a comment or a string literal. SQLite stops reading the SQL at a NUL, and the rest of the text would keep the connection busy until a restart. To get a NUL in a value, use `char(0)` or `X'00'`.
+
 `read` and `explain` also refuse every query while a session setting makes the server read quotes and escapes differently from the validator: on MySQL and MariaDB, `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` in `sql_mode` (MariaDB's `sql_mode=ORACLE` includes `ANSI_QUOTES`), or a client charset of `big5`, `cp932`, `gb18030`, `gbk`, or `sjis` (`database.charset`); on PostgreSQL before 19, `standard_conforming_strings = off`. Under such a setting a query the validator reads as one statement can be several to the server, and the later ones could end the read-only transaction. <Dbmcp /> checks the setting on the connection each query runs on, just before the query. To fix the refusal, remove the setting for the database user <Dbmcp /> connects as (for example with `ALTER ROLE … RESET standard_conforming_strings` on PostgreSQL, or a different global `sql_mode` on MySQL), or connect with a charset such as `utf8mb4`.
 
 ## Disabling Read-Only Mode
