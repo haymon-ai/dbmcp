@@ -42,6 +42,7 @@ pub enum StatementKind {
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
 /// 8. On `SQLite`, a `PRAGMA` only in a listed read form
+/// 9. On `SQLite` / `PostgreSQL`, no NUL byte
 ///
 /// Returns the classified [`StatementKind`] on success so callers that
 /// paginate can dispatch `Select` to a paged fetch and route `NonSelect`
@@ -54,6 +55,9 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err(SqlError::ReadOnlyViolation);
+    }
+    if has_nul(sql, dialect) {
+        return Err(SqlError::UnreadableCharacter);
     }
 
     // Pre-check for INTO OUTFILE/DUMPFILE — sqlparser may not parse MySQL-specific syntax
@@ -216,30 +220,34 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
     }
 }
 
-/// Validates SQL for the write tool, rejecting `USE`.
+/// Validates SQL for the write tool, rejecting `USE` and NUL bytes.
 ///
-/// `USE` would change the database of a pooled connection for later
+/// On `SQLite` and `PostgreSQL`, only a NUL byte is rejected. `USE` would change the database of a pooled connection for later
 /// queries. The SQL is not parsed, so the database reports its own error for
 /// syntax the parser does not know (e.g. `MySQL` routine bodies, `DO`).
 /// Instead the tokens, executable comments (`/*! … */`, `/*M! … */`)
 /// expanded, are split at `;` and any part starting with `USE` is refused;
 /// the server refuses `USE` inside stored programs anyway. Only `MySQL` and
-/// `MariaDB` have `USE`, so only their write tool calls this. Comments the
-/// server reads otherwise are rejected first, so they cannot hide a `USE`.
+/// `MariaDB` have `USE`. Comments the server reads otherwise are rejected
+/// first, so they cannot hide a `USE`.
 ///
 /// # Errors
 ///
-/// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
+/// Returns [`SqlError::UnreadableCharacter`] for a NUL byte on `SQLite` or
+/// `PostgreSQL`, [`SqlError::Parse`] for SQL the tokenizer cannot read,
 /// [`SqlError::UnreadableCharacter`] for SQL the server reads otherwise,
 /// or [`SqlError::UseBlocked`] if any statement starts with `USE`.
 pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
+    if has_nul(sql, dialect) {
+        return Err(SqlError::UnreadableCharacter);
+    }
+    if !has_hints(dialect) {
+        return Ok(());
+    }
     let parse_error = |e: TokenizerError| SqlError::Parse(format!("SQL parse error: {e}"));
-    let mut tokens = dialect.tokenize(sql).map_err(parse_error)?;
-    if has_hints(dialect) {
-        tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
-        if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
-            return Err(SqlError::UnreadableCharacter);
-        }
+    let tokens = expand_mariadb_hints(dialect.tokenize(sql).map_err(parse_error)?, dialect).map_err(parse_error)?;
+    if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
+        return Err(SqlError::UnreadableCharacter);
     }
     if tokens.split(|token| *token == Token::SemiColon).any(starts_with_use) {
         return Err(SqlError::UseBlocked);
@@ -297,8 +305,12 @@ pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlE
 /// # Errors
 ///
 /// Returns the error of [`validate_read`] or [`validate_single_statement`],
-/// or [`SqlError::PragmaBlocked`] for a `PRAGMA`.
+/// [`SqlError::UnreadableCharacter`] for a NUL byte on `SQLite` or
+/// `PostgreSQL`, or [`SqlError::PragmaBlocked`] for a `PRAGMA`.
 pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
+    if has_nul(sql, dialect) {
+        return Err(SqlError::UnreadableCharacter);
+    }
     if analyze {
         return validate_read(sql, dialect).map(drop);
     }
@@ -338,6 +350,14 @@ fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlErr
     Ok(statements.pop())
 }
 
+/// Reports whether `sql` holds a NUL byte on a server that reads no SQL text past one.
+///
+/// `SQLite` stops reading at the NUL, and sqlx then prepares the rest again
+/// forever; `PostgreSQL` refuses the whole query.
+fn has_nul(sql: &str, dialect: Dialect) -> bool {
+    matches!(dialect, Dialect::Postgres | Dialect::Sqlite) && sql.contains('\0')
+}
+
 /// Reports whether `dialect`'s server runs executable comments (`/*! … */`).
 fn has_hints(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::Mysql | Dialect::Mariadb)
@@ -349,8 +369,7 @@ fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
         Dialect::Mysql | Dialect::Mariadb => Ok(dialect.tokenize(sql)?.iter().any(is_unreadable)),
         // The server reads `U&"` only with no space between.
         Dialect::Postgres if sql.contains("&\"") => Ok(dialect.tokenize(sql)?.windows(3).any(is_unicode_ident)),
-        Dialect::Sqlite => Ok(sql.contains('\0')),
-        Dialect::Postgres => Ok(false),
+        Dialect::Postgres | Dialect::Sqlite => Ok(false),
     }
 }
 
@@ -908,20 +927,30 @@ mod tests {
     }
 
     #[test]
-    fn nul_is_blocked_on_sqlite() {
-        for sql in ["SELECT 1 AS a -- x\0y", "SELECT 1\0y"] {
-            assert_matches!(
-                validate_read(sql, Dialect::Sqlite),
-                Err(SqlError::UnreadableCharacter),
-                "{sql:?}"
-            );
-            assert_matches!(
-                validate_explain(sql, Dialect::Sqlite, false),
-                Err(SqlError::UnreadableCharacter),
-                "{sql:?}"
+    fn nul_is_blocked_on_sqlite_and_postgres() {
+        for dialect in [Dialect::Sqlite, Dialect::Postgres] {
+            for sql in ["SELECT 1 AS a -- x\0y", "SELECT 1\0y", "PRAGMA user_version -- x\0y"] {
+                let refused = |result: Result<(), SqlError>| matches!(result, Err(SqlError::UnreadableCharacter));
+                assert!(
+                    refused(validate_read(sql, dialect).map(drop)),
+                    "read {dialect:?} {sql:?}"
+                );
+                assert!(
+                    refused(validate_explain(sql, dialect, false)),
+                    "explain {dialect:?} {sql:?}"
+                );
+                assert!(
+                    refused(validate_explain(sql, dialect, true)),
+                    "analyze {dialect:?} {sql:?}"
+                );
+                assert!(refused(validate_write(sql, dialect)), "write {dialect:?} {sql:?}");
+            }
+            assert!(validate_read("SELECT X'00'", dialect).is_ok(), "{dialect:?}");
+            assert!(
+                validate_write("INSERT INTO t VALUES (X'00')", dialect).is_ok(),
+                "{dialect:?}"
             );
         }
-        assert!(validate_read("SELECT char(0), X'00'", Dialect::Sqlite).is_ok());
     }
 
     #[test]

@@ -74,9 +74,8 @@ impl SqliteBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::UnreadableCharacter`] for a NUL byte in `sql`,
-    /// [`SqlError::ReadOnlyViolation`] for a write in read-only mode, the
-    /// [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
     pub(crate) async fn execute(
         &self,
@@ -85,10 +84,6 @@ impl SqliteBackend {
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        // SQLite stops reading at a NUL, and sqlx then prepares the rest again forever.
-        if sql.contains('\0') {
-            return Err(SqlError::UnreadableCharacter.into());
-        }
         if let Some(ruled) = self.privacy.ruled() {
             return self.enforce(ruled, sql, access, timeout_secs, window).await;
         }
