@@ -27,8 +27,6 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 pub(crate) struct MysqlConnection {
     config: database::Config,
     pools: Cache<String, MySqlPool>,
-    /// Whether `privacy.rules` exist, for the version tier warning.
-    rules: bool,
 }
 
 impl std::fmt::Debug for MysqlConnection {
@@ -44,7 +42,7 @@ impl MysqlConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    pub(crate) fn new(config: &database::Config, rules: bool) -> Self {
+    pub(crate) fn new(config: &database::Config) -> Self {
         info!(
             "MySQL lazy connection pool created (max size: {})",
             config.max_pool_size
@@ -55,7 +53,6 @@ impl MysqlConnection {
         Self {
             config: config.clone(),
             pools,
-            rules,
         }
     }
 
@@ -134,13 +131,12 @@ impl MysqlConnection {
         }
         let read_only = config.read_only;
         let backend = config.backend;
-        let rules = self.rules;
         pool_ops = pool_ops.after_connect(move |conn, _meta| {
             Box::pin(async move {
                 if read_only {
                     queries::session::read_only(&mut *conn).await?;
                 }
-                check_version(conn, backend, rules).await;
+                check_version(conn, backend).await;
                 Ok(())
             })
         });
@@ -150,7 +146,7 @@ impl MysqlConnection {
 }
 
 /// Reads the server version for [`support::report`].
-async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Backend, rules: bool) {
+async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Backend) {
     if support::settled() {
         return;
     }
@@ -187,7 +183,7 @@ async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Back
     } else {
         Report::Unparsed
     };
-    support::report(backend, rules, report);
+    support::report(backend, report);
 }
 
 impl Connection for MysqlConnection {
@@ -261,31 +257,28 @@ mod tests {
 
     #[tokio::test]
     async fn pool_is_idle_until_first_use() {
-        let pool = MysqlConnection::new(&base_config(), false).pool(Some("mydb")).await;
+        let pool = MysqlConnection::new(&base_config()).pool(Some("mydb")).await;
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
     #[tokio::test]
     async fn default_db_derived_from_config() {
-        let connection = MysqlConnection::new(&base_config(), false);
+        let connection = MysqlConnection::new(&base_config());
         assert_eq!(connection.default_database_name(), "mydb");
     }
 
     #[tokio::test]
     async fn defaults_db_to_empty_when_name_missing() {
-        let connection = MysqlConnection::new(
-            &database::Config {
-                name: None,
-                ..base_config()
-            },
-            false,
-        );
+        let connection = MysqlConnection::new(&database::Config {
+            name: None,
+            ..base_config()
+        });
         assert_eq!(connection.default_database_name(), "");
     }
 
     #[tokio::test]
     async fn shutdown_is_noop_and_idempotent_on_lazy_pools() {
-        let connection = MysqlConnection::new(&base_config(), false);
+        let connection = MysqlConnection::new(&base_config());
         connection.pool(Some("a")).await;
         connection.pool(Some("b")).await;
         connection.shutdown().await;
@@ -294,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_lookup_reuses_the_cached_pool() {
-        let connection = MysqlConnection::new(&base_config(), false);
+        let connection = MysqlConnection::new(&base_config());
         let first = connection.pool(Some("a")).await;
         let second = connection.pool(Some("a")).await;
         connection.pools.run_pending_tasks().await;
@@ -306,7 +299,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_database_pool_stays_open_when_the_cache_is_full_of_hot_pools() {
-        let connection = MysqlConnection::new(&base_config(), false);
+        let connection = MysqlConnection::new(&base_config());
         for _ in 0..5 {
             for i in 0..POOL_CACHE_CAPACITY {
                 connection.pool(Some(&format!("hot_{i}"))).await;
@@ -323,7 +316,7 @@ mod tests {
 
     #[tokio::test]
     async fn pool_cache_respects_capacity_const() {
-        let connection = MysqlConnection::new(&base_config(), false);
+        let connection = MysqlConnection::new(&base_config());
 
         for i in 0..=POOL_CACHE_CAPACITY {
             let name = format!("db_{i}");

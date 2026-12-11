@@ -61,7 +61,7 @@ impl SqliteBackend {
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
         Self {
             config: database.clone(),
-            connection: SqliteConnection::new(database, privacy.ruled().is_some()),
+            connection: SqliteConnection::new(database),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
         }

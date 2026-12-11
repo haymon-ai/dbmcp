@@ -179,10 +179,8 @@ impl Tier {
     }
 
     /// Returns the startup warning, or `None` when Supported.
-    ///
-    /// With `rules`, the text adds that column-rule guarantees are not claimed.
-    fn warning(&self, rules: bool) -> Option<String> {
-        let mut text = match *self {
+    fn warning(&self) -> Option<String> {
+        let text = match *self {
             Self::Supported => return None,
             Self::Unsupported(variant) => format!("server is {variant}, an Unsupported fork"),
             Self::BestEffort {
@@ -217,10 +215,7 @@ impl Tier {
                 reason: Reason::PreRelease,
             } => format!("{} {line} is a pre-release (Best effort)", name(backend)),
         };
-        if rules {
-            text.push_str("; column-rule guarantees not claimed");
-        }
-        Some(text)
+        Some(format!("{text}; column-rule guarantees not claimed"))
     }
 }
 
@@ -273,19 +268,14 @@ pub fn settled() -> bool {
 }
 
 /// Settles the check with `report` unless an earlier report did; only the settling call logs.
-pub fn report(backend: database::Backend, rules: bool, report: Report) {
-    if let Some(warning) = settle(&OBSERVED, backend, rules, report) {
+pub fn report(backend: database::Backend, report: Report) {
+    if let Some(warning) = settle(&OBSERVED, backend, report) {
         warn!("{warning}");
     }
 }
 
 /// Sets `cell` from `report`; returns the warning to log when this call set it.
-fn settle(
-    cell: &OnceLock<Option<Observed>>,
-    backend: database::Backend,
-    rules: bool,
-    report: Report,
-) -> Option<String> {
+fn settle(cell: &OnceLock<Option<Observed>>, backend: database::Backend, report: Report) -> Option<String> {
     if cell.get().is_some() {
         return None;
     }
@@ -296,7 +286,7 @@ fn settle(
             pre_release,
         } => {
             let tier = classify(backend, line, variant, pre_release);
-            (Some(Observed::new(backend, line, &tier)), tier.warning(rules))
+            (Some(Observed::new(backend, line, &tier)), tier.warning())
         }
         Report::Mismatch(warning) => (None, Some(warning)),
         Report::Unparsed => {
@@ -459,7 +449,7 @@ mod tests {
             Tier::Unsupported(Variant::Cockroachdb)
         );
         assert_eq!(
-            classify(Postgres, Line::major(20), None, true).warning(true),
+            classify(Postgres, Line::major(20), None, true).warning(),
             Some("PostgreSQL 20 is a pre-release (Best effort); column-rule guarantees not claimed".into())
         );
     }
@@ -467,50 +457,52 @@ mod tests {
     #[test]
     fn vitess_is_an_unsupported_fork() {
         assert_eq!(
-            classify(Mysql, Line::new(8, 4), Some(Variant::Vitess), false).warning(false),
-            Some("server is Vitess, an Unsupported fork".into())
+            classify(Mysql, Line::new(8, 4), Some(Variant::Vitess), false).warning(),
+            Some("server is Vitess, an Unsupported fork; column-rule guarantees not claimed".into())
         );
     }
 
     #[test]
     fn supported_has_no_warning() {
-        assert_eq!(Tier::Supported.warning(false), None);
-        assert_eq!(Tier::Supported.warning(true), None);
+        assert_eq!(Tier::Supported.warning(), None);
     }
 
     #[test]
     fn warnings_name_the_tier() {
         assert_eq!(
-            classify(Mysql, Line::new(8, 4), Some(Variant::AuroraMysql), false).warning(false),
-            Some("server is Aurora MySQL, an Unsupported fork".into())
+            classify(Mysql, Line::new(8, 4), Some(Variant::AuroraMysql), false).warning(),
+            Some("server is Aurora MySQL, an Unsupported fork; column-rule guarantees not claimed".into())
         );
         assert_eq!(
-            classify(Mysql, Line::new(27, 4), None, false).warning(false),
-            Some("MySQL 27.4 is newer than the versions tested (Best effort); latest tested is 26.10".into())
-        );
-        assert_eq!(
-            classify(Mysql, Line::new(9, 5), None, false).warning(false),
+            classify(Mysql, Line::new(27, 4), None, false).warning(),
             Some(
-                "MySQL 9.5 is not Supported (Best effort: end of life or untested); Supported: 8.4, 9.7, 26.10".into()
-            )
-        );
-        assert_eq!(
-            classify(Postgres, Line::major(14), None, false).warning(false),
-            Some(
-                "PostgreSQL 14 is not Supported (Best effort: end of life or untested); Supported: 15, 16, 17, 18, 19"
+                "MySQL 27.4 is newer than the versions tested (Best effort); \
+                 latest tested is 26.10; column-rule guarantees not claimed"
                     .into()
             )
         );
-    }
-
-    #[test]
-    fn rules_add_the_suffix() {
         assert_eq!(
-            classify(Postgres, Line::major(16), Some(Variant::Yugabytedb), false).warning(true),
+            classify(Mysql, Line::new(9, 5), None, false).warning(),
+            Some(
+                "MySQL 9.5 is not Supported (Best effort: end of life or untested); \
+                 Supported: 8.4, 9.7, 26.10; column-rule guarantees not claimed"
+                    .into()
+            )
+        );
+        assert_eq!(
+            classify(Postgres, Line::major(14), None, false).warning(),
+            Some(
+                "PostgreSQL 14 is not Supported (Best effort: end of life or untested); \
+                 Supported: 15, 16, 17, 18, 19; column-rule guarantees not claimed"
+                    .into()
+            )
+        );
+        assert_eq!(
+            classify(Postgres, Line::major(16), Some(Variant::Yugabytedb), false).warning(),
             Some("server is YugabyteDB, an Unsupported fork; column-rule guarantees not claimed".into())
         );
         assert_eq!(
-            classify(Mariadb, Line::new(10, 6), None, false).warning(true),
+            classify(Mariadb, Line::new(10, 6), None, false).warning(),
             Some(
                 "MariaDB 10.6 is not Supported (Best effort: end of life or untested); \
                  Supported: 10.11, 11.4, 11.8, 12.3, 13.0; column-rule guarantees not claimed"
@@ -572,10 +564,10 @@ mod tests {
     #[test]
     fn first_report_settles_and_later_ones_are_silent() {
         let cell = OnceLock::new();
-        let warning = settle(&cell, Postgres, false, classified(Line::major(9), None));
+        let warning = settle(&cell, Postgres, classified(Line::major(9), None));
         assert!(warning.is_some_and(|w| w.starts_with("PostgreSQL 9 is not Supported")));
-        assert_eq!(settle(&cell, Postgres, false, classified(Line::major(9), None)), None);
-        assert_eq!(settle(&cell, Postgres, false, Report::Mismatch("other".into())), None);
+        assert_eq!(settle(&cell, Postgres, classified(Line::major(9), None)), None);
+        assert_eq!(settle(&cell, Postgres, Report::Mismatch("other".into())), None);
         assert_eq!(
             cell.get(),
             Some(&Some(Observed {
@@ -588,7 +580,7 @@ mod tests {
     #[test]
     fn supported_server_settles_without_a_warning() {
         let cell = OnceLock::new();
-        assert_eq!(settle(&cell, Postgres, true, classified(Line::major(17), None)), None);
+        assert_eq!(settle(&cell, Postgres, classified(Line::major(17), None)), None);
         assert_eq!(
             cell.get(),
             Some(&Some(Observed {
@@ -602,18 +594,18 @@ mod tests {
     fn mismatch_settles_with_its_warning() {
         let cell = OnceLock::new();
         assert_eq!(
-            settle(&cell, Mysql, false, Report::Mismatch("wrong backend".into())),
+            settle(&cell, Mysql, Report::Mismatch("wrong backend".into())),
             Some("wrong backend".into())
         );
         assert_eq!(cell.get(), Some(&None));
-        assert_eq!(settle(&cell, Mysql, false, classified(Line::new(5, 7), None)), None);
+        assert_eq!(settle(&cell, Mysql, classified(Line::new(5, 7), None)), None);
     }
 
     #[test]
     fn unparsed_settles_without_a_warning() {
         let cell = OnceLock::new();
-        assert_eq!(settle(&cell, Sqlite, false, Report::Unparsed), None);
+        assert_eq!(settle(&cell, Sqlite, Report::Unparsed), None);
         assert_eq!(cell.get(), Some(&None));
-        assert_eq!(settle(&cell, Sqlite, false, classified(Line::new(3, 40), None)), None);
+        assert_eq!(settle(&cell, Sqlite, classified(Line::new(3, 40), None)), None);
     }
 }

@@ -77,7 +77,7 @@ impl MysqlBackend {
         Self {
             config: database.clone(),
             dialect,
-            connection: MysqlConnection::new(database, privacy.ruled().is_some()),
+            connection: MysqlConnection::new(database),
             privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         }
