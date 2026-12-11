@@ -296,14 +296,32 @@ async fn test_executes_sql() {
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
 }
 
+/// Asserts that `read`, `explain`, and `write` refuse `query` as unreadable.
+async fn assert_nul_refused(backend: &PostgresBackend, query: &str) {
+    let refused = SqlError::UnreadableCharacter.to_string();
+    let error = backend
+        .read(query.into(), None, None, None)
+        .await
+        .expect_err("read refuses a NUL");
+    assert_eq!(error.to_string(), refused, "read {query:?}");
+    let error = backend
+        .explain(None, query.into(), false, None)
+        .await
+        .expect_err("explain refuses a NUL");
+    assert_eq!(error.to_string(), refused, "explain {query:?}");
+    let error = backend
+        .write(query.into(), None)
+        .await
+        .expect_err("write refuses a NUL");
+    assert_eq!(error.to_string(), refused, "write {query:?}");
+}
+
 #[tokio::test]
 async fn nul_byte_is_refused_and_connection_stays_usable() {
     let backend = backend_with(&database::Config {
         query_timeout: 1,
         ..base_db_config(false)
     });
-    let refused = SqlError::UnreadableCharacter.to_string();
-
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         for query in [
             "SELECT 1 AS a \0",
@@ -312,21 +330,7 @@ async fn nul_byte_is_refused_and_connection_stays_usable() {
             "SELECT 'a\0b' AS a",
             "SELECT 1 AS \"a\0b\"",
         ] {
-            let error = backend
-                .read(query.into(), None, None, None)
-                .await
-                .expect_err("read refuses a NUL");
-            assert_eq!(error.to_string(), refused, "read {query:?}");
-            let error = backend
-                .explain(None, query.into(), false, None)
-                .await
-                .expect_err("explain refuses a NUL");
-            assert_eq!(error.to_string(), refused, "explain {query:?}");
-            let error = backend
-                .write(query.into(), None)
-                .await
-                .expect_err("write refuses a NUL");
-            assert_eq!(error.to_string(), refused, "write {query:?}");
+            assert_nul_refused(&backend, query).await;
         }
 
         let rows = backend

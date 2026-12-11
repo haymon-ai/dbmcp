@@ -311,35 +311,39 @@ async fn test_executes_sql() {
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
 }
 
+/// Asserts that `read`, `explain`, and `write` refuse `query` as unreadable.
+async fn assert_nul_refused(backend: &MysqlBackend, query: &str) {
+    let refused = SqlError::UnreadableCharacter.to_string();
+    let error = backend
+        .read(query.into(), None, None, None)
+        .await
+        .expect_err("read refuses a NUL");
+    assert_eq!(error.to_string(), refused, "read {query:?}");
+    let error = backend
+        .explain(None, query.into(), false, None)
+        .await
+        .expect_err("explain refuses a NUL");
+    assert_eq!(error.to_string(), refused, "explain {query:?}");
+    let error = backend
+        .write(query.into(), None)
+        .await
+        .expect_err("write refuses a NUL");
+    assert_eq!(error.to_string(), refused, "write {query:?}");
+}
+
 #[tokio::test]
 async fn nul_byte_never_leaves_the_connection_stuck() {
     let backend = backend_with(&database::Config {
         query_timeout: 1,
         ..base_db_config(false)
     });
-    let refused = SqlError::UnreadableCharacter.to_string();
-
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         for query in [
             "SELECT 1 AS a \0, 2 AS b",
             "SELECT 1 AS a -- x\0y\n, 2 AS b",
             "SELECT 1 AS a # x\0y\n, 2 AS b",
         ] {
-            let error = backend
-                .read(query.into(), None, None, None)
-                .await
-                .expect_err("read refuses a NUL");
-            assert_eq!(error.to_string(), refused, "read {query:?}");
-            let error = backend
-                .explain(None, query.into(), false, None)
-                .await
-                .expect_err("explain refuses a NUL");
-            assert_eq!(error.to_string(), refused, "explain {query:?}");
-            let error = backend
-                .write(query.into(), None)
-                .await
-                .expect_err("write refuses a NUL");
-            assert_eq!(error.to_string(), refused, "write {query:?}");
+            assert_nul_refused(&backend, query).await;
         }
         // The server reads the whole text, so it runs what the validator checked.
         for query in ["SELECT 1 AS a /* \0 */, 2 AS b", "SELECT 'a\0b' AS a, 2 AS b"] {
