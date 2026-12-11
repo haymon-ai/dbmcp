@@ -28,7 +28,8 @@ impl SqliteBackend {
     /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
-    /// [`SqlError::PragmaBlocked`] for a `PRAGMA` outside the read allowlist, or
+    /// [`SqlError::PragmaBlocked`] for a `PRAGMA` outside the read allowlist,
+    /// [`SqlError::UnreadableCharacter`] for a NUL byte, or
     /// [`SqlError::Query`] if the backend reports an error. With column
     /// rules, also the policy's rejection or a withheld database error.
     ///
@@ -36,6 +37,7 @@ impl SqliteBackend {
     /// [`SqlError::PragmaBlocked`]: dbmcp_sql::SqlError::PragmaBlocked
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn read(&self, ReadRequest { query, cursor, timeout }: ReadRequest) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, Dialect::Sqlite)?;

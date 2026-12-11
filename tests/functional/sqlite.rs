@@ -278,6 +278,46 @@ async fn test_query_timeout_stops_long_statement() {
 }
 
 #[tokio::test]
+async fn nul_byte_is_refused_and_connection_stays_usable() {
+    let backend = backend_with(&database::Config {
+        query_timeout: 1,
+        ..base_db_config(false)
+    });
+    let read = |query: &str| {
+        backend.read(ReadRequest {
+            query: query.into(),
+            cursor: None,
+            timeout: None,
+        })
+    };
+    let refused = SqlError::UnreadableCharacter.to_string();
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        for query in ["SELECT 1 AS a -- x\0y", "PRAGMA user_version -- x\0y"] {
+            let error = read(query).await.expect_err("read refuses a NUL");
+            assert_eq!(error.to_string(), refused, "{query:?}");
+        }
+        let query = "SELECT 1 AS a -- x\0y";
+        let error = backend
+            .explain(ExplainRequest { query: query.into() })
+            .await
+            .expect_err("explain refuses a NUL");
+        assert_eq!(error.to_string(), refused);
+        let query = "UPDATE users SET name = name WHERE 0 -- x\0y";
+        let error = backend
+            .write(WriteRequest { query: query.into() })
+            .await
+            .expect_err("write refuses a NUL");
+        assert_eq!(error.to_string(), refused);
+
+        let rows = read("SELECT 2 AS b").await.expect("connection is usable").rows;
+        assert_eq!(rows, [serde_json::json!({ "b": 2 })]);
+    })
+    .await
+    .expect("a NUL must not leave the connection stuck");
+}
+
+#[tokio::test]
 async fn test_explain_query_select() {
     let backend = backend(false);
     let request = ExplainRequest {

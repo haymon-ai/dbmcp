@@ -349,7 +349,8 @@ fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
         Dialect::Mysql | Dialect::Mariadb => Ok(dialect.tokenize(sql)?.iter().any(is_unreadable)),
         // The server reads `U&"` only with no space between.
         Dialect::Postgres if sql.contains("&\"") => Ok(dialect.tokenize(sql)?.windows(3).any(is_unicode_ident)),
-        Dialect::Postgres | Dialect::Sqlite => Ok(false),
+        Dialect::Sqlite => Ok(sql.contains('\0')),
+        Dialect::Postgres => Ok(false),
     }
 }
 
@@ -904,6 +905,23 @@ mod tests {
         for sql in ["SELECT 1 AS a /* \0 */, 2 AS b", "SELECT '\0' AS a"] {
             assert!(validate_read(sql, Dialect::Mysql).is_ok(), "{sql:?}");
         }
+    }
+
+    #[test]
+    fn nul_is_blocked_on_sqlite() {
+        for sql in ["SELECT 1 AS a -- x\0y", "SELECT 1\0y"] {
+            assert_matches!(
+                validate_read(sql, Dialect::Sqlite),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+            assert_matches!(
+                validate_explain(sql, Dialect::Sqlite, false),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+        }
+        assert!(validate_read("SELECT char(0), X'00'", Dialect::Sqlite).is_ok());
     }
 
     #[test]
