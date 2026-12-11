@@ -197,24 +197,31 @@ fn starts_with_use(statement: &[Token]) -> bool {
 /// Returns [`SqlError::MultiStatement`] if the input holds more than one
 /// statement, or [`SqlError::Parse`] if it is empty or fails to parse.
 pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
-    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))?;
-    Ok(())
+    parse_one(sql, dialect).map(drop)
 }
 
 /// Validates the query the explain tool wraps in `EXPLAIN [ANALYZE]`.
 ///
 /// `ANALYZE` runs the query, so it must be read-only; a plan alone needs
-/// one statement only.
+/// one statement that is not a `PRAGMA`.
 ///
 /// # Errors
 ///
-/// Returns the error of [`validate_read`] or [`validate_single_statement`].
+/// Returns the error of [`validate_read`] or [`validate_single_statement`],
+/// or [`SqlError::PragmaBlocked`] for a `PRAGMA`.
 pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), SqlError> {
     if analyze {
-        validate_read(sql, dialect).map(drop)
-    } else {
-        validate_single_statement(sql, dialect)
+        return validate_read(sql, dialect).map(drop);
     }
+    match parse_one(sql, dialect)? {
+        Statement::Pragma { .. } => Err(SqlError::PragmaBlocked),
+        _ => Ok(()),
+    }
+}
+
+/// Parses `sql` and returns its only statement, rejecting empty input.
+fn parse_one(sql: &str, dialect: Dialect) -> Result<Statement, SqlError> {
+    parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))
 }
 
 /// Parses `sql` and returns its only statement, `None` if it has none.
@@ -1587,6 +1594,27 @@ mod tests {
         for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
             for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "SELECT 1"] {
                 validate_explain(sql, dialect, false).unwrap_or_else(|e| panic!("{dialect:?}: {sql:?}: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn explain_without_analyze_rejects_pragmas() {
+        for dialect in [Dialect::Mysql, Dialect::Mariadb, Dialect::Postgres, Dialect::Sqlite] {
+            for sql in [
+                "PRAGMA case_sensitive_like=1",
+                "pragma hard_heap_limit = 123456789",
+                "PRAGMA query_only(0)",
+                "PRAGMA main.cache_size = 77",
+                "PRAGMA table_info('users')",
+                "PRAGMA user_version",
+                "/* c */ PRAGMA foreign_keys = 1",
+            ] {
+                assert_matches!(
+                    validate_explain(sql, dialect, false),
+                    Err(SqlError::PragmaBlocked),
+                    "{dialect:?}: {sql:?}"
+                );
             }
         }
     }

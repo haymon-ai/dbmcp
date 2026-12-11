@@ -85,6 +85,10 @@ pub enum SqlError {
     #[error("Query blocked: executable comments (/*! ... */, /*M! ... */) are not allowed")]
     ExecutableCommentBlocked,
 
+    /// `PRAGMA` blocked: `SQLite` applies many pragmas while preparing, even under `EXPLAIN`.
+    #[error("Query blocked: PRAGMA statements are not allowed")]
+    PragmaBlocked,
+
     /// Multiple SQL statements blocked.
     #[error("Query blocked: only single statements are allowed")]
     MultiStatement,
@@ -162,6 +166,7 @@ impl SqlError {
             | Self::DiagnosticsBlocked
             | Self::UnreadableCharacter
             | Self::ExecutableCommentBlocked
+            | Self::PragmaBlocked
             | Self::MultiStatement
             | Self::ModeDependent(_)
             | Self::Parse(_)
@@ -221,6 +226,7 @@ mod tests {
             SqlError::DiagnosticsBlocked,
             SqlError::UnreadableCharacter,
             SqlError::ExecutableCommentBlocked,
+            SqlError::PragmaBlocked,
             SqlError::MultiStatement,
             SqlError::ModeDependent("sql_mode ANSI_QUOTES is set".into()),
             SqlError::Parse("SQL parse error: unexpected token".into()),

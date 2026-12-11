@@ -23,9 +23,11 @@ impl SqliteBackend {
     ///
     /// Returns [`SqlError::MultiStatement`] if the query holds more than
     /// one statement.
+    /// Returns [`SqlError::PragmaBlocked`] if the query is a `PRAGMA`.
     /// Returns [`SqlError::Query`] if the backend reports an error.
     ///
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
+    /// [`SqlError::PragmaBlocked`]: dbmcp_sql::SqlError::PragmaBlocked
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
     pub async fn explain(&self, ExplainRequest { query }: ExplainRequest) -> Result<ExplainResponse, ToolError> {
         validate_explain(&query, Dialect::Sqlite, false)?;
