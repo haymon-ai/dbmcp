@@ -425,10 +425,11 @@ impl Redactor {
     }
 }
 
-/// Redaction over the `Option<Redactor>` field every backend holds.
+/// Redaction that passes values through when no redactor is set.
 ///
 /// Centralizes the "redact when enabled, pass through when not" branch so
-/// each query tool calls one method instead of matching on the option.
+/// each query tool calls one method instead of matching on the option;
+/// `dbmcp_policy::Privacy`, the field every backend holds, delegates to it.
 #[allow(async_fn_in_trait)]
 pub trait MaybeRedact {
     /// Redacts `rows` when a redactor is present, else returns them unchanged.

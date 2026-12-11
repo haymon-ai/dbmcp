@@ -3,11 +3,11 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy, Redactor};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
 
 use crate::connection::MysqlConnection;
@@ -49,8 +49,8 @@ pub struct MysqlBackend {
     pub(crate) config: database::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
-    pub(crate) redactor: Option<Redactor>,
-    pub(crate) policy: Option<privacy::Config>,
+    /// The redactor and, when rules exist, the ruled `privacy` section.
+    pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
 
@@ -58,8 +58,7 @@ impl std::fmt::Debug for MysqlBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MysqlBackend")
             .field("read_only", &self.config.read_only)
-            .field("redact_pii", &self.redactor.is_some())
-            .field("column_rules", &self.policy.is_some())
+            .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
     }
@@ -76,13 +75,11 @@ impl MysqlBackend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         };
-        let (redactor, policy) = privacy.into_parts();
         Self {
             config: database.clone(),
             dialect,
-            connection: MysqlConnection::new(database, policy.is_some()),
-            redactor,
-            policy,
+            connection: MysqlConnection::new(database, privacy.policy().is_some()),
+            privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
         }
     }
@@ -107,7 +104,7 @@ impl MysqlBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = &self.policy {
+        if let Some(policy) = self.privacy.policy() {
             return self.enforce(policy, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
@@ -124,7 +121,7 @@ impl MysqlBackend {
             }
         };
         let rows = self
-            .redactor
+            .privacy
             .redact_rows(std::mem::take(&mut window.items))
             .await
             .map_err(|error| SqlError::Redaction(error.to_string()))?;
@@ -151,7 +148,7 @@ impl Backend for MysqlBackend {
     }
 
     async fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message).await
+        self.privacy.redact_message(message).await
     }
 
     async fn ping(&self) -> bool {
@@ -166,6 +163,7 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_types::privacy;
     use std::assert_matches;
 
     use super::*;
@@ -217,8 +215,8 @@ mod tests {
                 .expect("privacy builds"),
             )
         };
-        assert!(backend(false).policy.is_none());
-        assert!(with(Vec::new()).policy.is_none());
+        assert!(backend(false).privacy.policy().is_none());
+        assert!(with(Vec::new()).privacy.policy().is_none());
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
             item: 0,
@@ -226,7 +224,7 @@ mod tests {
             entity: dbmcp_types::privacy::Entity::EmailAddress,
             operator: dbmcp_types::privacy::Operator::Mask,
         };
-        assert!(with(vec![rule]).policy.is_some());
+        assert!(with(vec![rule]).privacy.policy().is_some());
     }
 
     fn tool_names(router: &ToolRouter<MysqlBackend>) -> Vec<String> {

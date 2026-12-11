@@ -3,11 +3,11 @@
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy, Redactor};
+use dbmcp_policy::{Access, Enforced, MaybeRedact, Privacy};
 use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
 
 use crate::connection::SqliteConnection;
@@ -38,9 +38,8 @@ const TOOLS: &[ToolSpec<SqliteBackend>] = &[
 pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
-    pub(crate) redactor: Option<Redactor>,
-    /// PII settings with column rules; `None` without rules.
-    pub(crate) policy: Option<privacy::Config>,
+    /// The redactor and, when rules exist, the ruled `privacy` section.
+    pub(crate) privacy: Privacy,
     tool_router: ToolRouter<Self>,
 }
 
@@ -48,8 +47,7 @@ impl std::fmt::Debug for SqliteBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SqliteBackend")
             .field("read_only", &self.config.read_only)
-            .field("redact_pii", &self.redactor.is_some())
-            .field("column_rules", &self.policy.is_some())
+            .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
     }
@@ -62,12 +60,10 @@ impl SqliteBackend {
     /// lazy pool) and the MCP tool router. No file I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
-        let (redactor, policy) = privacy.into_parts();
         Self {
             config: database.clone(),
-            connection: SqliteConnection::new(database, policy.is_some()),
-            redactor,
-            policy,
+            connection: SqliteConnection::new(database, privacy.policy().is_some()),
+            privacy,
             tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
         }
     }
@@ -89,7 +85,7 @@ impl SqliteBackend {
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        if let Some(policy) = &self.policy {
+        if let Some(policy) = self.privacy.policy() {
             return self.enforce(policy, sql, access, timeout_secs, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
@@ -106,7 +102,7 @@ impl SqliteBackend {
             }
         };
         let rows = self
-            .redactor
+            .privacy
             .redact_rows(std::mem::take(&mut window.items))
             .await
             .map_err(|error| SqlError::Redaction(error.to_string()))?;
@@ -132,7 +128,7 @@ impl Backend for SqliteBackend {
     }
 
     async fn redact_error(&self, message: &str) -> String {
-        self.redactor.redact_message(message).await
+        self.privacy.redact_message(message).await
     }
 
     async fn ping(&self) -> bool {
@@ -146,6 +142,8 @@ impl Backend for SqliteBackend {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_types::privacy;
+
     use super::*;
     use std::assert_matches;
 

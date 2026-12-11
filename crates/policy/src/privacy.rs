@@ -4,15 +4,16 @@
 //! model and draws the fallback `hash` key. The composition root builds it
 //! before any backend or SSH tunnel exists, so backend constructors cannot fail.
 
-use dbmcp_privacy::{Redactor, RedactorInitError};
+use dbmcp_privacy::{MaybeRedact, RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
+use serde_json::Value;
 
 /// The redactor and column rules of one process; mode `none` holds neither.
 #[derive(Clone)]
 pub struct Privacy {
     redactor: Option<Redactor>,
-    /// The `privacy` section, kept only when `privacy.rules` is non-empty.
-    rules: Option<privacy::Config>,
+    /// The whole `privacy` section, kept only when `privacy.rules` is non-empty.
+    policy: Option<privacy::Config>,
 }
 
 impl Privacy {
@@ -27,14 +28,32 @@ impl Privacy {
     pub fn from_config(config: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
         Ok(Self {
             redactor: Redactor::from_config(config)?,
-            rules: config.filter(|config| !config.rules.is_empty()).cloned(),
+            policy: config.filter(|config| !config.rules.is_empty()).cloned(),
         })
     }
 
-    /// Splits into the redactor and the ruled section, for a backend's fields.
+    /// Returns the redactor, or `None` under mode `none`.
     #[must_use]
-    pub fn into_parts(self) -> (Option<Redactor>, Option<privacy::Config>) {
-        (self.redactor, self.rules)
+    pub fn redactor(&self) -> Option<&Redactor> {
+        self.redactor.as_ref()
+    }
+
+    /// Returns the whole `privacy` section when column rules exist, else `None`.
+    ///
+    /// The planner reads the rules, operator and key from it.
+    #[must_use]
+    pub fn policy(&self) -> Option<&privacy::Config> {
+        self.policy.as_ref()
+    }
+}
+
+impl MaybeRedact for Privacy {
+    async fn redact_rows(&self, rows: Vec<Value>) -> Result<Vec<Value>, RedactionError> {
+        self.redactor.redact_rows(rows).await
+    }
+
+    async fn redact_message(&self, message: &str) -> String {
+        self.redactor.redact_message(message).await
     }
 }
 
@@ -43,7 +62,7 @@ impl std::fmt::Debug for Privacy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Privacy")
             .field("redact_pii", &self.redactor.is_some())
-            .field("column_rules", &self.rules.is_some())
+            .field("column_rules", &self.policy.is_some())
             .finish()
     }
 }
@@ -79,27 +98,27 @@ mod tests {
 
     #[test]
     fn mode_none_builds_no_redactor_and_no_rules() {
-        let (redactor, rules) = Privacy::from_config(None).expect("builds").into_parts();
-        assert!(redactor.is_none());
-        assert!(rules.is_none());
+        let privacy = Privacy::from_config(None).expect("builds");
+        assert!(privacy.redactor().is_none());
+        assert!(privacy.policy().is_none());
     }
 
     #[test]
     fn a_section_without_rules_builds_a_redactor_only() {
-        let (redactor, rules) = Privacy::from_config(Some(&privacy::Config::default()))
-            .expect("builds")
-            .into_parts();
-        assert!(redactor.is_some());
-        assert!(rules.is_none());
+        let privacy = Privacy::from_config(Some(&privacy::Config::default())).expect("builds");
+        assert!(privacy.redactor().is_some());
+        assert!(privacy.policy().is_none());
     }
 
     #[test]
-    fn rules_keep_their_section_beside_the_redactor() {
-        let config = ruled();
-        let (redactor, rules) = Privacy::from_config(Some(&config)).expect("builds").into_parts();
-        assert!(redactor.is_some());
-        let rules = rules.expect("rules kept");
-        assert_eq!(rules.rules.iter().count(), 1);
+    fn rules_always_come_with_a_redactor() {
+        for mode in [privacy::Mode::Rules, privacy::Mode::Full] {
+            let config = privacy::Config { mode, ..ruled() };
+            let privacy = Privacy::from_config(Some(&config)).expect("builds");
+            assert!(privacy.redactor().is_some(), "{mode:?}");
+            let policy = privacy.policy().expect("section kept");
+            assert_eq!(policy.rules.iter().count(), 1, "{mode:?}");
+        }
     }
 
     #[test]

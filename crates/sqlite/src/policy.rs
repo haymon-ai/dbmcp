@@ -73,9 +73,8 @@ impl SqliteBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the backend has no redactor, the reason the
-    /// column rules stopped the statement, or the [`SqlError`] of anything
-    /// else that failed.
+    /// mode, the reason the column rules stopped the statement, or the
+    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
         policy: &privacy::Config,
@@ -85,7 +84,7 @@ impl SqliteBackend {
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
         let read_only = self.connection.read_only();
-        let admitted = admit(self.redactor.as_ref(), access, read_only)?;
+        let admitted = admit(self.privacy.redactor(), access, read_only)?;
         let ran = self
             .connection
             .with_connection(sql, None, timeout_secs, access == Access::Write, async |conn| {
@@ -476,17 +475,6 @@ mod tests {
         backend
     }
 
-    async fn read(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
-        backend
-            .read(ReadRequest {
-                query: query.into(),
-                cursor: None,
-                timeout: None,
-            })
-            .await
-            .map(|response| response.rows)
-    }
-
     async fn write(backend: &SqliteBackend, query: &str) -> Result<Vec<Value>, ToolError> {
         backend
             .write(WriteRequest { query: query.into() })
@@ -758,14 +746,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rules_without_a_redactor_refuse_every_statement() {
-        let mut backend = backend(false, rules_config()).await;
-        backend.redactor = None;
-        let error = read(&backend, "SELECT note FROM audit").await.expect_err("fail closed");
-        assert!(error.to_string().contains("column policy"), "{error}");
-    }
-
-    #[tokio::test]
     async fn reads_run_under_query_only() {
         let mut conn = memory(SETUP).await;
         let error = run(
@@ -847,7 +827,13 @@ mod tests {
 
     #[tokio::test]
     async fn policy_exists_only_with_rules() {
-        assert!(backend(false, rules_config()).await.policy.is_some());
-        assert!(backend(false, privacy::Config::default()).await.policy.is_none());
+        assert!(backend(false, rules_config()).await.privacy.policy().is_some());
+        assert!(
+            backend(false, privacy::Config::default())
+                .await
+                .privacy
+                .policy()
+                .is_none()
+        );
     }
 }

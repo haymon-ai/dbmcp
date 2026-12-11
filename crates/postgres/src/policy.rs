@@ -137,9 +137,8 @@ impl PostgresBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
-    /// mode, a refusal when the backend has no redactor, the reason the
-    /// column rules stopped the statement, or the [`SqlError`] of anything
-    /// else that failed.
+    /// mode, the reason the column rules stopped the statement, or the
+    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
         policy: &privacy::Config,
@@ -149,7 +148,7 @@ impl PostgresBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        let admitted = admit(self.redactor.as_ref(), access, self.connection.read_only())?;
+        let admitted = admit(self.privacy.redactor(), access, self.connection.read_only())?;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, access == Access::Write, async |conn| {
