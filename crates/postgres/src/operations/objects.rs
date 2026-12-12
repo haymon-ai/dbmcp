@@ -1,32 +1,31 @@
 //! Logic of the `objects` tool.
 
 use dbmcp_server::listing;
-use dbmcp_server::types::{names_only, unavailable_kind};
+use dbmcp_server::types::names_only;
 use rmcp::model::ErrorData;
 
 use crate::PostgresBackend;
 use crate::error::ToolError;
 use crate::queries;
-use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
+use crate::types::{ListObjectsResponse, ObjectKind, PinnedObjectsRequest};
 
 impl PostgresBackend {
     /// Lists one page of database objects of the requested kind.
     ///
     /// # Errors
     ///
-    /// Returns a [`ToolError::Mcp`] when `kind: database` is asked
-    /// for with a pinned database or gets `search`, `detail: full`, or
-    /// `database`, and [`ToolError::Sql`] if
-    /// `database` is invalid or the underlying query fails.
+    /// Returns a [`ToolError::Mcp`] when `kind: database` gets `search`,
+    /// `detail: full`, or `database`, and [`ToolError::Sql`] if `database` is
+    /// invalid or the underlying query fails.
     pub async fn objects(
         &self,
-        ObjectsRequest {
+        PinnedObjectsRequest {
             kind,
             search,
             detail,
             cursor,
-            database,
-        }: ObjectsRequest,
+        }: PinnedObjectsRequest,
+        database: Option<String>,
     ) -> Result<ListObjectsResponse, ToolError> {
         let database = database.as_deref();
         let page_size = self.config.page_size;
@@ -93,9 +92,6 @@ impl PostgresBackend {
                 .await
             }
             ObjectKind::Database => {
-                if self.config.name.is_some() {
-                    return Err(unavailable_kind("database", "a database is pinned").into());
-                }
                 names_only("database", search, detail)?;
                 if database.is_some() {
                     return Err(ErrorData::invalid_params(
@@ -104,9 +100,9 @@ impl PostgresBackend {
                     )
                     .into());
                 }
-                // Server-wide catalog: the default pool lists every database.
+                let pinned = self.config.name.as_deref();
                 listing::names(cursor, page_size, async |page| {
-                    queries::databases::names(&self.connection, page).await
+                    queries::databases::names(&self.connection, page, pinned).await
                 })
                 .await
             }

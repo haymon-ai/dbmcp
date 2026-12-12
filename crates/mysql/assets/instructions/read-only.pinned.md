@@ -6,6 +6,6 @@
 
 ## Constraints
 
-- This server is scoped to a single configured database; `objects` does not offer `kind: "database"`.
+- This server is scoped to a single configured database.
 - The server runs in read-only mode. Data and schema changes are not possible.
 - Multi-statement queries are not supported. Send one statement per request.

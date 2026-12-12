@@ -7,5 +7,5 @@
 
 ## Constraints
 
-- This server is scoped to a single configured database; `objects` does not offer `kind: "database"`.
+- This server is scoped to a single configured database.
 - Multi-statement queries are not supported. Send one statement per request.

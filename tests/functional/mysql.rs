@@ -12,9 +12,10 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
+use dbmcp_mysql::types::{Detail, ObjectKind, Objects, PinnedObjectsRequest};
 use dbmcp_mysql::{MysqlBackend, ToolError};
 use dbmcp_policy::Privacy;
+use dbmcp_server::types::{PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
@@ -33,7 +34,13 @@ fn database_backend() -> database::Backend {
 /// Reads the server's release line from `VERSION()`.
 async fn server_version() -> Line {
     let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read("SELECT VERSION() AS v".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT VERSION() AS v".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("read VERSION()");
     let version = response.rows[0]["v"].as_str().expect("VERSION() is text");
@@ -87,7 +94,13 @@ async fn assert_statement_gone(marker: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let response = observer
-            .read(sql.clone(), None, None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.clone(),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .expect("processlist query");
         if response.rows[0]["n"].as_i64() == Some(0) {
@@ -108,7 +121,13 @@ async fn session_timeout(backend: &MysqlBackend) -> f64 {
         _ => "max_execution_time",
     };
     let response = backend
-        .read(format!("SELECT @@SESSION.{variable} AS v"), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: format!("SELECT @@SESSION.{variable} AS v"),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("session variable query");
     let value = &response.rows[0]["v"];
@@ -142,7 +161,13 @@ async fn assert_timed_out<T>(backend: &MysqlBackend, result: Result<T, ToolError
     );
     assert_statement_gone(marker).await;
     backend
-        .read("SELECT 1 AS one".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 1 AS one".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("pool slot freed after timeout");
 }
@@ -153,7 +178,9 @@ async fn test_write_query_insert_and_verify() {
 
     backend
         .write(
-            "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -162,10 +189,11 @@ async fn test_write_query_insert_and_verify() {
     // Verify the row was inserted
     let rows = backend
         .read(
-            "SELECT name FROM users WHERE email = 'write@test.com'".into(),
+            PinnedReadRequest {
+                query: "SELECT name FROM users WHERE email = 'write@test.com'".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -176,7 +204,9 @@ async fn test_write_query_insert_and_verify() {
     // Clean up
     backend
         .write(
-            "DELETE FROM users WHERE email = 'write@test.com'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email = 'write@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -190,7 +220,9 @@ async fn test_write_query_update() {
     // Insert a row
     backend
         .write(
-            "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -199,7 +231,9 @@ async fn test_write_query_update() {
     // Update it
     backend
         .write(
-            "UPDATE users SET name = 'After' WHERE email = 'update@test.com'".into(),
+            PinnedWriteRequest {
+                query: "UPDATE users SET name = 'After' WHERE email = 'update@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -208,10 +242,11 @@ async fn test_write_query_update() {
     // Verify
     let rows = backend
         .read(
-            "SELECT name FROM users WHERE email = 'update@test.com'".into(),
+            PinnedReadRequest {
+                query: "SELECT name FROM users WHERE email = 'update@test.com'".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -221,7 +256,9 @@ async fn test_write_query_update() {
     // Clean up
     backend
         .write(
-            "DELETE FROM users WHERE email = 'update@test.com'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email = 'update@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -234,7 +271,9 @@ async fn test_write_query_delete() {
 
     backend
         .write(
-            "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -242,7 +281,9 @@ async fn test_write_query_delete() {
 
     backend
         .write(
-            "DELETE FROM users WHERE email = 'delete@test.com'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email = 'delete@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -250,10 +291,11 @@ async fn test_write_query_delete() {
 
     let rows = backend
         .read(
-            "SELECT * FROM users WHERE email = 'delete@test.com'".into(),
+            PinnedReadRequest {
+                query: "SELECT * FROM users WHERE email = 'delete@test.com'".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -266,10 +308,13 @@ async fn test_lists_databases() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .unwrap();
     let dbs = response.objects.into_brief().expect("database names");
@@ -282,10 +327,7 @@ async fn test_lists_tables() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some("app".into()))
         .await
         .unwrap();
     let Objects::Brief(tables) = response.objects else {
@@ -305,7 +347,13 @@ async fn test_executes_sql() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .read("SELECT * FROM users ORDER BY id".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT * FROM users ORDER BY id".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .unwrap();
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
@@ -315,17 +363,29 @@ async fn test_executes_sql() {
 async fn assert_nul_refused(backend: &MysqlBackend, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
     let error = backend
-        .read(query.into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("read refuses a NUL");
     assert_eq!(error.to_string(), refused, "read {query:?}");
     let error = backend
-        .explain(None, query.into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("explain refuses a NUL");
     assert_eq!(error.to_string(), refused, "explain {query:?}");
     let error = backend
-        .write(query.into(), None)
+        .write(PinnedWriteRequest { query: query.into() }, None)
         .await
         .expect_err("write refuses a NUL");
     assert_eq!(error.to_string(), refused, "write {query:?}");
@@ -348,7 +408,13 @@ async fn nul_byte_never_leaves_the_connection_stuck() {
         // The server reads the whole text, so it runs what the validator checked.
         for query in ["SELECT 1 AS a /* \0 */, 2 AS b", "SELECT 'a\0b' AS a, 2 AS b"] {
             let rows = backend
-                .read(query.into(), None, None, None)
+                .read(
+                    PinnedReadRequest {
+                        query: query.into(),
+                        ..Default::default()
+                    },
+                    None,
+                )
                 .await
                 .expect("NUL outside a line comment runs")
                 .rows;
@@ -356,7 +422,13 @@ async fn nul_byte_never_leaves_the_connection_stuck() {
         }
 
         let rows = backend
-            .read("SELECT 7 AS ok".into(), None, None, None)
+            .read(
+                PinnedReadRequest {
+                    query: "SELECT 7 AS ok".into(),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .expect("connection is usable")
             .rows;
@@ -372,11 +444,22 @@ async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
     // default; database tests run one at a time, and it is restored before asserting.
     let admin = single_connection_backend(0);
     admin
-        .write(format!("DROP TABLE IF EXISTS {table}"), None)
+        .write(
+            PinnedWriteRequest {
+                query: format!("DROP TABLE IF EXISTS {table}"),
+            },
+            None,
+        )
         .await
         .expect("drop table");
     let global = admin
-        .read("SELECT @@GLOBAL.sql_mode AS m".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT @@GLOBAL.sql_mode AS m".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("read global sql_mode")
         .rows[0]["m"]
@@ -384,17 +467,40 @@ async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
     let global = global.as_str().expect("sql_mode is a string");
     admin
         .write(
-            format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
+            PinnedWriteRequest {
+                query: format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
+            },
             None,
         )
         .await
         .expect("set global sql_mode");
 
     let backend = single_connection_backend(0);
-    let read = backend.read(sql.into(), None, None, None).await;
-    let explain = backend.explain(None, sql.into(), false, None).await;
+    let read = backend
+        .read(
+            PinnedReadRequest {
+                query: sql.into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
+    let explain = backend
+        .explain(
+            PinnedExplainRequest {
+                query: sql.into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
     admin
-        .write(format!("SET GLOBAL sql_mode = '{global}'"), None)
+        .write(
+            PinnedWriteRequest {
+                query: format!("SET GLOBAL sql_mode = '{global}'"),
+            },
+            None,
+        )
         .await
         .expect("restore global sql_mode");
 
@@ -403,12 +509,7 @@ async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
     assert_eq!(explain.expect_err(sql).to_string(), refused, "explain {sql}");
 
     let tables = backend_with(&base_db_config(true))
-        .read(
-            format!("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' AND TABLE_NAME = '{table}'"),
-            None,
-            None,
-            None,
-        )
+        .read(PinnedReadRequest { query: format!("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' AND TABLE_NAME = '{table}'"), ..Default::default() }, None)
         .await
         .expect("count tables");
     assert_eq!(tables.rows[0]["n"], 0, "{table} was created");
@@ -444,7 +545,13 @@ async fn read_refuses_under_a_multibyte_client_charset() {
     });
 
     let err = backend
-        .read("SELECT 1".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 1".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("read refused");
     assert_eq!(
@@ -483,7 +590,13 @@ async fn read_refuses_unsafe_sql() {
         ),
     ] {
         let err = backend
-            .read(sql.into(), Some(db.into()), None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some(db.into()),
+            )
             .await
             .expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
@@ -495,10 +608,7 @@ async fn test_lists_tables_cross_database() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("analytics".into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some("analytics".into()))
         .await
         .unwrap();
     let Objects::Brief(tables) = response.objects else {
@@ -521,10 +631,11 @@ async fn test_executes_sql_cross_database() {
 
     let response = backend
         .read(
-            "SELECT * FROM events ORDER BY id".into(),
+            PinnedReadRequest {
+                query: "SELECT * FROM events ORDER BY id".into(),
+                ..Default::default()
+            },
             Some("analytics".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -536,10 +647,13 @@ async fn test_lists_databases_includes_cross_db() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .unwrap();
     let dbs = response.objects.into_brief().expect("database names");
@@ -555,10 +669,7 @@ async fn test_uses_default_pool_for_matching_database() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some("app".into()))
         .await
         .unwrap();
     let Objects::Brief(tables) = response.objects else {
@@ -580,7 +691,7 @@ async fn test_server_timeout_mapped_under_zero() {
     let backend = single_connection_backend(0);
     // A write's session ends with its call: set the timeout in the same call.
     let sql = format!("SET SESSION max_statement_time = 1; {}", slow_sql("qt_mapped_zero"));
-    let result = backend.write(sql, None).await;
+    let result = backend.write(PinnedWriteRequest { query: sql }, None).await;
     assert_timed_out(&backend, result, "qt_mapped_zero").await;
 }
 
@@ -611,7 +722,14 @@ async fn test_read_query_timeout_sets_session_timeout() {
         _ => "max_execution_time",
     };
     let response = backend
-        .read(format!("SELECT @@SESSION.{variable} AS v"), None, None, Some(7))
+        .read(
+            PinnedReadRequest {
+                query: format!("SELECT @@SESSION.{variable} AS v"),
+                timeout: Some(7),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("session variable query");
     let value = &response.rows[0]["v"];
@@ -635,12 +753,26 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
         ..base_db_config(true)
     });
     let err = backend
-        .read("SELECT 1".into(), None, None, Some(11))
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 1".into(),
+                timeout: Some(11),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("above the cap");
     assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
     let err = backend
-        .read("SELECT 1".into(), None, None, Some(0))
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 1".into(),
+                timeout: Some(0),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("zero");
     assert_eq!(err.to_string(), "timeout must be at least 1 second");
@@ -654,7 +786,14 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
         ..base_db_config(true)
     });
     let err = backend
-        .explain(None, "SELECT 1".into(), false, Some(11))
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT 1".into(),
+                timeout: Some(11),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("above the cap");
     assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
@@ -668,7 +807,15 @@ async fn test_query_timeout_zero_leaves_server_defaults() {
     });
     assert!(session_timeout(&backend).await.abs() < f64::EPSILON);
 
-    let response = backend.read("SELECT 1 AS value".into(), None, None, None).await;
+    let response = backend
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 1 AS value".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
     assert!(response.is_ok(), "Fast query should succeed without timeout");
 }
 
@@ -676,7 +823,15 @@ async fn test_query_timeout_zero_leaves_server_defaults() {
 async fn test_server_timeout_stops_slow_read() {
     let backend = single_connection_backend(1);
     let start = std::time::Instant::now();
-    let result = backend.read(slow_sql("qt_server_read"), None, None, None).await;
+    let result = backend
+        .read(
+            PinnedReadRequest {
+                query: slow_sql("qt_server_read"),
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
     let elapsed = start.elapsed();
     assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
     assert_timed_out(&backend, result, "qt_server_read").await;
@@ -694,7 +849,7 @@ async fn test_server_timeout_stops_slow_write() {
         slow_sql("qt_server_write")
     );
     let start = std::time::Instant::now();
-    let result = backend.write(sql, None).await;
+    let result = backend.write(PinnedWriteRequest { query: sql }, None).await;
     let elapsed = start.elapsed();
     assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
     assert_timed_out(&backend, result, "qt_server_write").await;
@@ -712,7 +867,7 @@ async fn test_backstop_kills_statement_outside_server_timeout() {
                information_schema.columns b, information_schema.columns c)"
         .to_owned();
     let start = std::time::Instant::now();
-    let result = backend.write(sql, None).await;
+    let result = backend.write(PinnedWriteRequest { query: sql }, None).await;
     let secs = start.elapsed().as_secs_f64();
     assert!((6.0..9.0).contains(&secs), "backstop fired after {secs:.1}s");
     assert_timed_out(&backend, result, "qt_backstop_do").await;
@@ -731,7 +886,15 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
         ..single_connection_config(1)
     });
     let start = std::time::Instant::now();
-    let result = backend.read(slow_sql("qt_backstop_mismatch"), None, None, None).await;
+    let result = backend
+        .read(
+            PinnedReadRequest {
+                query: slow_sql("qt_backstop_mismatch"),
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
     let secs = start.elapsed().as_secs_f64();
     assert!((1.0..3.0).contains(&secs), "backstop fired after {secs:.1}s");
     assert_timed_out(&backend, result, "qt_backstop_mismatch").await;
@@ -742,7 +905,13 @@ async fn test_explain_query_select() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .explain(Some("app".into()), "SELECT * FROM users".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM users".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .unwrap();
     let plan = &response.rows;
@@ -754,10 +923,12 @@ async fn test_explain_query_analyze_write_blocked() {
     for read_only in [true, false] {
         let response = backend(read_only, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
+                PinnedExplainRequest {
+                    query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
+                    analyze: true,
+                    ..Default::default()
+                },
                 Some("app".into()),
-                "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
-                true,
-                None,
             )
             .await;
         assert!(
@@ -774,10 +945,7 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
     // MySQL queries information_schema.TABLES — a nonexistent schema returns
     // zero rows rather than an error.
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("nonexistent_db_xyz".into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some("nonexistent_db_xyz".into()))
         .await
         .unwrap();
     assert!(
@@ -792,7 +960,7 @@ async fn test_list_tables_omitted_database_falls_back_to_default() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest::default())
+        .objects(PinnedObjectsRequest::default(), None)
         .await
         .expect("omitted db should default to --db-name");
     let tables = response.objects.as_brief().expect("brief-mode tables");
@@ -807,7 +975,14 @@ async fn test_explain_query_analyze() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .explain(Some("app".into()), "SELECT * FROM users".into(), true, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM users".into(),
+                analyze: true,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("analyze should return a plan");
     let [row] = response.rows.as_slice() else {
@@ -828,10 +1003,11 @@ async fn test_explain_query_plain_write_blocked() {
     for read_only in [true, false] {
         let response = backend(read_only, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
+                PinnedExplainRequest {
+                    query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
+                    ..Default::default()
+                },
                 Some("app".into()),
-                "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
-                false,
-                None,
             )
             .await;
         assert!(
@@ -847,10 +1023,11 @@ async fn test_explain_query_multi_statement_blocked_read_only() {
 
     let response = backend
         .explain(
+            PinnedExplainRequest {
+                query: "SELECT 1; CREATE TABLE readonly_probe_explain(i int)".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            "SELECT 1; CREATE TABLE readonly_probe_explain(i int)".into(),
-            false,
-            None,
         )
         .await;
     let err_msg = format!(
@@ -864,12 +1041,13 @@ async fn test_explain_query_multi_statement_blocked_read_only() {
 
     let rows = backend
         .read(
-            "SELECT COUNT(*) AS n FROM information_schema.tables \
+            PinnedReadRequest {
+                query: "SELECT COUNT(*) AS n FROM information_schema.tables \
              WHERE table_schema = 'app' AND table_name = 'readonly_probe_explain'"
-                .into(),
+                    .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -881,7 +1059,13 @@ async fn test_explain_query_invalid_query() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .explain(Some("app".into()), "NOT VALID SQL AT ALL".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "NOT VALID SQL AT ALL".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await;
     assert!(response.is_err(), "Expected error for invalid SQL");
 }
@@ -893,7 +1077,15 @@ async fn test_read_query_explain_analyze_write_blocked() {
         "EXPLAIN ANALYZE DELETE FROM users WHERE id < 0",
         "EXPLAIN DELETE FROM users WHERE id < 0",
     ] {
-        let response = backend.read(sql.into(), Some("app".into()), None, None).await;
+        let response = backend
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
+            .await;
         let err_msg = format!(
             "{}",
             response.expect_err("Expected EXPLAIN ANALYZE write to be blocked")
@@ -910,7 +1102,13 @@ async fn test_read_query_explain_select_allowed() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .read("EXPLAIN SELECT * FROM users".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "EXPLAIN SELECT * FROM users".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .unwrap();
     assert!(!response.rows.is_empty(), "Expected a query plan");
@@ -928,7 +1126,13 @@ async fn test_read_query_show_and_describe_return_rows() {
         "SHOW PROCESSLIST",
     ] {
         let response = backend
-            .read(sql.into(), Some("app".into()), None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .unwrap_or_else(|error| panic!("{sql} should pass readQuery: {error:?}"));
         assert!(!response.rows.is_empty(), "{sql} should return rows");
@@ -941,7 +1145,9 @@ async fn test_write_query_cross_database() {
 
     backend
         .write(
-            "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')".into(),
+            },
             Some("analytics".into()),
         )
         .await
@@ -949,10 +1155,11 @@ async fn test_write_query_cross_database() {
 
     let rows = backend
         .read(
-            "SELECT name FROM events WHERE name = 'cross_test'".into(),
+            PinnedReadRequest {
+                query: "SELECT name FROM events WHERE name = 'cross_test'".into(),
+                ..Default::default()
+            },
             Some("analytics".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -962,7 +1169,9 @@ async fn test_write_query_cross_database() {
     // Clean up
     backend
         .write(
-            "DELETE FROM events WHERE name = 'cross_test'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM events WHERE name = 'cross_test'".into(),
+            },
             Some("analytics".into()),
         )
         .await
@@ -976,10 +1185,11 @@ async fn test_read_query_null_values() {
 
     let response = backend
         .read(
-            "SELECT title, body FROM posts WHERE title = 'My First Post'".into(),
+            PinnedReadRequest {
+                query: "SELECT title, body FROM posts WHERE title = 'My First Post'".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -995,7 +1205,13 @@ async fn test_read_query_use_statement_rejected() {
     let backend = single_connection_backend(0);
 
     let error = backend
-        .read("USE analytics".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "USE analytics".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect_err("USE must be rejected by readQuery");
     assert!(
@@ -1004,7 +1220,13 @@ async fn test_read_query_use_statement_rejected() {
     );
 
     let response = backend
-        .read("SELECT DATABASE() AS db".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT DATABASE() AS db".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("SELECT DATABASE() runs");
     assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
@@ -1017,17 +1239,24 @@ async fn test_read_query_show_warnings_rejected() {
 
     backend
         .read(
-            "SELECT abs(ssn) AS a FROM users WHERE ssn IS NOT NULL LIMIT 1".into(),
+            PinnedReadRequest {
+                query: "SELECT abs(ssn) AS a FROM users WHERE ssn IS NOT NULL LIMIT 1".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("a query that raises a conversion warning runs");
 
     for sql in ["SHOW WARNINGS", "SHOW ERRORS", "SHOW COUNT(*) WARNINGS"] {
         let error = backend
-            .read(sql.into(), Some("app".into()), None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect_err("diagnostics must be rejected by readQuery");
         assert!(
@@ -1046,7 +1275,13 @@ async fn test_read_query_show_warnings_rejected() {
         "SHOW # \0\nWARNINGS",
     ] {
         let error = backend
-            .read(sql.into(), Some("app".into()), None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect_err("a comment the server reads otherwise must not hide diagnostics");
         assert!(
@@ -1065,7 +1300,13 @@ async fn test_executable_comments_rejected() {
 
     for sql in [smuggled, "SHOW /*!99999 TABLES */ WARNINGS"] {
         let error = backend
-            .read(sql.into(), Some("app".into()), None, None)
+            .read(
+                PinnedReadRequest {
+                    query: sql.into(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect_err("readQuery must reject executable comments");
         assert!(
@@ -1075,7 +1316,14 @@ async fn test_executable_comments_rejected() {
     }
     for analyze in [false, true] {
         let error = backend
-            .explain(Some("app".into()), smuggled.into(), analyze, None)
+            .explain(
+                PinnedExplainRequest {
+                    query: smuggled.into(),
+                    analyze,
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect_err("explainQuery must reject executable comments");
         assert!(
@@ -1086,12 +1334,13 @@ async fn test_executable_comments_rejected() {
 
     let rows = backend
         .read(
-            "SELECT COUNT(*) AS n FROM information_schema.tables \
+            PinnedReadRequest {
+                query: "SELECT COUNT(*) AS n FROM information_schema.tables \
              WHERE table_schema = 'app' AND table_name = 'readonly_probe_comment'"
-                .into(),
+                    .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("count probe tables");
@@ -1104,7 +1353,12 @@ async fn test_write_query_use_statement_rejected() {
     let backend = single_connection_backend(0);
 
     let error = backend
-        .write("USE analytics".into(), Some("app".into()))
+        .write(
+            PinnedWriteRequest {
+                query: "USE analytics".into(),
+            },
+            Some("app".into()),
+        )
         .await
         .expect_err("USE must be rejected by writeQuery");
     assert!(
@@ -1118,7 +1372,7 @@ async fn test_write_query_use_statement_rejected() {
         "SELECT 1 /*!50000 # */ , 'x\n*/; USE analytics; -- '",
     ] {
         let error = backend
-            .write(sql.into(), Some("app".into()))
+            .write(PinnedWriteRequest { query: sql.into() }, Some("app".into()))
             .await
             .expect_err("a hidden USE must be rejected by writeQuery");
         assert!(
@@ -1132,7 +1386,7 @@ async fn test_write_query_use_statement_rejected() {
     // A statement the parser cannot read must not let a USE beside it through.
     for sql in ["DO 1; USE analytics", "DO 1; /*M! USE analytics */"] {
         let error = backend
-            .write(sql.into(), Some("app".into()))
+            .write(PinnedWriteRequest { query: sql.into() }, Some("app".into()))
             .await
             .expect_err("a USE beside unparseable SQL must be rejected by writeQuery");
         assert!(
@@ -1142,7 +1396,13 @@ async fn test_write_query_use_statement_rejected() {
     }
 
     let response = backend
-        .read("SELECT DATABASE() AS db".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT DATABASE() AS db".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("SELECT DATABASE() runs");
     assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
@@ -1156,14 +1416,22 @@ async fn test_write_query_hidden_use_does_not_stick_to_the_connection() {
     // The parser reads one string from `'a\'` to the final `'`; the server ends it at `\'` and runs the `USE`.
     backend
         .write(
-            r"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\'; USE analytics; -- '".into(),
+            PinnedWriteRequest {
+                query: r"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\'; USE analytics; -- '".into(),
+            },
             Some("app".into()),
         )
         .await
         .expect("the parser sees no USE");
 
     let response = backend
-        .read("SELECT DATABASE() AS db".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT DATABASE() AS db".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("SELECT DATABASE() runs");
     assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
@@ -1174,14 +1442,22 @@ async fn test_write_session_variables_do_not_reach_later_calls() {
     let backend = single_connection_backend(0);
     backend
         .write(
-            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0".into(),
+            PinnedWriteRequest {
+                query: "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0".into(),
+            },
             None,
         )
         .await
         .expect("SET runs");
 
     let response = backend
-        .read("SELECT @@SESSION.autocommit AS v".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT @@SESSION.autocommit AS v".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("a later read sees the default sql_mode");
     assert_eq!(response.rows[0]["v"], 1, "autocommit must be back on");
@@ -1190,10 +1466,24 @@ async fn test_write_session_variables_do_not_reach_later_calls() {
 #[tokio::test]
 async fn test_write_user_variables_do_not_reach_later_calls() {
     let backend = single_connection_backend(0);
-    backend.write("SET @leak = 42".into(), None).await.expect("SET runs");
+    backend
+        .write(
+            PinnedWriteRequest {
+                query: "SET @leak = 42".into(),
+            },
+            None,
+        )
+        .await
+        .expect("SET runs");
 
     let response = backend
-        .read("SELECT @leak AS v".into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT @leak AS v".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("SELECT @leak runs");
     assert_eq!(response.rows[0]["v"], Value::Null, "@leak must be unset");
@@ -1203,12 +1493,22 @@ async fn test_write_user_variables_do_not_reach_later_calls() {
 async fn test_write_temporary_tables_do_not_reach_later_calls() {
     let backend = single_connection_backend(0);
     backend
-        .write("CREATE TEMPORARY TABLE leak_probe (id INT)".into(), None)
+        .write(
+            PinnedWriteRequest {
+                query: "CREATE TEMPORARY TABLE leak_probe (id INT)".into(),
+            },
+            None,
+        )
         .await
         .expect("CREATE TEMPORARY TABLE runs");
 
     let error = backend
-        .write("DROP TEMPORARY TABLE leak_probe".into(), None)
+        .write(
+            PinnedWriteRequest {
+                query: "DROP TEMPORARY TABLE leak_probe".into(),
+            },
+            None,
+        )
         .await
         .expect_err("the temporary table must be gone");
     assert!(error.to_string().contains("leak_probe"), "{error}");
@@ -1234,7 +1534,12 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
 
     let before = session().await;
     backend
-        .write("DELETE FROM audit WHERE 1 = 0".into(), None)
+        .write(
+            PinnedWriteRequest {
+                query: "DELETE FROM audit WHERE 1 = 0".into(),
+            },
+            None,
+        )
         .await
         .expect("ruled write runs");
     assert_ne!(session().await, before, "the write's session must not be reused");
@@ -1245,7 +1550,13 @@ async fn test_explain_query_cross_database() {
     let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .explain(Some("analytics".into()), "SELECT * FROM events".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM events".into(),
+                ..Default::default()
+            },
+            Some("analytics".into()),
+        )
         .await
         .unwrap();
     let plan = &response.rows;
@@ -1258,10 +1569,11 @@ async fn test_read_query_with_comments() {
 
     let response = backend
         .read(
-            "/* fetch users */ SELECT * FROM users ORDER BY id".into(),
+            PinnedReadRequest {
+                query: "/* fetch users */ SELECT * FROM users ORDER BY id".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -1272,7 +1584,14 @@ async fn test_read_query_with_comments() {
 #[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_read_only() {
     let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .explain(Some("app".into()), "SELECT * FROM users".into(), true, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM users".into(),
+                analyze: true,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
@@ -1282,7 +1601,14 @@ async fn test_explain_query_analyze_select_allowed_in_read_only() {
 async fn test_write_query_invalid_sql() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = backend.write("NOT VALID SQL AT ALL".into(), Some("app".into())).await;
+    let response = backend
+        .write(
+            PinnedWriteRequest {
+                query: "NOT VALID SQL AT ALL".into(),
+            },
+            Some("app".into()),
+        )
+        .await;
     assert!(response.is_err(), "Expected error for invalid SQL in write_query");
 }
 
@@ -1292,10 +1618,11 @@ async fn test_read_query_with_line_comment() {
 
     let response = backend
         .read(
-            "-- get users\nSELECT * FROM users ORDER BY id".into(),
+            PinnedReadRequest {
+                query: "-- get users\nSELECT * FROM users ORDER BY id".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -1310,11 +1637,13 @@ async fn collect_all_paged(backend: &MysqlBackend) -> Vec<String> {
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
     loop {
         let response = backend
-            .objects(ObjectsRequest {
-                database: Some(MY_DB.into()),
-                cursor: cursor.take(),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+                Some(MY_DB.into()),
+            )
             .await
             .expect("list page");
         all.extend(response.objects.into_brief().expect("brief-mode page"));
@@ -1334,10 +1663,7 @@ async fn test_list_tables_pagination_traverses_pages() {
     let collected = collect_all_paged(&backend_paged).await;
 
     let single_page = backend_full
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some(MY_DB.into()))
         .await
         .expect("single page");
 
@@ -1354,10 +1680,7 @@ async fn test_list_tables_pagination_traverses_pages() {
 async fn test_list_tables_respects_configured_page_size() {
     let backend = backend(false, true, 2);
     let first = backend
-        .objects(ObjectsRequest {
-            database: Some(MY_DB.into()),
-            ..Default::default()
-        })
+        .objects(PinnedObjectsRequest::default(), Some(MY_DB.into()))
         .await
         .expect("first page");
     assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
@@ -1371,12 +1694,12 @@ async fn collect_all_paged_databases(backend: &MysqlBackend) -> Vec<String> {
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
     loop {
-        let request = ObjectsRequest {
+        let request = PinnedObjectsRequest {
             kind: ObjectKind::Database,
             cursor,
             ..Default::default()
         };
-        let response = backend.objects(request).await.expect("list page");
+        let response = backend.objects(request, None).await.expect("list page");
         all.extend(response.objects.into_brief().expect("database names"));
         match response.next_cursor {
             Some(c) => cursor = Some(c),
@@ -1394,10 +1717,13 @@ async fn test_list_databases_pagination_traverses_pages() {
     let collected = collect_all_paged_databases(&backend_paged).await;
 
     let single_page = backend_full
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("single page");
 
@@ -1414,10 +1740,13 @@ async fn test_list_databases_pagination_traverses_pages() {
 async fn test_list_databases_respects_configured_page_size() {
     let backend = backend(false, false, 1);
     let first = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("first page");
     assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
@@ -1432,7 +1761,14 @@ async fn collect_all_paged_read_query(backend: &MysqlBackend, query: &str) -> Ve
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
     loop {
         let response = backend
-            .read(query.into(), Some("app".into()), cursor.take(), None)
+            .read(
+                PinnedReadRequest {
+                    query: query.into(),
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("read_query page");
         all.extend(response.rows);
@@ -1453,7 +1789,13 @@ async fn test_read_query_pagination_traverses_pages() {
     let collected = collect_all_paged_read_query(&backend_paged, query).await;
 
     let single = backend_full
-        .read(query.into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single page");
     assert_eq!(
@@ -1472,10 +1814,11 @@ async fn test_read_query_pagination_empty_result_no_next_cursor() {
     let backend = backend(false, true, 2);
     let response = backend
         .read(
-            "SELECT id FROM users WHERE id = -1".into(),
+            PinnedReadRequest {
+                query: "SELECT id FROM users WHERE id = -1".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -1488,10 +1831,11 @@ async fn test_read_query_pagination_preserves_inner_limit() {
     let backend = backend(false, true, 2);
     let response = backend
         .read(
-            "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1".into(),
+            PinnedReadRequest {
+                query: "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -1513,16 +1857,24 @@ async fn test_read_query_non_select_show_tables_single_page() {
     let backend = backend(false, true, 2);
 
     let without_cursor = backend
-        .read("SHOW TABLES".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SHOW TABLES".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("SHOW TABLES without cursor should succeed");
 
     let with_cursor = backend
         .read(
-            "SHOW TABLES".into(),
+            PinnedReadRequest {
+                query: "SHOW TABLES".into(),
+                cursor: Some(Cursor { offset: 100 }),
+                ..Default::default()
+            },
             Some("app".into()),
-            Some(Cursor { offset: 100 }),
-            None,
         )
         .await
         .expect("SHOW TABLES with cursor should succeed — cursor must be ignored");
@@ -1560,7 +1912,13 @@ async fn test_read_query_non_select_describe_users_single_page() {
     let backend = backend(false, true, 2);
 
     let response = backend
-        .read("DESCRIBE users".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "DESCRIBE users".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("DESCRIBE users should succeed");
 
@@ -1584,10 +1942,11 @@ async fn test_read_query_returns_non_null_temporal_columns() {
 
     let response = backend
         .read(
-            "SELECT `date`, `time`, `datetime`, `timestamp` FROM temporal WHERE id = 1".into(),
+            PinnedReadRequest {
+                query: "SELECT `date`, `time`, `datetime`, `timestamp` FROM temporal WHERE id = 1".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("temporal SELECT should succeed");
@@ -1606,13 +1965,14 @@ async fn test_read_query_temporal_values_out_of_range_keep_server_text() {
 
     let response = backend
         .read(
-            "SELECT `date`, `time`, `datetime`, `timestamp`, SEC_TO_TIME(-3600) AS negative, \
+            PinnedReadRequest {
+                query: "SELECT `date`, `time`, `datetime`, `timestamp`, SEC_TO_TIME(-3600) AS negative, \
                 TIMEDIFF('2026-01-03 00:00:00', '2026-01-01 00:00:00') AS two_days \
                 FROM temporal WHERE id = 2"
-                .into(),
+                    .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("temporal SELECT should succeed");
@@ -1636,10 +1996,11 @@ async fn test_read_query_blob_is_base64_varbinary_is_text() {
 
     let response = backend
         .read(
-            "SELECT `blob`, `varbinary`, `text_bin`, `point` FROM binary_samples WHERE id = 1".into(),
+            PinnedReadRequest {
+                query: "SELECT `blob`, `varbinary`, `text_bin`, `point` FROM binary_samples WHERE id = 1".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("binary SELECT should succeed");
@@ -1672,7 +2033,13 @@ async fn test_read_query_vector_is_number_array() {
     };
 
     let result = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(sql.into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: sql.into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await;
 
     if !vector {
@@ -1695,10 +2062,11 @@ async fn test_read_query_json_column_shape_per_flavour() {
 
     let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .read(
-            "SELECT metadata FROM users WHERE name = 'Alice Johnson'".into(),
+            PinnedReadRequest {
+                query: "SELECT metadata FROM users WHERE name = 'Alice Johnson'".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("JSON column SELECT should succeed");
@@ -1720,7 +2088,13 @@ async fn test_read_query_describe_types_are_text() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .read("DESCRIBE users".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "DESCRIBE users".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("DESCRIBE users should succeed");
 
@@ -1741,11 +2115,13 @@ async fn test_list_views_returns_seeded_views() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_views");
 
@@ -1764,11 +2140,13 @@ async fn test_list_views_returns_seeded_views() {
 async fn test_list_views_excludes_base_tables() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_views");
 
@@ -1787,11 +2165,13 @@ async fn test_list_views_excludes_base_tables() {
 async fn test_list_views_empty_for_view_less_database() {
     let backend = backend(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("analytics".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                ..Default::default()
+            },
+            Some("analytics".into()),
+        )
         .await
         .expect("list_views");
 
@@ -1806,10 +2186,13 @@ async fn test_list_views_empty_for_view_less_database() {
 async fn test_list_views_omitted_database_falls_back_to_default() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("omitted db should default to --db-name");
     assert!(
@@ -1828,12 +2211,14 @@ async fn test_list_views_pagination_traverses_pages() {
     let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
     loop {
         let response = backend_paged
-            .objects(ObjectsRequest {
-                kind: ObjectKind::View,
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::View,
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("paged list_views");
         all.extend(response.objects.as_brief().expect("brief").iter().cloned());
@@ -1844,12 +2229,14 @@ async fn test_list_views_pagination_traverses_pages() {
     }
 
     let single = backend_full
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            cursor: cursor.take(),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                cursor: cursor.take(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single-page list_views");
 
@@ -1861,11 +2248,13 @@ async fn test_list_views_pagination_traverses_pages() {
 async fn test_list_triggers_returns_seeded_triggers() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -1884,11 +2273,13 @@ async fn test_list_triggers_returns_seeded_triggers() {
 async fn test_list_triggers_empty_for_trigger_less_database() {
     let backend = backend(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("analytics".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                ..Default::default()
+            },
+            Some("analytics".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -1900,10 +2291,13 @@ async fn test_list_triggers_empty_for_trigger_less_database() {
 async fn test_list_triggers_omitted_database_falls_back_to_default() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("omitted db should default to --db-name");
     assert!(
@@ -1917,12 +2311,14 @@ async fn test_list_triggers_omitted_database_falls_back_to_default() {
 async fn test_list_triggers_search_filter_returns_only_matches() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -1940,21 +2336,25 @@ async fn test_list_triggers_search_filter_returns_only_matches() {
 async fn test_list_triggers_search_is_case_insensitive() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let upper = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("AUDIT".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("AUDIT".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("upper");
     let lower = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("lower");
     assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
@@ -1964,12 +2364,14 @@ async fn test_list_triggers_search_is_case_insensitive() {
 async fn test_list_triggers_search_no_match_returns_empty() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("nonexistent_trigger_xyz".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("nonexistent_trigger_xyz".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -1984,21 +2386,25 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
     // same match set.
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let plain = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("plain");
     let with_wildcard = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("%audit%".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("%audit%".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("wildcard");
     assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
@@ -2009,12 +2415,14 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\", "`", "/* */"] {
         let response = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                database: Some("app".into()),
-                search: Some(payload.into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Trigger,
+                    search: Some(payload.into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
 
@@ -2032,13 +2440,15 @@ async fn test_list_triggers_search_paginates_filtered_results() {
     let mut cursor = None;
     loop {
         let response = paged
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                search: Some("audit".into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Trigger,
+                    cursor: cursor.take(),
+                    search: Some("audit".into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("list_triggers paginated");
         let names = response.objects.as_brief().expect("brief").to_vec();
@@ -2050,12 +2460,14 @@ async fn test_list_triggers_search_paginates_filtered_results() {
     }
 
     let single = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single-page list_triggers");
     assert_eq!(
@@ -2074,11 +2486,13 @@ async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() 
     let backend = backend(true, false, database::Config::DEFAULT_PAGE_SIZE);
     for bound in ["shop;DROP", "shop'", "shop\"", "shop`"] {
         let result = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                database: Some(bound.into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Trigger,
+                    ..Default::default()
+                },
+                Some(bound.into()),
+            )
             .await
             .unwrap_or_else(|e| panic!("expected bound-literal handling, got error: {e:?} for {bound:?}"));
         assert!(
@@ -2093,13 +2507,15 @@ async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() 
 async fn test_list_triggers_detailed_returns_keyed_object_with_all_fields() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("posts_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("posts_audit_after_insert".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2156,13 +2572,15 @@ async fn test_list_triggers_detailed_returns_keyed_object_with_all_fields() {
 async fn test_list_triggers_detailed_definition_uses_canonical_definer_form() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("posts_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("posts_audit_after_insert".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2207,13 +2625,15 @@ async fn test_list_triggers_detailed_definition_matches_canonical_create_trigger
     // both engines accept it as a valid `CREATE TRIGGER` body.
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("posts_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("posts_audit_after_insert".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
     let objects = response.objects.as_detailed().expect("detailed mode");
@@ -2243,13 +2663,15 @@ async fn test_list_triggers_detailed_definition_matches_canonical_create_trigger
 async fn test_list_triggers_detailed_per_event_returns_single_element_events_array() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("posts_audit_after".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("posts_audit_after".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2278,13 +2700,15 @@ async fn test_list_triggers_detailed_per_event_returns_single_element_events_arr
 async fn test_list_triggers_detailed_session_context_fields_are_populated() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2313,13 +2737,15 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
     // "trigger body contains literal newlines or quote characters".
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("users_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("users_audit_after_insert".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2349,13 +2775,15 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
 async fn test_list_triggers_detailed_search_narrows_payload() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers");
 
@@ -2382,13 +2810,15 @@ async fn test_list_triggers_detailed_paginates() {
     let mut cursor = None;
     loop {
         let response = paged
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                search: Some("audit".into()),
-                detail: Detail::Full,
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Trigger,
+                    cursor: cursor.take(),
+                    search: Some("audit".into()),
+                    detail: Detail::Full,
+                },
+                Some("app".into()),
+            )
             .await
             .expect("list_triggers paginated");
         let objects = response.objects.as_detailed().expect("detailed");
@@ -2401,13 +2831,15 @@ async fn test_list_triggers_detailed_paginates() {
     }
 
     let single = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("audit".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("audit".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single-page list_triggers");
     let single_keys: Vec<String> = single
@@ -2435,12 +2867,14 @@ async fn test_list_triggers_detailed_sort_is_deterministic() {
     let mut calls = Vec::new();
     for _ in 0..3 {
         let response = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                database: Some("app".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Trigger,
+                    detail: Detail::Full,
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("list_triggers");
         let keys: Vec<String> = response
@@ -2465,12 +2899,14 @@ async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
     // as part of Clarification Q1. Verify here so a future revert is caught.
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            search: Some("posts".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                search: Some("posts".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_tables");
 
@@ -2499,11 +2935,13 @@ async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
 async fn test_list_functions_returns_seeded_functions() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -2522,11 +2960,13 @@ async fn test_list_functions_returns_seeded_functions() {
 async fn test_list_procedures_returns_seeded_procedures() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Procedure,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_procedures");
 
@@ -2545,11 +2985,13 @@ async fn test_list_procedures_returns_seeded_procedures() {
 async fn test_list_procedures_excludes_functions() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Procedure,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_procedures");
 
@@ -2566,11 +3008,13 @@ async fn test_list_procedures_excludes_functions() {
 async fn test_list_routines_empty_for_empty_database() {
     let backend = backend(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let functions = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("analytics".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                ..Default::default()
+            },
+            Some("analytics".into()),
+        )
         .await
         .expect("list_functions");
     assert!(
@@ -2580,11 +3024,13 @@ async fn test_list_routines_empty_for_empty_database() {
     );
 
     let procedures = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("analytics".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Procedure,
+                ..Default::default()
+            },
+            Some("analytics".into()),
+        )
         .await
         .expect("list_procedures");
     assert!(
@@ -2598,11 +3044,13 @@ async fn test_list_routines_empty_for_empty_database() {
 
 async fn brief_tables(backend: &MysqlBackend, search: Option<&str>) -> Vec<String> {
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            search: search.map(str::to_owned),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                search: search.map(str::to_owned),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("brief list_tables");
     response.objects.into_brief().expect("brief mode")
@@ -2610,12 +3058,14 @@ async fn brief_tables(backend: &MysqlBackend, search: Option<&str>) -> Vec<Strin
 
 async fn detailed_objects(backend: &MysqlBackend, search: &str) -> indexmap::IndexMap<String, Value> {
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            search: Some(search.into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                search: Some(search.into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("detailed list_tables");
     response.objects.as_detailed().expect("detailed mode").clone()
@@ -2677,12 +3127,14 @@ async fn list_tables_brief_pagination_under_search() {
     let mut cursor = None;
     loop {
         let response = backend
-            .objects(ObjectsRequest {
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                search: Some("post".into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    cursor: cursor.take(),
+                    search: Some("post".into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("paged brief search");
         let page = response.objects.into_brief().expect("brief mode");
@@ -2892,13 +3344,15 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
     let mut cursor = None;
     loop {
         let response = backend
-            .objects(ObjectsRequest {
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                search: Some("post".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    cursor: cursor.take(),
+                    search: Some("post".into()),
+                    detail: Detail::Full,
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("paged detailed search");
         let page = response.objects.as_detailed().expect("detailed mode");
@@ -2926,11 +3380,13 @@ async fn list_tables_detailed_excludes_system_schemas_passes_through_validation(
     // whatever metadata that schema's TABLE rows expose. Regression pin.
     let backend = backend(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            database: Some("information_schema".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("information_schema".into()),
+        )
         .await
         .expect("information_schema is identifier-valid");
     let objects = response.objects.as_detailed().expect("detailed mode");
@@ -2983,12 +3439,14 @@ async fn list_tables_detailed_empty_page_is_empty_object() {
 async fn test_list_functions_search_filter_returns_only_matches() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3005,21 +3463,25 @@ async fn test_list_functions_search_filter_returns_only_matches() {
 async fn test_list_functions_search_is_case_insensitive() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let upper = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("ORDER".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("ORDER".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("upper");
     let lower = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("lower");
     assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
@@ -3029,12 +3491,14 @@ async fn test_list_functions_search_is_case_insensitive() {
 async fn test_list_functions_search_no_match_returns_empty() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("nonexistent_function_xyz".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("nonexistent_function_xyz".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3046,21 +3510,25 @@ async fn test_list_functions_search_no_match_returns_empty() {
 async fn test_list_functions_search_supports_wildcard_semantics() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let plain = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("plain");
     let with_wildcard = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("%order%".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("%order%".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("wildcard");
     assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
@@ -3079,12 +3547,14 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
         "'; DROP FUNCTION calc_order_total; --",
     ] {
         let response = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Function,
-                database: Some("app".into()),
-                search: Some(payload.into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Function,
+                    search: Some(payload.into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
 
@@ -3102,13 +3572,15 @@ async fn test_list_functions_search_paginates_filtered_results() {
     let mut cursor = None;
     loop {
         let response = paged
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Function,
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                search: Some("order".into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Function,
+                    cursor: cursor.take(),
+                    search: Some("order".into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("list_functions paginated");
         let names = response.objects.as_brief().expect("brief").to_vec();
@@ -3120,12 +3592,14 @@ async fn test_list_functions_search_paginates_filtered_results() {
     }
 
     let single = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single-page list_functions");
     assert_eq!(
@@ -3139,13 +3613,15 @@ async fn test_list_functions_search_paginates_filtered_results() {
 async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("calc_order_total".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("calc_order_total".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3202,13 +3678,15 @@ async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
 async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("calc_order_total".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("calc_order_total".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3256,13 +3734,15 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 
     // recalc_order_total_v2 — NOT DETERMINISTIC + MODIFIES SQL DATA + DEFINER security.
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("recalc_order_total_v2".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("recalc_order_total_v2".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3281,13 +3761,15 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 
     // current_pricing_version — NO_SQL.
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("current_pricing_version".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("current_pricing_version".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3303,13 +3785,15 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 
     // double_it — CONTAINS_SQL (default for declarations without an access clause).
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("double_it".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("double_it".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3328,13 +3812,15 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
 
     // Multi-parameter function — `arguments` follows ORDINAL_POSITION ASC.
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("calc_order_subtotal".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("calc_order_subtotal".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3369,13 +3855,15 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
 
     // Zero-parameter function — `arguments` is empty string, not null.
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("current_pricing_version".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("current_pricing_version".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3399,13 +3887,15 @@ async fn test_list_functions_detailed_description_null_coercion() {
 
     // Function with no COMMENT — description must be JSON null (NOT empty string).
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("double_it".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("double_it".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3423,13 +3913,15 @@ async fn test_list_functions_detailed_description_null_coercion() {
 
     // Function with a COMMENT — description carries the text.
     let resp = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("calc_order_total".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("calc_order_total".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
     let entry = resp
@@ -3449,13 +3941,15 @@ async fn test_list_functions_detailed_description_null_coercion() {
 async fn test_list_functions_detailed_session_context_fields_are_populated() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3481,13 +3975,15 @@ async fn test_list_functions_detailed_session_context_fields_are_populated() {
 async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("format_audit_note".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("format_audit_note".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3512,13 +4008,15 @@ async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
 async fn test_list_functions_detailed_search_narrows_payload() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            search: Some("order".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                search: Some("order".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3552,13 +4050,15 @@ async fn test_list_functions_detailed_paginates() {
     let mut cursor = None;
     loop {
         let response = paged
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Function,
-                database: Some("app".into()),
-                cursor: cursor.take(),
-                detail: Detail::Full,
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Function,
+                    cursor: cursor.take(),
+                    detail: Detail::Full,
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await
             .expect("list_functions paginated");
         let objects = response.objects.as_detailed().expect("detailed");
@@ -3571,12 +4071,14 @@ async fn test_list_functions_detailed_paginates() {
     }
 
     let single = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("single-page list_functions");
     let single_keys: Vec<String> = single
@@ -3595,11 +4097,13 @@ async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
     // through listFunctions — ROUTINE_TYPE='FUNCTION' filter enforces this.
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Function,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Function,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_functions");
 
@@ -3621,13 +4125,15 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let triggers = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Trigger,
-            database: Some("app".into()),
-            search: Some("posts_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("posts_audit_after_insert".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_triggers detailed");
     let trigger_def = triggers
@@ -3648,12 +4154,14 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
     );
 
     let tables = backend
-        .objects(ObjectsRequest {
-            database: Some("app".into()),
-            search: Some("posts".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                search: Some("posts".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("list_tables detailed");
     let posts = tables
@@ -3682,12 +4190,14 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
 
 async fn brief_procedures(backend: &MysqlBackend, search: Option<&str>) -> Vec<String> {
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            search: search.map(str::to_owned),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Procedure,
+                search: search.map(str::to_owned),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("brief list_procedures");
     response.objects.into_brief().expect("brief mode")
@@ -3695,13 +4205,15 @@ async fn brief_procedures(backend: &MysqlBackend, search: Option<&str>) -> Vec<S
 
 async fn detailed_procedure_objects(backend: &MysqlBackend, search: &str) -> indexmap::IndexMap<String, Value> {
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Procedure,
-            database: Some("app".into()),
-            search: Some(search.into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Procedure,
+                search: Some(search.into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("detailed list_procedures");
     response.objects.as_detailed().expect("detailed mode").clone()
@@ -3757,12 +4269,14 @@ async fn test_list_procedures_search_resists_sql_meta_chars() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "`", "\\", "archive'; DROP PROCEDURE bad; --"] {
         let result = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                database: Some("app".into()),
-                search: Some(payload.into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::Procedure,
+                    search: Some(payload.into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await;
         assert!(
             result.is_ok(),
@@ -4048,12 +4562,14 @@ async fn test_list_procedures_detailed_definition_uses_canonical_definer_form() 
 
 async fn brief_views(backend: &MysqlBackend, search: Option<&str>) -> Vec<String> {
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            search: search.map(str::to_owned),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                search: search.map(str::to_owned),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("brief list_views");
     response.objects.into_brief().expect("brief mode")
@@ -4061,13 +4577,15 @@ async fn brief_views(backend: &MysqlBackend, search: Option<&str>) -> Vec<String
 
 async fn detailed_view_objects(backend: &MysqlBackend, search: &str) -> indexmap::IndexMap<String, Value> {
     let response = backend
-        .objects(ObjectsRequest {
-            kind: ObjectKind::View,
-            database: Some("app".into()),
-            search: Some(search.into()),
-            detail: Detail::Full,
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::View,
+                search: Some(search.into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("detailed list_views");
     response.objects.as_detailed().expect("detailed mode").clone()
@@ -4133,12 +4651,14 @@ async fn test_list_views_search_resists_sql_meta_chars() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "`", "\\", "active'; DROP VIEW bad; --"] {
         let result = backend
-            .objects(ObjectsRequest {
-                kind: ObjectKind::View,
-                database: Some("app".into()),
-                search: Some(payload.into()),
-                ..Default::default()
-            })
+            .objects(
+                PinnedObjectsRequest {
+                    kind: ObjectKind::View,
+                    search: Some(payload.into()),
+                    ..Default::default()
+                },
+                Some("app".into()),
+            )
             .await;
         assert!(
             result.is_ok(),
@@ -4386,9 +4906,10 @@ async fn read_query_redacts_email_when_enabled() {
     let backend = backend_with_redaction(true);
     let rows = backend
         .read(
-            "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-            None,
-            None,
+            PinnedReadRequest {
+                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -4402,9 +4923,10 @@ async fn read_query_unchanged_when_disabled() {
     let backend = backend_with_redaction(false);
     let rows = backend
         .read(
-            "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-            None,
-            None,
+            PinnedReadRequest {
+                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -4417,7 +4939,9 @@ async fn write_query_redacts_when_enabled() {
     let backend = backend_with_redaction(true);
     backend
         .write(
-            "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')".into(),
+            },
             None,
         )
         .await
@@ -4425,9 +4949,10 @@ async fn write_query_redacts_when_enabled() {
 
     let rows = backend
         .read(
-            "SELECT email FROM users WHERE name = 'PIIWrite'".into(),
-            None,
-            None,
+            PinnedReadRequest {
+                query: "SELECT email FROM users WHERE name = 'PIIWrite'".into(),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -4435,7 +4960,12 @@ async fn write_query_redacts_when_enabled() {
     assert_eq!(rows.rows[0]["email"], "<EMAIL_ADDRESS>");
 
     backend_with_redaction(false)
-        .write("DELETE FROM users WHERE name = 'PIIWrite'".into(), None)
+        .write(
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE name = 'PIIWrite'".into(),
+            },
+            None,
+        )
         .await
         .unwrap();
 }
@@ -4445,9 +4975,10 @@ async fn explain_query_redacts_when_enabled() {
     let backend = backend_with_redaction(true);
     let rows = backend
         .explain(
-            None,
-            "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-            false,
+            PinnedExplainRequest {
+                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -4466,7 +4997,13 @@ async fn read_query_hashes_email_keys_in_json() {
         return;
     }
     let rows = backend_with_operator(privacy::Operator::Hash)
-        .read(r#"SELECT CAST('{"x@y.com": 1}' AS JSON) AS j"#.into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: r#"SELECT CAST('{"x@y.com": 1}' AS JSON) AS j"#.into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("read");
     assert_eq!(
@@ -4483,9 +5020,10 @@ async fn read_query_suffixes_colliding_email_keys_in_json() {
     }
     let rows = backend_with_operator(privacy::Operator::Replace)
         .read(
-            r#"SELECT CAST('{"a@b.com": 1, "c@d.com": 2}' AS JSON) AS j"#.into(),
-            None,
-            None,
+            PinnedReadRequest {
+                query: r#"SELECT CAST('{"a@b.com": 1, "c@d.com": 2}' AS JSON) AS j"#.into(),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -4507,7 +5045,13 @@ async fn read_query_applies_each_operator() {
     ] {
         let backend = backend_with_operator(operator);
         let rows = backend
-            .read(format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"), None, None, None)
+            .read(
+                PinnedReadRequest {
+                    query: format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .expect("read");
         assert_eq!(rows.rows[0]["a"], expected.as_str(), "{operator:?}");
@@ -4525,12 +5069,14 @@ async fn test_read_numeric_columns_round_trip() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = backend
         .read(
-            "SELECT label, d_small, d_int, d_overflow, f, dbl, u_tiny, u_small, u_medium, u_int, u_big, yr, \
+            PinnedReadRequest {
+                query:
+                    "SELECT label, d_small, d_int, d_overflow, f, dbl, u_tiny, u_small, u_medium, u_int, u_big, yr, \
                 bits, flag, uflag FROM numeric_samples ORDER BY id"
-                .into(),
+                        .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -4603,13 +5149,8 @@ async fn test_read_numeric_columns_round_trip() {
 async fn test_read_decimal_aggregation_exact_precision() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = backend
-        .read(
-            "SELECT SUM(d_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
-                .into(),
-            Some("app".into()),
-            None,
-            None,
-        )
+        .read(PinnedReadRequest { query: "SELECT SUM(d_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
+                .into(), ..Default::default() }, Some("app".into()))
         .await
         .unwrap();
     // 123.45 + 1.20 + 0.01 = 124.66 — fits in f64 → JSON number.
@@ -4624,12 +5165,13 @@ async fn test_read_decimal_avg_preserves_precision() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = backend
         .read(
-            "SELECT AVG(d_int) AS avg_int FROM numeric_samples \
+            PinnedReadRequest {
+                query: "SELECT AVG(d_int) AS avg_int FROM numeric_samples \
                 WHERE label IN ('basic', 'trailing_zero')"
-                .into(),
+                    .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -4645,13 +5187,14 @@ async fn test_read_float_invalid_math_emits_null() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = backend
         .read(
-            "SELECT 0.0 / 0.0 AS div_zero, \
+            PinnedReadRequest {
+                query: "SELECT 0.0 / 0.0 AS div_zero, \
                        LOG(-1) AS log_neg, \
                        SQRT(-1) AS sqrt_neg"
-                .into(),
+                    .into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -4669,10 +5212,11 @@ async fn test_read_float_column_full_range() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = backend
         .read(
-            "SELECT label, f FROM numeric_samples ORDER BY id".into(),
+            PinnedReadRequest {
+                query: "SELECT label, f FROM numeric_samples ORDER BY id".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .unwrap();
@@ -4697,42 +5241,52 @@ async fn test_read_only_rejects_side_effecting_functions() {
          BEGIN INSERT INTO ro_probe VALUES (1); RETURN 1; END",
     ] {
         writer
-            .write(query.into(), Some("app".into()))
+            .write(PinnedWriteRequest { query: query.into() }, Some("app".into()))
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
 
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .read("SELECT ro_probe_writer()".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT ro_probe_writer()".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await;
     assert!(response.is_err(), "readQuery must reject a writing function");
 
     // MariaDB evaluates functions while planning, so plain EXPLAIN can run them too.
     let _ = backend
         .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
-            false,
-            None,
         )
         .await;
     // ANALYZE runs the statement; with read-only mode off, only the read-only transaction stops the write.
     let _ = writer
         .explain(
+            PinnedExplainRequest {
+                query: "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
+                analyze: true,
+                ..Default::default()
+            },
             Some("app".into()),
-            "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
-            true,
-            None,
         )
         .await;
 
     let rows = backend
         .read(
-            "SELECT COUNT(*) AS n FROM ro_probe".into(),
+            PinnedReadRequest {
+                query: "SELECT COUNT(*) AS n FROM ro_probe".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("count ro_probe");
@@ -4740,7 +5294,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
 
     for query in ["DROP FUNCTION ro_probe_writer", "DROP TABLE ro_probe"] {
         writer
-            .write(query.into(), Some("app".into()))
+            .write(PinnedWriteRequest { query: query.into() }, Some("app".into()))
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
@@ -4758,10 +5312,11 @@ async fn test_read_only_session_per_connection() {
         for database in ["app", "analytics"] {
             let rows = backend
                 .read(
-                    format!("SELECT CAST(@@SESSION.{variable} AS SIGNED) AS ro"),
+                    PinnedReadRequest {
+                        query: format!("SELECT CAST(@@SESSION.{variable} AS SIGNED) AS ro"),
+                        ..Default::default()
+                    },
                     Some(database.into()),
-                    None,
-                    None,
                 )
                 .await
                 .unwrap_or_else(|e| panic!("read {variable}: {e:?}"));
@@ -4789,21 +5344,19 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     let db = Some("app".to_string());
 
     let insert = backend
-        .write(
-            "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')"
-                .into(),
-            db.clone(),
-        )
+        .write(PinnedWriteRequest { query: "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')"
+                .into() }, db.clone())
         .await
         .unwrap();
     assert!(insert.rows.is_empty());
     assert_eq!(insert.rows_affected, 2);
     let first_id = backend
         .read(
-            "SELECT MIN(id) AS id FROM users WHERE email LIKE 'counter_@test.com'".into(),
+            PinnedReadRequest {
+                query: "SELECT MIN(id) AS id FROM users WHERE email LIKE 'counter_@test.com'".into(),
+                ..Default::default()
+            },
             db.clone(),
-            None,
-            None,
         )
         .await
         .unwrap()
@@ -4817,7 +5370,9 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     // Matched rows count even when no value changes (sqlx sets CLIENT_FOUND_ROWS).
     let update = backend
         .write(
-            "UPDATE users SET name = 'Counter' WHERE email LIKE 'counter_@test.com'".into(),
+            PinnedWriteRequest {
+                query: "UPDATE users SET name = 'Counter' WHERE email LIKE 'counter_@test.com'".into(),
+            },
             db.clone(),
         )
         .await
@@ -4826,18 +5381,33 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     assert_eq!(update.last_insert_id, None);
 
     let create = backend
-        .write("CREATE TABLE counter_ddl (id INT PRIMARY KEY)".into(), db.clone())
+        .write(
+            PinnedWriteRequest {
+                query: "CREATE TABLE counter_ddl (id INT PRIMARY KEY)".into(),
+            },
+            db.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(create.rows_affected, 0);
     assert_eq!(create.last_insert_id, None);
     backend
-        .write("DROP TABLE counter_ddl".into(), db.clone())
+        .write(
+            PinnedWriteRequest {
+                query: "DROP TABLE counter_ddl".into(),
+            },
+            db.clone(),
+        )
         .await
         .unwrap();
 
     let delete = backend
-        .write("DELETE FROM users WHERE email LIKE 'counter_@test.com'".into(), db)
+        .write(
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email LIKE 'counter_@test.com'".into(),
+            },
+            db,
+        )
         .await
         .unwrap();
     assert_eq!(delete.rows_affected, 2);
@@ -4859,7 +5429,13 @@ fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pr
 async fn read_query_cuts_long_cells_and_reports_truncation() {
     let backend = backend_with_caps(4, 0, false);
     let response = backend
-        .read("SELECT 'abcdefghij' AS s".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 'abcdefghij' AS s".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("read_query");
     assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
@@ -4874,7 +5450,13 @@ async fn read_query_response_cap_defers_dropped_rows_to_the_next_page() {
     let query = "SELECT id FROM users ORDER BY id";
 
     let first = backend
-        .read(query.into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("read_query");
     assert_eq!(first.rows.len(), 1);
@@ -4891,7 +5473,13 @@ async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
     // A non-`SELECT` cannot resume, so dropped rows are counted instead.
     let backend = backend_with_caps(0, 12, false);
     let response = backend
-        .read("DESCRIBE users".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "DESCRIBE users".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("read_query");
     assert_eq!(response.rows.len(), 1);
@@ -4909,17 +5497,21 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
     let backend = backend_with_caps(0, 12, false);
     let response = backend
         .write(
-            "INSERT INTO users (name, email) VALUES \
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES \
              ('CapReturn', 'capreturn1@test.com'), \
              ('CapReturn', 'capreturn2@test.com'), \
              ('CapReturn', 'capreturn3@test.com') RETURNING id"
-                .into(),
+                    .into(),
+            },
             Some("app".into()),
         )
         .await;
     backend
         .write(
-            "DELETE FROM users WHERE email LIKE 'capreturn_@test.com'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email LIKE 'capreturn_@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -4937,10 +5529,11 @@ async fn read_query_redacts_before_cutting() {
     let backend = backend_with_caps(14, 0, true);
     let response = backend
         .read(
-            "SELECT 'contact jane.doe@example.com now' AS msg".into(),
+            PinnedReadRequest {
+                query: "SELECT 'contact jane.doe@example.com now' AS msg".into(),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await
         .expect("read_query");
@@ -4952,7 +5545,13 @@ async fn read_query_redacts_before_cutting() {
 async fn read_query_default_caps_leave_small_results_unchanged() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
-        .read("SELECT 'abc' AS s".into(), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT 'abc' AS s".into(),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("read_query");
     assert_eq!(response.rows[0]["s"], "abc");
@@ -5012,10 +5611,11 @@ async fn test_read_query_pagination_late_error_fails_skipped_page() {
     let backend = backend(false, true, 2);
     let result = backend
         .read(
-            format!("{LATE_ERROR} LIMIT 18446744073709551615"),
+            PinnedReadRequest {
+                query: format!("{LATE_ERROR} LIMIT 18446744073709551615"),
+                ..Default::default()
+            },
             Some("app".into()),
-            None,
-            None,
         )
         .await;
     assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
@@ -5025,7 +5625,13 @@ async fn test_read_query_pagination_late_error_fails_skipped_page() {
 async fn test_read_query_pagination_late_error_spares_merged_first_page() {
     let backend = backend(false, true, 2);
     let response = backend
-        .read(format!("{LATE_ERROR} LIMIT 100"), Some("app".into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: format!("{LATE_ERROR} LIMIT 100"),
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect("a merged first page stops before the failing row");
     assert_eq!(response.rows.len(), 2);
@@ -5121,7 +5727,13 @@ fn ruled_backend(user: Option<&str>, page_size: u16) -> MysqlBackend {
 
 async fn ruled_read(backend: &MysqlBackend, query: &str) -> Result<Vec<Value>, ToolError> {
     backend
-        .read(query.into(), None, None, None)
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .map(|response| response.rows)
 }
@@ -5131,11 +5743,19 @@ async fn ruled_refusal(backend: &MysqlBackend, query: &str) -> String {
 }
 
 async fn ruled_write_refusal(backend: &MysqlBackend, query: &str) -> String {
-    backend.write(query.into(), None).await.expect_err(query).to_string()
+    backend
+        .write(PinnedWriteRequest { query: query.into() }, None)
+        .await
+        .expect_err(query)
+        .to_string()
 }
 
 async fn ruled_insert_id(backend: &MysqlBackend, query: &str) -> Option<u64> {
-    backend.write(query.into(), None).await.expect(query).last_insert_id
+    backend
+        .write(PinnedWriteRequest { query: query.into() }, None)
+        .await
+        .expect(query)
+        .last_insert_id
 }
 
 #[tokio::test]
@@ -5168,7 +5788,10 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
         "DELETE FROM policy_ruled_id_copy",
         "DELETE FROM policy_unruled_id",
     ] {
-        backend.write(query.into(), None).await.expect(query);
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
     }
 }
 
@@ -5664,7 +6287,13 @@ async fn column_rules_deny_relations_the_user_cannot_see() {
 async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
     let backend = ruled_backend(None, 100);
     let response = backend
-        .explain(None, "SELECT email FROM users WHERE id = 1".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT email FROM users WHERE id = 1".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("ruled explain");
     let plan = explain_plan(&response.rows);
@@ -5677,7 +6306,14 @@ async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
 async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
     let backend = ruled_backend(None, 100);
     let error = backend
-        .explain(None, "SELECT email FROM users WHERE id = 1".into(), true, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT email FROM users WHERE id = 1".into(),
+                analyze: true,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("ruled analyze");
     // MariaDB refuses every analyze under rules before the planner runs.
@@ -5696,7 +6332,14 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
 #[tokio::test]
 async fn column_rules_analyze_of_unruled_relations_per_flavour() {
     let result = ruled_backend(None, 100)
-        .explain(None, "SELECT id FROM tags".into(), true, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT id FROM tags".into(),
+                analyze: true,
+                ..Default::default()
+            },
+            None,
+        )
         .await;
     match database_backend() {
         // The planner cannot read MariaDB's ANALYZE statement, so every one is denied.
@@ -5755,14 +6398,26 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
     );
     let unruled = async |backend: &MysqlBackend| {
         let response = backend
-            .explain(None, "SELECT note FROM audit".into(), false, None)
+            .explain(
+                PinnedExplainRequest {
+                    query: "SELECT note FROM audit".into(),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .expect("unruled explain");
         explain_plan(&response.rows).get("query_block").is_some()
     };
     let before = unruled(&backend).await;
     backend
-        .explain(None, "SELECT email FROM users".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT email FROM users".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("ruled explain");
     assert_eq!(unruled(&backend).await, before, "the server's format version is back");
@@ -5772,7 +6427,13 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
 async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
     let backend = ruled_backend(None, 100);
     let error = backend
-        .explain(None, "SELECT id FROM users WHERE email = 'x'".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT id FROM users WHERE email = 'x'".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect_err("ruled condition");
     assert!(error.to_string().contains("column policy"), "{error}");
@@ -5783,7 +6444,13 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
 async fn column_rules_leave_unruled_explain_plans_whole() {
     let backend = ruled_backend(None, 100);
     let response = backend
-        .explain(None, "SELECT note FROM audit WHERE note = 'x'".into(), false, None)
+        .explain(
+            PinnedExplainRequest {
+                query: "SELECT note FROM audit WHERE note = 'x'".into(),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("unruled explain");
     // Unpruned plans keep the server's format version: `MySQL` 9.5+ defaults to 2.
@@ -5826,7 +6493,10 @@ async fn column_rules_redact_returning_rows() {
     let delete = "DELETE FROM policy_hashed WHERE id = 90 RETURNING email";
     if database_backend() == database::Backend::Mariadb {
         for query in [insert, delete] {
-            let response = backend.write(query.into(), None).await.expect(query);
+            let response = backend
+                .write(PinnedWriteRequest { query: query.into() }, None)
+                .await
+                .expect(query);
             assert_eq!(response.rows.len(), 1, "{query}");
             assert!(
                 is_email_token(&response.rows[0]["email"]),
@@ -5915,13 +6585,27 @@ async fn column_rules_refuse_derived_writes_into_same_ruled_columns() {
     assert_eq!(masked_rows(&backend, "policy_masked", "note").await, notes);
 
     let query = "INSERT INTO policy_masked_copy (id, phone) SELECT id + 910, phone FROM policy_masked";
-    assert_eq!(backend.write(query.into(), None).await.expect(query).rows_affected, 2);
+    assert_eq!(
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query)
+            .rows_affected,
+        2
+    );
     assert_eq!(
         masked_rows(&backend, "policy_masked_copy", "phone").await,
         masked_rows(&backend, "policy_masked", "phone").await
     );
     let query = "DELETE FROM policy_masked_copy WHERE id > 900";
-    assert_eq!(backend.write(query.into(), None).await.expect(query).rows_affected, 2);
+    assert_eq!(
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query)
+            .rows_affected,
+        2
+    );
 }
 
 #[tokio::test]
@@ -6004,7 +6688,10 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
         "INSERT INTO policy_hashed (id) VALUES (912)",
         "INSERT INTO policy_hashed (id, email) VALUES (913, DEFAULT)",
     ] {
-        let response = backend.write(query.into(), None).await.expect(query);
+        let response = backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
         assert_eq!(response.rows_affected, 1, "{query}");
     }
     let copied = stored_token(&backend, "policy_hashed_copy", 910).await;
@@ -6019,7 +6706,10 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
         "DELETE FROM policy_hashed_copy WHERE id = 910",
         "DELETE FROM policy_hashed WHERE id IN (911, 912, 913)",
     ] {
-        backend.write(query.into(), None).await.expect(query);
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
     }
 }
 
@@ -6027,11 +6717,27 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
 async fn column_rules_keep_positions_across_pages() {
     let backend = ruled_backend(None, 2);
     let query = "SELECT id, email FROM users ORDER BY id";
-    let first = backend.read(query.into(), None, None, None).await.expect("first page");
+    let first = backend
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("first page");
     assert_eq!(first.rows.len(), 2);
     assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
     let second = backend
-        .read(query.into(), None, first.next_cursor, None)
+        .read(
+            PinnedReadRequest {
+                query: query.into(),
+                cursor: first.next_cursor,
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .expect("second page");
     assert!(!second.rows.is_empty());
@@ -6083,7 +6789,10 @@ async fn column_rules_replace_and_drop_views() {
         "CREATE OR REPLACE VIEW policy_audit_view AS SELECT id, note FROM audit",
         "DROP VIEW policy_audit_view",
     ] {
-        backend.write(query.into(), None).await.expect(query);
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
     }
 }
 
@@ -6230,7 +6939,10 @@ async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
         "CREATE TABLE policy_myisam (id INT, name VARCHAR(100)) ENGINE=MyISAM",
         "INSERT INTO policy_myisam (id, name) SELECT id, name FROM users",
     ] {
-        backend.write(query.into(), None).await.expect(query);
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
     }
     let refusal = ruled_write_refusal(
         &backend,
@@ -6239,7 +6951,10 @@ async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
     .await;
     assert!(refusal.contains("roll back"), "{refusal}");
     for query in ["DROP TABLE policy_copy", "DROP TABLE policy_myisam"] {
-        backend.write(query.into(), None).await.expect(query);
+        backend
+            .write(PinnedWriteRequest { query: query.into() }, None)
+            .await
+            .expect(query);
     }
 }
 
@@ -6286,14 +7001,19 @@ async fn write_query_returning_keys_follow_returning_order() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = backend
         .write(
-            "INSERT INTO users (name, email) VALUES ('Order', 'order@test.com') RETURNING name, id, email".into(),
+            PinnedWriteRequest {
+                query: "INSERT INTO users (name, email) VALUES ('Order', 'order@test.com') RETURNING name, id, email"
+                    .into(),
+            },
             Some("app".into()),
         )
         .await
         .expect("insert");
     backend
         .write(
-            "DELETE FROM users WHERE email = 'order@test.com'".into(),
+            PinnedWriteRequest {
+                query: "DELETE FROM users WHERE email = 'order@test.com'".into(),
+            },
             Some("app".into()),
         )
         .await
@@ -6302,25 +7022,31 @@ async fn write_query_returning_keys_follow_returning_order() {
 }
 
 #[tokio::test]
-async fn test_objects_kind_database_is_unavailable_when_pinned() {
-    let error = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            ..Default::default()
-        })
+async fn test_objects_kind_database_lists_only_the_pinned_database() {
+    let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            None,
+        )
         .await
-        .expect_err("pinned backend must refuse kind database");
-    assert!(error.to_string().contains("a database is pinned"), "{error}");
+        .expect("pinned backend lists its database");
+    assert_eq!(response.objects.into_brief().expect("database names"), ["app"]);
+    assert!(response.next_cursor.is_none());
 }
 
 #[tokio::test]
 async fn test_objects_kind_database_rejects_database_parameter() {
     let error = backend(false, false, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(ObjectsRequest {
-            kind: ObjectKind::Database,
-            database: Some("app".into()),
-            ..Default::default()
-        })
+        .objects(
+            PinnedObjectsRequest {
+                kind: ObjectKind::Database,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
         .await
         .expect_err("kind database must refuse a database argument");
     assert!(error.to_string().contains("omit `database`"), "{error}");
@@ -6336,33 +7062,71 @@ async fn test_write_drop_database_evicts_its_pool() {
         ..base_db_config(false)
     });
     let db = "dbmcp_evict_pool";
-    let _ = backend.write(format!("DROP DATABASE IF EXISTS {db}"), None).await;
+    let _ = backend
+        .write(
+            PinnedWriteRequest {
+                query: format!("DROP DATABASE IF EXISTS {db}"),
+            },
+            None,
+        )
+        .await;
     backend
-        .write(format!("CREATE DATABASE {db}"), None)
+        .write(
+            PinnedWriteRequest {
+                query: format!("CREATE DATABASE {db}"),
+            },
+            None,
+        )
         .await
         .expect("create");
 
     backend
-        .write(format!("DROP DATABASE {db}"), Some(db.into()))
+        .write(
+            PinnedWriteRequest {
+                query: format!("DROP DATABASE {db}"),
+            },
+            Some(db.into()),
+        )
         .await
         .expect("drop");
     backend
-        .write(format!("CREATE DATABASE {db}"), None)
+        .write(
+            PinnedWriteRequest {
+                query: format!("CREATE DATABASE {db}"),
+            },
+            None,
+        )
         .await
         .expect("recreate");
     backend
-        .write("CREATE TABLE t (id INT)".into(), Some(db.into()))
+        .write(
+            PinnedWriteRequest {
+                query: "CREATE TABLE t (id INT)".into(),
+            },
+            Some(db.into()),
+        )
         .await
         .expect("a fresh pool selects the recreated database");
 
     let rows = backend
-        .read("SELECT COUNT(*) AS n FROM t".into(), Some(db.into()), None, None)
+        .read(
+            PinnedReadRequest {
+                query: "SELECT COUNT(*) AS n FROM t".into(),
+                ..Default::default()
+            },
+            Some(db.into()),
+        )
         .await
         .expect("read from the recreated database");
     assert_eq!(rows.rows[0]["n"], 0);
 
     backend
-        .write(format!("DROP DATABASE {db}"), None)
+        .write(
+            PinnedWriteRequest {
+                query: format!("DROP DATABASE {db}"),
+            },
+            None,
+        )
         .await
         .expect("cleanup");
 }

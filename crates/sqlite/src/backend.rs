@@ -4,7 +4,7 @@
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
+use dbmcp_server::{Backend, RouterExt};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -13,6 +13,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
+use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
 
 /// Backend-specific instructions for `SQLite` in read-write mode.
 const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
@@ -20,15 +21,18 @@ const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
 /// Backend-specific instructions for `SQLite` in read-only mode.
 const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-only.md");
 
-/// Declarative tool table: `(tool, pinned, read_only)`.
-///
-/// `SQLite` has no `database` field, so no tool is pinned.
-const TOOLS: &[ToolSpec<SqliteBackend>] = &[
-    ToolSpec::tool::<ObjectsTool>(false, false),
-    ToolSpec::tool::<ReadTool>(false, false),
-    ToolSpec::tool::<ExplainTool>(false, false),
-    ToolSpec::tool::<WriteTool>(false, true),
-];
+/// Builds the tools, without `write` in read-only mode.
+fn build_tools(read_only: bool) -> ToolRouter<SqliteBackend> {
+    let router = ToolRouter::new()
+        .register::<ObjectsTool, ObjectsRequest>()
+        .register::<ReadTool, ReadRequest>()
+        .register::<ExplainTool, ExplainRequest>();
+    if read_only {
+        router
+    } else {
+        router.register::<WriteTool, WriteRequest>()
+    }
+}
 
 /// `SQLite` file-based database backend.
 ///
@@ -39,7 +43,7 @@ pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
-    tool_router: ToolRouter<Self>,
+    tools: ToolRouter<Self>,
 }
 
 impl std::fmt::Debug for SqliteBackend {
@@ -63,7 +67,7 @@ impl SqliteBackend {
             config: database.clone(),
             connection: SqliteConnection::new(database),
             privacy,
-            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, false),
+            tools: build_tools(database.read_only),
         }
     }
 
@@ -122,11 +126,11 @@ impl Backend for SqliteBackend {
         }
     }
 
-    fn tool_router(&self) -> &ToolRouter<Self> {
-        &self.tool_router
+    fn tools(&self) -> &ToolRouter<Self> {
+        &self.tools
     }
 
-    async fn redact_error(&self, message: &str) -> String {
+    async fn redact(&self, message: &str) -> String {
         self.privacy.redact_message(message).await
     }
 
@@ -227,14 +231,14 @@ mod tests {
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
         assert_eq!(
-            tool_names(&backend(false).tool_router),
+            tool_names(&backend(false).tools),
             ["explain", "objects", "read", "write"]
         );
     }
 
     #[tokio::test]
     async fn router_hides_write_in_read_only_mode() {
-        assert_eq!(tool_names(&backend(true).tool_router), ["explain", "objects", "read"]);
+        assert_eq!(tool_names(&backend(true).tools), ["explain", "objects", "read"]);
     }
 
     #[tokio::test]
@@ -247,7 +251,7 @@ mod tests {
 
     #[tokio::test]
     async fn objects_annotations() {
-        let router = backend(false).tool_router;
+        let router = backend(false).tools;
         let tool = router.get("objects").expect("objects registered");
 
         let annotations = tool.annotations.as_ref().expect("annotations present");

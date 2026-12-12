@@ -2,7 +2,7 @@
 
 use dbmcp_policy::Access;
 use dbmcp_server::truncate::{Finished, caps, finish};
-use dbmcp_server::types::{ExplainResponse, resolve_timeout};
+use dbmcp_server::types::{ExplainResponse, PinnedExplainRequest, resolve_timeout};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
@@ -39,10 +39,12 @@ impl PostgresBackend {
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn explain(
         &self,
+        PinnedExplainRequest {
+            query,
+            analyze,
+            timeout,
+        }: PinnedExplainRequest,
         database: Option<String>,
-        query: String,
-        analyze: bool,
-        timeout: Option<u64>,
     ) -> Result<ExplainResponse, ToolError> {
         validate_explain(&query, Dialect::Postgres, analyze)?;
 

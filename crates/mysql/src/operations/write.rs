@@ -2,7 +2,7 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_server::truncate::{Finished, caps, finish};
-use dbmcp_server::types::WriteResponse;
+use dbmcp_server::types::{PinnedWriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
@@ -35,7 +35,11 @@ impl MysqlBackend {
     /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
-    pub async fn write(&self, query: String, database: Option<String>) -> Result<WriteResponse, ToolError> {
+    pub async fn write(
+        &self,
+        PinnedWriteRequest { query }: PinnedWriteRequest,
+        database: Option<String>,
+    ) -> Result<WriteResponse, ToolError> {
         validate_write(&query, self.dialect)?;
 
         let database = database.as_deref();

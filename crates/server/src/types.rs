@@ -103,12 +103,6 @@ pub enum Detail {
     Full,
 }
 
-/// Rejects an `objects` call whose `kind` is unavailable in this configuration.
-#[must_use]
-pub fn unavailable_kind(kind: &str, reason: &str) -> rmcp::ErrorData {
-    rmcp::ErrorData::invalid_params(format!("kind `{kind}` is unavailable: {reason}"), None)
-}
-
 /// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
 ///
 /// # Errors
@@ -135,31 +129,45 @@ pub fn non_blank<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<St
     Ok(value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
-/// Request for the `write` tool.
+/// Request for the `write` tool on a server pinned to one database.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct WriteRequest {
+pub struct PinnedWriteRequest {
     /// The SQL query to execute.
     pub query: String,
+}
+
+/// Request for the `write` tool on a server not pinned to one database.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnpinnedWriteRequest {
+    #[serde(flatten)]
+    pub base: PinnedWriteRequest,
     /// Database to run the query against. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
 }
 
-/// Request for the `read` tool.
+/// Request for the `read` tool on a server pinned to one database.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ReadRequest {
+pub struct PinnedReadRequest {
     /// The SQL query to execute.
     pub query: String,
     /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
     #[serde(default)]
     pub cursor: Option<Cursor>,
-    /// Database to run the query against. Defaults to the active database.
-    #[serde(default, deserialize_with = "non_blank")]
-    pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub timeout: Option<u64>,
+}
+
+/// Request for the `read` tool on a server not pinned to one database.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnpinnedReadRequest {
+    #[serde(flatten)]
+    pub base: PinnedReadRequest,
+    /// Database to run the query against. Defaults to the active database.
+    #[serde(default, deserialize_with = "non_blank")]
+    pub database: Option<String>,
 }
 
 /// Largest per-call timeout in seconds: `PostgreSQL`'s `statement_timeout` limit.
@@ -254,28 +262,35 @@ pub struct ReadResponse {
     pub truncation: Truncation,
 }
 
-/// Request for the `explain` tool.
+/// Request for the `explain` tool on a server pinned to one database.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ExplainRequest {
+pub struct PinnedExplainRequest {
     /// The SQL query to explain.
     pub query: String,
     /// If true, run the statement and report actual execution statistics (EXPLAIN ANALYZE; ANALYZE on `MariaDB`). Only allowed for read-only statements. Defaults to false.
     #[serde(default)]
     pub analyze: bool,
-    /// Database to explain against. Defaults to the active database.
-    #[serde(default, deserialize_with = "non_blank")]
-    pub database: Option<String>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub timeout: Option<u64>,
 }
 
+/// Request for the `explain` tool on a server not pinned to one database.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnpinnedExplainRequest {
+    #[serde(flatten)]
+    pub base: PinnedExplainRequest,
+    /// Database to explain against. Defaults to the active database.
+    #[serde(default, deserialize_with = "non_blank")]
+    pub database: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Detail, ExplainRequest, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadRequest, ReadResponse, Truncation,
-        WriteRequest, WriteResponse, names_only, resolve_timeout,
+        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadResponse, Truncation, UnpinnedExplainRequest,
+        UnpinnedReadRequest, UnpinnedWriteRequest, WriteResponse, names_only, resolve_timeout,
     };
     use serde_json::{Value, json};
 
@@ -299,23 +314,25 @@ mod tests {
     #[test]
     fn requests_trim_database_and_treat_blank_as_unset() {
         let parse = |database: Value| {
-            serde_json::from_value::<ReadRequest>(json!({"query": "SELECT 1", "database": database}))
+            serde_json::from_value::<UnpinnedReadRequest>(json!({"query": "SELECT 1", "database": database}))
                 .expect("parses")
                 .database
         };
         assert_eq!(parse(json!("  ")), None);
         assert_eq!(parse(json!(null)), None);
         assert_eq!(parse(json!(" app ")), Some("app".into()));
-        assert!(serde_json::from_value::<ReadRequest>(json!({"query": "SELECT 1", "database": 42})).is_err());
+        assert!(serde_json::from_value::<UnpinnedReadRequest>(json!({"query": "SELECT 1", "database": 42})).is_err());
         let body = json!({"query": "SELECT 1", "database": " "});
         assert_eq!(
-            serde_json::from_value::<WriteRequest>(body.clone())
+            serde_json::from_value::<UnpinnedWriteRequest>(body.clone())
                 .expect("parses")
                 .database,
             None
         );
         assert_eq!(
-            serde_json::from_value::<ExplainRequest>(body).expect("parses").database,
+            serde_json::from_value::<UnpinnedExplainRequest>(body)
+                .expect("parses")
+                .database,
             None
         );
     }

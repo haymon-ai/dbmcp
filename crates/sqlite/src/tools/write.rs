@@ -1,12 +1,10 @@
 //! MCP tool: `write`.
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use dbmcp_server::types::WriteResponse;
-use dbmcp_server::{input_schema, output_schema};
-use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
-use rmcp::model::{JsonObject, ToolAnnotations};
+use dbmcp_server::{ToolDefinition, ToolExecution};
+use rmcp::model::ToolAnnotations;
 
 use crate::SqliteBackend;
 use crate::error::ToolError;
@@ -19,8 +17,7 @@ const DESCRIPTION: &str = include_str!("../../assets/tools/write/default.md");
 /// Marker type for the `write` MCP tool.
 pub(crate) struct WriteTool;
 
-impl ToolBase for WriteTool {
-    type Parameter = WriteRequest;
+impl ToolDefinition for WriteTool {
     type Output = WriteResponse;
     type Error = ToolError;
 
@@ -28,35 +25,25 @@ impl ToolBase for WriteTool {
         NAME.into()
     }
 
-    fn title() -> Option<String> {
-        Some(TITLE.into())
+    fn title() -> String {
+        TITLE.into()
     }
 
-    fn description() -> Option<Cow<'static, str>> {
-        Some(DESCRIPTION.into())
+    fn description() -> Cow<'static, str> {
+        DESCRIPTION.into()
     }
 
-    fn input_schema() -> Option<Arc<JsonObject>> {
-        Some(input_schema::<Self::Parameter>(true))
-    }
-
-    fn output_schema() -> Option<Arc<JsonObject>> {
-        Some(output_schema::<Self::Output>())
-    }
-
-    fn annotations() -> Option<ToolAnnotations> {
-        Some(
-            ToolAnnotations::new()
-                .read_only(false)
-                .destructive(true)
-                .idempotent(false)
-                .open_world(true),
-        )
+    fn annotations() -> ToolAnnotations {
+        ToolAnnotations::new()
+            .read_only(false)
+            .destructive(true)
+            .idempotent(false)
+            .open_world(true)
     }
 }
 
-impl AsyncTool<SqliteBackend> for WriteTool {
-    async fn invoke(backend: &SqliteBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<SqliteBackend, WriteRequest> for WriteTool {
+    async fn invoke(backend: &SqliteBackend, params: WriteRequest) -> Result<Self::Output, Self::Error> {
         backend.write(params).await
     }
 }

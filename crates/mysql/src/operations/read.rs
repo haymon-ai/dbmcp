@@ -1,9 +1,8 @@
 //! Logic of the `read` tool.
 
 use dbmcp_policy::Access;
-use dbmcp_server::listing::Cursor;
 use dbmcp_server::truncate::{Finished, caps, finish};
-use dbmcp_server::types::{ReadResponse, resolve_timeout};
+use dbmcp_server::types::{PinnedReadRequest, ReadResponse, resolve_timeout};
 use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
@@ -43,10 +42,8 @@ impl MysqlBackend {
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn read(
         &self,
-        query: String,
+        PinnedReadRequest { query, cursor, timeout }: PinnedReadRequest,
         database: Option<String>,
-        cursor: Option<Cursor>,
-        timeout: Option<u64>,
     ) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, self.dialect)?;
 

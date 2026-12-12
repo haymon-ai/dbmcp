@@ -13,7 +13,7 @@ One customer's e-mail address, name, and address sit in many tables: accounts, a
 
 1. Copy the page's template into your config; on pages with a version selector, pick your version first. If the config already has a `privacy:` section, paste the rules under its `rules:`.
 2. Delete what you do not want: columns under a `# … (optional)` comment for modules or data you do not need ruled (keeping them is harmless), and the `mixed-content` rule if the assistant needs those columns readable. Keep `mixed-content-secrets` ([Mixed-content columns](#mixed-content-columns)).
-3. Set [`database.name`](/features/database) on MySQL, MariaDB, and PostgreSQL: short `table.column` keys need it (on SQLite they expand to `main.main`). Pinning a name removes the `database` parameter and `objects` `kind: "database"`.
+3. Set [`database.name`](/features/database) on MySQL, MariaDB, and PostgreSQL: short `table.column` keys need it (on SQLite they expand to `main.main`). Pinning a name removes the `database` parameter.
 4. If your installation prefixes its tables, prepend the prefix to every table in the keys ([Table prefixes](#table-prefixes)).
 5. Set [`privacy.key`](/privacy/redaction#hash-key) so `hash` tokens stay stable across restarts and replicas.
 
