@@ -6,7 +6,6 @@
 //! the selected transport until the first shutdown signal from
 //! [`dbmcp_shutdown::signal`].
 
-use std::borrow::Cow;
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -122,10 +121,9 @@ async fn run<B: Backend>(
     factory: fn(&database::Config, Privacy) -> B,
 ) -> Result<(), ErrorKind> {
     let backend = {
-        let mut database = Cow::Borrowed(&config.database);
+        let mut database = config.database.clone();
         if let Some(tunnel) = &tunnel {
             let local_addr = tunnel.local_addr();
-            let database = database.to_mut();
             database.host = local_addr.ip().to_string();
             database.port = local_addr.port();
         }
