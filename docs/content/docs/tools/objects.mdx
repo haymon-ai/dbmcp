@@ -1,6 +1,6 @@
 ---
 title: objects
-description: List tables, views, triggers, functions, procedures, materialized views, or databases, with name search and optional full metadata
+description: List tables, views, triggers, functions, procedures, or materialized views, with name search and optional full metadata
 ---
 
 List the objects of one kind, one page at a time. Results are paginated — see [Cursor Pagination](/features/pagination#cursor-pagination) for the protocol. `objects` runs fixed catalog queries, so it keeps working while [column rules](/privacy/rules) restrict what `read` may query.
@@ -11,7 +11,7 @@ List the objects of one kind, one page at a time. Results are paginated — see 
 - `search` — a case-insensitive substring filter on the object name: `order` matches `order`, `orders`, and `reorder`. The value is wrapped as `%order%` in a `LIKE`/`ILIKE` pattern, so `%` and `_` inside it still act as wildcards (`_` matches any single character). Values are bound as parameters, never interpolated.
 - `detail` — `names` (default) returns bare names; `full` returns per-object metadata keyed by name, so one call enumerates the objects and inspects them.
 - `cursor` — opaque pagination token; pass back the prior response's `nextCursor` to fetch the next page. Keep `kind`, `search`, and `detail` the same across pages.
-- `database` — MySQL/MariaDB and PostgreSQL only: the database to inspect, defaulting to the active database. Absent when `database.name` / `DBMCP_DB_NAME` pins one database. SQLite operates on a single file and has no `database` parameter.
+- `database` — MySQL/MariaDB and PostgreSQL only: the database to inspect, defaulting to the active database. Absent when `database.name` / `DBMCP_DB_NAME` pins one database. `objects` does not list databases: use [`read`](/tools/read) (`SHOW DATABASES` on MySQL/MariaDB, `SELECT datname FROM pg_database` on PostgreSQL). SQLite operates on a single file and has no `database` parameter.
 
 ## Kinds
 
@@ -23,9 +23,8 @@ List the objects of one kind, one page at a time. Results are paginated — see 
 | `function` | Yes | Yes | No |
 | `procedure` | Yes | Yes (11+) | No |
 | `materialized_view` | No | Yes | No |
-| `database` | Yes, unless pinned | Yes, unless pinned | No |
 
-PostgreSQL restricts every kind except `database` to the `public` schema. `database` and SQLite's `view` list names only and reject `search` and `detail: "full"`; `database` lists the whole server and also rejects the `database` parameter.
+PostgreSQL restricts every kind to the `public` schema. SQLite's `view` lists names only and rejects `search` and `detail: "full"`.
 
 ## Response
 
@@ -160,7 +159,3 @@ MySQL/MariaDB and PostgreSQL 11+.
 
 - **PostgreSQL** — keyed by `name(arguments)`; zero-argument procedures key as `name()`. Each value carries `schema`, `name`, `language`, `arguments`, `security`, `owner`, `description` (or `null`), and `definition`. The function-only fields `returnType`, `volatility`, `strict`, and `parallelSafety` are absent.
 - **MySQL / MariaDB** — keyed by bare name. Each value carries `schema`, `language`, `arguments` (comma-separated `MODE name type` triples, `MODE` being `IN` / `OUT` / `INOUT`), `deterministic`, `sqlDataAccess`, `security`, `definer`, `description` (or `null`), `definition` (reconstructed `CREATE PROCEDURE` text), plus `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
-
-### Databases
-
-MySQL/MariaDB and PostgreSQL, and only while no database is pinned. Lists every database the connected role can see, as names only.

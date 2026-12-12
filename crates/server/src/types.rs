@@ -103,12 +103,6 @@ pub enum Detail {
     Full,
 }
 
-/// Rejects an `objects` call whose `kind` is unavailable in this configuration.
-#[must_use]
-pub fn unavailable_kind(kind: &str, reason: &str) -> rmcp::ErrorData {
-    rmcp::ErrorData::invalid_params(format!("kind `{kind}` is unavailable: {reason}"), None)
-}
-
 /// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
 ///
 /// # Errors

@@ -102,7 +102,7 @@ impl<B: Backend> ServerHandler for Server<B> {
             context.extensions.insert(error_context.clone());
         }
         self.backend
-            .tool_router()
+            .tools()
             .call(ToolCallContext::new(&*self.backend, request, context))
             .await
     }
@@ -116,11 +116,11 @@ impl<B: Backend> ServerHandler for Server<B> {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.backend.tool_router().list_all()))
+        Ok(ListToolsResult::with_all_items(self.backend.tools().list_all()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.backend.tool_router().get(name).cloned()
+        self.backend.tools().get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.

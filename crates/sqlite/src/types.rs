@@ -22,7 +22,7 @@ pub enum ObjectKind {
     Trigger,
 }
 
-/// Request for the `objects` tool.
+/// Request for the `objects` tool on the database file.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ObjectsRequest {
     /// Kind of object to list. Defaults to `table`.
@@ -40,14 +40,14 @@ pub struct ObjectsRequest {
     pub cursor: Option<Cursor>,
 }
 
-/// Request for the `write` tool.
+/// Request for the `write` tool on the database file.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct WriteRequest {
     /// The SQL query to execute.
     pub query: String,
 }
 
-/// Request for the `read` tool.
+/// Request for the `read` tool on the database file.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ReadRequest {
     /// The SQL query to execute.
@@ -64,7 +64,7 @@ pub struct ReadRequest {
     pub timeout: Option<u64>,
 }
 
-/// Request for the `explain` tool.
+/// Request for the `explain` tool on the database file.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ExplainRequest {
     /// The SQL query to explain.

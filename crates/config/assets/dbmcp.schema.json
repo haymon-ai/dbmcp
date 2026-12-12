@@ -94,7 +94,7 @@
           ]
         },
         "name": {
-          "description": "Database name, or file path for SQLite; pinning it removes the `database` parameter and `objects` kind `database`.",
+          "description": "Database name, or file path for SQLite; pinning it removes the `database` parameter.",
           "type": [
             "string",
             "null"

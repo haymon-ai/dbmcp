@@ -2,7 +2,7 @@
 //!
 //! Every SQL statement this crate writes itself lives here, as a private
 //! documented `const` beside the `pub(crate)` function that runs it: one
-//! file per object kind (`databases`, `tables`, `views`, `triggers`,
+//! file per object kind (`tables`, `views`, `triggers`,
 //! `functions`, `procedures`) plus `session` (connection hooks), `policy`
 //! (`privacy.rules` catalog rounds, transaction start, and the `EXPLAIN`
 //! format pin), and `explain`.
@@ -12,7 +12,6 @@
 //! is the one exception: it builds the `EXPLAIN` text around user SQL but
 //! does not run it. Test fixtures keep their SQL inline.
 
-pub(crate) mod databases;
 pub(crate) mod explain;
 pub(crate) mod functions;
 pub(crate) mod policy;

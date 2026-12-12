@@ -4,7 +4,11 @@
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::{Backend, ToolRouterExt, ToolSpec};
+use dbmcp_server::types::{
+    PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
+    UnpinnedWriteRequest,
+};
+use dbmcp_server::{Backend, RouterExt};
 use dbmcp_sql::{Connection, Dialect, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -13,6 +17,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
+use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
 /// Backend-specific instructions for MySQL/MariaDB in read-write mode.
 const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
@@ -26,19 +31,31 @@ const INSTRUCTIONS_PINNED: &str = include_str!("../assets/instructions/default.p
 /// Backend-specific instructions for read-only mode with a pinned database.
 const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
 
-/// Declarative tool table: `(tool, pinned, read_only)`.
+/// Builds the tools for the server mode.
 ///
-/// Each tool registers as `Tool<true>` when pinned, else `Tool<false>`.
-const TOOLS: &[ToolSpec<MysqlBackend>] = &[
-    ToolSpec::tool::<ObjectsTool<true>>(true, false),
-    ToolSpec::tool::<ObjectsTool<false>>(false, false),
-    ToolSpec::tool::<ReadTool<true>>(true, false),
-    ToolSpec::tool::<ReadTool<false>>(false, false),
-    ToolSpec::tool::<ExplainTool<true>>(true, false),
-    ToolSpec::tool::<ExplainTool<false>>(false, false),
-    ToolSpec::tool::<WriteTool<true>>(true, true),
-    ToolSpec::tool::<WriteTool<false>>(false, true),
-];
+/// Tools take a `database` argument only when unpinned; `write` is left out
+/// in read-only mode.
+fn build_tools(read_only: bool, pinned: bool) -> ToolRouter<MysqlBackend> {
+    let mut router = if pinned {
+        ToolRouter::new()
+            .register::<ObjectsTool, PinnedObjectsRequest>()
+            .register::<ReadTool, PinnedReadRequest>()
+            .register::<ExplainTool, PinnedExplainRequest>()
+    } else {
+        ToolRouter::new()
+            .register::<ObjectsTool, UnpinnedObjectsRequest>()
+            .register::<ReadTool, UnpinnedReadRequest>()
+            .register::<ExplainTool, UnpinnedExplainRequest>()
+    };
+    if !read_only {
+        router = if pinned {
+            router.register::<WriteTool, PinnedWriteRequest>()
+        } else {
+            router.register::<WriteTool, UnpinnedWriteRequest>()
+        };
+    }
+    router
+}
 
 /// MySQL/MariaDB database backend.
 ///
@@ -50,7 +67,7 @@ pub struct MysqlBackend {
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) privacy: Privacy,
-    tool_router: ToolRouter<Self>,
+    tools: ToolRouter<Self>,
 }
 
 impl std::fmt::Debug for MysqlBackend {
@@ -79,7 +96,7 @@ impl MysqlBackend {
             dialect,
             connection: MysqlConnection::new(database),
             privacy,
-            tool_router: ToolRouter::from_specs(TOOLS, database.read_only, database.name.is_some()),
+            tools: build_tools(database.read_only, database.name.is_some()),
         }
     }
 
@@ -142,11 +159,11 @@ impl Backend for MysqlBackend {
         }
     }
 
-    fn tool_router(&self) -> &ToolRouter<Self> {
-        &self.tool_router
+    fn tools(&self) -> &ToolRouter<Self> {
+        &self.tools
     }
 
-    async fn redact_error(&self, message: &str) -> String {
+    async fn redact(&self, message: &str) -> String {
         self.privacy.redact_message(message).await
     }
 
@@ -162,7 +179,6 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_server::types::{PinnedExplainRequest, PinnedWriteRequest};
     use dbmcp_types::privacy;
     use std::assert_matches;
 
@@ -239,21 +255,21 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [backend(false).tool_router, pinned_backend(false).tool_router] {
+        for router in [backend(false).tools, pinned_backend(false).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_read_only_mode() {
-        for router in [backend(true).tool_router, pinned_backend(true).tool_router] {
+        for router in [backend(true).tools, pinned_backend(true).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_read_only_and_write_destructive() {
-        let router = backend(false).tool_router;
+        let router = backend(false).tools;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));

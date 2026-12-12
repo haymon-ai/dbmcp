@@ -1,10 +1,10 @@
 ## Workflow
 
-1. Call `objects` to discover tables, views, triggers, functions, procedures, and databases before writing SQL.
+1. Call `objects` to discover tables, views, triggers, functions, and procedures before writing SQL.
 2. Use `read` for read-only SQL (SELECT, SHOW, DESCRIBE, EXPLAIN).
 3. Use `explain` to analyze query execution plans and diagnose slow queries.
 
-Tools default to the active database; pass `database` to target another.
+Tools default to the active database; pass `database` to target another. List the databases with `read` (`SHOW DATABASES`).
 
 ## Constraints
 

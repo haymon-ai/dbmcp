@@ -1,14 +1,14 @@
-//! Declarative tool registry for per-backend MCP routers.
+//! MCP tool definitions and their routes.
 //!
-//! A backend declares its tools as a `const` slice of [`ToolSpec`] rows, each
-//! row carrying the gating flags for that tool. [`ToolRouterExt::from_specs`]
-//! folds the slice into a [`ToolRouter`], skipping tools the current mode forbids.
-//! This keeps the read-only / pinned gating matrix as data, not control flow.
+//! A tool implements [`ToolDefinition`] for what every server mode shares, and
+//! [`ToolExecution`] once per argument type it accepts. A backend builds its
+//! [`ToolRouter`] with [`RouterExt::register`], naming the argument type for
+//! the current mode itself.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
 //! caller sees the message (e.g. a database error) and can self-correct. The
-//! message first passes through [`Backend::redact_error`], so a backend can
+//! message first passes through [`Backend::redact`], so a backend can
 //! apply PII redaction like it does to any other tool output. When the request
 //! carries an [`ErrorContext`], its text is appended before redaction.
 //!
@@ -31,13 +31,18 @@ use std::time::Instant;
 
 use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
-use rmcp::handler::server::common::{AsRequestContext, FromContextPart, schema_for_empty_input};
-use rmcp::handler::server::router::tool::{AsyncTool, ToolBase, ToolRoute, ToolRouter};
+use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
+use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
-use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool, ToolAnnotations};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
+use schemars::JsonSchema;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+use crate::schema::{input_schema, output_schema};
 
 /// Database backend that [`crate::Server`] serves.
 pub trait Backend: Sized + Send + Sync + 'static {
@@ -45,13 +50,13 @@ pub trait Backend: Sized + Send + Sync + 'static {
     fn instructions(&self) -> &'static str;
 
     /// Returns the router holding this backend's tools.
-    fn tool_router(&self) -> &ToolRouter<Self>;
+    fn tools(&self) -> &ToolRouter<Self>;
 
     /// Rewrites a tool error message before it is returned to the client.
     ///
     /// Backends use this to apply PII redaction to error text. The returned
     /// string is sent verbatim, so implementations must fail closed.
-    fn redact_error(&self, message: &str) -> impl Future<Output = String> + Send;
+    fn redact(&self, message: &str) -> impl Future<Output = String> + Send;
 
     /// Resolves to `true` when the default database answers a trivial query.
     fn ping(&self) -> impl Future<Output = bool> + Send;
@@ -64,7 +69,7 @@ pub trait Backend: Sized + Send + Sync + 'static {
 ///
 /// [`crate::Server`] places it in each request's extensions. The callback
 /// sees the [`Outcome`] of each error a tool returns; when it returns
-/// `Some(context)`, the message becomes `<message> (<context>)` before [`Backend::redact_error`] runs, so the
+/// `Some(context)`, the message becomes `<message> (<context>)` before [`Backend::redact`] runs, so the
 /// context is redacted too.
 #[derive(Clone)]
 pub struct ErrorContext(Arc<ContextFn>);
@@ -129,57 +134,95 @@ impl std::fmt::Debug for ErrorContext {
     }
 }
 
-/// Declarative registration entry for one MCP tool.
+/// The mode-independent part of an MCP tool.
 ///
-/// Pairs the tool's route builder with its mode gates.
-pub struct ToolSpec<B: Backend> {
-    /// Builds the tool's route.
-    route: fn() -> ToolRoute<B>,
-    /// Registers only when pinning matches: `true` pinned, `false` unpinned.
-    pinned: bool,
-    /// Whether the tool is hidden in read-only mode.
-    read_only: bool,
+/// [`ToolExecution`] adds the call arguments and the invocation.
+pub trait ToolDefinition: 'static {
+    /// Structured result.
+    type Output: Serialize + JsonSchema + 'static;
+    /// Tool error, reported in-band.
+    type Error: Into<ErrorData> + 'static;
+
+    /// Tool name advertised in `tools/list`.
+    fn name() -> Cow<'static, str>;
+
+    /// Human-readable title.
+    fn title() -> String;
+
+    /// Description shown to the model.
+    fn description() -> Cow<'static, str>;
+
+    /// Behaviour hints advertised in `tools/list`.
+    fn annotations() -> ToolAnnotations;
 }
 
-impl<B: Backend> std::fmt::Debug for ToolSpec<B> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ToolSpec")
-            .field("pinned", &self.pinned)
-            .field("read_only", &self.read_only)
-            .finish_non_exhaustive()
-    }
+/// Tool invocation on `B` with call arguments `P`.
+///
+/// A tool implements it once per argument type: on MySQL/PostgreSQL once for a
+/// pinned database (no `database` argument) and once for an unpinned one.
+pub trait ToolExecution<B: Backend, P: DeserializeOwned + JsonSchema + Send + 'static>: ToolDefinition {
+    /// Runs the tool on `backend`.
+    fn invoke(backend: &B, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
 }
 
-impl<B: Backend> ToolSpec<B> {
-    /// Creates a spec for tool `T` with its mode gates.
+/// Advertised attribute of tool `T` taking `P`.
+fn tool_attribute<T: ToolDefinition, P: JsonSchema + 'static>() -> Tool {
+    Tool::new(T::name(), T::description(), input_schema::<P>())
+        .with_title(T::title())
+        .with_raw_output_schema(output_schema::<T::Output>())
+        .with_annotations(T::annotations())
+}
+
+/// Registers dbmcp tools on an rmcp [`ToolRouter`].
+pub trait RouterExt<B: Backend> {
+    /// Adds tool `T` taking arguments `P`.
     ///
     /// Each text block of the tool's results, error messages included, is
-    /// wrapped in random `<untrusted-data-{id}>` boundaries;
-    /// `structuredContent` is unchanged. A `pinned` tool drops a sent `database`.
+    /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
+    /// is unchanged. Error messages pass through [`Backend::redact`].
     #[must_use]
-    pub const fn tool<T: AsyncTool<B> + 'static>(pinned: bool, read_only: bool) -> Self {
-        Self {
-            route: if pinned {
-                route::<B, T, true>
-            } else {
-                route::<B, T, false>
-            },
-            pinned,
-            read_only,
-        }
+    fn register<T, P>(self) -> Self
+    where
+        T: ToolExecution<B, P>,
+        P: DeserializeOwned + JsonSchema + Send + 'static;
+}
+
+impl<B: Backend> RouterExt<B> for ToolRouter<B> {
+    fn register<T, P>(self) -> Self
+    where
+        T: ToolExecution<B, P>,
+        P: DeserializeOwned + JsonSchema + Send + 'static,
+    {
+        self.with_route(route::<B, T, P>())
     }
 }
 
-/// Builds the route for tool `T`, reporting its errors in-band as untrusted data.
-///
-/// Tools without an input schema take no arguments and are invoked with
-/// `T::Parameter::default()`, matching rmcp's own registration.
-fn route<B: Backend, T: AsyncTool<B> + 'static, const PINNED: bool>() -> ToolRoute<B> {
-    match (T::input_schema().is_some(), PINNED) {
-        (true, true) => ToolRoute::new(attribute::<T>(), invoke_pinned::<B, T>),
-        (true, false) => ToolRoute::new(attribute::<T>(), invoke::<B, T>),
-        (false, _) => ToolRoute::new(attribute::<T>(), invoke_without_params::<B, T>),
-    }
+/// Route for tool `T` taking arguments `P`.
+fn route<B, T, P>() -> ToolRoute<B>
+where
+    B: Backend,
+    T: ToolExecution<B, P>,
+    P: DeserializeOwned + JsonSchema + Send + 'static,
+{
+    ToolRoute::new(tool_attribute::<T, P>(), invoke::<B, T, P>)
+}
+
+/// Parses `arguments` as `P` and runs tool `T`.
+fn invoke<B, T, P>(backend: &B, arguments: JsonObject, part: CallPart) -> ToolFuture<'_>
+where
+    B: Backend,
+    T: ToolExecution<B, P>,
+    P: DeserializeOwned + JsonSchema + Send + 'static,
+{
+    let started = Instant::now();
+    run(
+        backend,
+        T::name(),
+        parse_json_object(arguments),
+        <T as ToolExecution<B, P>>::invoke,
+        part,
+        started,
+    )
 }
 
 /// Wraps each text block of `result` in an untrusted-data envelope.
@@ -211,48 +254,11 @@ fn envelope(data: &str) -> String {
     [open.as_str(), data, close.as_str()].concat()
 }
 
-/// Builds the [`Tool`] metadata advertised for `T` in `tools/list`.
-fn attribute<T: ToolBase>() -> Tool {
-    let input_schema = T::input_schema().unwrap_or_else(schema_for_empty_input);
-    let mut tool = Tool::new_with_raw(T::name(), T::description(), input_schema);
-    tool.title = T::title();
-    tool.output_schema = T::output_schema();
-    tool.annotations = T::annotations();
-    tool.icons = T::icons();
-    tool.meta = T::meta();
-    tool
-}
-
 /// Message of a call cancelled before it finished.
 const CANCELLED: &str = "tool call cancelled";
 
 /// Boxed future returned by the tool invoke wrappers.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
-
-/// Parses `arguments` and runs tool `T`.
-///
-/// A rejection is counted and timed, then returned as rmcp's parameter error, which
-/// rmcp reports to the client as an `isError` result.
-fn invoke<B: Backend, T: AsyncTool<B>>(backend: &B, arguments: JsonObject, part: CallPart) -> ToolFuture<'_> {
-    let started = Instant::now();
-    run::<B, T>(backend, parse_json_object(arguments), part, started)
-}
-
-/// Runs tool `T` with the call's `arguments`, minus a sent `database`.
-fn invoke_pinned<B: Backend, T: AsyncTool<B>>(
-    backend: &B,
-    mut arguments: JsonObject,
-    part: CallPart,
-) -> ToolFuture<'_> {
-    arguments.shift_remove("database");
-    invoke::<B, T>(backend, arguments, part)
-}
-
-/// Runs argument-less tool `T` with its default parameter value.
-fn invoke_without_params<B: Backend, T: AsyncTool<B>>(backend: &B, part: CallPart) -> ToolFuture<'_> {
-    let started = Instant::now();
-    run::<B, T>(backend, Ok(T::Parameter::default()), part, started)
-}
 
 /// Runs tool `T`, marks its result untrusted, and records the call.
 ///
@@ -261,37 +267,41 @@ fn invoke_without_params<B: Backend, T: AsyncTool<B>>(backend: &B, part: CallPar
 /// result carrying only the message. A cancelled call (client cancellation or the session
 /// ending, as at shutdown) drops the tool's future at once, releasing its
 /// connection, and becomes an `isError` result too.
-fn run<B: Backend, T: AsyncTool<B>>(
-    backend: &B,
-    params: Result<T::Parameter, ErrorData>,
+fn run<'a, B, P, F, Fut, O, E>(
+    backend: &'a B,
+    name: Cow<'static, str>,
+    params: Result<P, ErrorData>,
+    invoke: F,
     part: CallPart,
     started: Instant,
-) -> ToolFuture<'_> {
+) -> ToolFuture<'a>
+where
+    B: Backend,
+    P: Send + 'a,
+    F: FnOnce(&'a B, P) -> Fut + Send + 'a,
+    Fut: Future<Output = Result<O, E>> + Send + 'a,
+    O: Serialize,
+    E: Into<ErrorData>,
+{
     Box::pin(async move {
         let (outcome, result) = match params {
             Ok(params) => {
                 let (outcome, mut result) = tokio::select! {
-                    called = call::<B, T>(backend, params, part.context.as_ref()) => called,
+                    called = call(backend, name.clone(), invoke(backend, params), part.context.as_ref()) => called,
                     () = part.cancel.cancelled() => (
                         Outcome::Cancelled,
                         CallToolResult::error(vec![ContentBlock::text(CANCELLED)]),
                     ),
                 };
                 if outcome == Outcome::Ok {
-                    record_output(T::name(), &result);
+                    record_output(name.clone(), &result);
                 }
                 mark_untrusted(&mut result);
                 (outcome, Ok(result))
             }
             Err(error) => (outcome(&error), Err(error)),
         };
-        dbmcp_telemetry::tool_call(
-            T::name(),
-            outcome,
-            part.client.as_deref(),
-            part.protocol,
-            started.elapsed(),
-        );
+        dbmcp_telemetry::tool_call(name, outcome, part.client.as_deref(), part.protocol, started.elapsed());
         result
     })
 }
@@ -313,12 +323,13 @@ fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
     dbmcp_telemetry::tool_output(name, chars, truncated);
 }
 
-async fn call<B: Backend, T: AsyncTool<B>>(
+async fn call<B: Backend, O: Serialize, E: Into<ErrorData>>(
     backend: &B,
-    params: T::Parameter,
+    name: Cow<'static, str>,
+    invoke: impl Future<Output = Result<O, E>>,
     context: Option<&ErrorContext>,
 ) -> (Outcome, CallToolResult) {
-    let error = match T::invoke(backend, params).await {
+    let error = match invoke.await {
         Ok(output) => match serde_json::to_value(output) {
             Ok(value) => return (Outcome::Ok, CallToolResult::structured(value)),
             Err(error) => ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None),
@@ -327,7 +338,7 @@ async fn call<B: Backend, T: AsyncTool<B>>(
     };
     let outcome = outcome(&error);
     if let Some(gate) = gate(&error, outcome) {
-        dbmcp_telemetry::record_refusal(T::name(), gate);
+        dbmcp_telemetry::record_refusal(name, gate);
     }
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
@@ -335,13 +346,13 @@ async fn call<B: Backend, T: AsyncTool<B>>(
     };
     (
         outcome,
-        CallToolResult::error(vec![ContentBlock::text(backend.redact_error(&message).await)]),
+        CallToolResult::error(vec![ContentBlock::text(backend.redact(&message).await)]),
     )
 }
 
 /// Builds an internal error marked with a value-free `kind` and refusal `gate`.
 ///
-/// [`ToolSpec`] routing reads the marker back for telemetry. Without a
+/// Tool routing reads the marker back for telemetry. Without a
 /// `kind` the error carries no `data`.
 #[must_use]
 pub fn marked_error(message: String, kind: Option<&str>, gate: Option<&str>) -> ErrorData {
@@ -372,28 +383,8 @@ fn gate(error: &ErrorData, outcome: Outcome) -> Option<&str> {
     error.data.as_ref()?.get("gate")?.as_str()
 }
 
-/// Extends [`ToolRouter`] with declarative construction from a [`ToolSpec`] table.
-pub trait ToolRouterExt<B: Backend>: Sized {
-    /// Builds a router from `specs`, skipping mode-gated tools.
-    ///
-    /// A spec is skipped when its `read_only` gate coincides with `read_only`
-    /// mode, or its `pinned` gate disagrees with the current `pinned` mode.
-    #[must_use]
-    fn from_specs(specs: &[ToolSpec<B>], read_only: bool, pinned: bool) -> Self;
-}
-
-impl<B: Backend> ToolRouterExt<B> for ToolRouter<B> {
-    fn from_specs(specs: &[ToolSpec<B>], read_only: bool, pinned: bool) -> Self {
-        specs
-            .iter()
-            .filter(|spec| (!spec.read_only || !read_only) && spec.pinned == pinned)
-            .fold(ToolRouter::new(), |router, spec| router.with_route((spec.route)()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use rmcp::model::ToolAnnotations;
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 
@@ -425,11 +416,11 @@ mod tests {
             ""
         }
 
-        fn tool_router(&self) -> &ToolRouter<Self> {
+        fn tools(&self) -> &ToolRouter<Self> {
             &self.router
         }
 
-        async fn redact_error(&self, message: &str) -> String {
+        async fn redact(&self, message: &str) -> String {
             if self.redact {
                 message.replace("jane@doe.com", "<EMAIL_ADDRESS>")
             } else {
@@ -444,8 +435,10 @@ mod tests {
         async fn shutdown(&self) {}
     }
 
+    /// Arguments whose `marker` only exists to reject a malformed call.
     #[derive(Default, Deserialize, JsonSchema)]
     struct Request {
+        #[expect(dead_code, reason = "only deserialized: a wrong type rejects the call")]
         marker: Option<String>,
     }
 
@@ -456,8 +449,7 @@ mod tests {
 
     struct FailingTool;
 
-    impl ToolBase for FailingTool {
-        type Parameter = Request;
+    impl ToolDefinition for FailingTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -465,20 +457,20 @@ mod tests {
             "failing".into()
         }
 
-        fn title() -> Option<String> {
-            Some("Failing".into())
+        fn title() -> String {
+            "Failing".into()
         }
 
-        fn description() -> Option<Cow<'static, str>> {
-            Some("Always fails.".into())
+        fn description() -> Cow<'static, str> {
+            "Always fails.".into()
         }
 
-        fn annotations() -> Option<ToolAnnotations> {
-            Some(ToolAnnotations::new().read_only(true))
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new().read_only(true)
         }
     }
 
-    impl AsyncTool<TestBackend> for FailingTool {
+    impl ToolExecution<TestBackend, Request> for FailingTool {
         async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
             Err(ErrorData::internal_error(ERROR, None))
         }
@@ -487,45 +479,30 @@ mod tests {
     /// Tool returning a row note that reads like an instruction.
     struct RowsTool;
 
-    impl ToolBase for RowsTool {
-        type Parameter = Request;
+    impl ToolDefinition for RowsTool {
         type Output = Response;
         type Error = ErrorData;
 
         fn name() -> Cow<'static, str> {
             "rows".into()
         }
+
+        fn title() -> String {
+            "Rows".into()
+        }
+
+        fn description() -> Cow<'static, str> {
+            "Returns a row.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
     }
 
-    impl AsyncTool<TestBackend> for RowsTool {
+    impl ToolExecution<TestBackend, Request> for RowsTool {
         async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
             Ok(Response { note: NOTE.into() })
-        }
-    }
-
-    /// Tool without an input schema; fails unless given the default parameter.
-    struct NoInputTool;
-
-    impl ToolBase for NoInputTool {
-        type Parameter = Request;
-        type Output = Response;
-        type Error = ErrorData;
-
-        fn name() -> Cow<'static, str> {
-            "no_input".into()
-        }
-
-        fn input_schema() -> Option<Arc<JsonObject>> {
-            None
-        }
-    }
-
-    impl AsyncTool<TestBackend> for NoInputTool {
-        async fn invoke(_: &TestBackend, request: Request) -> Result<Response, ErrorData> {
-            match request.marker {
-                None => Err(ErrorData::internal_error(ERROR, None)),
-                Some(_) => Ok(Response { note: NOTE.into() }),
-            }
         }
     }
 
@@ -534,19 +511,37 @@ mod tests {
         database: Option<String>,
     }
 
+    /// Tool taking `database` only when unpinned.
     struct ScopedTool;
 
-    impl ToolBase for ScopedTool {
-        type Parameter = Scoped;
+    impl ToolDefinition for ScopedTool {
         type Output = Response;
         type Error = ErrorData;
 
         fn name() -> Cow<'static, str> {
             "scoped".into()
         }
+
+        fn title() -> String {
+            "Scoped".into()
+        }
+
+        fn description() -> Cow<'static, str> {
+            "Any database.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
     }
 
-    impl AsyncTool<TestBackend> for ScopedTool {
+    impl ToolExecution<TestBackend, Request> for ScopedTool {
+        async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
+            Ok(Response { note: "pinned".into() })
+        }
+    }
+
+    impl ToolExecution<TestBackend, Scoped> for ScopedTool {
         async fn invoke(_: &TestBackend, scoped: Scoped) -> Result<Response, ErrorData> {
             Ok(Response {
                 note: format!("{:?}", scoped.database),
@@ -595,15 +590,17 @@ mod tests {
     #[tokio::test]
     async fn tool_error_becomes_tool_result_with_is_error() {
         let backend = TestBackend::new(false);
-        let output = invoke::<TestBackend, FailingTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let output =
+            invoke::<TestBackend, FailingTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), ERROR);
     }
 
     #[tokio::test]
-    async fn tool_error_passes_through_redact_error_hook() {
+    async fn tool_error_passes_through_redact_hook() {
         let backend = TestBackend::new(true);
-        let output = invoke::<TestBackend, FailingTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let output =
+            invoke::<TestBackend, FailingTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), REDACTED);
     }
@@ -612,7 +609,7 @@ mod tests {
     async fn error_context_is_appended_before_redaction() {
         let backend = TestBackend::new(true);
         let context = ErrorContext::new(|_| Some("SSH tunnel: auth failed for jane@doe.com".into()));
-        let output = invoke::<TestBackend, FailingTool>(
+        let output = invoke::<TestBackend, FailingTool, Request>(
             &backend,
             JsonObject::new(),
             CallPart {
@@ -631,7 +628,7 @@ mod tests {
     #[tokio::test]
     async fn error_context_without_cause_leaves_message_unchanged() {
         let backend = TestBackend::new(false);
-        let output = invoke::<TestBackend, FailingTool>(
+        let output = invoke::<TestBackend, FailingTool, Request>(
             &backend,
             JsonObject::new(),
             CallPart {
@@ -654,27 +651,11 @@ mod tests {
             ..CallPart::default()
         };
 
-        let offline = invoke::<TestBackend, OfflineTool>(&backend, JsonObject::new(), part()).await;
-        let failing = invoke::<TestBackend, FailingTool>(&backend, JsonObject::new(), part()).await;
+        let offline = invoke::<TestBackend, OfflineTool, Request>(&backend, JsonObject::new(), part()).await;
+        let failing = invoke::<TestBackend, FailingTool, Request>(&backend, JsonObject::new(), part()).await;
 
         assert_eq!(error_text(&offline), "Database error: reset (seen)");
         assert_eq!(error_text(&failing), ERROR);
-    }
-
-    #[tokio::test]
-    async fn error_context_applies_to_tools_without_input() {
-        let backend = TestBackend::new(false);
-        let context = ErrorContext::new(|_| Some("SSH tunnel: down".into()));
-        let output = invoke_without_params::<TestBackend, NoInputTool>(
-            &backend,
-            CallPart {
-                context: Some(context),
-                ..CallPart::default()
-            },
-        )
-        .await;
-
-        assert_eq!(error_text(&output), format!("{ERROR} (SSH tunnel: down)"));
     }
 
     #[derive(JsonSchema)]
@@ -688,17 +669,28 @@ mod tests {
 
     struct UnserializableTool;
 
-    impl ToolBase for UnserializableTool {
-        type Parameter = Request;
+    impl ToolDefinition for UnserializableTool {
         type Output = Unserializable;
         type Error = ErrorData;
 
         fn name() -> Cow<'static, str> {
             "unserializable".into()
         }
+
+        fn title() -> String {
+            "Unserializable".into()
+        }
+
+        fn description() -> Cow<'static, str> {
+            "Returns output that fails to serialize.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
     }
 
-    impl AsyncTool<TestBackend> for UnserializableTool {
+    impl ToolExecution<TestBackend, Request> for UnserializableTool {
         async fn invoke(_: &TestBackend, _: Request) -> Result<Unserializable, ErrorData> {
             Ok(Unserializable)
         }
@@ -707,7 +699,8 @@ mod tests {
     #[tokio::test]
     async fn unserializable_output_becomes_redacted_tool_error() {
         let backend = TestBackend::new(true);
-        let output = invoke::<TestBackend, UnserializableTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let output =
+            invoke::<TestBackend, UnserializableTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(
             error_text(&output),
@@ -716,17 +709,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_input_tool_runs_with_default_parameter() {
-        let backend = TestBackend::new(false);
-        let output = invoke_without_params::<TestBackend, NoInputTool>(&backend, CallPart::default()).await;
-
-        assert_eq!(error_text(&output), ERROR);
-    }
-
-    #[tokio::test]
     async fn tool_output_text_is_wrapped_and_structured_content_kept() {
         let backend = TestBackend::new(false);
-        let output = invoke::<TestBackend, RowsTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestBackend, RowsTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
         let expected = serde_json::json!({ "note": NOTE });
 
         let (_, data) = unwrapped(&output);
@@ -739,26 +724,43 @@ mod tests {
     #[tokio::test]
     async fn envelope_boundary_differs_per_call() {
         let backend = TestBackend::new(false);
-        let first = invoke::<TestBackend, RowsTool>(&backend, JsonObject::new(), CallPart::default()).await;
-        let second = invoke::<TestBackend, RowsTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let first = invoke::<TestBackend, RowsTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
+        let second = invoke::<TestBackend, RowsTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
 
         assert_ne!(unwrapped(&first).0, unwrapped(&second).0);
     }
 
     #[test]
-    fn no_input_attribute_matches_rmcp_registration() {
-        let rmcp = ToolRouter::<TestBackend>::new().with_async_tool::<NoInputTool>();
-        let ours = ToolRouter::new().with_route(route::<TestBackend, NoInputTool, false>());
+    fn register_advertises_the_definition() {
+        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>();
+        let tool = router.get("failing").expect("registered");
 
-        assert_eq!(ours.get("no_input"), rmcp.get("no_input"));
+        assert_eq!(tool.title.as_deref(), Some("Failing"));
+        assert_eq!(tool.description.as_deref(), Some("Always fails."));
+        assert_eq!(tool.annotations, Some(ToolAnnotations::new().read_only(true)));
+        assert_eq!(tool.input_schema, input_schema::<Request>());
+        assert_eq!(tool.output_schema, Some(output_schema::<Response>()));
     }
 
     #[test]
-    fn attribute_matches_rmcp_registration() {
-        let rmcp = ToolRouter::<TestBackend>::new().with_async_tool::<FailingTool>();
-        let ours = ToolRouter::new().with_route(route::<TestBackend, FailingTool, false>());
+    fn each_mode_advertises_its_own_arguments() {
+        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>();
+        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>();
+        let pinned = pinned.get("scoped").expect("registered");
+        let unpinned = unpinned.get("scoped").expect("registered");
 
-        assert_eq!(ours.get("failing"), rmcp.get("failing"));
+        assert!(
+            !pinned.input_schema["properties"]
+                .as_object()
+                .expect("properties")
+                .contains_key("database")
+        );
+        assert!(
+            unpinned.input_schema["properties"]
+                .as_object()
+                .expect("properties")
+                .contains_key("database")
+        );
     }
 
     #[test]
@@ -797,17 +799,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pinned_tool_never_sees_a_sent_database() {
+    async fn pinned_tool_ignores_a_sent_database() {
         let arguments = serde_json::json!({"database": "other"})
             .as_object()
             .cloned()
             .expect("object arguments");
         let output =
-            invoke_pinned::<TestBackend, ScopedTool>(&TestBackend::new(false), arguments, CallPart::default()).await;
+            invoke::<TestBackend, ScopedTool, Request>(&TestBackend::new(false), arguments, CallPart::default()).await;
 
         let result = output.expect("tool result");
         assert_eq!(result.is_error, Some(false));
-        assert_eq!(result.structured_content, Some(serde_json::json!({"note": "None"})));
+        assert_eq!(result.structured_content, Some(serde_json::json!({"note": "pinned"})));
+    }
+
+    #[tokio::test]
+    async fn unpinned_tool_receives_the_sent_database() {
+        let arguments = serde_json::json!({"database": "other"})
+            .as_object()
+            .cloned()
+            .expect("object arguments");
+        let output =
+            invoke::<TestBackend, ScopedTool, Scoped>(&TestBackend::new(false), arguments, CallPart::default()).await;
+
+        let result = output.expect("tool result");
+        assert_eq!(
+            result.structured_content,
+            Some(serde_json::json!({"note": "Some(\"other\")"}))
+        );
     }
 
     fn kinded(message: &str, kind: &str) -> ErrorData {
@@ -816,17 +834,28 @@ mod tests {
 
     struct OfflineTool;
 
-    impl ToolBase for OfflineTool {
-        type Parameter = Request;
+    impl ToolDefinition for OfflineTool {
         type Output = Response;
         type Error = ErrorData;
 
         fn name() -> Cow<'static, str> {
             "offline".into()
         }
+
+        fn title() -> String {
+            "Offline".into()
+        }
+
+        fn description() -> Cow<'static, str> {
+            "Loses its connection.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
     }
 
-    impl AsyncTool<TestBackend> for OfflineTool {
+    impl ToolExecution<TestBackend, Request> for OfflineTool {
         async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
             Err(kinded("Database error: reset", "connection"))
         }
@@ -852,17 +881,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn malformed_parameters_are_rejected_on_the_unpinned_path() {
+    async fn malformed_parameters_are_rejected() {
         let backend = TestBackend::new(false);
-        let output = invoke::<TestBackend, RowsTool>(&backend, malformed(), CallPart::default()).await;
-
-        assert_rejected(output);
-    }
-
-    #[tokio::test]
-    async fn malformed_parameters_are_rejected_on_the_pinned_path() {
-        let backend = TestBackend::new(false);
-        let output = invoke_pinned::<TestBackend, RowsTool>(&backend, malformed(), CallPart::default()).await;
+        let output = invoke::<TestBackend, RowsTool, Request>(&backend, malformed(), CallPart::default()).await;
 
         assert_rejected(output);
     }
@@ -871,9 +892,27 @@ mod tests {
     async fn calls_report_their_outcome() {
         let backend = TestBackend::new(false);
 
-        let (ok, _) = call::<TestBackend, RowsTool>(&backend, Request::default(), None).await;
-        let (failed, _) = call::<TestBackend, FailingTool>(&backend, Request::default(), None).await;
-        let (offline, _) = call::<TestBackend, OfflineTool>(&backend, Request::default(), None).await;
+        let (ok, _) = call(
+            &backend,
+            RowsTool::name(),
+            <RowsTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
+            None,
+        )
+        .await;
+        let (failed, _) = call(
+            &backend,
+            FailingTool::name(),
+            <FailingTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
+            None,
+        )
+        .await;
+        let (offline, _) = call(
+            &backend,
+            OfflineTool::name(),
+            <OfflineTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
+            None,
+        )
+        .await;
 
         assert_eq!(
             [ok, failed, offline],
@@ -1031,7 +1070,8 @@ mod tests {
     #[tokio::test]
     async fn is_error_results_carry_no_kind() {
         let backend = TestBackend::new(false);
-        let output = invoke::<TestBackend, OfflineTool>(&backend, JsonObject::new(), CallPart::default()).await;
+        let output =
+            invoke::<TestBackend, OfflineTool, Request>(&backend, JsonObject::new(), CallPart::default()).await;
 
         assert_eq!(error_text(&output), "Database error: reset");
         let serialized = serde_json::to_string(&output.expect("tool result")).expect("serializes");

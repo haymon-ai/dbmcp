@@ -304,25 +304,6 @@ async fn test_write_query_delete() {
 }
 
 #[tokio::test]
-async fn test_lists_databases() {
-    let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = backend
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let dbs = response.objects.into_brief().expect("database names");
-
-    assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
-}
-
-#[tokio::test]
 async fn test_lists_tables() {
     let backend = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -640,28 +621,6 @@ async fn test_executes_sql_cross_database() {
         .await
         .unwrap();
     assert_eq!(response.rows.len(), 2, "Expected 2 events, got {}", response.rows.len());
-}
-
-#[tokio::test]
-async fn test_lists_databases_includes_cross_db() {
-    let backend = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = backend
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let dbs = response.objects.into_brief().expect("database names");
-
-    assert!(
-        dbs.iter().any(|db| db == "analytics"),
-        "Expected 'analytics' in databases: {dbs:?}"
-    );
 }
 
 #[tokio::test]
@@ -1684,72 +1643,6 @@ async fn test_list_tables_respects_configured_page_size() {
         .await
         .expect("first page");
     assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
-}
-
-async fn collect_all_paged_databases(backend: &MysqlBackend) -> Vec<String> {
-    let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_server::listing::Cursor> = None;
-    loop {
-        let request = PinnedObjectsRequest {
-            kind: ObjectKind::Database,
-            cursor,
-            ..Default::default()
-        };
-        let response = backend.objects(request, None).await.expect("list page");
-        all.extend(response.objects.into_brief().expect("database names"));
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
-    }
-    all
-}
-
-#[tokio::test]
-async fn test_list_databases_pagination_traverses_pages() {
-    let backend_paged = backend(false, false, 1);
-    let backend_full = backend(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let collected = collect_all_paged_databases(&backend_paged).await;
-
-    let single_page = backend_full
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("single page");
-
-    assert_eq!(
-        collected,
-        single_page.objects.into_brief().expect("database names"),
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_databases_respects_configured_page_size() {
-    let backend = backend(false, false, 1);
-    let first = backend
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("first page");
-    assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
     assert!(
         first.next_cursor.is_some(),
         "page 1 must emit nextCursor when total > page_size"
@@ -7019,36 +6912,6 @@ async fn write_query_returning_keys_follow_returning_order() {
         .await
         .expect("clean up");
     assert_eq!(keys(&response.rows[0]), ["name", "id", "email"]);
-}
-
-#[tokio::test]
-async fn test_objects_kind_database_is_unavailable_when_pinned() {
-    let error = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("pinned backend must refuse kind database");
-    assert!(error.to_string().contains("a database is pinned"), "{error}");
-}
-
-#[tokio::test]
-async fn test_objects_kind_database_rejects_database_parameter() {
-    let error = backend(false, false, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            PinnedObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect_err("kind database must refuse a database argument");
-    assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
 #[tokio::test]
