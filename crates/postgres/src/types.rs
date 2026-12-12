@@ -24,6 +24,8 @@ pub enum ObjectKind {
     Function,
     /// User-defined procedures in the `public` schema.
     Procedure,
+    /// Databases on the server; only the pinned one when a database is pinned.
+    Database,
 }
 
 /// Request for the `objects` tool on a server pinned to one database.

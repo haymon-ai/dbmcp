@@ -219,7 +219,7 @@ Four tools on every backend. Clients prefix the server name (for example `mcp__d
 
 Lists database objects of one `kind`, paginated via `cursor` / `nextCursor` (see [Cursor Pagination](https://dbmcp.haymon.ai/features/pagination#cursor-pagination)). Parameters: `kind`, `search`, `detail`, `cursor`, `database` (defaults to the active database; absent on SQLite and when a database is pinned).
 
-- `kind` (default `table`) — `table`, `view`, `trigger` on every backend; `function` and `procedure` on MySQL/MariaDB and PostgreSQL; `materialized_view` on PostgreSQL. PostgreSQL lists the `public` schema. SQLite's `view` lists names only.
+- `kind` (default `table`) — `table`, `view`, `trigger` on every backend; `function` and `procedure` on MySQL/MariaDB and PostgreSQL; `materialized_view` on PostgreSQL; `database` on MySQL/MariaDB and PostgreSQL (only the pinned database when one is pinned). PostgreSQL lists the `public` schema. `database` and SQLite's `view` list names only.
 - `search` — optional case-insensitive substring filter: `users` matches `users`, `users_audit`, and `old_users`. The value is wrapped as `%users%` in a `LIKE`/`ILIKE` pattern, so `%` and `_` inside it still act as wildcards. Keep it identical across pages.
 - `detail` (default `names`) — `names` returns `objects` as a sorted JSON array of names; `full` returns `objects` as a JSON object keyed by name, each value carrying the kind's metadata (columns, constraints, indexes, and triggers for tables; definitions and backend-specific fields for the rest). PostgreSQL keys functions and procedures by `name(arguments)` so overloads stay apart. See the [`objects` reference](https://dbmcp.haymon.ai/tools/objects) for every field per kind and backend.
 
