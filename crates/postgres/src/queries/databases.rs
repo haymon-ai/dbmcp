@@ -13,11 +13,11 @@ const NAMES: &str = r"
     ORDER BY datname
     LIMIT $1 OFFSET $2";
 
-/// Lists one page of non-template database names limited to the pinned database.
+/// Lists the pinned database, a template database included.
 const PINNED_NAMES: &str = r"
     SELECT datname
     FROM pg_database
-    WHERE datistemplate = false AND datname = $1
+    WHERE datname = $1
     ORDER BY datname
     LIMIT $2 OFFSET $3";
 

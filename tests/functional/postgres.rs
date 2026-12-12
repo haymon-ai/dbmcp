@@ -6286,6 +6286,24 @@ async fn test_objects_kind_database_lists_only_the_pinned_database() {
 }
 
 #[tokio::test]
+async fn test_objects_kind_database_lists_a_pinned_template_database() {
+    let response = backend_with(&database::Config {
+        name: Some("template1".into()),
+        ..base_db_config(true)
+    })
+    .objects(
+        PinnedObjectsRequest {
+            kind: ObjectKind::Database,
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect("pinned backend lists its template database");
+    assert_eq!(response.objects.into_brief().expect("database names"), ["template1"]);
+}
+
+#[tokio::test]
 async fn test_objects_kind_database_rejects_database_parameter() {
     let error = backend(false, false, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
