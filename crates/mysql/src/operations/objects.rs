@@ -91,7 +91,6 @@ impl MysqlBackend {
                     )
                     .into());
                 }
-                // Server-wide catalog through the default pool, limited to the pinned database if any.
                 let pinned = self.config.name.as_deref();
                 listing::names(cursor, page_size, async |page| {
                     queries::databases::names(&self.connection, page, pinned).await

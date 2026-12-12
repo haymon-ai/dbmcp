@@ -158,19 +158,10 @@ pub trait ToolDefinition: 'static {
 
 /// Tool invocation on `B` with call arguments `P`.
 ///
-/// A tool implements it once per argument type: on MySQL/PostgreSQL once for a
-/// pinned database (no `database` argument) and once for an unpinned one.
+/// A tool implements it once per argument type it accepts.
 pub trait ToolExecution<B: Backend, P: DeserializeOwned + JsonSchema + Send + 'static>: ToolDefinition {
     /// Runs the tool on `backend`.
     fn invoke(backend: &B, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
-}
-
-/// Advertised attribute of tool `T` taking `P`.
-fn tool_attribute<T: ToolDefinition, P: JsonSchema + 'static>() -> Tool {
-    Tool::new(T::name(), T::description(), input_schema::<P>())
-        .with_title(T::title())
-        .with_raw_output_schema(output_schema::<T::Output>())
-        .with_annotations(T::annotations())
 }
 
 /// Registers dbmcp tools on an rmcp [`ToolRouter`].
@@ -193,36 +184,12 @@ impl<B: Backend> RouterExt<B> for ToolRouter<B> {
         T: ToolExecution<B, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
     {
-        self.with_route(route::<B, T, P>())
+        let tool = Tool::new(T::name(), T::description(), input_schema::<P>())
+            .with_title(T::title())
+            .with_raw_output_schema(output_schema::<T::Output>())
+            .with_annotations(T::annotations());
+        self.with_route(ToolRoute::new(tool, invoke::<B, T, P>))
     }
-}
-
-/// Route for tool `T` taking arguments `P`.
-fn route<B, T, P>() -> ToolRoute<B>
-where
-    B: Backend,
-    T: ToolExecution<B, P>,
-    P: DeserializeOwned + JsonSchema + Send + 'static,
-{
-    ToolRoute::new(tool_attribute::<T, P>(), invoke::<B, T, P>)
-}
-
-/// Parses `arguments` as `P` and runs tool `T`.
-fn invoke<B, T, P>(backend: &B, arguments: JsonObject, part: CallPart) -> ToolFuture<'_>
-where
-    B: Backend,
-    T: ToolExecution<B, P>,
-    P: DeserializeOwned + JsonSchema + Send + 'static,
-{
-    let started = Instant::now();
-    run(
-        backend,
-        T::name(),
-        parse_json_object(arguments),
-        <T as ToolExecution<B, P>>::invoke,
-        part,
-        started,
-    )
 }
 
 /// Wraps each text block of `result` in an untrusted-data envelope.
@@ -257,37 +224,30 @@ fn envelope(data: &str) -> String {
 /// Message of a call cancelled before it finished.
 const CANCELLED: &str = "tool call cancelled";
 
-/// Boxed future returned by the tool invoke wrappers.
+/// Boxed future of a routed tool call.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
-/// Runs tool `T`, marks its result untrusted, and records the call.
+/// Parses `arguments` as `P`, runs tool `T`, marks its result untrusted, and
+/// records the call.
 ///
-/// The call is timed from `started`; a rejected `params` is returned as is. Any
-/// tool error, including an output serialization failure, becomes an `isError`
+/// A rejected `arguments` is returned as rmcp's parameter error. Any tool
+/// error, including an output serialization failure, becomes an `isError`
 /// result carrying only the message. A cancelled call (client cancellation or the session
 /// ending, as at shutdown) drops the tool's future at once, releasing its
 /// connection, and becomes an `isError` result too.
-fn run<'a, B, P, F, Fut, O, E>(
-    backend: &'a B,
-    name: Cow<'static, str>,
-    params: Result<P, ErrorData>,
-    invoke: F,
-    part: CallPart,
-    started: Instant,
-) -> ToolFuture<'a>
+fn invoke<B, T, P>(backend: &B, arguments: JsonObject, part: CallPart) -> ToolFuture<'_>
 where
     B: Backend,
-    P: Send + 'a,
-    F: FnOnce(&'a B, P) -> Fut + Send + 'a,
-    Fut: Future<Output = Result<O, E>> + Send + 'a,
-    O: Serialize,
-    E: Into<ErrorData>,
+    T: ToolExecution<B, P>,
+    P: DeserializeOwned + JsonSchema + Send + 'static,
 {
+    let started = Instant::now();
+    let name = T::name();
     Box::pin(async move {
-        let (outcome, result) = match params {
+        let (outcome, result) = match parse_json_object::<P>(arguments) {
             Ok(params) => {
                 let (outcome, mut result) = tokio::select! {
-                    called = call(backend, name.clone(), invoke(backend, params), part.context.as_ref()) => called,
+                    called = call::<B, T, P>(backend, params, part.context.as_ref()) => called,
                     () = part.cancel.cancelled() => (
                         Outcome::Cancelled,
                         CallToolResult::error(vec![ContentBlock::text(CANCELLED)]),
@@ -323,13 +283,13 @@ fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
     dbmcp_telemetry::tool_output(name, chars, truncated);
 }
 
-async fn call<B: Backend, O: Serialize, E: Into<ErrorData>>(
-    backend: &B,
-    name: Cow<'static, str>,
-    invoke: impl Future<Output = Result<O, E>>,
-    context: Option<&ErrorContext>,
-) -> (Outcome, CallToolResult) {
-    let error = match invoke.await {
+async fn call<B, T, P>(backend: &B, params: P, context: Option<&ErrorContext>) -> (Outcome, CallToolResult)
+where
+    B: Backend,
+    T: ToolExecution<B, P>,
+    P: DeserializeOwned + JsonSchema + Send + 'static,
+{
+    let error = match T::invoke(backend, params).await {
         Ok(output) => match serde_json::to_value(output) {
             Ok(value) => return (Outcome::Ok, CallToolResult::structured(value)),
             Err(error) => ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None),
@@ -338,7 +298,7 @@ async fn call<B: Backend, O: Serialize, E: Into<ErrorData>>(
     };
     let outcome = outcome(&error);
     if let Some(gate) = gate(&error, outcome) {
-        dbmcp_telemetry::record_refusal(name, gate);
+        dbmcp_telemetry::record_refusal(T::name(), gate);
     }
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
@@ -435,7 +395,6 @@ mod tests {
         async fn shutdown(&self) {}
     }
 
-    /// Arguments whose `marker` only exists to reject a malformed call.
     #[derive(Default, Deserialize, JsonSchema)]
     struct Request {
         #[expect(dead_code, reason = "only deserialized: a wrong type rejects the call")]
@@ -506,7 +465,7 @@ mod tests {
         }
     }
 
-    #[derive(Default, Deserialize, JsonSchema)]
+    #[derive(Deserialize, JsonSchema)]
     struct Scoped {
         database: Option<String>,
     }
@@ -892,27 +851,9 @@ mod tests {
     async fn calls_report_their_outcome() {
         let backend = TestBackend::new(false);
 
-        let (ok, _) = call(
-            &backend,
-            RowsTool::name(),
-            <RowsTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
-            None,
-        )
-        .await;
-        let (failed, _) = call(
-            &backend,
-            FailingTool::name(),
-            <FailingTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
-            None,
-        )
-        .await;
-        let (offline, _) = call(
-            &backend,
-            OfflineTool::name(),
-            <OfflineTool as ToolExecution<TestBackend, Request>>::invoke(&backend, Request::default()),
-            None,
-        )
-        .await;
+        let (ok, _) = call::<TestBackend, RowsTool, Request>(&backend, Request::default(), None).await;
+        let (failed, _) = call::<TestBackend, FailingTool, Request>(&backend, Request::default(), None).await;
+        let (offline, _) = call::<TestBackend, OfflineTool, Request>(&backend, Request::default(), None).await;
 
         assert_eq!(
             [ok, failed, offline],

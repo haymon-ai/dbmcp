@@ -1,12 +1,8 @@
 //! JSON-schema generators for MCP tool input and output schemas.
 //!
-//! These helpers replace rmcp's default schema generators with versions that
-//! strip the four metadata fields no MCP client consumes — root `$schema`, root
+//! The generators strip the four metadata fields no MCP client consumes — root `$schema`, root
 //! `title`, root `description`, and the `$defs` / `$ref` indirection — while
-//! preserving every keyword the model and clients actually use. The tool routes
-//! in [`crate::tool`] call [`input_schema`] / [`output_schema`] so the input and
-//! output shapes are established at schema-generation time, not by
-//! post-processing the `tools/list` response.
+//! preserving every keyword the model and clients actually use.
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
@@ -34,7 +30,7 @@ thread_local! {
 /// Panics if `T`'s `JsonSchema` impl produces a non-object JSON value, which
 /// would indicate a broken derive.
 #[must_use]
-pub fn input_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
+pub(crate) fn input_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
     SCHEMA_CACHE.with(|cache| {
         cache
             .lock()
@@ -55,7 +51,7 @@ pub fn input_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
 /// Panics when `T`'s schema does not have `"type": "object"` at the root, or
 /// when `T`'s `JsonSchema` impl produces a non-object JSON value.
 #[must_use]
-pub fn output_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
+pub(crate) fn output_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
     let schema = input_schema::<T>();
     match schema.get("type") {
         Some(Value::String(t)) if t == "object" => schema,

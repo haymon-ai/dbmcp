@@ -45,9 +45,8 @@ pub struct PinnedObjectsRequest {
 }
 
 /// Request for the `objects` tool on a server not pinned to one database.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedObjectsRequest {
-    /// The arguments every server mode takes.
     #[serde(flatten)]
     pub base: PinnedObjectsRequest,
     /// Database to list objects from. Defaults to the active database.

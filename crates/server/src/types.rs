@@ -137,9 +137,8 @@ pub struct PinnedWriteRequest {
 }
 
 /// Request for the `write` tool on a server not pinned to one database.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedWriteRequest {
-    /// The arguments every server mode takes.
     #[serde(flatten)]
     pub base: PinnedWriteRequest,
     /// Database to run the query against. Defaults to the active database.
@@ -162,9 +161,8 @@ pub struct PinnedReadRequest {
 }
 
 /// Request for the `read` tool on a server not pinned to one database.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedReadRequest {
-    /// The arguments every server mode takes.
     #[serde(flatten)]
     pub base: PinnedReadRequest,
     /// Database to run the query against. Defaults to the active database.
@@ -279,9 +277,8 @@ pub struct PinnedExplainRequest {
 }
 
 /// Request for the `explain` tool on a server not pinned to one database.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedExplainRequest {
-    /// The arguments every server mode takes.
     #[serde(flatten)]
     pub base: PinnedExplainRequest,
     /// Database to explain against. Defaults to the active database.

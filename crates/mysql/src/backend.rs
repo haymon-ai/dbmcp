@@ -32,9 +32,6 @@ const INSTRUCTIONS_PINNED: &str = include_str!("../assets/instructions/default.p
 const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
 
 /// Builds the tools for the server mode.
-///
-/// Tools take a `database` argument only when unpinned; `write` is left out
-/// in read-only mode.
 fn build_tools(read_only: bool, pinned: bool) -> ToolRouter<MysqlBackend> {
     let mut router = if pinned {
         ToolRouter::new()
