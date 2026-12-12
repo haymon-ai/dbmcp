@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use dbmcp_server::types::{ReadRequest, ReadResponse};
+use dbmcp_server::types::{ReadResponse, UnpinnedReadRequest};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
@@ -19,7 +19,7 @@ const DESCRIPTION: &str = include_str!("../../assets/tools/read/default.md");
 pub(crate) struct ReadTool<const PINNED: bool>;
 
 impl<const PINNED: bool> ToolBase for ReadTool<PINNED> {
-    type Parameter = ReadRequest;
+    type Parameter = UnpinnedReadRequest;
     type Output = ReadResponse;
     type Error = ToolError;
 
@@ -56,8 +56,6 @@ impl<const PINNED: bool> ToolBase for ReadTool<PINNED> {
 
 impl<const PINNED: bool> AsyncTool<PostgresBackend> for ReadTool<PINNED> {
     async fn invoke(backend: &PostgresBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        backend
-            .read(params.query, params.database, params.cursor, params.timeout)
-            .await
+        backend.read(params.base, params.database).await
     }
 }

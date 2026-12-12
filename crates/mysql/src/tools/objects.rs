@@ -9,7 +9,7 @@ use rmcp::model::{JsonObject, ToolAnnotations};
 
 use crate::MysqlBackend;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, ObjectsRequest};
+use crate::types::{ListObjectsResponse, UnpinnedObjectsRequest};
 
 const NAME: &str = "objects";
 const TITLE: &str = "Objects";
@@ -20,7 +20,7 @@ const DESCRIPTION_UNPINNED: &str = include_str!("../../assets/tools/objects/defa
 pub(crate) struct ObjectsTool<const PINNED: bool>;
 
 impl<const PINNED: bool> ToolBase for ObjectsTool<PINNED> {
-    type Parameter = ObjectsRequest;
+    type Parameter = UnpinnedObjectsRequest;
     type Output = ListObjectsResponse;
     type Error = ToolError;
 
@@ -64,6 +64,6 @@ impl<const PINNED: bool> ToolBase for ObjectsTool<PINNED> {
 
 impl<const PINNED: bool> AsyncTool<MysqlBackend> for ObjectsTool<PINNED> {
     async fn invoke(backend: &MysqlBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        backend.objects(params).await
+        backend.objects(params.base, params.database).await
     }
 }

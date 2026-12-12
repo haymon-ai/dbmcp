@@ -162,6 +162,7 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_server::types::{PinnedExplainRequest, PinnedWriteRequest};
     use dbmcp_types::privacy;
     use std::assert_matches;
 
@@ -293,7 +294,12 @@ mod tests {
                 Privacy::default(),
             );
             let write = backend
-                .write("INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(), None)
+                .write(
+                    PinnedWriteRequest {
+                        query: "INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(),
+                    },
+                    None,
+                )
                 .await
                 .expect_err("unreadable character rejected");
             assert_matches!(
@@ -302,7 +308,13 @@ mod tests {
                 "{kind:?}: {write}"
             );
             let explain = backend
-                .explain(None, "SELECT 1 /*!50000 , 2 */".into(), false, None)
+                .explain(
+                    PinnedExplainRequest {
+                        query: "SELECT 1 /*!50000 , 2 */".into(),
+                        ..PinnedExplainRequest::default()
+                    },
+                    None,
+                )
                 .await
                 .expect_err("executable comment rejected");
             assert_matches!(

@@ -7,7 +7,7 @@ use rmcp::model::ErrorData;
 use crate::PostgresBackend;
 use crate::error::ToolError;
 use crate::queries;
-use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
+use crate::types::{ListObjectsResponse, ObjectKind, PinnedObjectsRequest};
 
 impl PostgresBackend {
     /// Lists one page of database objects of the requested kind.
@@ -20,13 +20,13 @@ impl PostgresBackend {
     /// `database` is invalid or the underlying query fails.
     pub async fn objects(
         &self,
-        ObjectsRequest {
+        PinnedObjectsRequest {
             kind,
             search,
             detail,
             cursor,
-            database,
-        }: ObjectsRequest,
+        }: PinnedObjectsRequest,
+        database: Option<String>,
     ) -> Result<ListObjectsResponse, ToolError> {
         let database = database.as_deref();
         let page_size = self.config.page_size;

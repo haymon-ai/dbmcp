@@ -26,9 +26,9 @@ pub enum ObjectKind {
     Database,
 }
 
-/// Request for the `objects` tool.
+/// Request for the `objects` tool on a server pinned to one database.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ObjectsRequest {
+pub struct PinnedObjectsRequest {
     /// Kind of object to list. Defaults to `table`.
     #[serde(default)]
     pub kind: ObjectKind,
@@ -42,6 +42,14 @@ pub struct ObjectsRequest {
     /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
     #[serde(default)]
     pub cursor: Option<Cursor>,
+}
+
+/// Request for the `objects` tool on a server not pinned to one database.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct UnpinnedObjectsRequest {
+    /// The arguments every server mode takes.
+    #[serde(flatten)]
+    pub base: PinnedObjectsRequest,
     /// Database to list objects from. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
@@ -49,19 +57,20 @@ pub struct ObjectsRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::ObjectsRequest;
+    use super::UnpinnedObjectsRequest;
     use serde_json::json;
 
     #[test]
     fn objects_request_trims_strings_and_treats_blank_as_unset() {
         let parse = |value: &str| {
-            serde_json::from_value::<ObjectsRequest>(json!({"database": value, "search": value})).expect("parses")
+            serde_json::from_value::<UnpinnedObjectsRequest>(json!({"database": value, "search": value}))
+                .expect("parses")
         };
         let blank = parse("  ");
-        assert_eq!((blank.database, blank.search), (None, None));
+        assert_eq!((blank.database, blank.base.search), (None, None));
         let padded = parse(" app ");
         assert_eq!(
-            (padded.database, padded.search),
+            (padded.database, padded.base.search),
             (Some("app".into()), Some("app".into()))
         );
     }

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use dbmcp_server::types::{WriteRequest, WriteResponse};
+use dbmcp_server::types::{UnpinnedWriteRequest, WriteResponse};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
@@ -19,7 +19,7 @@ const DESCRIPTION: &str = include_str!("../../assets/tools/write/default.md");
 pub(crate) struct WriteTool<const PINNED: bool>;
 
 impl<const PINNED: bool> ToolBase for WriteTool<PINNED> {
-    type Parameter = WriteRequest;
+    type Parameter = UnpinnedWriteRequest;
     type Output = WriteResponse;
     type Error = ToolError;
 
@@ -56,6 +56,6 @@ impl<const PINNED: bool> ToolBase for WriteTool<PINNED> {
 
 impl<const PINNED: bool> AsyncTool<MysqlBackend> for WriteTool<PINNED> {
     async fn invoke(backend: &MysqlBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        backend.write(params.query, params.database).await
+        backend.write(params.base, params.database).await
     }
 }

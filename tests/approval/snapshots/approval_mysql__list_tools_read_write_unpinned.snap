@@ -19,14 +19,6 @@ expression: tools
           "type": "boolean",
           "default": false
         },
-        "database": {
-          "description": "Database to explain against. Defaults to the active database.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
         "timeout": {
           "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
           "type": [
@@ -35,6 +27,14 @@ expression: tools
           ],
           "format": "uint64",
           "minimum": 1,
+          "default": null
+        },
+        "database": {
+          "description": "Database to explain against. Defaults to the active database.",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         }
       },
@@ -223,14 +223,6 @@ expression: tools
           ],
           "default": null
         },
-        "database": {
-          "description": "Database to run the query against. Defaults to the active database.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
         "timeout": {
           "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
           "type": [
@@ -239,6 +231,14 @@ expression: tools
           ],
           "format": "uint64",
           "minimum": 1,
+          "default": null
+        },
+        "database": {
+          "description": "Database to run the query against. Defaults to the active database.",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         }
       },

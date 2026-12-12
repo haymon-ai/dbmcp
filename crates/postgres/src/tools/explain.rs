@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use dbmcp_server::types::{ExplainRequest, ExplainResponse};
+use dbmcp_server::types::{ExplainResponse, UnpinnedExplainRequest};
 use dbmcp_server::{input_schema, output_schema};
 use rmcp::handler::server::router::tool::{AsyncTool, ToolBase};
 use rmcp::model::{JsonObject, ToolAnnotations};
@@ -19,7 +19,7 @@ const DESCRIPTION: &str = include_str!("../../assets/tools/explain/default.md");
 pub(crate) struct ExplainTool<const PINNED: bool>;
 
 impl<const PINNED: bool> ToolBase for ExplainTool<PINNED> {
-    type Parameter = ExplainRequest;
+    type Parameter = UnpinnedExplainRequest;
     type Output = ExplainResponse;
     type Error = ToolError;
 
@@ -56,8 +56,6 @@ impl<const PINNED: bool> ToolBase for ExplainTool<PINNED> {
 
 impl<const PINNED: bool> AsyncTool<PostgresBackend> for ExplainTool<PINNED> {
     async fn invoke(backend: &PostgresBackend, params: Self::Parameter) -> Result<Self::Output, Self::Error> {
-        backend
-            .explain(params.database, params.query, params.analyze, params.timeout)
-            .await
+        backend.explain(params.base, params.database).await
     }
 }
