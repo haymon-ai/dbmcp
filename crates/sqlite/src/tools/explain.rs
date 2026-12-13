@@ -1,7 +1,5 @@
 //! MCP tool: `explain`.
 
-use std::borrow::Cow;
-
 use dbmcp_server::types::ExplainResponse;
 use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
@@ -11,13 +9,12 @@ use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::ExplainRequest;
 
-const NAME: &str = "explain";
-const TITLE: &str = "Explain";
-
-/// Description of `explain`, rendered from `templates/tools/explain.md`.
+/// Description of `explain` for one mode, rendered from `templates/tools/explain.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
-struct Description;
+struct Description {
+    _mode: Mode,
+}
 
 /// Marker type for the `explain` MCP tool.
 pub(crate) struct ExplainTool;
@@ -26,19 +23,18 @@ impl ToolDefinition for ExplainTool {
     type Output = ExplainResponse;
     type Error = ToolError;
 
-    fn name() -> Cow<'static, str> {
-        NAME.into()
+    fn name() -> &'static str {
+        "explain"
     }
 
-    fn title() -> String {
-        TITLE.into()
+    fn title() -> &'static str {
+        "Explain"
     }
 
-    fn description(_: Mode) -> Cow<'static, str> {
-        Description
+    fn description(mode: Mode) -> String {
+        Description { _mode: mode }
             .render_once()
             .expect("explain description template renders")
-            .into()
     }
 
     fn annotations() -> ToolAnnotations {

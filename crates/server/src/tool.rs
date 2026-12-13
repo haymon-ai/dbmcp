@@ -25,7 +25,6 @@
 //! result's chars, before the envelope. A refused call whose error names a
 //! column-rule gate also counts that refusal by gate.
 
-use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -146,13 +145,13 @@ pub trait ToolDefinition: 'static {
     type Error: Into<ErrorData> + 'static;
 
     /// Tool name advertised in `tools/list`.
-    fn name() -> Cow<'static, str>;
+    fn name() -> &'static str;
 
     /// Human-readable title.
-    fn title() -> String;
+    fn title() -> &'static str;
 
     /// Description shown to the model in `mode`.
-    fn description(mode: Mode) -> Cow<'static, str>;
+    fn description(mode: Mode) -> String;
 
     /// Behaviour hints advertised in `tools/list`.
     fn annotations() -> ToolAnnotations;
@@ -256,20 +255,26 @@ where
                     ),
                 };
                 if outcome == Outcome::Ok {
-                    record_output(name.clone(), &result);
+                    record_output(name, &result);
                 }
                 mark_untrusted(&mut result);
                 (outcome, Ok(result))
             }
             Err(error) => (outcome(&error), Err(error)),
         };
-        dbmcp_telemetry::tool_call(name, outcome, part.client.as_deref(), part.protocol, started.elapsed());
+        dbmcp_telemetry::tool_call(
+            name.into(),
+            outcome,
+            part.client.as_deref(),
+            part.protocol,
+            started.elapsed(),
+        );
         result
     })
 }
 
 /// Records the chars of a successful result's text, before the envelope wraps it.
-fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
+fn record_output(name: &'static str, result: &CallToolResult) {
     let chars: usize = result
         .content
         .iter()
@@ -282,7 +287,7 @@ fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
         .structured_content
         .as_ref()
         .is_some_and(|value| value["truncated"] == true);
-    dbmcp_telemetry::tool_output(name, chars, truncated);
+    dbmcp_telemetry::tool_output(name.into(), chars, truncated);
 }
 
 async fn call<B, T, P>(backend: &B, params: P, context: Option<&ErrorContext>) -> (Outcome, CallToolResult)
@@ -300,7 +305,7 @@ where
     };
     let outcome = outcome(&error);
     if let Some(gate) = gate(&error, outcome) {
-        dbmcp_telemetry::record_refusal(T::name(), gate);
+        dbmcp_telemetry::record_refusal(T::name().into(), gate);
     }
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
@@ -414,15 +419,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "failing".into()
+        fn name() -> &'static str {
+            "failing"
         }
 
-        fn title() -> String {
-            "Failing".into()
+        fn title() -> &'static str {
+            "Failing"
         }
 
-        fn description(_: Mode) -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Always fails.".into()
         }
 
@@ -444,15 +449,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "rows".into()
+        fn name() -> &'static str {
+            "rows"
         }
 
-        fn title() -> String {
-            "Rows".into()
+        fn title() -> &'static str {
+            "Rows"
         }
 
-        fn description(_: Mode) -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Returns a row.".into()
         }
 
@@ -479,15 +484,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "scoped".into()
+        fn name() -> &'static str {
+            "scoped"
         }
 
-        fn title() -> String {
-            "Scoped".into()
+        fn title() -> &'static str {
+            "Scoped"
         }
 
-        fn description(_: Mode) -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Any database.".into()
         }
 
@@ -634,15 +639,15 @@ mod tests {
         type Output = Unserializable;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "unserializable".into()
+        fn name() -> &'static str {
+            "unserializable"
         }
 
-        fn title() -> String {
-            "Unserializable".into()
+        fn title() -> &'static str {
+            "Unserializable"
         }
 
-        fn description(_: Mode) -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Returns output that fails to serialize.".into()
         }
 
@@ -710,15 +715,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "modal".into()
+        fn name() -> &'static str {
+            "modal"
         }
 
-        fn title() -> String {
-            "Modal".into()
+        fn title() -> &'static str {
+            "Modal"
         }
 
-        fn description(mode: Mode) -> Cow<'static, str> {
+        fn description(mode: Mode) -> String {
             if mode.read_only() { "Reads." } else { "Writes." }.into()
         }
 
@@ -846,15 +851,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "offline".into()
+        fn name() -> &'static str {
+            "offline"
         }
 
-        fn title() -> String {
-            "Offline".into()
+        fn title() -> &'static str {
+            "Offline"
         }
 
-        fn description(_: Mode) -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Loses its connection.".into()
         }
 

@@ -17,20 +17,6 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 
 use crate::tool::{Backend, ErrorContext};
 
-/// Hardcoded product name matching the root binary crate.
-const NAME: &str = "dbmcp";
-
-/// The current version, derived from the workspace `Cargo.toml` at compile time.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Human-readable title for the MCP server.
-const TITLE: &str = "dbmcp";
-
-/// Website URL, derived from the workspace `Cargo.toml` at compile time.
-const HOMEPAGE: &str = env!("CARGO_PKG_HOMEPAGE");
-
-const DESCRIPTION: &str = "The privacy first MCP server for SQL databases.";
-
 /// Cloneable MCP server over one backend `B`.
 ///
 /// Clones share the backend's [`Arc`], and with it the connection pools.
@@ -84,10 +70,10 @@ impl<B: Backend> Server<B> {
 impl<B: Backend> ServerHandler for Server<B> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
-        let server_info = Implementation::new(NAME, VERSION)
-            .with_title(TITLE)
-            .with_description(DESCRIPTION)
-            .with_website_url(HOMEPAGE);
+        let server_info = Implementation::new("dbmcp", env!("CARGO_PKG_VERSION"))
+            .with_title("dbmcp")
+            .with_description("The privacy first MCP server for SQL databases.")
+            .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
             .with_instructions(self.backend.instructions())
