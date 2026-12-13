@@ -4,7 +4,7 @@
 //! [`operations`](crate::operations).
 
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::{Backend, RouterExt};
+use dbmcp_server::{Backend, Mode, RouterExt};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -15,22 +15,28 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
 
-/// Backend-specific instructions for `SQLite` in read-write mode.
-const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
-
-/// Backend-specific instructions for `SQLite` in read-only mode.
 const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-only.md");
+const INSTRUCTIONS_READ_WRITE: &str = include_str!("../assets/instructions/read-write.md");
+
+const fn build_instructions(mode: Mode) -> &'static str {
+    match mode {
+        Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY,
+        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE,
+    }
+}
 
 /// Builds the tools, without `write` in read-only mode.
-fn build_tools(read_only: bool) -> ToolRouter<SqliteBackend> {
-    let router = ToolRouter::new()
-        .register::<ObjectsTool, ObjectsRequest>()
-        .register::<ReadTool, ReadRequest>()
-        .register::<ExplainTool, ExplainRequest>();
-    if read_only {
-        router
-    } else {
-        router.register::<WriteTool, WriteRequest>()
+fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
+    match mode {
+        Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => ToolRouter::new()
+            .register::<ObjectsTool, ObjectsRequest>()
+            .register::<ReadTool, ReadRequest>()
+            .register::<ExplainTool, ExplainRequest>(),
+        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => ToolRouter::new()
+            .register::<ObjectsTool, ObjectsRequest>()
+            .register::<ReadTool, ReadRequest>()
+            .register::<ExplainTool, ExplainRequest>()
+            .register::<WriteTool, WriteRequest>(),
     }
 }
 
@@ -43,6 +49,7 @@ pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
+    instructions: &'static str,
     tools: ToolRouter<Self>,
 }
 
@@ -63,11 +70,13 @@ impl SqliteBackend {
     /// lazy pool) and the MCP tool router. No file I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+        let mode = Mode::new(database.read_only, database.name.is_some());
         Self {
             config: database.clone(),
             connection: SqliteConnection::new(database),
             privacy,
-            tools: build_tools(database.read_only),
+            instructions: build_instructions(mode),
+            tools: build_tools(mode),
         }
     }
 
@@ -119,11 +128,7 @@ impl SqliteBackend {
 
 impl Backend for SqliteBackend {
     fn instructions(&self) -> &'static str {
-        if self.config.read_only {
-            INSTRUCTIONS_READ_ONLY
-        } else {
-            INSTRUCTIONS
-        }
+        self.instructions
     }
 
     fn tools(&self) -> &ToolRouter<Self> {
