@@ -8,7 +8,6 @@ use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
-/// Description of `objects` for one mode, rendered from `templates/tools/objects.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
 struct Description {

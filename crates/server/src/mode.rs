@@ -1,6 +1,6 @@
-//! Server mode: startup switches that pick the tools and render their texts.
+//! The server [`Mode`] and its per-call [`Timeout`] range.
 
-use crate::types::MAX_TIMEOUT_SECS;
+use crate::types::timeout_cap;
 
 /// Which tools a backend registers, and what its instructions and tool texts say.
 ///
@@ -10,8 +10,6 @@ pub struct Mode {
     /// No `write` tool.
     pub readonly: bool,
     /// A database is pinned: requests carry no `database` parameter.
-    ///
-    /// A `SQLite` file always names its database, so `SQLite` is always pinned.
     pub pinned: bool,
     /// Column rules (`privacy.rules`) exist.
     pub rules: bool,
@@ -37,11 +35,7 @@ impl Timeout {
     /// no higher than the default: `timeout` can then only fail or shorten a call.
     #[must_use]
     pub const fn offered(default: u64, max: u64) -> Option<Self> {
-        let max = if max == 0 || max > MAX_TIMEOUT_SECS {
-            MAX_TIMEOUT_SECS
-        } else {
-            max
-        };
+        let max = timeout_cap(max);
         if default == 0 || max <= default {
             None
         } else {
@@ -52,7 +46,8 @@ impl Timeout {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TIMEOUT_SECS, Timeout};
+    use super::Timeout;
+    use crate::types::MAX_TIMEOUT_SECS;
 
     #[test]
     fn timeout_is_offered_only_above_the_default() {

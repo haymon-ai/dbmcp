@@ -9,7 +9,6 @@ use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::ReadRequest;
 
-/// Description of `read` for one mode, rendered from `templates/tools/read.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
 struct Description {

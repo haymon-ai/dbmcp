@@ -16,7 +16,6 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
 
-/// Server instructions for one mode, rendered from `templates/server/instructions.md`.
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
 struct Instructions {
@@ -31,17 +30,14 @@ fn build_instructions(mode: Mode) -> String {
 
 /// Builds the tools, without `write` in read-only mode.
 fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
+    let router = ToolRouter::new()
+        .register::<ObjectsTool, ObjectsRequest>(mode)
+        .register::<ReadTool, ReadRequest>(mode)
+        .register::<ExplainTool, ExplainRequest>(mode);
     if mode.readonly {
-        ToolRouter::new()
-            .register::<ObjectsTool, ObjectsRequest>(mode)
-            .register::<ReadTool, ReadRequest>(mode)
-            .register::<ExplainTool, ExplainRequest>(mode)
+        router
     } else {
-        ToolRouter::new()
-            .register::<ObjectsTool, ObjectsRequest>(mode)
-            .register::<ReadTool, ReadRequest>(mode)
-            .register::<ExplainTool, ExplainRequest>(mode)
-            .register::<WriteTool, WriteRequest>(mode)
+        router.register::<WriteTool, WriteRequest>(mode)
     }
 }
 
@@ -279,14 +275,14 @@ mod tests {
         assert_eq!(annotations.open_world_hint, Some(false));
     }
 
-    /// Every combination of the mode switches.
+    /// Every combination of the mode switches, pinned as `SQLite` always is.
     fn modes() -> impl Iterator<Item = Mode> {
-        (0..32_u8).filter(|bits| bits & 2 == 0).map(|bits| Mode {
+        (0..16_u8).map(|bits| Mode {
             readonly: bits & 1 != 0,
             pinned: true,
-            rules: bits & 4 != 0,
-            masking: bits & 8 != 0,
-            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
+            rules: bits & 2 != 0,
+            masking: bits & 4 != 0,
+            timeout: (bits & 8 != 0).then_some(Timeout { default: 30, max: 120 }),
         })
     }
 

@@ -8,7 +8,6 @@ use sailfish::TemplateSimple;
 use crate::PostgresBackend;
 use crate::error::ToolError;
 
-/// Description of `write` for one mode, rendered from `templates/tools/write.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]
 struct Description {

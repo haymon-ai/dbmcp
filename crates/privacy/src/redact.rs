@@ -192,8 +192,6 @@ impl Redactor {
     }
 
     /// Reports whether global detection runs, so a cell outside a ruled column can change.
-    ///
-    /// `false` under `rules` mode, where only ruled columns change.
     #[must_use]
     pub const fn detects(&self) -> bool {
         self.analyzer.is_some()

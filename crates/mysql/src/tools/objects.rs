@@ -8,7 +8,6 @@ use crate::MysqlBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-/// Description of `objects` for one mode, rendered from `templates/tools/objects.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
 struct Description {

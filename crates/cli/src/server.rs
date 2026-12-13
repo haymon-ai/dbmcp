@@ -56,9 +56,7 @@ const _: () =
 /// validated [`Config`].
 ///
 /// Builds the [`Privacy`] state before the SSH tunnel, so a model that
-/// does not load stops startup before any connection. The server
-/// [`Mode`], which picks the tools and renders their texts, follows from
-/// the database config and that state. When `config.ssh` is
+/// does not load stops startup before any connection. When `config.ssh` is
 /// set, it then starts the SSH tunnel and points the adapter at its
 /// loopback address. While the tunnel reports a failure, tool errors
 /// caused by an unreachable database gain a `(SSH tunnel: <cause>)` suffix

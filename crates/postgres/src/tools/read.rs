@@ -8,7 +8,6 @@ use sailfish::TemplateSimple;
 use crate::PostgresBackend;
 use crate::error::ToolError;
 
-/// Description of `read` for one mode, rendered from `templates/tools/read.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
 struct Description {

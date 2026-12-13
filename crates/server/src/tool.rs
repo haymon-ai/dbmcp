@@ -477,7 +477,7 @@ mod tests {
         database: Option<String>,
     }
 
-    /// A read-write mode, pinned or not, with no rules, masking or `timeout`.
+    /// A mode with no rules, masking or `timeout`.
     const fn mode(readonly: bool, pinned: bool) -> Mode {
         Mode {
             readonly,
@@ -754,14 +754,8 @@ mod tests {
         let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(true, true));
         let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(false, true));
 
-        let description = |router: &ToolRouter<TestBackend>| {
-            router
-                .get("modal")
-                .expect("registered")
-                .description
-                .as_deref()
-                .map(str::to_owned)
-        };
+        let description =
+            |router: &ToolRouter<TestBackend>| router.get("modal").expect("registered").description.clone();
         assert_eq!(description(&read_only).as_deref(), Some("Reads."));
         assert_eq!(description(&read_write).as_deref(), Some("Writes."));
     }

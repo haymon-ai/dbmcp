@@ -21,7 +21,6 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-/// Server instructions for one mode, rendered from `templates/server/instructions.md`.
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
 struct Instructions {
@@ -36,26 +35,25 @@ fn build_instructions(mode: Mode) -> String {
 
 /// Builds the tools for the server mode.
 fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
-    match (mode.readonly, mode.pinned) {
-        (true, true) => ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
-            .register::<ReadTool, PinnedReadRequest>(mode)
-            .register::<ExplainTool, PinnedExplainRequest>(mode),
-        (false, true) => ToolRouter::new()
+    let mut router = if mode.pinned {
+        ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>(mode)
             .register::<ReadTool, PinnedReadRequest>(mode)
             .register::<ExplainTool, PinnedExplainRequest>(mode)
-            .register::<WriteTool, PinnedWriteRequest>(mode),
-        (true, false) => ToolRouter::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
-            .register::<ReadTool, UnpinnedReadRequest>(mode)
-            .register::<ExplainTool, UnpinnedExplainRequest>(mode),
-        (false, false) => ToolRouter::new()
+    } else {
+        ToolRouter::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
             .register::<ReadTool, UnpinnedReadRequest>(mode)
             .register::<ExplainTool, UnpinnedExplainRequest>(mode)
-            .register::<WriteTool, UnpinnedWriteRequest>(mode),
+    };
+    if !mode.readonly {
+        router = if mode.pinned {
+            router.register::<WriteTool, PinnedWriteRequest>(mode)
+        } else {
+            router.register::<WriteTool, UnpinnedWriteRequest>(mode)
+        };
     }
+    router
 }
 
 /// `PostgreSQL` database backend.

@@ -176,6 +176,15 @@ pub struct UnpinnedReadRequest {
 /// would fail the session `SET` and leave the previous call's limit in place.
 pub const MAX_TIMEOUT_SECS: u64 = i32::MAX as u64 / 1000;
 
+/// The largest `timeout` a call may pass for the configured `max` (`0` = only [`MAX_TIMEOUT_SECS`]).
+pub(crate) const fn timeout_cap(max: u64) -> u64 {
+    if max == 0 || max > MAX_TIMEOUT_SECS {
+        MAX_TIMEOUT_SECS
+    } else {
+        max
+    }
+}
+
 /// Resolves a query tool call's `timeout` argument to the seconds it runs under.
 ///
 /// `None` keeps `default`; `max` caps the request (`0` = only
@@ -191,11 +200,7 @@ pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result
     let Some(secs) = requested else {
         return Ok(default);
     };
-    let max = if max == 0 {
-        MAX_TIMEOUT_SECS
-    } else {
-        max.min(MAX_TIMEOUT_SECS)
-    };
+    let max = timeout_cap(max);
     if secs == 0 {
         Err(rmcp::ErrorData::invalid_params(
             "timeout must be at least 1 second",

@@ -8,7 +8,6 @@ use sailfish::TemplateSimple;
 use crate::PostgresBackend;
 use crate::error::ToolError;
 
-/// Description of `explain` for one mode, rendered from `templates/tools/explain.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
 struct Description {

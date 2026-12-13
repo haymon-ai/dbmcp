@@ -9,7 +9,6 @@ use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::WriteRequest;
 
-/// Description of `write` for one mode, rendered from `templates/tools/write.md`.
 #[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]
 struct Description {
