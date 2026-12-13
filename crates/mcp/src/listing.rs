@@ -7,11 +7,11 @@
 //!
 //! Tool requests declare their cursor as [`Option<Cursor>`]; the custom
 //! `Serialize`/`Deserialize` impls encode to / decode from the base64url
-//! wire string, so backends never see the raw cursor string. Decode
+//! wire string, so sources never see the raw cursor string. Decode
 //! errors surface as serde errors, which rmcp reports as a tool result
 //! with `isError: true` when parsing tool arguments.
 //!
-//! Backends page their results through two entry points: [`objects`]
+//! Sources page their results through two entry points: [`objects`]
 //! for a brief/detailed `objects` kind, and [`names`] for a names-only
 //! one. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
 //! `OFFSET`, then trim the one-row lookahead and derive the next cursor.
@@ -41,7 +41,7 @@ struct Payload {
 /// clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
-    /// Zero-based row offset into the backend's sorted item list.
+    /// Zero-based row offset into the source's sorted item list.
     pub offset: u64,
 }
 
@@ -92,14 +92,14 @@ impl Page {
     /// Row offset at which this page starts.
     ///
     /// Returned as `i64` so the value is directly bindable to sqlx
-    /// LIMIT/OFFSET placeholders across every backend. Saturates at
+    /// LIMIT/OFFSET placeholders across every source. Saturates at
     /// [`i64::MAX`] for cursor offsets that exceed the signed range.
     #[must_use]
     pub fn offset(&self) -> i64 {
         i64::try_from(self.offset).unwrap_or(i64::MAX)
     }
 
-    /// Row count to fetch from the backend (`size + 1`, for lookahead).
+    /// Row count to fetch from the source (`size + 1`, for lookahead).
     ///
     /// Returned as `i64` for direct sqlx binding. Capped at `u16::MAX + 1`
     /// since `size` is constructed from a `u16`.
@@ -124,7 +124,7 @@ impl Page {
 /// Fetches one page of rows starting at `cursor` and derives the next cursor.
 ///
 /// `fetch` receives the [`Page`] to bind as `LIMIT` / `OFFSET` and must
-/// return every row the backend produced. When it returns more than
+/// return every row the source produced. When it returns more than
 /// `page_size` rows, the extra lookahead row is dropped and a cursor to
 /// the following page is returned; otherwise the cursor is `None`.
 ///

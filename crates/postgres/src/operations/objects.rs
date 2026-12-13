@@ -4,12 +4,12 @@ use dbmcp_mcp::listing;
 use dbmcp_mcp::types::names_only;
 use rmcp::model::ErrorData;
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::error::ToolError;
 use crate::queries;
 use crate::types::{ListObjectsResponse, ObjectKind, PinnedObjectsRequest};
 
-impl PostgresBackend {
+impl PostgresSource {
     /// Lists one page of database objects of the requested kind.
     ///
     /// # Errors

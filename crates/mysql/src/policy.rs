@@ -1,7 +1,7 @@
 //! Column rule (`privacy.rules`) enforcement on `MySQL` and `MariaDB`.
 //!
 //! With column rules, `read`, `write`, and `explain` run each
-//! statement through [`MysqlBackend::enforce`]. On one pooled connection of
+//! statement through [`MysqlSource::enforce`]. On one pooled connection of
 //! the target database and under one deadline, it:
 //!
 //! 1. probes the session: the server version (a [`BackendMismatch`]
@@ -49,7 +49,7 @@ use sqlx::mysql::{MySqlColumn, MySqlDatabaseError, MySqlRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
 use tracing::warn;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::flavour::{self, BackendMismatch};
@@ -357,7 +357,7 @@ struct Owner {
     engine: Option<String>,
 }
 
-impl MysqlBackend {
+impl MysqlSource {
     /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// The window holds raw rows as JSON arrays; the kept rows return redacted, as objects.

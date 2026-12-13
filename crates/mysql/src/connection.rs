@@ -1,7 +1,7 @@
 //! `MySQL`/`MariaDB` connection: pool cache, pool initialization, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`MysqlBackend`](crate::MysqlBackend),
+//! Hides every pool concern from [`MysqlSource`](crate::MysqlSource),
 //! which composes one [`MysqlConnection`] as a field.
 
 use std::time::Duration;

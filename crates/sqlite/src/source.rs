@@ -1,9 +1,9 @@
-//! `SQLite` backend: composes a [`SqliteConnection`] with the MCP tool router.
+//! `SQLite` source: composes a [`SqliteConnection`] with the MCP tool router.
 //!
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_mcp::{Mode, RouterExt, Source};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
@@ -29,7 +29,7 @@ fn build_instructions(mode: Mode) -> String {
 }
 
 /// Builds the tools, without `write` in read-only mode.
-fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
+fn build_tools(mode: Mode) -> ToolRouter<SqliteSource> {
     let router = ToolRouter::new()
         .register::<ObjectsTool, ObjectsRequest>(mode)
         .register::<ReadTool, ReadRequest>(mode)
@@ -41,12 +41,12 @@ fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
     }
 }
 
-/// `SQLite` file-based database backend.
+/// `SQLite` file-based database source.
 ///
 /// Composes one `SqliteConnection` (which owns the pool and
-/// the pool initialization logic) with the per-backend MCP tool router.
+/// the pool initialization logic) with the per-source MCP tool router.
 #[derive(Clone)]
-pub struct SqliteBackend {
+pub struct SqliteSource {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
@@ -54,9 +54,9 @@ pub struct SqliteBackend {
     tools: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for SqliteBackend {
+impl std::fmt::Debug for SqliteSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SqliteBackend")
+        f.debug_struct("SqliteSource")
             .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
@@ -64,8 +64,8 @@ impl std::fmt::Debug for SqliteBackend {
     }
 }
 
-impl SqliteBackend {
-    /// Creates a new `SQLite` backend.
+impl SqliteSource {
+    /// Creates a new `SQLite` source.
     ///
     /// Constructs the `SqliteConnection` (which builds the
     /// lazy pool) and the MCP tool router for `mode`. No file I/O happens here.
@@ -130,7 +130,7 @@ impl SqliteBackend {
     }
 }
 
-impl Backend for SqliteBackend {
+impl Source for SqliteSource {
     fn instructions(&self) -> &str {
         &self.instructions
     }
@@ -162,8 +162,8 @@ mod tests {
     use super::*;
     use std::assert_matches;
 
-    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-    fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
+    fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
         let mode = Mode {
             readonly: database.readonly,
             pinned: database.name.is_some(),
@@ -171,15 +171,15 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
         };
-        SqliteBackend::new(database, privacy, mode)
+        SqliteSource::new(database, privacy, mode)
     }
 
-    fn backend(readonly: bool) -> SqliteBackend {
-        backend_with(readonly, None)
+    fn source(readonly: bool) -> SqliteSource {
+        source_with(readonly, None)
     }
 
-    fn backend_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
-        new_backend(
+    fn source_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteSource {
+        new_source(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -194,13 +194,13 @@ mod tests {
         Window::new(0, None, dbmcp_truncate::Caps::default())
     }
 
-    async fn execute_email(backend: &SqliteBackend) -> Result<Enforced, ToolError> {
+    async fn execute_email(source: &SqliteSource) -> Result<Enforced, ToolError> {
         let mut window = window();
-        backend
+        source
             .execute(
                 "SELECT 'jane.doe@example.com' AS email",
                 Access::Read,
-                backend.config.query_timeout,
+                source.config.query_timeout,
                 &mut window,
             )
             .await
@@ -208,7 +208,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_redacts_rows_without_rules() {
-        let enforced = execute_email(&backend_with(false, Some(&privacy::Config::default())))
+        let enforced = execute_email(&source_with(false, Some(&privacy::Config::default())))
             .await
             .expect("read runs");
         assert_eq!(enforced.rows.len(), 1);
@@ -219,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_passes_rows_through_with_privacy_off() {
-        let enforced = execute_email(&backend(false)).await.expect("read runs, not refused");
+        let enforced = execute_email(&source(false)).await.expect("read runs, not refused");
         assert_eq!(
             enforced.rows,
             vec![serde_json::json!({ "email": "jane.doe@example.com" })]
@@ -228,13 +228,13 @@ mod tests {
 
     #[tokio::test]
     async fn execute_refuses_writes_in_readonly_mode() {
-        let backend = backend(true);
+        let source = source(true);
         let mut window = window();
-        let error = backend
+        let error = source
             .execute(
                 "CREATE TABLE t (a INTEGER)",
                 Access::Write,
-                backend.config.query_timeout,
+                source.config.query_timeout,
                 &mut window,
             )
             .await
@@ -246,7 +246,7 @@ mod tests {
         );
     }
 
-    fn tool_names(router: &ToolRouter<SqliteBackend>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<SqliteSource>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -259,19 +259,19 @@ mod tests {
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
         assert_eq!(
-            tool_names(&backend(false).tools),
+            tool_names(&source(false).tools),
             ["explain", "objects", "read", "write"]
         );
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        assert_eq!(tool_names(&backend(true).tools), ["explain", "objects", "read"]);
+        assert_eq!(tool_names(&source(true).tools), ["explain", "objects", "read"]);
     }
 
     #[tokio::test]
     async fn objects_annotations() {
-        let router = backend(false).tools;
+        let router = source(false).tools;
         let tool = router.get("objects").expect("objects registered");
 
         let annotations = tool.annotations.as_ref().expect("annotations present");

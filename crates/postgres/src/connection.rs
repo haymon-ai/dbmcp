@@ -1,7 +1,7 @@
 //! `PostgreSQL` connection: pool cache, pool initialization, session reset on release, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`PostgresBackend`](crate::PostgresBackend),
+//! Hides every pool concern from [`PostgresSource`](crate::PostgresSource),
 //! which composes one [`PostgresConnection`] as a field.
 //!
 //! Every pool resets the session of a connection in its `after_release` hook

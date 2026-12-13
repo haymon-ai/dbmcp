@@ -2,7 +2,7 @@
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports. It advertises the shared server info and the
-//! backend's [`Backend::instructions`].
+//! source's [`Source::instructions`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,36 +15,36 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
-use crate::tool::{Backend, ErrorContext};
+use crate::tool::{ErrorContext, Source};
 
-/// Cloneable MCP server over one backend `B`.
+/// Cloneable MCP server over one source `S`.
 ///
-/// Clones share the backend's [`Arc`], and with it the connection pools.
-pub struct Server<B> {
-    backend: Arc<B>,
+/// Clones share the source's [`Arc`], and with it the connection pools.
+pub struct Server<S> {
+    source: Arc<S>,
     error_context: Option<ErrorContext>,
 }
 
-impl<B> Clone for Server<B> {
+impl<S> Clone for Server<S> {
     fn clone(&self) -> Self {
         Self {
-            backend: Arc::clone(&self.backend),
+            source: Arc::clone(&self.source),
             error_context: self.error_context.clone(),
         }
     }
 }
 
-impl<B> fmt::Debug for Server<B> {
+impl<S> fmt::Debug for Server<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Server").finish_non_exhaustive()
     }
 }
 
-impl<B: Backend> Server<B> {
-    /// Creates a new server from a backend.
-    pub fn new(backend: B) -> Self {
+impl<S: Source> Server<S> {
+    /// Creates a new server from a source.
+    pub fn new(source: S) -> Self {
         Self {
-            backend: Arc::new(backend),
+            source: Arc::new(source),
             error_context: None,
         }
     }
@@ -58,16 +58,16 @@ impl<B: Backend> Server<B> {
 
     /// Returns `true` when the default database answers a trivial query.
     pub async fn ping(&self) -> bool {
-        self.backend.ping().await
+        self.source.ping().await
     }
 
     /// Closes every live connection pool. Idempotent.
     pub async fn shutdown(&self) {
-        self.backend.shutdown().await;
+        self.source.shutdown().await;
     }
 }
 
-impl<B: Backend> ServerHandler for Server<B> {
+impl<S: Source> ServerHandler for Server<S> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         let server_info = Implementation::new("dbmcp", env!("CARGO_PKG_VERSION"))
@@ -76,7 +76,7 @@ impl<B: Backend> ServerHandler for Server<B> {
             .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
-            .with_instructions(self.backend.instructions())
+            .with_instructions(self.source.instructions())
     }
 
     async fn call_tool(
@@ -87,13 +87,13 @@ impl<B: Backend> ServerHandler for Server<B> {
         if let Some(error_context) = &self.error_context {
             context.extensions.insert(error_context.clone());
         }
-        self.backend
+        self.source
             .tools()
-            .call(ToolCallContext::new(&*self.backend, request, context))
+            .call(ToolCallContext::new(&*self.source, request, context))
             .await
     }
 
-    /// Lists the backend's tools without cache hints.
+    /// Lists the source's tools without cache hints.
     ///
     /// The tool list depends on server config, so no hint is set: rmcp
     /// fills the conservative `ttlMs: 0` / `cacheScope: private`.
@@ -102,11 +102,11 @@ impl<B: Backend> ServerHandler for Server<B> {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.backend.tools().list_all()))
+        Ok(ListToolsResult::with_all_items(self.source.tools().list_all()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.backend.tools().get(name).cloned()
+        self.source.tools().get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.

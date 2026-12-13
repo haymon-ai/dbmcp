@@ -1,4 +1,4 @@
-//! `PostgreSQL` backend: composes a [`PostgresConnection`] with the MCP tool router.
+//! `PostgreSQL` source: composes a [`PostgresConnection`] with the MCP tool router.
 //!
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
@@ -7,7 +7,7 @@ use dbmcp_mcp::types::{
     PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
     UnpinnedWriteRequest,
 };
-use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_mcp::{Mode, RouterExt, Source};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
@@ -34,7 +34,7 @@ fn build_instructions(mode: Mode) -> String {
 }
 
 /// Builds the tools for the server mode.
-fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
+fn build_tools(mode: Mode) -> ToolRouter<PostgresSource> {
     let mut router = if mode.pinned {
         ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>(mode)
@@ -56,13 +56,13 @@ fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
     router
 }
 
-/// `PostgreSQL` database backend.
+/// `PostgreSQL` database source.
 ///
 /// Composes one `PostgresConnection` (which owns every pool
-/// and the pool initialization logic) with the per-backend MCP tool
+/// and the pool initialization logic) with the per-source MCP tool
 /// router.
 #[derive(Clone)]
-pub struct PostgresBackend {
+pub struct PostgresSource {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
@@ -70,9 +70,9 @@ pub struct PostgresBackend {
     tools: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for PostgresBackend {
+impl std::fmt::Debug for PostgresSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PostgresBackend")
+        f.debug_struct("PostgresSource")
             .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
@@ -80,8 +80,8 @@ impl std::fmt::Debug for PostgresBackend {
     }
 }
 
-impl PostgresBackend {
-    /// Creates a new `PostgreSQL` backend.
+impl PostgresSource {
+    /// Creates a new `PostgreSQL` source.
     ///
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
@@ -151,7 +151,7 @@ impl PostgresBackend {
     }
 }
 
-impl Backend for PostgresBackend {
+impl Source for PostgresSource {
     fn instructions(&self) -> &str {
         &self.instructions
     }
@@ -178,8 +178,8 @@ mod tests {
     use super::*;
     use dbmcp_mcp::Timeout;
 
-    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-    fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
+    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
+    fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
         let mode = Mode {
             readonly: database.readonly,
             pinned: database.name.is_some(),
@@ -187,7 +187,7 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
         };
-        PostgresBackend::new(database, privacy, mode)
+        PostgresSource::new(database, privacy, mode)
     }
 
     fn base_config() -> database::Config {
@@ -202,8 +202,8 @@ mod tests {
         }
     }
 
-    fn backend(readonly: bool) -> PostgresBackend {
-        new_backend(
+    fn source(readonly: bool) -> PostgresSource {
+        new_source(
             &database::Config {
                 readonly,
                 ..base_config()
@@ -212,9 +212,9 @@ mod tests {
         )
     }
 
-    /// Backend whose config pins a specific database name.
-    fn pinned_backend(readonly: bool) -> PostgresBackend {
-        new_backend(
+    /// Source whose config pins a specific database name.
+    fn pinned_source(readonly: bool) -> PostgresSource {
+        new_source(
             &database::Config {
                 readonly,
                 name: Some("mydb".into()),
@@ -225,18 +225,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn backend_exposes_connection_default_db() {
-        let backend = new_backend(
+    async fn source_exposes_connection_default_db() {
+        let source = new_source(
             &database::Config {
                 name: Some("mydb".into()),
                 ..base_config()
             },
             Privacy::default(),
         );
-        assert_eq!(backend.connection.default_database_name(), "mydb");
+        assert_eq!(source.connection.default_database_name(), "mydb");
     }
 
-    fn tool_names(router: &ToolRouter<PostgresBackend>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<PostgresSource>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -248,21 +248,21 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [backend(false).tools, pinned_backend(false).tools] {
+        for router in [source(false).tools, pinned_source(false).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        for router in [backend(true).tools, pinned_backend(true).tools] {
+        for router in [source(true).tools, pinned_source(true).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_readonly_and_write_destructive() {
-        let router = backend(false).tools;
+        let router = source(false).tools;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));

@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
@@ -44,14 +44,14 @@ impl ToolDefinition for ReadTool {
     }
 }
 
-impl ToolExecution<PostgresBackend, PinnedReadRequest> for ReadTool {
-    async fn invoke(backend: &PostgresBackend, params: PinnedReadRequest) -> Result<Self::Output, Self::Error> {
-        backend.read(params, None).await
+impl ToolExecution<PostgresSource, PinnedReadRequest> for ReadTool {
+    async fn invoke(source: &PostgresSource, params: PinnedReadRequest) -> Result<Self::Output, Self::Error> {
+        source.read(params, None).await
     }
 }
 
-impl ToolExecution<PostgresBackend, UnpinnedReadRequest> for ReadTool {
-    async fn invoke(backend: &PostgresBackend, params: UnpinnedReadRequest) -> Result<Self::Output, Self::Error> {
-        backend.read(params.base, params.database).await
+impl ToolExecution<PostgresSource, UnpinnedReadRequest> for ReadTool {
+    async fn invoke(source: &PostgresSource, params: UnpinnedReadRequest) -> Result<Self::Output, Self::Error> {
+        source.read(params.base, params.database).await
     }
 }

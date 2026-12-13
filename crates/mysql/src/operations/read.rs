@@ -7,10 +7,10 @@ use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 
-impl MysqlBackend {
+impl MysqlSource {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.
     ///
     /// Validates that the query is read-only and runs it in a read-only

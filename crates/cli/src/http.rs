@@ -9,7 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use dbmcp_mcp::{Backend, Server};
+use dbmcp_mcp::{Server, Source};
 use dbmcp_types::http;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -39,8 +39,8 @@ use crate::server::DRAIN_TIMEOUT;
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
-pub(crate) async fn serve<B: Backend>(
-    server: Server<B>,
+pub(crate) async fn serve<S: Source>(
+    server: Server<S>,
     config: &http::Config,
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
@@ -95,9 +95,9 @@ pub(crate) async fn serve<B: Backend>(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router<B: Backend>(
+fn build_http_router<S: Source>(
     http_config: &http::Config,
-    server: Server<B>,
+    server: Server<S>,
     cancel_token: &CancellationToken,
 ) -> axum::Router {
     let pinged = server.clone();
@@ -193,13 +193,13 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
     use dbmcp_policy::Privacy;
-    use dbmcp_sqlite::SqliteBackend;
+    use dbmcp_sqlite::SqliteSource;
     use dbmcp_types::database;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
-    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-    fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
+    fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
         let mode = Mode {
             readonly: database.readonly,
             pinned: database.name.is_some(),
@@ -207,7 +207,7 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
         };
-        SqliteBackend::new(database, privacy, mode)
+        SqliteSource::new(database, privacy, mode)
     }
 
     fn sqlite_memory_db_config() -> database::Config {
@@ -237,7 +237,7 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(new_backend(&sqlite_memory_db_config(), Privacy::default()));
+        let server = Server::new(new_source(&sqlite_memory_db_config(), Privacy::default()));
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }

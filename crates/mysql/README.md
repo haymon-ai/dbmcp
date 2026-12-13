@@ -5,16 +5,16 @@
 [![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
 
-MySQL / MariaDB backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
+MySQL / MariaDB source for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
 
 ## What you get
 
-- `MysqlBackend`, served as an MCP server through `dbmcp_mcp::Server`
+- `MysqlSource`, served as an MCP server through `dbmcp_mcp::Server`
 - Full MCP tool surface: `objects` (tables, views, triggers, functions, procedures, databases), `read`, `write`, `explain`
 - Read-only by default — write tools hidden unless explicitly disabled
 - Single-statement enforcement in `read` / `explain` (parse level)
 - Parameterised queries everywhere — user values never touch SQL strings
 - Sensitive-data redaction on by default for the output and errors of `read`, `write`, and `explain`
-- MariaDB compatible — served by the same `MysqlBackend`
+- MariaDB compatible — served by the same `MysqlSource`
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

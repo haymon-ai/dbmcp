@@ -9,10 +9,10 @@ use dbmcp_truncate::Window;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 
-impl MysqlBackend {
+impl MysqlSource {
     /// Executes a write SQL query.
     ///
     /// Rejects `USE`: it would change the database of the pooled connection

@@ -1,7 +1,7 @@
 //! Column rule (`privacy.rules`) enforcement on `PostgreSQL`.
 //!
 //! With column rules, `read`, `write`, and `explain` run each
-//! statement through [`PostgresBackend::enforce`]. On one pooled connection
+//! statement through [`PostgresSource::enforce`]. On one pooled connection
 //! of the target database, inside one transaction (read-only for reads) and
 //! under one deadline, it:
 //!
@@ -42,7 +42,7 @@ use serde_json::Value;
 use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::connection::{NONCONFORMING, PostgresConnection};
 use crate::error::ToolError;
 use crate::queries;
@@ -127,7 +127,7 @@ struct Owner {
 /// The relations a statement's result columns may come from, by OID.
 type Owners = HashMap<u32, Owner>;
 
-impl PostgresBackend {
+impl PostgresSource {
     /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// `sql` is the text that runs, on one connection to `database`. The

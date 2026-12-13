@@ -2,19 +2,19 @@
 //!
 //! [`serve`] builds the [`Privacy`] state and the server [`Mode`], starts the SSH tunnel when
 //! configured, maps the configured [`database::Backend`] onto its
-//! `MysqlBackend`, `PostgresBackend` or `SqliteBackend`, and serves it over
+//! `MysqlSource`, `PostgresSource` or `SqliteSource`, and serves it over
 //! the selected transport until the first shutdown signal from
 //! [`dbmcp_shutdown::signal`].
 
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mcp::{Backend, ErrorContext, Mode, Server, Timeout};
-use dbmcp_mysql::MysqlBackend;
+use dbmcp_mcp::{ErrorContext, Mode, Server, Source, Timeout};
+use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
-use dbmcp_postgres::PostgresBackend;
+use dbmcp_postgres::PostgresSource;
 use dbmcp_sql::support;
-use dbmcp_sqlite::SqliteBackend;
+use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
 use dbmcp_types::{Config, Transport, database};
@@ -47,7 +47,7 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
-/// Serves `config`'s backend over its transport, then closes the pools.
+/// Serves `config`'s source over its transport, then closes the pools.
 ///
 /// Does **not** establish a database connection up front. Each adapter
 /// defers pool creation until the first tool invocation, allowing the MCP
@@ -111,24 +111,24 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        database::Backend::Sqlite => run(config, telemetry, privacy, mode, tunnel, SqliteBackend::new).await,
-        database::Backend::Postgres => run(config, telemetry, privacy, mode, tunnel, PostgresBackend::new).await,
+        database::Backend::Sqlite => run(config, telemetry, privacy, mode, tunnel, SqliteSource::new).await,
+        database::Backend::Postgres => run(config, telemetry, privacy, mode, tunnel, PostgresSource::new).await,
         database::Backend::Mysql | database::Backend::Mariadb => {
-            run(config, telemetry, privacy, mode, tunnel, MysqlBackend::new).await
+            run(config, telemetry, privacy, mode, tunnel, MysqlSource::new).await
         }
     }
 }
 
-/// Builds one backend with `factory`, serves its transport, then closes its pools.
-async fn run<B: Backend>(
+/// Builds one source with `factory`, serves its transport, then closes its pools.
+async fn run<S: Source>(
     config: &Config,
     telemetry: Telemetry,
     privacy: Privacy,
     mode: Mode,
     tunnel: Option<TunnelHandle>,
-    factory: fn(&database::Config, Privacy, Mode) -> B,
+    factory: fn(&database::Config, Privacy, Mode) -> S,
 ) -> Result<(), ErrorKind> {
-    let backend = {
+    let source = {
         let mut database = config.database.clone();
         if let Some(tunnel) = &tunnel {
             let local_addr = tunnel.local_addr();
@@ -137,7 +137,7 @@ async fn run<B: Backend>(
         }
         factory(&database, privacy, mode)
     };
-    let mut server = Server::new(backend);
+    let mut server = Server::new(source);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
         server = server.with_error_context(ErrorContext::new(move |outcome| {

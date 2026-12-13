@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
@@ -44,14 +44,14 @@ impl ToolDefinition for WriteTool {
     }
 }
 
-impl ToolExecution<MysqlBackend, PinnedWriteRequest> for WriteTool {
-    async fn invoke(backend: &MysqlBackend, params: PinnedWriteRequest) -> Result<Self::Output, Self::Error> {
-        backend.write(params, None).await
+impl ToolExecution<MysqlSource, PinnedWriteRequest> for WriteTool {
+    async fn invoke(source: &MysqlSource, params: PinnedWriteRequest) -> Result<Self::Output, Self::Error> {
+        source.write(params, None).await
     }
 }
 
-impl ToolExecution<MysqlBackend, UnpinnedWriteRequest> for WriteTool {
-    async fn invoke(backend: &MysqlBackend, params: UnpinnedWriteRequest) -> Result<Self::Output, Self::Error> {
-        backend.write(params.base, params.database).await
+impl ToolExecution<MysqlSource, UnpinnedWriteRequest> for WriteTool {
+    async fn invoke(source: &MysqlSource, params: UnpinnedWriteRequest) -> Result<Self::Output, Self::Error> {
+        source.write(params.base, params.database).await
     }
 }

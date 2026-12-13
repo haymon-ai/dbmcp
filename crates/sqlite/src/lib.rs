@@ -1,16 +1,16 @@
-//! `SQLite` backend crate.
+//! `SQLite` source crate.
 //!
-//! Provides [`SqliteBackend`] for database operations, served as an MCP
+//! Provides [`SqliteSource`] for database operations, served as an MCP
 //! [`Server`](dbmcp_mcp::Server).
 
-mod backend;
 mod connection;
 mod error;
 mod operations;
 mod policy;
 mod queries;
+mod source;
 mod tools;
 pub mod types;
 
-pub use backend::SqliteBackend;
 pub use error::ToolError;
+pub use source::SqliteSource;

@@ -1,6 +1,6 @@
 //! `SQLite` connection: pool ownership, initialization, and [`Connection`] impl.
 //!
-//! Owns the single lazy [`SqlitePool`] used by [`SqliteBackend`](crate::SqliteBackend).
+//! Owns the single lazy [`SqlitePool`] used by [`SqliteSource`](crate::SqliteSource).
 //! `SQLite` is a single-file, single-writer backend; the pool is fixed
 //! at one connection. In read-only mode the file is opened with
 //! `SQLITE_OPEN_READONLY`, so `SQLite` itself rejects every write.

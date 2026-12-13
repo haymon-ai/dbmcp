@@ -7,12 +7,12 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::queries;
 use crate::types::ExplainRequest;
 
-impl SqliteBackend {
+impl SqliteSource {
     /// Returns the execution plan for a query.
     ///
     /// Always uses `EXPLAIN QUERY PLAN` — `SQLite` does not support

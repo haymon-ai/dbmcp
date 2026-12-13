@@ -5,12 +5,12 @@
 mod common;
 
 use dbmcp_mcp::{Mode, Server, Timeout};
-use dbmcp_mysql::MysqlBackend;
+use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_types::database;
 
-/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
+/// Builds the source with the mode `serve` derives from `database` and `privacy`.
+fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
     let mode = Mode {
         readonly: database.readonly,
         pinned: database.name.is_some(),
@@ -18,13 +18,13 @@ fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
         masking: privacy.masks(),
         timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
-    MysqlBackend::new(database, privacy, mode)
+    MysqlSource::new(database, privacy, mode)
 }
 
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
-fn server(readonly: bool, pinned: bool) -> Server<MysqlBackend> {
+fn server(readonly: bool, pinned: bool) -> Server<MysqlSource> {
     let database = database::Config {
         backend: database::Backend::Mysql,
         host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
@@ -36,7 +36,7 @@ fn server(readonly: bool, pinned: bool) -> Server<MysqlBackend> {
         readonly,
         ..database::Config::default()
     };
-    Server::new(new_backend(&database, Privacy::default()))
+    Server::new(new_source(&database, Privacy::default()))
 }
 
 #[tokio::test]

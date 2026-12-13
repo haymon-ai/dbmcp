@@ -5,11 +5,11 @@
 [![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
 
-PostgreSQL backend for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
+PostgreSQL source for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
 
 ## What you get
 
-- `PostgresBackend`, served as an MCP server through `dbmcp_mcp::Server`
+- `PostgresSource`, served as an MCP server through `dbmcp_mcp::Server`
 - Full MCP tool surface: `objects` (tables, views, materialized views, triggers, functions, procedures, databases), `read`, `write`, `explain`
 - Per-database connection pool cache (`moka`) — cheap per-call `database` switches
 - Read-only by default — write tools hidden unless explicitly disabled
