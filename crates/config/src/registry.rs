@@ -32,18 +32,6 @@ pub(crate) const INSTALL_CHANNEL_VAR: &str = "DBMCP_INSTALL_CHANNEL";
 /// Console Do Not Track opt-out; read by the loader, not a setting.
 pub(crate) const DO_NOT_TRACK_VAR: &str = "DO_NOT_TRACK";
 
-/// Removed `DBMCP_PII_*` env names, each with the setting that replaced it.
-///
-/// A non-empty one stops startup, naming the replacement's env var.
-pub(crate) const RENAMED: &[(&str, Setting)] = &[
-    ("DBMCP_PII_ENABLE", PRIVACY_MODE),
-    ("DBMCP_PII_OPERATOR", PRIVACY_OPERATOR),
-    ("DBMCP_PII_KEY", PRIVACY_KEY),
-    ("DBMCP_PII_CATEGORIES", PRIVACY_CATEGORIES),
-    ("DBMCP_PII_NER_ENABLE", PRIVACY_MODEL),
-    ("DBMCP_PII_NER_MODEL", PRIVACY_MODEL),
-];
-
 /// One setting: its dotted YAML key path, env var name, and value kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {

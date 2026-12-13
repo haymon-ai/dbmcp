@@ -1975,31 +1975,6 @@ mod tests {
     }
 
     #[test]
-    fn old_pii_env_names_name_their_replacement() {
-        for (old, new) in [
-            ("DBMCP_PII_ENABLE", "privacy.mode: replaced by DBMCP_PRIVACY_MODE"),
-            (
-                "DBMCP_PII_OPERATOR",
-                "privacy.operator: replaced by DBMCP_PRIVACY_OPERATOR",
-            ),
-            ("DBMCP_PII_KEY", "privacy.key: replaced by DBMCP_PRIVACY_KEY"),
-            (
-                "DBMCP_PII_CATEGORIES",
-                "privacy.categories: replaced by DBMCP_PRIVACY_CATEGORIES",
-            ),
-            ("DBMCP_PII_NER_ENABLE", "privacy.model: replaced by DBMCP_PRIVACY_MODEL"),
-            ("DBMCP_PII_NER_MODEL", "privacy.model: replaced by DBMCP_PRIVACY_MODEL"),
-        ] {
-            let error = Fixture::new().env(old, "secret-value").err();
-            assert!(error.contains(&format!("{old}: {new}")), "{error}");
-            assert!(!error.contains("secret-value"), "{error}");
-            let error = Fixture::new().env_file(".env", &format!("{old}=secret-value\n")).err();
-            assert!(error.contains(&format!("{old} in ")) && error.contains(new), "{error}");
-        }
-        Fixture::new().env("DBMCP_PII_KEY", "").ok();
-    }
-
-    #[test]
     fn unknown_mode_lists_the_choices() {
         let error = Fixture::new().env("DBMCP_PRIVACY_MODE", "off").err();
         assert!(
