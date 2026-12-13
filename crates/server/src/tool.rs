@@ -477,6 +477,17 @@ mod tests {
         database: Option<String>,
     }
 
+    /// A read-write mode, pinned or not, with no rules, masking or `timeout`.
+    const fn mode(readonly: bool, pinned: bool) -> Mode {
+        Mode {
+            readonly,
+            pinned,
+            rules: false,
+            masking: false,
+            timeout: None,
+        }
+    }
+
     /// Tool taking `database` only when unpinned.
     struct ScopedTool;
 
@@ -698,7 +709,7 @@ mod tests {
 
     #[test]
     fn register_advertises_the_definition() {
-        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>(Mode::ReadWritePinned);
+        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>(mode(false, true));
         let tool = router.get("failing").expect("registered");
 
         assert_eq!(tool.title.as_deref(), Some("Failing"));
@@ -724,7 +735,7 @@ mod tests {
         }
 
         fn description(mode: Mode) -> String {
-            if mode.read_only() { "Reads." } else { "Writes." }.into()
+            if mode.readonly { "Reads." } else { "Writes." }.into()
         }
 
         fn annotations() -> ToolAnnotations {
@@ -740,8 +751,8 @@ mod tests {
 
     #[test]
     fn register_describes_the_tool_for_its_mode() {
-        let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(Mode::ReadOnlyPinned);
-        let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(Mode::ReadWritePinned);
+        let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(true, true));
+        let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(false, true));
 
         let description = |router: &ToolRouter<TestBackend>| {
             router
@@ -757,8 +768,8 @@ mod tests {
 
     #[test]
     fn each_mode_advertises_its_own_arguments() {
-        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>(Mode::ReadWritePinned);
-        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>(Mode::ReadWriteUnpinned);
+        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>(mode(false, true));
+        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>(mode(false, false));
         let pinned = pinned.get("scoped").expect("registered");
         let unpinned = unpinned.get("scoped").expect("registered");
 

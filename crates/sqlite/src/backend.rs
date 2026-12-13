@@ -31,16 +31,17 @@ fn build_instructions(mode: Mode) -> String {
 
 /// Builds the tools, without `write` in read-only mode.
 fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
-    match mode {
-        Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, ObjectsRequest>(mode)
-            .register::<ReadTool, ReadRequest>(mode)
-            .register::<ExplainTool, ExplainRequest>(mode),
-        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => ToolRouter::new()
+    if mode.readonly {
+        ToolRouter::new()
             .register::<ObjectsTool, ObjectsRequest>(mode)
             .register::<ReadTool, ReadRequest>(mode)
             .register::<ExplainTool, ExplainRequest>(mode)
-            .register::<WriteTool, WriteRequest>(mode),
+    } else {
+        ToolRouter::new()
+            .register::<ObjectsTool, ObjectsRequest>(mode)
+            .register::<ReadTool, ReadRequest>(mode)
+            .register::<ExplainTool, ExplainRequest>(mode)
+            .register::<WriteTool, WriteRequest>(mode)
     }
 }
 
@@ -71,10 +72,9 @@ impl SqliteBackend {
     /// Creates a new `SQLite` backend.
     ///
     /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) and the MCP tool router. No file I/O happens here.
+    /// lazy pool) and the MCP tool router for `mode`. No file I/O happens here.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
-        let mode = Mode::new(database.read_only, database.name.is_some());
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
             connection: SqliteConnection::new(database),
@@ -154,17 +154,30 @@ impl Backend for SqliteBackend {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_server::Timeout;
     use dbmcp_types::privacy;
 
     use super::*;
     use std::assert_matches;
+
+    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+    fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+        let mode = Mode {
+            readonly: database.read_only,
+            pinned: database.name.is_some(),
+            rules: privacy.ruled().is_some(),
+            masking: privacy.masks(),
+            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        };
+        SqliteBackend::new(database, privacy, mode)
+    }
 
     fn backend(read_only: bool) -> SqliteBackend {
         backend_with(read_only, None)
     }
 
     fn backend_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
-        SqliteBackend::new(
+        new_backend(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -251,12 +264,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn instructions_match_read_only_mode() {
-        assert!(backend(false).instructions().contains("`write`"));
-        assert!(!backend(true).instructions().contains("`write`"));
-    }
-
-    #[tokio::test]
     async fn objects_annotations() {
         let router = backend(false).tools;
         let tool = router.get("objects").expect("objects registered");
@@ -266,5 +273,50 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.idempotent_hint, Some(true));
         assert_eq!(annotations.open_world_hint, Some(false));
+    }
+
+    /// Every combination of the mode switches.
+    fn modes() -> impl Iterator<Item = Mode> {
+        (0..32_u8).filter(|bits| bits & 2 == 0).map(|bits| Mode {
+            readonly: bits & 1 != 0,
+            pinned: true,
+            rules: bits & 4 != 0,
+            masking: bits & 8 != 0,
+            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
+        })
+    }
+
+    #[test]
+    fn texts_name_only_present_tools_and_parameters() {
+        for mode in modes() {
+            let instructions = build_instructions(mode);
+            assert_eq!(
+                instructions.contains("This server is read-only."),
+                mode.readonly,
+                "{mode:?}"
+            );
+            assert_eq!(
+                instructions.contains("A masked value is final."),
+                mode.masking,
+                "{mode:?}"
+            );
+            let mut texts = vec![instructions];
+            texts.extend(
+                build_tools(mode)
+                    .list_all()
+                    .into_iter()
+                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
+            );
+            let named = |word: &str| texts.iter().any(|text| text.contains(word));
+            assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
+            assert_eq!(
+                named("`database`") || named("kind=\"database\""),
+                !mode.pinned,
+                "{mode:?}"
+            );
+            assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
+            assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
+            assert!(named("`objects`"), "{mode:?}");
+        }
     }
 }

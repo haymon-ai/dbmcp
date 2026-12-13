@@ -1,26 +1,10 @@
-Return the execution plan for a SQL query to diagnose performance. Use this tool instead of running EXPLAIN directly through `read` — it provides structured output via EXPLAIN QUERY PLAN.
+Return the plan of one SQL statement (EXPLAIN QUERY PLAN): how SQLite will scan tables, use indexes and order operations. Use it to find out why a query is slow or whether an index would help.
 
-<usecase>
-Use when:
-- A query runs slowly and you need to understand why
-- Understanding how SQLite will scan tables and use indexes
-- Deciding whether to add an index
-</usecase>
+Use this instead of running EXPLAIN through `read`. To run a query use `read`<% if !mode.readonly { %>; to change data use `write`<% } %>. To see a table's columns and indexes use `objects`.
 
-<when_not_to_use>
-- Running actual queries → use `read`, or `write` for data changes (not available in read-only mode)
-- Checking table structure → use objects with `detail: "full"`
-- PRAGMA statements are refused here; run the allowed PRAGMA reads through `read`
-</when_not_to_use>
-
-<examples>
-✓ "Why is my SELECT on orders slow?" → explain(query="SELECT ...")
-✓ "How will SQLite execute this join?" → `explain`
-✗ "Run this SELECT" → use `read`
-</examples>
-
-<what_it_returns>
-A JSON array of EXPLAIN QUERY PLAN rows showing how SQLite will scan tables, use indexes, and order operations.
-
-Long string values are cut and end in `…[truncated, N chars total]`, and rows past the response size cap are dropped and counted in `rowsOmitted`; when either happens the response carries `truncated: true` and a `hint`.
-</what_it_returns>
+Limits:
+- One statement per call.
+- PRAGMA is refused here; run PRAGMA reads through `read`.
+<% if mode.rules { %>- Some columns have privacy rules. The server refuses a statement it cannot prove safe for them.
+<% } %>
+Results: one row per plan step. When `truncated` is true, follow `hint`.

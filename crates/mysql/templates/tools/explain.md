@@ -1,37 +1,11 @@
-Return the execution plan for a SQL query to diagnose performance. Use this tool instead of running EXPLAIN directly through `read` — it provides structured output.
+Return the execution plan of one SQL statement as JSON (EXPLAIN FORMAT=JSON), to find out why a query is slow or whether an index would help.
 
-<usecase>
-Use when:
-- A query runs slowly and you need to understand why
-- Investigating performance bottlenecks
-- Planning index creation to optimize queries
-- Analyzing join methods, table scan strategies, and sort operations
-</usecase>
+Use this instead of running EXPLAIN through `read`. To run a query use `read`<% if !mode.readonly { %>; to change data use `write`<% } %>. To see a table's columns and indexes use `objects`.
 
-<when_not_to_use>
-- Running actual queries → use `read`, or `write` for data changes (not available in read-only mode)
-- Checking table structure → use objects(detail="full")
-</when_not_to_use>
-
-<examples>
-✓ "Why is my SELECT on orders slow?" → explain(query="SELECT ...")
-✓ "Should I add an index?" → `explain` with analyze=true
-✗ "Run this SELECT" → use `read`
-</examples>
-
-<safety>
-Set `analyze` to true for actual execution statistics (EXPLAIN ANALYZE on MySQL, ANALYZE FORMAT=JSON on MariaDB).
-IMPORTANT: analyze actually executes the query, so only read-only statements are allowed with analyze.
-When analyze is false, returns EXPLAIN FORMAT=JSON output without executing. Write statements are rejected: the plan is fetched in a read-only transaction.
-Only a single SQL statement is accepted.
-</safety>
-
-<what_it_returns>
-A JSON array of execution plan rows showing access methods, join types, row estimates, and costs.
-
-Long string values are cut and end in `…[truncated, N chars total]`, and rows past the response size cap are dropped and counted in `rowsOmitted`; when either happens the response carries `truncated: true` and a `hint`.
-</what_it_returns>
-
-<timeout>
-Each call stops at the configured query timeout; with `analyze`, that includes running the statement. To measure a query known to be slow, pass `timeout` (seconds, at least 1) to allow more time. This only helps if the server allows a higher maximum, which is often the same as the default; a value above it is rejected with an error naming the maximum.
-</timeout>
+Limits:
+- One statement per call.
+- `analyze` runs the statement, so it accepts read-only statements only. Without it, nothing runs: the plan comes from a read-only transaction.
+<% if mode.rules { %>- Some columns have privacy rules. The server refuses a statement it cannot prove safe for them.
+<% } %><% if let Some(timeout) = mode.timeout { %>- With `analyze`, the timeout covers running the statement. To measure a slow query, pass `timeout` in seconds: default <%- timeout.default %>, up to <%- timeout.max %>.
+<% } %>
+Results: plan rows with access methods, join types, row estimates and costs. When `truncated` is true, follow `hint`.

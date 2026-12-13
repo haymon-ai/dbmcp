@@ -6,7 +6,7 @@
 mod common;
 
 use dbmcp_policy::Privacy;
-use dbmcp_server::Server;
+use dbmcp_server::{Mode, Server, Timeout};
 use dbmcp_sqlite::SqliteBackend;
 use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;
@@ -16,6 +16,18 @@ use rmcp::model::{
 use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
 use std::assert_matches;
+
+/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+    let mode = Mode {
+        readonly: database.read_only,
+        pinned: database.name.is_some(),
+        rules: privacy.ruled().is_some(),
+        masking: privacy.masks(),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    };
+    SqliteBackend::new(database, privacy, mode)
+}
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
 fn server(read_only: bool) -> Server<SqliteBackend> {
@@ -30,7 +42,7 @@ fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Se
         read_only,
         ..database::Config::default()
     };
-    Server::new(SqliteBackend::new(
+    Server::new(new_backend(
         &database,
         Privacy::from_config(privacy).expect("privacy builds"),
     ))

@@ -13,7 +13,7 @@ use crate::types::ReadRequest;
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
 struct Description {
-    _mode: Mode,
+    mode: Mode,
 }
 
 /// Marker type for the `read` MCP tool.
@@ -32,7 +32,7 @@ impl ToolDefinition for ReadTool {
     }
 
     fn description(mode: Mode) -> String {
-        Description { _mode: mode }
+        Description { mode }
             .render_once()
             .expect("read description template renders")
     }
@@ -42,7 +42,7 @@ impl ToolDefinition for ReadTool {
             .read_only(true)
             .destructive(false)
             .idempotent(true)
-            .open_world(true)
+            .open_world(false)
     }
 }
 

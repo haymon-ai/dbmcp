@@ -1,27 +1,17 @@
-List database objects by kind: names, or full metadata keyed by name.
+List the tables, views, triggers, functions or procedures<% if !mode.pinned { %>, or the databases on the server<% } %>: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `read`.
 
-<usecase>
-Use before writing SQL to discover object names and shapes. Prefer this over querying the catalog through `read`.
-</usecase>
-
-<examples>
-✓ "What tables are there?" → objects()
-✓ "What columns does orders have?" → objects(search="orders", detail="full")
-✓ "Which triggers exist?" → objects(kind="trigger")
-✓ "Which databases exist?" → objects(kind="database")
-</examples>
-
-<what_it_returns>
-`detail: "names"`: `{"objects": [...]}`, a sorted array of name strings.
-`detail: "full"`: `{"objects": {name: metadata}}`; the name is the key and is not repeated. Metadata per kind:
-- `table`: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.
-- `view`: `schema`, `definer`, `security`, `checkOption`, `updatable`, `characterSetClient`, `collationConnection`, `definition` (the `SELECT` body).
-- `trigger`: `schema`, `table`, `timing`, `events`, `activationLevel`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
-- `function`: `schema`, `language`, `arguments`, `returnType`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
-- `procedure`: `schema`, `language`, `arguments`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
-- `database`: names only, every database on the server, or only the pinned one; `search` and `detail` are rejected, and `database` too when the tool takes it.
-</what_it_returns>
-
-<pagination>
-Keep `kind`, `search`, and `detail` the same across pages.
-</pagination>
+Examples:
+- objects() → table names
+- objects(search="orders", detail="full") → columns, keys, indexes
+- objects(kind="trigger") → trigger names
+<% if !mode.pinned { %>- objects(kind="database") → databases on the server
+<% } %>
+Metadata per kind with detail="full":
+- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.
+- view: `schema`, `definer`, `security`, `checkOption`, `updatable`, `characterSetClient`, `collationConnection`, `definition` (the SELECT body).
+- trigger: `schema`, `table`, `timing`, `events`, `activationLevel`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
+- function: `schema`, `language`, `arguments`, `returnType`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
+- procedure: `schema`, `language`, `arguments`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
+<% if !mode.pinned { %>- database: names only; `search`, `detail` and `database` are rejected.
+<% } %>
+For several pages, keep kind, search and detail the same.

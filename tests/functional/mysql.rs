@@ -16,12 +16,25 @@ use dbmcp_mysql::types::{Detail, ObjectKind, Objects, PinnedObjectsRequest};
 use dbmcp_mysql::{MysqlBackend, ToolError};
 use dbmcp_policy::Privacy;
 use dbmcp_server::types::{PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest};
+use dbmcp_server::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use std::assert_matches;
+
+/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
+    let mode = Mode {
+        readonly: database.read_only,
+        pinned: database.name.is_some(),
+        rules: privacy.ruled().is_some(),
+        masking: privacy.masks(),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    };
+    MysqlBackend::new(database, privacy, mode)
+}
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
 fn database_backend() -> database::Backend {
@@ -73,7 +86,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> MysqlBackend {
 }
 
 fn backend_with(database: &database::Config) -> MysqlBackend {
-    MysqlBackend::new(database, Privacy::default())
+    new_backend(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -1516,7 +1529,7 @@ async fn test_write_temporary_tables_do_not_reach_later_calls() {
 
 #[tokio::test]
 async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
-    let backend = MysqlBackend::new(
+    let backend = new_backend(
         &single_connection_config(0),
         Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
@@ -4880,7 +4893,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> MysqlBackend {
-    MysqlBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
@@ -4890,7 +4903,7 @@ fn backend_with_redaction(redact_privacy: bool) -> MysqlBackend {
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn backend_with_operator(operator: privacy::Operator) -> MysqlBackend {
-    MysqlBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             operator,
@@ -5415,7 +5428,7 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 }
 
 fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> MysqlBackend {
-    MysqlBackend::new(
+    new_backend(
         &database::Config {
             max_cell_chars,
             max_response_chars,
@@ -5714,7 +5727,7 @@ fn ruled_backend(user: Option<&str>, page_size: u16) -> MysqlBackend {
         },
         None => database::Config { page_size, ..base },
     };
-    MysqlBackend::new(
+    new_backend(
         &database,
         Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
@@ -5797,7 +5810,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
 
 #[tokio::test]
 async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
-    let backend = MysqlBackend::new(
+    let backend = new_backend(
         &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
@@ -6384,7 +6397,7 @@ async fn column_rules_read_query_json_explain_of_ruled_relations_returns_pruned_
 #[tokio::test]
 async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
     // One pooled connection, so every call reuses the session the pin touched.
-    let backend = MysqlBackend::new(
+    let backend = new_backend(
         &database::Config {
             max_pool_size: 1,
             ..base_db_config(false)

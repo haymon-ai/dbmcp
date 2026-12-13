@@ -13,7 +13,7 @@ use crate::types::WriteRequest;
 #[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]
 struct Description {
-    _mode: Mode,
+    mode: Mode,
 }
 
 /// Marker type for the `write` MCP tool.
@@ -32,7 +32,7 @@ impl ToolDefinition for WriteTool {
     }
 
     fn description(mode: Mode) -> String {
-        Description { _mode: mode }
+        Description { mode }
             .render_once()
             .expect("write description template renders")
     }
@@ -42,7 +42,7 @@ impl ToolDefinition for WriteTool {
             .read_only(false)
             .destructive(true)
             .idempotent(false)
-            .open_world(true)
+            .open_world(false)
     }
 }
 

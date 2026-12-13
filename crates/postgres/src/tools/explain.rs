@@ -12,7 +12,7 @@ use crate::error::ToolError;
 #[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
 struct Description {
-    _mode: Mode,
+    mode: Mode,
 }
 
 /// Marker type for the `explain` MCP tool.
@@ -31,7 +31,7 @@ impl ToolDefinition for ExplainTool {
     }
 
     fn description(mode: Mode) -> String {
-        Description { _mode: mode }
+        Description { mode }
             .render_once()
             .expect("explain description template renders")
     }
@@ -41,7 +41,7 @@ impl ToolDefinition for ExplainTool {
             .read_only(true)
             .destructive(false)
             .idempotent(true)
-            .open_world(true)
+            .open_world(false)
     }
 }
 

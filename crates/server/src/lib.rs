@@ -14,6 +14,6 @@ pub mod truncate;
 pub mod types;
 
 pub use dbmcp_telemetry::record_catalog_rounds;
-pub use mode::Mode;
+pub use mode::{Mode, Timeout};
 pub use server::Server;
 pub use tool::{Backend, ErrorContext, RouterExt, ToolDefinition, ToolExecution, marked_error};

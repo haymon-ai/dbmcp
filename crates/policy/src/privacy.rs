@@ -46,6 +46,12 @@ impl Privacy {
         }
     }
 
+    /// Returns whether a redactor runs, so values can come back masked.
+    #[must_use]
+    pub const fn masks(&self) -> bool {
+        !matches!(self.0, State::Off)
+    }
+
     fn redactor(&self) -> Option<&Redactor> {
         match &self.0 {
             State::Off => None,

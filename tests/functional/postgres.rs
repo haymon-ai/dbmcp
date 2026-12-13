@@ -15,10 +15,23 @@ use dbmcp_policy::Privacy;
 use dbmcp_postgres::types::{Detail, ObjectKind, PinnedObjectsRequest};
 use dbmcp_postgres::{PostgresBackend, ToolError};
 use dbmcp_server::types::{PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest};
+use dbmcp_server::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
 use indexmap::IndexMap;
 use serde_json::Value;
+
+/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
+    let mode = Mode {
+        readonly: database.read_only,
+        pinned: database.name.is_some(),
+        rules: privacy.ruled().is_some(),
+        masking: privacy.masks(),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    };
+    PostgresBackend::new(database, privacy, mode)
+}
 
 /// Reads the server's `server_version_num`, for example `180001`.
 async fn server_version_num() -> i64 {
@@ -61,7 +74,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> PostgresBackend {
 }
 
 fn backend_with(database: &database::Config) -> PostgresBackend {
-    PostgresBackend::new(database, Privacy::default())
+    new_backend(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -3774,7 +3787,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> PostgresBackend {
-    PostgresBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
@@ -3784,7 +3797,7 @@ fn backend_with_redaction(redact_privacy: bool) -> PostgresBackend {
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn backend_with_operator(operator: privacy::Operator) -> PostgresBackend {
-    PostgresBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             operator,
@@ -4519,7 +4532,7 @@ async fn test_write_query_reports_rows_affected() {
 }
 
 fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> PostgresBackend {
-    PostgresBackend::new(
+    new_backend(
         &database::Config {
             max_cell_chars,
             max_response_chars,
@@ -4858,7 +4871,7 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
 /// A backend connected as `user` (the default user when `None`) under `rules`.
 fn ruled_backend(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRule>) -> PostgresBackend {
     let base = base_db_config(false);
-    PostgresBackend::new(
+    new_backend(
         &database::Config {
             page_size,
             user: user.map_or(base.user.clone(), Into::into),
@@ -5918,7 +5931,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     let events_name_ruled_in = |catalog: &str| {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
         rule.key[0] = Segment::exact(catalog);
-        PostgresBackend::new(
+        new_backend(
             &database::Config {
                 name: None,
                 ..base_db_config(false)

@@ -12,7 +12,7 @@ use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsReq
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
 struct Description {
-    _mode: Mode,
+    mode: Mode,
 }
 
 /// Marker type for the `objects` MCP tool.
@@ -31,7 +31,7 @@ impl ToolDefinition for ObjectsTool {
     }
 
     fn description(mode: Mode) -> String {
-        Description { _mode: mode }
+        Description { mode }
             .render_once()
             .expect("objects description template renders")
     }

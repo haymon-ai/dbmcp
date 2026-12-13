@@ -35,21 +35,21 @@ fn build_instructions(mode: Mode) -> String {
 
 /// Builds the tools for the server mode.
 fn build_tools(mode: Mode) -> ToolRouter<MysqlBackend> {
-    match mode {
-        Mode::ReadOnlyPinned => ToolRouter::new()
+    match (mode.readonly, mode.pinned) {
+        (true, true) => ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>(mode)
             .register::<ReadTool, PinnedReadRequest>(mode)
             .register::<ExplainTool, PinnedExplainRequest>(mode),
-        Mode::ReadWritePinned => ToolRouter::new()
+        (false, true) => ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>(mode)
             .register::<ReadTool, PinnedReadRequest>(mode)
             .register::<ExplainTool, PinnedExplainRequest>(mode)
             .register::<WriteTool, PinnedWriteRequest>(mode),
-        Mode::ReadOnlyUnpinned => ToolRouter::new()
+        (true, false) => ToolRouter::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
             .register::<ReadTool, UnpinnedReadRequest>(mode)
             .register::<ExplainTool, UnpinnedExplainRequest>(mode),
-        Mode::ReadWriteUnpinned => ToolRouter::new()
+        (false, false) => ToolRouter::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
             .register::<ReadTool, UnpinnedReadRequest>(mode)
             .register::<ExplainTool, UnpinnedExplainRequest>(mode)
@@ -85,10 +85,9 @@ impl MysqlBackend {
     /// Creates a new `MySQL` backend.
     ///
     /// Constructs the `MysqlConnection` (which builds the
-    /// lazy pool) and the MCP tool router. No network I/O happens here.
+    /// lazy pool) and the MCP tool router for `mode`. No network I/O happens here.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
-        let mode = Mode::new(database.read_only, database.name.is_some());
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
@@ -177,10 +176,23 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_server::Timeout;
     use dbmcp_types::privacy;
     use std::assert_matches;
 
     use super::*;
+
+    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+    fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
+        let mode = Mode {
+            readonly: database.read_only,
+            pinned: database.name.is_some(),
+            rules: privacy.ruled().is_some(),
+            masking: privacy.masks(),
+            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        };
+        MysqlBackend::new(database, privacy, mode)
+    }
 
     fn base_config() -> database::Config {
         database::Config {
@@ -195,7 +207,7 @@ mod tests {
     }
 
     fn backend(read_only: bool) -> MysqlBackend {
-        MysqlBackend::new(
+        new_backend(
             &database::Config {
                 read_only,
                 ..base_config()
@@ -206,7 +218,7 @@ mod tests {
 
     /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> MysqlBackend {
-        MysqlBackend::new(
+        new_backend(
             &database::Config {
                 read_only,
                 name: Some("mydb".into()),
@@ -219,7 +231,7 @@ mod tests {
     #[test]
     fn policy_exists_only_with_column_rules() {
         let with = |rules| {
-            MysqlBackend::new(
+            new_backend(
                 &base_config(),
                 Privacy::from_config(Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
@@ -276,16 +288,48 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(true));
     }
 
-    #[tokio::test]
-    async fn instructions_name_only_registered_tools() {
-        for (read_only, instructions) in [
-            (false, backend(false).instructions()),
-            (true, backend(true).instructions()),
-            (false, pinned_backend(false).instructions()),
-            (true, pinned_backend(true).instructions()),
-        ] {
-            assert!(instructions.contains("`objects`"));
-            assert_eq!(instructions.contains("`write`"), !read_only);
+    /// Every combination of the mode switches.
+    fn modes() -> impl Iterator<Item = Mode> {
+        (0..32_u8).map(|bits| Mode {
+            readonly: bits & 1 != 0,
+            pinned: bits & 2 != 0,
+            rules: bits & 4 != 0,
+            masking: bits & 8 != 0,
+            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
+        })
+    }
+
+    #[test]
+    fn texts_name_only_present_tools_and_parameters() {
+        for mode in modes() {
+            let instructions = build_instructions(mode);
+            assert_eq!(
+                instructions.contains("This server is read-only."),
+                mode.readonly,
+                "{mode:?}"
+            );
+            assert_eq!(
+                instructions.contains("A masked value is final."),
+                mode.masking,
+                "{mode:?}"
+            );
+            let mut texts = vec![instructions];
+            texts.extend(
+                build_tools(mode)
+                    .list_all()
+                    .into_iter()
+                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
+            );
+            let named = |word: &str| texts.iter().any(|text| text.contains(word));
+            assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
+            assert_eq!(
+                named("`database`") || named("kind=\"database\""),
+                !mode.pinned,
+                "{mode:?}"
+            );
+            assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
+            assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
+            assert!(named("`objects`"), "{mode:?}");
         }
     }
 
@@ -299,7 +343,7 @@ mod tests {
             database::Backend::Postgres,
             database::Backend::Sqlite,
         ] {
-            let backend = MysqlBackend::new(
+            let backend = new_backend(
                 &database::Config {
                     backend: kind,
                     read_only: false,
