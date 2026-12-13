@@ -38,23 +38,23 @@ fn build_instructions(mode: Mode) -> String {
 fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
     match mode {
         Mode::ReadOnlyPinned => ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>()
-            .register::<ReadTool, PinnedReadRequest>()
-            .register::<ExplainTool, PinnedExplainRequest>(),
+            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
+            .register::<ReadTool, PinnedReadRequest>(mode)
+            .register::<ExplainTool, PinnedExplainRequest>(mode),
         Mode::ReadWritePinned => ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>()
-            .register::<ReadTool, PinnedReadRequest>()
-            .register::<ExplainTool, PinnedExplainRequest>()
-            .register::<WriteTool, PinnedWriteRequest>(),
+            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
+            .register::<ReadTool, PinnedReadRequest>(mode)
+            .register::<ExplainTool, PinnedExplainRequest>(mode)
+            .register::<WriteTool, PinnedWriteRequest>(mode),
         Mode::ReadOnlyUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>()
-            .register::<ReadTool, UnpinnedReadRequest>()
-            .register::<ExplainTool, UnpinnedExplainRequest>(),
+            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
+            .register::<ReadTool, UnpinnedReadRequest>(mode)
+            .register::<ExplainTool, UnpinnedExplainRequest>(mode),
         Mode::ReadWriteUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>()
-            .register::<ReadTool, UnpinnedReadRequest>()
-            .register::<ExplainTool, UnpinnedExplainRequest>()
-            .register::<WriteTool, UnpinnedWriteRequest>(),
+            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
+            .register::<ReadTool, UnpinnedReadRequest>(mode)
+            .register::<ExplainTool, UnpinnedExplainRequest>(mode)
+            .register::<WriteTool, UnpinnedWriteRequest>(mode),
     }
 }
 

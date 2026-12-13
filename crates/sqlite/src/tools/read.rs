@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 
 use dbmcp_server::types::ReadResponse;
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::SqliteBackend;
 use crate::error::ToolError;
@@ -12,7 +13,11 @@ use crate::types::ReadRequest;
 
 const NAME: &str = "read";
 const TITLE: &str = "Read";
-const DESCRIPTION: &str = include_str!("../../assets/tools/read/default.md");
+
+/// Description of `read`, rendered from `templates/tools/read.md`.
+#[derive(TemplateSimple)]
+#[template(path = "tools/read.md")]
+struct Description;
 
 /// Marker type for the `read` MCP tool.
 pub(crate) struct ReadTool;
@@ -29,8 +34,11 @@ impl ToolDefinition for ReadTool {
         TITLE.into()
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(_: Mode) -> Cow<'static, str> {
+        Description
+            .render_once()
+            .expect("read description template renders")
+            .into()
     }
 
     fn annotations() -> ToolAnnotations {

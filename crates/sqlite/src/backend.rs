@@ -33,14 +33,14 @@ fn build_instructions(mode: Mode) -> String {
 fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
     match mode {
         Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, ObjectsRequest>()
-            .register::<ReadTool, ReadRequest>()
-            .register::<ExplainTool, ExplainRequest>(),
+            .register::<ObjectsTool, ObjectsRequest>(mode)
+            .register::<ReadTool, ReadRequest>(mode)
+            .register::<ExplainTool, ExplainRequest>(mode),
         Mode::ReadWritePinned | Mode::ReadWriteUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, ObjectsRequest>()
-            .register::<ReadTool, ReadRequest>()
-            .register::<ExplainTool, ExplainRequest>()
-            .register::<WriteTool, WriteRequest>(),
+            .register::<ObjectsTool, ObjectsRequest>(mode)
+            .register::<ReadTool, ReadRequest>(mode)
+            .register::<ExplainTool, ExplainRequest>(mode)
+            .register::<WriteTool, WriteRequest>(mode),
     }
 }
 

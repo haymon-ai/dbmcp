@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::SqliteBackend;
 use crate::error::ToolError;
@@ -11,7 +12,11 @@ use crate::types::{ListObjectsResponse, ObjectsRequest};
 
 const NAME: &str = "objects";
 const TITLE: &str = "Objects";
-const DESCRIPTION: &str = include_str!("../../assets/tools/objects/default.md");
+
+/// Description of `objects`, rendered from `templates/tools/objects.md`.
+#[derive(TemplateSimple)]
+#[template(path = "tools/objects.md")]
+struct Description;
 
 /// Marker type for the `objects` MCP tool.
 pub(crate) struct ObjectsTool;
@@ -28,8 +33,11 @@ impl ToolDefinition for ObjectsTool {
         TITLE.into()
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(_: Mode) -> Cow<'static, str> {
+        Description
+            .render_once()
+            .expect("objects description template renders")
+            .into()
     }
 
     fn annotations() -> ToolAnnotations {

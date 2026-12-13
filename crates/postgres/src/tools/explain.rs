@@ -3,15 +3,20 @@
 use std::borrow::Cow;
 
 use dbmcp_server::types::{ExplainResponse, PinnedExplainRequest, UnpinnedExplainRequest};
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::PostgresBackend;
 use crate::error::ToolError;
 
 const NAME: &str = "explain";
 const TITLE: &str = "Explain";
-const DESCRIPTION: &str = include_str!("../../assets/tools/explain/default.md");
+
+/// Description of `explain`, rendered from `templates/tools/explain.md`.
+#[derive(TemplateSimple)]
+#[template(path = "tools/explain.md")]
+struct Description;
 
 /// Marker type for the `explain` MCP tool.
 pub(crate) struct ExplainTool;
@@ -28,8 +33,11 @@ impl ToolDefinition for ExplainTool {
         TITLE.into()
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(_: Mode) -> Cow<'static, str> {
+        Description
+            .render_once()
+            .expect("explain description template renders")
+            .into()
     }
 
     fn annotations() -> ToolAnnotations {

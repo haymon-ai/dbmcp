@@ -3,15 +3,20 @@
 use std::borrow::Cow;
 
 use dbmcp_server::types::{PinnedWriteRequest, UnpinnedWriteRequest, WriteResponse};
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::PostgresBackend;
 use crate::error::ToolError;
 
 const NAME: &str = "write";
 const TITLE: &str = "Write";
-const DESCRIPTION: &str = include_str!("../../assets/tools/write/default.md");
+
+/// Description of `write`, rendered from `templates/tools/write.md`.
+#[derive(TemplateSimple)]
+#[template(path = "tools/write.md")]
+struct Description;
 
 /// Marker type for the `write` MCP tool.
 pub(crate) struct WriteTool;
@@ -28,8 +33,11 @@ impl ToolDefinition for WriteTool {
         TITLE.into()
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(_: Mode) -> Cow<'static, str> {
+        Description
+            .render_once()
+            .expect("write description template renders")
+            .into()
     }
 
     fn annotations() -> ToolAnnotations {

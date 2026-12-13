@@ -1,9 +1,10 @@
 //! MCP tool definitions and their routes.
 //!
-//! A tool implements [`ToolDefinition`] for what every server mode shares, and
-//! [`ToolExecution`] once per argument type it accepts. A backend builds its
-//! [`ToolRouter`] with [`RouterExt::register`], naming the argument type for
-//! the current mode itself.
+//! A tool implements [`ToolDefinition`] for what every argument type shares,
+//! its description rendered for the server [`Mode`], and [`ToolExecution`] once
+//! per argument type it accepts. A backend builds its [`ToolRouter`] with
+//! [`RouterExt::register`], naming the mode and the argument type for that
+//! mode itself.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
@@ -42,6 +43,7 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::Mode;
 use crate::schema::{input_schema, output_schema};
 
 /// Database backend that [`crate::Server`] serves.
@@ -134,7 +136,7 @@ impl std::fmt::Debug for ErrorContext {
     }
 }
 
-/// The mode-independent part of an MCP tool.
+/// The part of an MCP tool shared by every argument type.
 ///
 /// [`ToolExecution`] adds the call arguments and the invocation.
 pub trait ToolDefinition: 'static {
@@ -149,8 +151,8 @@ pub trait ToolDefinition: 'static {
     /// Human-readable title.
     fn title() -> String;
 
-    /// Description shown to the model.
-    fn description() -> Cow<'static, str>;
+    /// Description shown to the model in `mode`.
+    fn description(mode: Mode) -> Cow<'static, str>;
 
     /// Behaviour hints advertised in `tools/list`.
     fn annotations() -> ToolAnnotations;
@@ -166,25 +168,25 @@ pub trait ToolExecution<B: Backend, P: DeserializeOwned + JsonSchema + Send + 's
 
 /// Registers dbmcp tools on an rmcp [`ToolRouter`].
 pub trait RouterExt<B: Backend> {
-    /// Adds tool `T` taking arguments `P`.
+    /// Adds tool `T` taking arguments `P`, described for `mode`.
     ///
     /// Each text block of the tool's results, error messages included, is
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
     /// is unchanged. Error messages pass through [`Backend::redact`].
     #[must_use]
-    fn register<T, P>(self) -> Self
+    fn register<T, P>(self, mode: Mode) -> Self
     where
         T: ToolExecution<B, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static;
 }
 
 impl<B: Backend> RouterExt<B> for ToolRouter<B> {
-    fn register<T, P>(self) -> Self
+    fn register<T, P>(self, mode: Mode) -> Self
     where
         T: ToolExecution<B, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
     {
-        let tool = Tool::new(T::name(), T::description(), input_schema::<P>())
+        let tool = Tool::new(T::name(), T::description(mode), input_schema::<P>())
             .with_title(T::title())
             .with_raw_output_schema(output_schema::<T::Output>())
             .with_annotations(T::annotations());
@@ -420,7 +422,7 @@ mod tests {
             "Failing".into()
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> Cow<'static, str> {
             "Always fails.".into()
         }
 
@@ -450,7 +452,7 @@ mod tests {
             "Rows".into()
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> Cow<'static, str> {
             "Returns a row.".into()
         }
 
@@ -485,7 +487,7 @@ mod tests {
             "Scoped".into()
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> Cow<'static, str> {
             "Any database.".into()
         }
 
@@ -640,7 +642,7 @@ mod tests {
             "Unserializable".into()
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> Cow<'static, str> {
             "Returns output that fails to serialize.".into()
         }
 
@@ -691,7 +693,7 @@ mod tests {
 
     #[test]
     fn register_advertises_the_definition() {
-        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>();
+        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>(Mode::ReadWritePinned);
         let tool = router.get("failing").expect("registered");
 
         assert_eq!(tool.title.as_deref(), Some("Failing"));
@@ -701,10 +703,57 @@ mod tests {
         assert_eq!(tool.output_schema, Some(output_schema::<Response>()));
     }
 
+    /// Tool whose description depends on the mode.
+    struct ModalTool;
+
+    impl ToolDefinition for ModalTool {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> Cow<'static, str> {
+            "modal".into()
+        }
+
+        fn title() -> String {
+            "Modal".into()
+        }
+
+        fn description(mode: Mode) -> Cow<'static, str> {
+            if mode.read_only() { "Reads." } else { "Writes." }.into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
+    }
+
+    impl ToolExecution<TestBackend, Request> for ModalTool {
+        async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
+            Ok(Response { note: "modal".into() })
+        }
+    }
+
+    #[test]
+    fn register_describes_the_tool_for_its_mode() {
+        let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(Mode::ReadOnlyPinned);
+        let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(Mode::ReadWritePinned);
+
+        let description = |router: &ToolRouter<TestBackend>| {
+            router
+                .get("modal")
+                .expect("registered")
+                .description
+                .as_deref()
+                .map(str::to_owned)
+        };
+        assert_eq!(description(&read_only).as_deref(), Some("Reads."));
+        assert_eq!(description(&read_write).as_deref(), Some("Writes."));
+    }
+
     #[test]
     fn each_mode_advertises_its_own_arguments() {
-        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>();
-        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>();
+        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>(Mode::ReadWritePinned);
+        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>(Mode::ReadWriteUnpinned);
         let pinned = pinned.get("scoped").expect("registered");
         let unpinned = unpinned.get("scoped").expect("registered");
 
@@ -805,7 +854,7 @@ mod tests {
             "Offline".into()
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> Cow<'static, str> {
             "Loses its connection.".into()
         }
 
