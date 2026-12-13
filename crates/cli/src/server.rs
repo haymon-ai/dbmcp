@@ -77,7 +77,7 @@ const _: () =
 /// Never in practice: the HTTP config is always built alongside the
 /// `http` transport.
 pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
-    if config.database.read_only {
+    if config.database.readonly {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
 
@@ -97,7 +97,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
     };
     let mode = Mode {
-        readonly: config.database.read_only,
+        readonly: config.database.readonly,
         pinned: config.database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),

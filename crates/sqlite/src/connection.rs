@@ -69,8 +69,8 @@ impl Connection for SqliteConnection {
         self.config.query_timeout
     }
 
-    fn read_only(&self) -> bool {
-        self.config.read_only
+    fn readonly(&self) -> bool {
+        self.config.readonly
     }
 
     fn is_timeout(error: &sqlx::Error) -> bool {
@@ -113,13 +113,13 @@ impl Connection for SqliteConnection {
     /// A file opened read-only needs no pragma. Otherwise the pool's
     /// `before_acquire` hook switches `query_only` off again before the
     /// connection's next use.
-    async fn fetch_read_only(
+    async fn fetch_readonly(
         &self,
         conn: &mut sqlx::SqliteConnection,
         query: (SqlStr, Option<SqliteArguments>),
         mut sink: impl FnMut(Value) + Send,
     ) -> Result<Option<String>, sqlx::Error> {
-        if !self.read_only() {
+        if !self.readonly() {
             queries::session::query_only(&mut *conn, true).await?;
         }
         let mut rows = conn.fetch(query);
@@ -155,15 +155,15 @@ impl Connection for SqliteConnection {
 /// Creates a lazy `SQLite` pool from a [`database::Config`].
 ///
 /// Forces `max_connections` to 1 — `SQLite` is a single-writer backend.
-/// Opens the file read-only when `config.read_only` is set, backing the
+/// Opens the file read-only when `config.readonly` is set, backing the
 /// statement filter at the database: `SQLite` has no read-only transactions.
 /// Otherwise switches `query_only` off on every acquire, undoing
-/// [`fetch_read_only`](Connection::fetch_read_only). Also warns once when
+/// [`fetch_readonly`](Connection::fetch_readonly). Also warns once when
 /// the library is outside Supported; that check never fails the connection.
 fn create_lazy_pool(config: &database::Config) -> SqlitePool {
     let conn_ops = SqliteConnectOptions::new()
         .filename(config.name.as_deref().unwrap_or_default())
-        .read_only(config.read_only)
+        .read_only(config.readonly)
         .disable_statement_logging();
     let mut pool_ops = sqlx::pool::PoolOptions::new()
         .max_connections(1)
@@ -171,7 +171,7 @@ fn create_lazy_pool(config: &database::Config) -> SqlitePool {
         .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
         .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
 
-    if !config.read_only {
+    if !config.readonly {
         pool_ops = pool_ops.before_acquire(|conn, _meta| {
             Box::pin(async move {
                 queries::session::query_only(&mut *conn, false).await?;
@@ -278,17 +278,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_only_connection_rejects_writes() {
+    async fn readonly_connection_rejects_writes() {
         let connection = SqliteConnection::new(&database::Config {
             name: Some(":memory:".into()),
-            read_only: true,
+            readonly: true,
             ..base_config()
         });
         let error = connection
             .execute_json("CREATE TABLE t (id INTEGER)", None, 0, |_| {})
             .await
             .expect_err("read-only connection must reject writes");
-        assert_matches!(error, SqlError::ReadOnlyViolation, "unexpected error: {error}");
+        assert_matches!(error, SqlError::ReadonlyViolation, "unexpected error: {error}");
     }
 
     #[tokio::test]
@@ -352,10 +352,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_json_reads_in_read_only_mode() {
+    async fn read_json_reads_in_readonly_mode() {
         let connection = SqliteConnection::new(&database::Config {
             name: Some(":memory:".into()),
-            read_only: true,
+            readonly: true,
             ..base_config()
         });
         let mut rows = Vec::new();
@@ -367,11 +367,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_json_rejects_writes_in_read_only_mode() {
+    async fn read_json_rejects_writes_in_readonly_mode() {
         // Without `query_only`, only the read-only file stops this write.
         let connection = SqliteConnection::new(&database::Config {
             name: Some(":memory:".into()),
-            read_only: true,
+            readonly: true,
             ..base_config()
         });
         let error = connection
@@ -433,7 +433,7 @@ mod tests {
     async fn memory_with_table() -> SqliteConnection {
         let connection = SqliteConnection::new(&database::Config {
             name: Some(":memory:".into()),
-            read_only: false,
+            readonly: false,
             ..base_config()
         });
         connection

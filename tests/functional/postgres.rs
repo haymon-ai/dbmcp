@@ -24,7 +24,7 @@ use serde_json::Value;
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
 fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
     let mode = Mode {
-        readonly: database.read_only,
+        readonly: database.readonly,
         pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
@@ -48,7 +48,7 @@ async fn server_version_num() -> i64 {
     response.rows[0]["v"].as_i64().expect("server_version_num is a number")
 }
 
-fn base_db_config(read_only: bool) -> database::Config {
+fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Postgres,
         host: std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
@@ -59,17 +59,17 @@ fn base_db_config(read_only: bool) -> database::Config {
         user: std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| "postgres".into()),
         password: std::env::var("DBMCP_DB_PASSWORD").ok().map(Into::into),
         name: Some("app".into()),
-        read_only,
+        readonly,
         ..database::Config::default()
     }
 }
 
 /// Builds a backend; a pinned one serves `app` and refuses any other database.
-fn backend(read_only: bool, pinned: bool, page_size: u16) -> PostgresBackend {
+fn backend(readonly: bool, pinned: bool, page_size: u16) -> PostgresBackend {
     backend_with(&database::Config {
         page_size,
         name: pinned.then(|| "app".into()),
-        ..base_db_config(read_only)
+        ..base_db_config(readonly)
     })
 }
 
@@ -485,15 +485,15 @@ async fn read_refuses_unsafe_sql() {
         (
             "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
             "app",
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
         ),
         (
             "INSERT INTO events (name) VALUES ('hack')",
             "analytics",
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
         ),
-        ("", "app", SqlError::ReadOnlyViolation),
-        ("   \t\n  ", "app", SqlError::ReadOnlyViolation),
+        ("", "app", SqlError::ReadonlyViolation),
+        ("   \t\n  ", "app", SqlError::ReadonlyViolation),
         ("SELECT 1; DROP TABLE users", "app", SqlError::MultiStatement),
         (
             "SELECT * FROM users INTO OUTFILE '/tmp/out'",
@@ -865,8 +865,8 @@ async fn test_explain_query_analyze() {
 
 #[tokio::test]
 async fn test_explain_query_analyze_write_blocked() {
-    for read_only in [true, false] {
-        let response = backend(read_only, true, database::Config::DEFAULT_PAGE_SIZE)
+    for readonly in [true, false] {
+        let response = backend(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
                 PinnedExplainRequest {
                     query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
@@ -878,7 +878,7 @@ async fn test_explain_query_analyze_write_blocked() {
             .await;
         assert!(
             response.is_err(),
-            "Expected error for EXPLAIN ANALYZE on write statement (read_only={read_only})"
+            "Expected error for EXPLAIN ANALYZE on write statement (readonly={readonly})"
         );
     }
 }
@@ -905,7 +905,7 @@ async fn test_explain_query_plain_write_allowed() {
 }
 
 #[tokio::test]
-async fn test_explain_query_multi_statement_blocked_read_only() {
+async fn test_explain_query_multi_statement_blocked_readonly() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
@@ -1118,7 +1118,7 @@ async fn test_read_query_with_comments() {
 }
 
 #[tokio::test]
-async fn test_explain_query_analyze_select_allowed_in_read_only() {
+async fn test_explain_query_analyze_select_allowed_in_readonly() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
@@ -4284,7 +4284,7 @@ async fn test_pii_redaction_applies_to_numeric_overflow_string() {
 }
 
 #[tokio::test]
-async fn test_read_only_rejects_side_effecting_functions() {
+async fn test_readonly_rejects_side_effecting_functions() {
     let writer = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "DROP TABLE IF EXISTS ro_probe",
@@ -4385,7 +4385,7 @@ async fn test_read_only_rejects_side_effecting_functions() {
 }
 
 #[tokio::test]
-async fn test_read_only_discards_session_settings() {
+async fn test_readonly_discards_session_settings() {
     // A wrapper hides `set_config` from validation, so the rollback must undo it.
     let writer = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     writer
@@ -4438,9 +4438,9 @@ async fn test_read_only_discards_session_settings() {
 }
 
 #[tokio::test]
-async fn test_read_only_session_per_connection() {
-    for (read_only, expected) in [(true, "on"), (false, "off")] {
-        let backend = backend(read_only, false, database::Config::DEFAULT_PAGE_SIZE);
+async fn test_readonly_session_per_connection() {
+    for (readonly, expected) in [(true, "on"), (false, "off")] {
+        let backend = backend(readonly, false, database::Config::DEFAULT_PAGE_SIZE);
         for database in ["app", "analytics"] {
             let rows = backend
                 .read(
@@ -4454,7 +4454,7 @@ async fn test_read_only_session_per_connection() {
                 .expect("read default_transaction_read_only");
             assert_eq!(
                 rows.rows[0]["ro"], expected,
-                "session read-only on {database} (read_only={read_only})"
+                "session read-only on {database} (readonly={readonly})"
             );
         }
     }
@@ -6475,9 +6475,9 @@ async fn session_reset_restores_the_role() {
 }
 
 #[tokio::test]
-async fn session_reset_keeps_read_only_mode() {
+async fn session_reset_keeps_readonly_mode() {
     let backend = backend_with(&database::Config {
-        read_only: true,
+        readonly: true,
         ..single_connection_config(0)
     });
     let pid = backend_pid(&backend).await;

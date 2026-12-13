@@ -751,12 +751,12 @@ mod tests {
 
     #[test]
     fn register_describes_the_tool_for_its_mode() {
-        let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(true, true));
+        let readonly = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(true, true));
         let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(false, true));
 
         let description =
             |router: &ToolRouter<TestBackend>| router.get("modal").expect("registered").description.clone();
-        assert_eq!(description(&read_only).as_deref(), Some("Reads."));
+        assert_eq!(description(&readonly).as_deref(), Some("Reads."));
         assert_eq!(description(&read_write).as_deref(), Some("Writes."));
     }
 

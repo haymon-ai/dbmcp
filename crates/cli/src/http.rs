@@ -201,7 +201,7 @@ mod tests {
     /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
     fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
         let mode = Mode {
-            readonly: database.read_only,
+            readonly: database.readonly,
             pinned: database.name.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),

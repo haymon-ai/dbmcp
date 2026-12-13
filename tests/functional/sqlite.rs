@@ -29,7 +29,7 @@ use std::path::Path;
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
 fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
     let mode = Mode {
-        readonly: database.read_only,
+        readonly: database.readonly,
         pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
@@ -38,17 +38,17 @@ fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
     SqliteBackend::new(database, privacy, mode)
 }
 
-fn base_db_config(read_only: bool) -> database::Config {
+fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Sqlite,
         name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
-        read_only,
+        readonly,
         ..database::Config::default()
     }
 }
 
-fn backend(read_only: bool) -> SqliteBackend {
-    backend_with(&base_db_config(read_only))
+fn backend(readonly: bool) -> SqliteBackend {
+    backend_with(&base_db_config(readonly))
 }
 
 fn backend_with(database: &database::Config) -> SqliteBackend {
@@ -177,10 +177,10 @@ async fn read_refuses_unsafe_sql() {
     for (sql, expected) in [
         (
             "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
         ),
-        ("", SqlError::ReadOnlyViolation),
-        ("   \t\n  ", SqlError::ReadOnlyViolation),
+        ("", SqlError::ReadonlyViolation),
+        ("   \t\n  ", SqlError::ReadonlyViolation),
         ("SELECT 1; DROP TABLE users", SqlError::MultiStatement),
         (
             "SELECT * FROM users INTO OUTFILE '/tmp/out'",
@@ -716,7 +716,7 @@ async fn test_read_query_pagination_strips_trailing_semicolon() {
 }
 
 #[tokio::test]
-async fn test_read_query_cursor_does_not_bypass_read_only() {
+async fn test_read_query_cursor_does_not_bypass_readonly() {
     use dbmcp_server::listing::Cursor;
     let backend = backend_with_page_size(2);
     let result = backend
@@ -1792,10 +1792,10 @@ async fn exposes_write_query_with(command: tokio::process::Command) -> bool {
     tools.iter().any(|tool| tool.name == "write")
 }
 
-/// Returns whether a server started with `DBMCP_DB_READ_ONLY=value` exposes `write`.
+/// Returns whether a server started with `DBMCP_DB_READONLY=value` exposes `write`.
 async fn exposes_write_query(value: &str) -> bool {
     let mut command = sqlite_command();
-    command.env("DBMCP_DB_READ_ONLY", value);
+    command.env("DBMCP_DB_READONLY", value);
     exposes_write_query_with(command).await
 }
 
@@ -1809,37 +1809,37 @@ async fn run_to_exit(mut command: tokio::process::Command) -> std::process::Outp
 }
 
 #[tokio::test]
-async fn test_db_read_only_env_accepts_explicit_values() {
+async fn test_db_readonly_env_accepts_explicit_values() {
     // The full value table is covered by the loader unit tests; this only
     // proves the env var reaches the same parser.
     assert!(
         exposes_write_query("0").await,
-        "DBMCP_DB_READ_ONLY=0 must disable read-only"
+        "DBMCP_DB_READONLY=0 must disable read-only"
     );
     assert!(
         !exposes_write_query("1").await,
-        "DBMCP_DB_READ_ONLY=1 must keep read-only"
+        "DBMCP_DB_READONLY=1 must keep read-only"
     );
     assert!(
         !exposes_write_query("").await,
-        "an empty DBMCP_DB_READ_ONLY is unset and keeps the read-only default"
+        "an empty DBMCP_DB_READONLY is unset and keeps the read-only default"
     );
 }
 
 #[tokio::test]
-async fn test_db_read_only_env_rejects_unknown_values() {
+async fn test_db_readonly_env_rejects_unknown_values() {
     for value in ["disabled", "no"] {
         let mut command = sqlite_command();
-        command.env("DBMCP_DB_READ_ONLY", value);
+        command.env("DBMCP_DB_READONLY", value);
         let output = run_to_exit(command).await;
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.code(),
             Some(1),
-            "DBMCP_DB_READ_ONLY={value:?} must fail startup"
+            "DBMCP_DB_READONLY={value:?} must fail startup"
         );
         assert!(
-            stderr.contains("DBMCP_DB_READ_ONLY: database.read_only: expected boolean"),
+            stderr.contains("DBMCP_DB_READONLY: database.readonly: expected boolean"),
             "{stderr}"
         );
     }
@@ -1852,14 +1852,14 @@ async fn test_config_file_and_env_file_set_settings() {
     let config = dir.path().join("dbmcp.yaml");
     std::fs::write(
         &config,
-        "database:\n  backend: sqlite\n  name: ${FIXTURE_DB}\n  read_only: ${READ_ONLY}\n",
+        "database:\n  backend: sqlite\n  name: ${FIXTURE_DB}\n  readonly: ${READONLY}\n",
     )
     .expect("write config");
     let env_file = dir.path().join("dbmcp.env");
     std::fs::write(
         &env_file,
         format!(
-            "FIXTURE_DB={db_path}\nREAD_ONLY=false\nDBMCP_CONFIG_FILE={}\n",
+            "FIXTURE_DB={db_path}\nREADONLY=false\nDBMCP_CONFIG_FILE={}\n",
             config.display()
         ),
     )
@@ -1876,7 +1876,7 @@ async fn test_config_file_and_env_file_set_settings() {
     command
         .arg("--env-file")
         .arg(&env_file)
-        .env("DBMCP_DB_READ_ONLY", "true");
+        .env("DBMCP_DB_READONLY", "true");
     assert!(
         !exposes_write_query_with(command).await,
         "the process env must override the config file"
@@ -1895,7 +1895,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let base = dir.path().join("base.yaml");
     std::fs::write(
         &base,
-        "database:\n  backend: sqlite\n  name: missing.db\n  read_only: false\n",
+        "database:\n  backend: sqlite\n  name: missing.db\n  readonly: false\n",
     )
     .expect("write base config");
     let local = local_dir.join("local.yaml");
@@ -1917,7 +1917,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     client.cancel().await.expect("shutdown");
     assert!(
         tools.iter().any(|tool| tool.name == "write"),
-        "the earlier file's read_only must still apply"
+        "the earlier file's readonly must still apply"
     );
     let tables = serde_json::to_string(&tables).expect("serialize result");
     assert!(

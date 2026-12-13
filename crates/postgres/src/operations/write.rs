@@ -17,13 +17,13 @@ impl PostgresBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] in read-only mode,
+    /// Returns [`SqlError::ReadonlyViolation`] in read-only mode,
     /// [`SqlError::UnreadableCharacter`] for a NUL byte, or
     /// [`SqlError`] if the query fails. With column rules, also the
     /// policy's rejection or a withheld database error.
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
-    /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn write(
         &self,

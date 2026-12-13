@@ -437,8 +437,8 @@ pub const DB_SSL_CERT: Setting = setting("database.ssl_cert", "DBMCP_DB_SSL_CERT
 pub const DB_SSL_KEY: Setting = setting("database.ssl_key", "DBMCP_DB_SSL_KEY", FILE_PATH);
 /// `database.ssl_verify_cert` / `DBMCP_DB_SSL_VERIFY_CERT`.
 pub const DB_SSL_VERIFY_CERT: Setting = setting("database.ssl_verify_cert", "DBMCP_DB_SSL_VERIFY_CERT", Kind::Bool);
-/// `database.read_only` / `DBMCP_DB_READ_ONLY`.
-pub const DB_READ_ONLY: Setting = setting("database.read_only", "DBMCP_DB_READ_ONLY", Kind::Bool);
+/// `database.readonly` / `DBMCP_DB_READONLY`.
+pub const DB_READONLY: Setting = setting("database.readonly", "DBMCP_DB_READONLY", Kind::Bool);
 /// `database.max_pool_size` / `DBMCP_DB_MAX_POOL_SIZE`.
 pub const DB_MAX_POOL_SIZE: Setting = setting(
     "database.max_pool_size",
@@ -574,7 +574,7 @@ pub const SETTINGS: &[Setting] = &[
     DB_SSL_CERT,
     DB_SSL_KEY,
     DB_SSL_VERIFY_CERT,
-    DB_READ_ONLY,
+    DB_READONLY,
     DB_MAX_POOL_SIZE,
     DB_CONNECTION_TIMEOUT,
     DB_QUERY_TIMEOUT,

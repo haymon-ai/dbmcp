@@ -23,7 +23,7 @@ impl MysqlBackend {
     /// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
     /// [`SqlError::UnreadableCharacter`] for SQL the server reads
     /// otherwise, [`SqlError::UseBlocked`] for `USE`,
-    /// [`SqlError::ReadOnlyViolation`] in read-only mode, or [`SqlError`]
+    /// [`SqlError::ReadonlyViolation`] in read-only mode, or [`SqlError`]
     /// if the query fails. With column rules, also
     /// [`SqlError::MultiStatement`], [`SqlError::ExecutableCommentBlocked`],
     /// the policy's rejection, or a withheld database error.
@@ -32,7 +32,7 @@ impl MysqlBackend {
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Parse`]: dbmcp_sql::SqlError::Parse
-    /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn write(

@@ -14,7 +14,7 @@ enum Key {
     PrivacyMode,
     PrivacyRules,
     PrivacyModel,
-    ReadOnly,
+    Readonly,
     Ssh,
     Ssl,
     PrivacyOperator,
@@ -30,7 +30,7 @@ impl Key {
         Self::PrivacyMode,
         Self::PrivacyRules,
         Self::PrivacyModel,
-        Self::ReadOnly,
+        Self::Readonly,
         Self::Ssh,
         Self::Ssl,
         Self::PrivacyOperator,
@@ -45,7 +45,7 @@ impl Key {
             Self::PrivacyMode => "privacy.mode",
             Self::PrivacyRules => "privacy.rules",
             Self::PrivacyModel => "privacy.model",
-            Self::ReadOnly => "database.read_only",
+            Self::Readonly => "database.readonly",
             Self::Ssh => "ssh",
             Self::Ssl => "database.ssl",
             Self::PrivacyOperator => "privacy.operator",
@@ -66,7 +66,7 @@ impl Key {
             Self::PrivacyModel => {
                 on(privacy.is_some_and(|privacy| privacy.mode == Mode::Full && privacy.model.is_some()))
             }
-            Self::ReadOnly => on(config.database.read_only),
+            Self::Readonly => on(config.database.readonly),
             Self::Ssh => on(config.ssh.is_some()),
             // SQLite has no TLS; the flag is ignored there.
             Self::Ssl => on(config.database.ssl && config.database.backend != Backend::Sqlite),
@@ -125,12 +125,12 @@ mod tests {
 
     use super::*;
 
-    fn config(privacy: Option<privacy::Config>, ssh: bool, ssl: bool, read_only: bool) -> Config {
+    fn config(privacy: Option<privacy::Config>, ssh: bool, ssl: bool, readonly: bool) -> Config {
         Config {
             transport: Transport::Stdio,
             database: database::Config {
                 ssl,
-                read_only,
+                readonly,
                 ..database::Config::default()
             },
             http: None,

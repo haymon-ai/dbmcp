@@ -1105,7 +1105,7 @@ mod tests {
         );
         // The longest key and state.
         instruments.count_start(Some([
-            KeyValue::new("dbmcp.config.key", "database.read_only"),
+            KeyValue::new("dbmcp.config.key", "privacy.categories"),
             KeyValue::new("dbmcp.config.state", "rules"),
         ]));
         // Every admitted name at the longest length, then `other` and `unknown`.

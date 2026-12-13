@@ -34,7 +34,7 @@ database:
   ssl: true
   ssl_ca: certs/ca.pem   # relative to this file's directory
   ssl_verify_cert: true
-  read_only: true        # default; write tools stay hidden
+  readonly: true        # default; write tools stay hidden
   max_pool_size: 5
   connection_timeout: 10 # seconds
   query_timeout: 30      # seconds; 0 disables

@@ -47,7 +47,7 @@ pub struct Config {
     pub ssl_verify_cert: bool,
 
     /// Whether the server runs in read-only mode.
-    pub read_only: bool,
+    pub readonly: bool,
 
     /// Maximum database connection pool size.
     pub max_pool_size: u32,
@@ -94,7 +94,7 @@ impl Config {
     /// Default SSL certificate verification.
     pub const DEFAULT_SSL_VERIFY_CERT: bool = true;
     /// Default read-only mode.
-    pub const DEFAULT_READ_ONLY: bool = true;
+    pub const DEFAULT_READONLY: bool = true;
     /// Default connection pool size.
     pub const DEFAULT_MAX_POOL_SIZE: u32 = 5;
     /// Default idle timeout in seconds (10 minutes).
@@ -130,7 +130,7 @@ impl Default for Config {
             ssl_cert: None,
             ssl_key: None,
             ssl_verify_cert: Self::DEFAULT_SSL_VERIFY_CERT,
-            read_only: Self::DEFAULT_READ_ONLY,
+            readonly: Self::DEFAULT_READONLY,
             max_pool_size: Self::DEFAULT_MAX_POOL_SIZE,
             connection_timeout: None,
             query_timeout: Self::DEFAULT_QUERY_TIMEOUT_SECS,

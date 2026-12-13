@@ -25,7 +25,7 @@ impl PostgresBackend {
     /// Returns an invalid-params error if [`resolve_timeout`] rejects `timeout`.
     /// Returns [`SqlError::MultiStatement`] if the query holds more than
     /// one statement.
-    /// Returns [`SqlError::ReadOnlyViolation`] if `analyze` is true and
+    /// Returns [`SqlError::ReadonlyViolation`] if `analyze` is true and
     /// the query is a write statement.
     /// Returns [`SqlError::ModeDependent`] while `standard_conforming_strings`
     /// is off.
@@ -35,7 +35,7 @@ impl PostgresBackend {
     /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
-    /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn explain(
         &self,

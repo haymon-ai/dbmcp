@@ -359,7 +359,6 @@ run_entry() {
         for bin in $test_bins; do
             test_output=$(
                 DB_PATH="$db_path" \
-                MCP_READ_ONLY=false \
                 cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true

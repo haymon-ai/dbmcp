@@ -55,9 +55,9 @@ where
 /// [`query_timeout`](Connection::query_timeout), and the timeout hooks
 /// [`is_timeout`](Connection::is_timeout), [`session_id`](Connection::session_id),
 /// [`set_timeout`](Connection::set_timeout), and [`kill`](Connection::kill),
-/// plus their [`read_only`](Connection::read_only) mode, and receive default
+/// plus their [`readonly`](Connection::readonly) mode, and receive default
 /// implementations for query execution. They may override
-/// [`fetch_read_only`](Connection::fetch_read_only) when they lack read-only
+/// [`fetch_readonly`](Connection::fetch_readonly) when they lack read-only
 /// transactions, and [`counts`](Connection::counts) when their query results
 /// do not describe their own statement.
 ///
@@ -101,7 +101,7 @@ where
     ///
     /// In read-only mode [`execute_json`](Connection::execute_json) refuses to run.
     /// [`read_json`](Connection::read_json) refuses writes in every mode.
-    fn read_only(&self) -> bool;
+    fn readonly(&self) -> bool;
 
     /// Returns whether `error` is this backend's own statement timeout.
     fn is_timeout(error: &sqlx::Error) -> bool;
@@ -139,7 +139,7 @@ where
 
     /// Reads why `conn` lexes SQL unlike the parser, if it does; the default never does.
     ///
-    /// Hook behind [`fetch_read_only`](Connection::fetch_read_only), run
+    /// Hook behind [`fetch_readonly`](Connection::fetch_readonly), run
     /// inside its read-only transaction just before the statement. Under a
     /// session setting that reads quotes or escapes unlike the parser
     /// (`MySQL` `NO_BACKSLASH_ESCAPES`, `PostgreSQL`
@@ -169,7 +169,7 @@ where
     /// # Errors
     ///
     /// Returns the driver error, including writes the database rejected.
-    async fn fetch_read_only(
+    async fn fetch_readonly(
         &self,
         conn: &mut <Self::DB as sqlx::Database>::Connection,
         query: (SqlStr, Option<<Self::DB as sqlx::Database>::Arguments>),
@@ -229,7 +229,7 @@ where
     ///
     /// # Errors
     ///
-    /// See trait-level documentation. [`SqlError::ReadOnlyViolation`] in
+    /// See trait-level documentation. [`SqlError::ReadonlyViolation`] in
     /// read-only mode.
     async fn execute_json<Q>(
         &self,
@@ -241,8 +241,8 @@ where
     where
         Q: IntoSafeQuery<Self::DB>,
     {
-        if self.read_only() {
-            return Err(SqlError::ReadOnlyViolation);
+        if self.readonly() {
+            return Err(SqlError::ReadonlyViolation);
         }
         execute_with_timeout(
             self,
@@ -348,7 +348,7 @@ where
     /// side-effecting functions that pass read-only validation (sequences,
     /// large objects, user-defined functions) cannot modify data.
     ///
-    /// The mechanism is the [`fetch_read_only`](Connection::fetch_read_only)
+    /// The mechanism is the [`fetch_readonly`](Connection::fetch_readonly)
     /// hook. Under the default read-only transaction, `PostgreSQL` also
     /// discards session settings changed by the statement; `MySQL` user
     /// variables persist.
@@ -381,7 +381,7 @@ where
         Q: IntoSafeQuery<Self::DB>,
     {
         let mismatch = execute_with_timeout(self, database, timeout_secs, false, query, async |conn, query| {
-            self.fetch_read_only(conn, query, sink).await
+            self.fetch_readonly(conn, query, sink).await
         })
         .await?;
         mismatch.map_or(Ok(()), |reason| Err(SqlError::ModeDependent(reason)))

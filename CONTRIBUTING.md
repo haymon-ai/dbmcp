@@ -71,7 +71,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 Settings have no CLI flag. Each one has a YAML key path and an env var, both declared in the `SETTINGS` table in `crates/config/src/registry.rs`, where its `Kind` checks and casts the value; `settings::read` (`crates/config/src/settings/reader.rs`) reads it from every source, and `crates/config/src/loader.rs` applies defaults and activation rules.
 
-- **YAML key**: the Rust field name in its section (`database.read_only`, `privacy.model`).
+- **YAML key**: the Rust field name in its section (`database.readonly`, `privacy.model`).
 - **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`, `TELEMETRY_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
 - **YAML only**: a setting whose value has no sensible env form (a nested structure, such as `privacy.rules`) is declared with `yaml_only` and has no env var; its table row shows "— (YAML only)".
 - Add its property to the config schema `crates/config/assets/dbmcp.schema.json` (tests tie the schema to `SETTINGS` and the Rust defaults).

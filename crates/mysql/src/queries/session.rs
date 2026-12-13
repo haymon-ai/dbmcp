@@ -7,15 +7,15 @@ use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlDatabaseError;
 
 /// Makes every later transaction of the session read-only.
-const READ_ONLY: &str = "SET SESSION TRANSACTION READ ONLY";
+const READONLY: &str = "SET SESSION TRANSACTION READ ONLY";
 
 /// Makes the session of `conn` read-only, so the server rejects writes.
 ///
 /// # Errors
 ///
 /// Returns the [`sqlx::Error`] of a failed statement.
-pub(crate) async fn read_only(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(READ_ONLY).execute(conn).await.map(|_| ())
+pub(crate) async fn readonly(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(READONLY).execute(conn).await.map(|_| ())
 }
 
 /// Reads the server version text.

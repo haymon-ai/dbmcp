@@ -73,7 +73,7 @@ pub struct PostgresBackend {
 impl std::fmt::Debug for PostgresBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PostgresBackend")
-            .field("read_only", &self.config.read_only)
+            .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
@@ -108,7 +108,7 @@ impl PostgresBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
     /// mode, [`SqlError::ModeDependent`] for a read while
     /// `standard_conforming_strings` is off, the [`SqlError`] of a failed
     /// statement, [`SqlError::Redaction`]
@@ -180,7 +180,7 @@ mod tests {
     /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
     fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
         let mode = Mode {
-            readonly: database.read_only,
+            readonly: database.readonly,
             pinned: database.name.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),
@@ -201,10 +201,10 @@ mod tests {
         }
     }
 
-    fn backend(read_only: bool) -> PostgresBackend {
+    fn backend(readonly: bool) -> PostgresBackend {
         new_backend(
             &database::Config {
-                read_only,
+                readonly,
                 ..base_config()
             },
             Privacy::default(),
@@ -212,10 +212,10 @@ mod tests {
     }
 
     /// Backend whose config pins a specific database name.
-    fn pinned_backend(read_only: bool) -> PostgresBackend {
+    fn pinned_backend(readonly: bool) -> PostgresBackend {
         new_backend(
             &database::Config {
-                read_only,
+                readonly,
                 name: Some("mydb".into()),
                 ..base_config()
             },
@@ -253,14 +253,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn router_hides_write_in_read_only_mode() {
+    async fn router_hides_write_in_readonly_mode() {
         for router in [backend(true).tools, pinned_backend(true).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
-    async fn objects_is_read_only_and_write_destructive() {
+    async fn objects_is_readonly_and_write_destructive() {
         let router = backend(false).tools;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");

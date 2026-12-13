@@ -57,7 +57,7 @@ pub struct SqliteBackend {
 impl std::fmt::Debug for SqliteBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SqliteBackend")
-            .field("read_only", &self.config.read_only)
+            .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
             .finish_non_exhaustive()
@@ -91,7 +91,7 @@ impl SqliteBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
     /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
     pub(crate) async fn execute(
@@ -163,7 +163,7 @@ mod tests {
     /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
     fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
         let mode = Mode {
-            readonly: database.read_only,
+            readonly: database.readonly,
             pinned: database.name.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),
@@ -172,16 +172,16 @@ mod tests {
         SqliteBackend::new(database, privacy, mode)
     }
 
-    fn backend(read_only: bool) -> SqliteBackend {
-        backend_with(read_only, None)
+    fn backend(readonly: bool) -> SqliteBackend {
+        backend_with(readonly, None)
     }
 
-    fn backend_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
+    fn backend_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
         new_backend(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
-                read_only,
+                readonly,
                 ..database::Config::default()
             },
             Privacy::from_config(privacy).expect("privacy builds"),
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_refuses_writes_in_read_only_mode() {
+    async fn execute_refuses_writes_in_readonly_mode() {
         let backend = backend(true);
         let mut window = window();
         let error = backend
@@ -237,7 +237,7 @@ mod tests {
             )
             .await
             .expect_err("write refused");
-        assert_matches!(error, ToolError::Sql(SqlError::ReadOnlyViolation), "{error}");
+        assert_matches!(error, ToolError::Sql(SqlError::ReadonlyViolation), "{error}");
     }
 
     fn tool_names(router: &ToolRouter<SqliteBackend>) -> Vec<String> {
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn router_hides_write_in_read_only_mode() {
+    async fn router_hides_write_in_readonly_mode() {
         assert_eq!(tool_names(&backend(true).tools), ["explain", "objects", "read"]);
     }
 

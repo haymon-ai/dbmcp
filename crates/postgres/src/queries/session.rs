@@ -99,13 +99,13 @@ const STARTUP: &str = "SELECT set_config('DateStyle', 'ISO, MDY', false), \
 const APPLICATION_NAME: &str = "SELECT set_config('application_name', $1, false)";
 
 /// Sets the read-only default that read-only mode sends at startup.
-const READ_ONLY: &str = "SELECT set_config('default_transaction_read_only', 'on', false)";
+const READONLY: &str = "SELECT set_config('default_transaction_read_only', 'on', false)";
 
 /// The startup values a session reset sets again.
 #[derive(Debug, Clone)]
 pub(crate) struct Startup {
     /// Whether read-only mode sends `default_transaction_read_only = on`.
-    pub(crate) read_only: bool,
+    pub(crate) readonly: bool,
     /// The `application_name` sqlx sends, from `PGAPPNAME`.
     pub(crate) application_name: Option<String>,
 }
@@ -117,8 +117,8 @@ pub(crate) struct Startup {
 /// # Errors
 ///
 /// Returns the [`sqlx::Error`] of a failed query.
-pub(crate) async fn read_only(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
-    conn.execute(sqlx::raw_sql(READ_ONLY)).await.map(|_| ())
+pub(crate) async fn readonly(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    conn.execute(sqlx::raw_sql(READONLY)).await.map(|_| ())
 }
 
 /// Returns the session of `conn` to a clean state for its next use.
@@ -147,8 +147,8 @@ pub(crate) async fn reset(conn: &mut sqlx::PgConnection, startup: &Startup) -> R
             .execute(&mut *conn)
             .await?;
     }
-    if startup.read_only {
-        read_only(conn).await?;
+    if startup.readonly {
+        readonly(conn).await?;
     }
     Ok(())
 }
@@ -173,8 +173,8 @@ mod tests {
             assert!(NO_TIMEOUTS.contains(setting), "{NO_TIMEOUTS} lacks {setting}");
         }
         assert!(
-            READ_ONLY.contains("set_config('default_transaction_read_only', 'on', false)"),
-            "{READ_ONLY}"
+            READONLY.contains("set_config('default_transaction_read_only', 'on', false)"),
+            "{READONLY}"
         );
     }
 }

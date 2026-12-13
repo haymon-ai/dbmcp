@@ -79,7 +79,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `privacy.operator` | `hash`, `mask`, `redact`, or `replace`; `none` under `privacy.mode: none` |
 | `privacy.key` | `set`, or `random` (a random key per process), under `privacy.operator: hash`; else `none` |
 | `privacy.categories` | `all`, or `subset` when the listed categories leave any out; `none` outside `privacy.mode: full` |
-| `database.read_only` | `on` or `off` |
+| `database.readonly` | `on` or `off` |
 | `database.name` | `pinned` when set, else `unpinned` |
 | `database.ssl` | `on` when set on a backend other than SQLite, else `off` |
 | `ssh` | `on` when the SSH tunnel is configured, else `off` |

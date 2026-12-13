@@ -190,7 +190,7 @@ fn blank_and_comment_lines_are_skipped() {
 fn text_after_a_closing_quote_is_an_error() {
     const AFTER_QUOTE: &str = "unexpected text after quoted value";
     for (text, line) in [
-        ("DBMCP_DB_HOST='db' DBMCP_DB_READ_ONLY=false", 1),
+        ("DBMCP_DB_HOST='db' DBMCP_DB_READONLY=false", 1),
         (r#"FOO="bar" junk"#, 1),
         ("OK=1\nFOO='bar'x", 2),
         ("FOO=\"a\nb\" BAR=1", 1),

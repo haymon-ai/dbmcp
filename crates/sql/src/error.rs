@@ -33,7 +33,7 @@ impl ErrorKind {
 pub enum SqlError {
     /// Query blocked by read-only mode.
     #[error("Query blocked: only SELECT, SHOW, DESC, DESCRIBE, EXPLAIN queries are allowed in read-only mode")]
-    ReadOnlyViolation,
+    ReadonlyViolation,
 
     /// `LOAD_FILE()` function blocked for security.
     #[error("Operation forbidden: LOAD_FILE() is not allowed for security reasons")]
@@ -155,7 +155,7 @@ impl SqlError {
     #[must_use]
     pub const fn kind(&self) -> Option<ErrorKind> {
         Some(match self {
-            Self::ReadOnlyViolation
+            Self::ReadonlyViolation
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)
             | Self::AttributeNotationBlocked(_)
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn every_refusal_is_marked_refused() {
         let refusals = [
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
             SqlError::LoadFileBlocked,
             SqlError::DangerousFunctionBlocked("pg_read_file".into()),
             SqlError::AttributeNotationBlocked("pg_read_file".into()),
@@ -244,7 +244,7 @@ mod tests {
         let gated = SqlError::ColumnPolicy("denied".into(), Some(Gate::Wildcard));
         assert_eq!(gated.gate(), Some(Gate::Wildcard));
         assert_eq!(SqlError::ColumnPolicy("denied".into(), None).gate(), None);
-        assert_eq!(SqlError::ReadOnlyViolation.gate(), None);
+        assert_eq!(SqlError::ReadonlyViolation.gate(), None);
         assert_eq!(SqlError::Withheld("withheld".into()).gate(), None);
     }
 

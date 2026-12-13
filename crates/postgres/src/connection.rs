@@ -115,8 +115,8 @@ impl Connection for PostgresConnection {
         self.config.query_timeout
     }
 
-    fn read_only(&self) -> bool {
-        self.config.read_only
+    fn readonly(&self) -> bool {
+        self.config.readonly
     }
 
     fn is_timeout(error: &sqlx::Error) -> bool {
@@ -188,7 +188,7 @@ fn create_lazy_pool(config: &database::Config, database: &str) -> PgPool {
             conn_ops = conn_ops.ssl_client_key(key);
         }
     }
-    if config.read_only {
+    if config.readonly {
         conn_ops = conn_ops.options([("default_transaction_read_only", "on")]);
     }
 
@@ -202,18 +202,18 @@ fn create_lazy_pool(config: &database::Config, database: &str) -> PgPool {
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
     }
     let backend = config.backend;
-    let read_only = config.read_only;
+    let readonly = config.readonly;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
         Box::pin(async move {
-            if read_only {
-                queries::session::read_only(&mut *conn).await?;
+            if readonly {
+                queries::session::readonly(&mut *conn).await?;
             }
             check_version(conn, backend).await;
             Ok(())
         })
     });
     let startup = Arc::new(queries::session::Startup {
-        read_only,
+        readonly,
         application_name: conn_ops.get_application_name().map(str::to_owned),
     });
     pool_ops = pool_ops.after_release(move |conn: &mut sqlx::PgConnection, _meta| {

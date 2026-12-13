@@ -9,9 +9,9 @@ By default, <Dbmcp /> runs in **read-only mode**. This controls which tools the 
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `database.read_only` | `DBMCP_DB_READ_ONLY` | boolean | `true` | Enable read-only mode |
+| `database.readonly` | `DBMCP_DB_READONLY` | boolean | `true` | Enable read-only mode |
 
-> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_DB_READ_ONLY=false` (or `read_only: false` under `database` in the config file) to enable write tools.
+> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_DB_READONLY=false` (or `readonly: false` under `database` in the config file) to enable write tools.
 
 ## Tool-Level Access Control
 
@@ -79,4 +79,4 @@ On SQLite and PostgreSQL, `read`, `explain`, and `write` refuse SQL that holds a
 
 ## Disabling Read-Only Mode
 
-Read-only mode can be explicitly disabled if you need write access. Set the `DBMCP_DB_READ_ONLY` environment variable to `false`, or `database.read_only: false` in the config file. This makes `write` available to the AI assistant. Only disable read-only mode in environments where you trust the AI assistant to make changes to your data.
+Read-only mode can be explicitly disabled if you need write access. Set the `DBMCP_DB_READONLY` environment variable to `false`, or `database.readonly: false` in the config file. This makes `write` available to the AI assistant. Only disable read-only mode in environments where you trust the AI assistant to make changes to your data.
