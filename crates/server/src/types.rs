@@ -19,9 +19,9 @@ use crate::truncate::Truncation;
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Objects {
-    /// Brief mode: sorted array of bare object-name strings.
+    /// Names, sorted.
     Brief(Vec<String>),
-    /// Detailed mode: name-keyed map; insertion order matches the SQL `ORDER BY` sort.
+    /// Metadata keyed by name.
     Detailed(IndexMap<String, Value>),
 }
 
@@ -63,9 +63,9 @@ impl Objects {
 /// Response for the `objects` tool.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ListObjectsResponse {
-    /// Page of matching objects. Shape depends on the request's `detail`.
+    /// Matching objects: names, or metadata keyed by name, per `detail`.
     pub objects: Objects,
-    /// Opaque cursor pointing to the next page. Absent when this is the final page.
+    /// Pass as `cursor` for the next page; absent on the last page.
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Cursor", default)]
     pub next_cursor: Option<Cursor>,
@@ -176,6 +176,15 @@ pub struct UnpinnedReadRequest {
 /// would fail the session `SET` and leave the previous call's limit in place.
 pub const MAX_TIMEOUT_SECS: u64 = i32::MAX as u64 / 1000;
 
+/// The largest `timeout` a call may pass for the configured `max` (`0` = only [`MAX_TIMEOUT_SECS`]).
+pub(crate) const fn timeout_cap(max: u64) -> u64 {
+    if max == 0 || max > MAX_TIMEOUT_SECS {
+        MAX_TIMEOUT_SECS
+    } else {
+        max
+    }
+}
+
 /// Resolves a query tool call's `timeout` argument to the seconds it runs under.
 ///
 /// `None` keeps `default`; `max` caps the request (`0` = only
@@ -191,11 +200,7 @@ pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result
     let Some(secs) = requested else {
         return Ok(default);
     };
-    let max = if max == 0 {
-        MAX_TIMEOUT_SECS
-    } else {
-        max.min(MAX_TIMEOUT_SECS)
-    };
+    let max = timeout_cap(max);
     if secs == 0 {
         Err(rmcp::ErrorData::invalid_params(
             "timeout must be at least 1 second",
@@ -219,10 +224,10 @@ pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result
 /// Response for the `explain` tool.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ExplainResponse {
-    /// Result rows, each a JSON object keyed by a column name.
+    /// Result rows, keyed by column name.
     #[schemars(with = "Vec<rmcp::model::JsonObject>")]
     pub rows: Vec<Value>,
-    /// Whether a character cap cut the rows; see [`Truncation`].
+    /// Whether a cap cut the rows; see [`Truncation`].
     #[serde(flatten)]
     pub truncation: Truncation,
 }
@@ -230,17 +235,17 @@ pub struct ExplainResponse {
 /// Response for the `write` tool.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct WriteResponse {
-    /// Rows returned by the statement (e.g. `RETURNING`), each a JSON object keyed by a column name.
+    /// Rows of a `RETURNING` clause, keyed by column name.
     #[schemars(with = "Vec<rmcp::model::JsonObject>")]
     pub rows: Vec<Value>,
-    /// Number of rows the statement inserted, updated, or deleted; `0` for schema changes.
+    /// Rows inserted, updated or deleted; `0` for schema changes.
     #[serde(rename = "rowsAffected")]
     pub rows_affected: u64,
-    /// Id the database reports for an `INSERT`; absent when none was reported or the target table may have ruled columns.
+    /// Id an `INSERT` generated; absent when none was reported or the table may have ruled columns.
     #[serde(rename = "lastInsertId", skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[schemars(with = "u64", default)]
     pub last_insert_id: Option<u64>,
-    /// Whether a character cap cut the rows; see [`Truncation`].
+    /// Whether a cap cut the rows; see [`Truncation`].
     #[serde(flatten)]
     pub truncation: Truncation,
 }
@@ -248,16 +253,14 @@ pub struct WriteResponse {
 /// Response for the `read` tool.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ReadResponse {
-    /// Result rows, each a JSON object keyed by a column name.
+    /// Result rows, keyed by column name.
     #[schemars(with = "Vec<rmcp::model::JsonObject>")]
     pub rows: Vec<Value>,
-    /// Opaque cursor pointing to the next page. Absent when this is the final
-    /// page, when the result fits in one page, or when the statement is a
-    /// non-`SELECT` kind that does not paginate (e.g. `SHOW`, `EXPLAIN`).
+    /// Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Cursor", default)]
     pub next_cursor: Option<Cursor>,
-    /// Whether a character cap cut the rows; see [`Truncation`].
+    /// Whether a cap cut the rows; see [`Truncation`].
     #[serde(flatten)]
     pub truncation: Truncation,
 }

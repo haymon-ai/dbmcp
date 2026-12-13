@@ -52,10 +52,7 @@ pub struct WriteRequest {
 pub struct ReadRequest {
     /// The SQL query to execute.
     pub query: String,
-    /// Opaque pagination cursor. Omit (or pass `null`) for the first page.
-    /// On subsequent calls, pass the `nextCursor` returned by the previous
-    /// response verbatim. Cursors are opaque — do not parse, modify, or persist.
-    /// Ignored for `EXPLAIN` statements.
+    /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.

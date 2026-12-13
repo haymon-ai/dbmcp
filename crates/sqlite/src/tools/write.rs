@@ -1,18 +1,19 @@
 //! MCP tool: `write`.
 
-use std::borrow::Cow;
-
 use dbmcp_server::types::WriteResponse;
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::WriteRequest;
 
-const NAME: &str = "write";
-const TITLE: &str = "Write";
-const DESCRIPTION: &str = include_str!("../../assets/tools/write/default.md");
+#[derive(TemplateSimple)]
+#[template(path = "tools/write.md")]
+struct Description {
+    mode: Mode,
+}
 
 /// Marker type for the `write` MCP tool.
 pub(crate) struct WriteTool;
@@ -21,16 +22,18 @@ impl ToolDefinition for WriteTool {
     type Output = WriteResponse;
     type Error = ToolError;
 
-    fn name() -> Cow<'static, str> {
-        NAME.into()
+    fn name() -> &'static str {
+        "write"
     }
 
-    fn title() -> String {
-        TITLE.into()
+    fn title() -> &'static str {
+        "Write"
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(mode: Mode) -> String {
+        Description { mode }
+            .render_once()
+            .expect("write description template renders")
     }
 
     fn annotations() -> ToolAnnotations {
@@ -38,7 +41,7 @@ impl ToolDefinition for WriteTool {
             .read_only(false)
             .destructive(true)
             .idempotent(false)
-            .open_world(true)
+            .open_world(false)
     }
 }
 

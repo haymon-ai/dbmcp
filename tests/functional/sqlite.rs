@@ -15,6 +15,7 @@ mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_policy::Privacy;
+use dbmcp_server::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
 use dbmcp_sqlite::{SqliteBackend, ToolError};
@@ -24,6 +25,18 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use std::path::Path;
+
+/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+    let mode = Mode {
+        readonly: database.read_only,
+        pinned: database.name.is_some(),
+        rules: privacy.ruled().is_some(),
+        masking: privacy.masks(),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    };
+    SqliteBackend::new(database, privacy, mode)
+}
 
 fn base_db_config(read_only: bool) -> database::Config {
     database::Config {
@@ -39,7 +52,7 @@ fn backend(read_only: bool) -> SqliteBackend {
 }
 
 fn backend_with(database: &database::Config) -> SqliteBackend {
-    SqliteBackend::new(database, Privacy::default())
+    new_backend(database, Privacy::default())
 }
 
 fn backend_with_page_size(page_size: u16) -> SqliteBackend {
@@ -1622,7 +1635,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> SqliteBackend {
-    SqliteBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
     )
@@ -1632,7 +1645,7 @@ fn backend_with_redaction(redact_privacy: bool) -> SqliteBackend {
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn backend_with_operator(operator: privacy::Operator) -> SqliteBackend {
-    SqliteBackend::new(
+    new_backend(
         &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             operator,
@@ -2662,7 +2675,7 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 }
 
 fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> SqliteBackend {
-    SqliteBackend::new(
+    new_backend(
         &database::Config {
             max_cell_chars,
             max_response_chars,
@@ -2880,7 +2893,7 @@ fn glob_key(text: &str) -> [Segment; 4] {
 /// tables, the `policy_cascade_*` children's `k`), mask phones, redact SSNs and
 /// the `policy_ruled_id*` ids, and replace card numbers.
 fn backend_with_rules(page_size: u16) -> SqliteBackend {
-    SqliteBackend::new(
+    new_backend(
         &database::Config {
             page_size,
             ..base_db_config(false)
@@ -3425,7 +3438,7 @@ async fn ruled_write(backend: &SqliteBackend, query: &str) -> Result<u64, ToolEr
 
 #[tokio::test]
 async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
-    let backend = SqliteBackend::new(
+    let backend = new_backend(
         &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
@@ -3703,7 +3716,7 @@ async fn column_rules_replace_and_drop_views() {
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("copy.db");
     std::fs::copy(std::env::var("DB_PATH").expect("DB_PATH must be set"), &copy).expect("copy fixture database");
-    let backend = SqliteBackend::new(
+    let backend = new_backend(
         &database::Config {
             name: Some(copy.display().to_string()),
             ..base_db_config(false)

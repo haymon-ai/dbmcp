@@ -35,17 +35,17 @@ pub fn caps(max_cell_chars: usize, max_response_chars: usize) -> Caps {
 /// Flattened into each query tool response.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Truncation {
-    /// Present and `true` when a character cap cut a value or dropped rows.
+    /// `true` when a cap cut a value or dropped rows.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[schemars(default)]
     pub truncated: bool,
-    /// How to fetch less data; present only when `truncated` is `true`.
+    /// What to do next; present when `truncated`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[schemars(with = "String", default)]
     pub hint: Option<&'static str>,
-    /// Rows the response cap dropped that no cursor can fetch again.
+    /// Rows dropped that no cursor can fetch.
     #[serde(rename = "rowsOmitted", skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[schemars(with = "u64", default)]
     pub rows_omitted: Option<u64>,
 }
 

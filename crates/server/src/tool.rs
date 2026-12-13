@@ -1,9 +1,10 @@
 //! MCP tool definitions and their routes.
 //!
-//! A tool implements [`ToolDefinition`] for what every server mode shares, and
-//! [`ToolExecution`] once per argument type it accepts. A backend builds its
-//! [`ToolRouter`] with [`RouterExt::register`], naming the argument type for
-//! the current mode itself.
+//! A tool implements [`ToolDefinition`] for what every argument type shares,
+//! its description rendered for the server [`Mode`], and [`ToolExecution`] once
+//! per argument type it accepts. A backend builds its [`ToolRouter`] with
+//! [`RouterExt::register`], naming the mode and the argument type for that
+//! mode itself.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
@@ -24,7 +25,6 @@
 //! result's chars, before the envelope. A refused call whose error names a
 //! column-rule gate also counts that refusal by gate.
 
-use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -42,12 +42,13 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::Mode;
 use crate::schema::{input_schema, output_schema};
 
 /// Database backend that [`crate::Server`] serves.
 pub trait Backend: Sized + Send + Sync + 'static {
     /// Returns the instructions advertised to clients.
-    fn instructions(&self) -> &'static str;
+    fn instructions(&self) -> &str;
 
     /// Returns the router holding this backend's tools.
     fn tools(&self) -> &ToolRouter<Self>;
@@ -134,7 +135,7 @@ impl std::fmt::Debug for ErrorContext {
     }
 }
 
-/// The mode-independent part of an MCP tool.
+/// The part of an MCP tool shared by every argument type.
 ///
 /// [`ToolExecution`] adds the call arguments and the invocation.
 pub trait ToolDefinition: 'static {
@@ -144,13 +145,13 @@ pub trait ToolDefinition: 'static {
     type Error: Into<ErrorData> + 'static;
 
     /// Tool name advertised in `tools/list`.
-    fn name() -> Cow<'static, str>;
+    fn name() -> &'static str;
 
     /// Human-readable title.
-    fn title() -> String;
+    fn title() -> &'static str;
 
-    /// Description shown to the model.
-    fn description() -> Cow<'static, str>;
+    /// Description shown to the model in `mode`.
+    fn description(mode: Mode) -> String;
 
     /// Behaviour hints advertised in `tools/list`.
     fn annotations() -> ToolAnnotations;
@@ -166,25 +167,25 @@ pub trait ToolExecution<B: Backend, P: DeserializeOwned + JsonSchema + Send + 's
 
 /// Registers dbmcp tools on an rmcp [`ToolRouter`].
 pub trait RouterExt<B: Backend> {
-    /// Adds tool `T` taking arguments `P`.
+    /// Adds tool `T` taking arguments `P`, described for `mode`.
     ///
     /// Each text block of the tool's results, error messages included, is
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
     /// is unchanged. Error messages pass through [`Backend::redact`].
     #[must_use]
-    fn register<T, P>(self) -> Self
+    fn register<T, P>(self, mode: Mode) -> Self
     where
         T: ToolExecution<B, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static;
 }
 
 impl<B: Backend> RouterExt<B> for ToolRouter<B> {
-    fn register<T, P>(self) -> Self
+    fn register<T, P>(self, mode: Mode) -> Self
     where
         T: ToolExecution<B, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
     {
-        let tool = Tool::new(T::name(), T::description(), input_schema::<P>())
+        let tool = Tool::new(T::name(), T::description(mode), input_schema::<P>())
             .with_title(T::title())
             .with_raw_output_schema(output_schema::<T::Output>())
             .with_annotations(T::annotations());
@@ -254,20 +255,26 @@ where
                     ),
                 };
                 if outcome == Outcome::Ok {
-                    record_output(name.clone(), &result);
+                    record_output(name, &result);
                 }
                 mark_untrusted(&mut result);
                 (outcome, Ok(result))
             }
             Err(error) => (outcome(&error), Err(error)),
         };
-        dbmcp_telemetry::tool_call(name, outcome, part.client.as_deref(), part.protocol, started.elapsed());
+        dbmcp_telemetry::tool_call(
+            name.into(),
+            outcome,
+            part.client.as_deref(),
+            part.protocol,
+            started.elapsed(),
+        );
         result
     })
 }
 
 /// Records the chars of a successful result's text, before the envelope wraps it.
-fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
+fn record_output(name: &'static str, result: &CallToolResult) {
     let chars: usize = result
         .content
         .iter()
@@ -280,7 +287,7 @@ fn record_output(name: Cow<'static, str>, result: &CallToolResult) {
         .structured_content
         .as_ref()
         .is_some_and(|value| value["truncated"] == true);
-    dbmcp_telemetry::tool_output(name, chars, truncated);
+    dbmcp_telemetry::tool_output(name.into(), chars, truncated);
 }
 
 async fn call<B, T, P>(backend: &B, params: P, context: Option<&ErrorContext>) -> (Outcome, CallToolResult)
@@ -298,7 +305,7 @@ where
     };
     let outcome = outcome(&error);
     if let Some(gate) = gate(&error, outcome) {
-        dbmcp_telemetry::record_refusal(T::name(), gate);
+        dbmcp_telemetry::record_refusal(T::name().into(), gate);
     }
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
@@ -412,15 +419,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "failing".into()
+        fn name() -> &'static str {
+            "failing"
         }
 
-        fn title() -> String {
-            "Failing".into()
+        fn title() -> &'static str {
+            "Failing"
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Always fails.".into()
         }
 
@@ -442,15 +449,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "rows".into()
+        fn name() -> &'static str {
+            "rows"
         }
 
-        fn title() -> String {
-            "Rows".into()
+        fn title() -> &'static str {
+            "Rows"
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Returns a row.".into()
         }
 
@@ -470,6 +477,17 @@ mod tests {
         database: Option<String>,
     }
 
+    /// A mode with no rules, masking or `timeout`.
+    const fn mode(readonly: bool, pinned: bool) -> Mode {
+        Mode {
+            readonly,
+            pinned,
+            rules: false,
+            masking: false,
+            timeout: None,
+        }
+    }
+
     /// Tool taking `database` only when unpinned.
     struct ScopedTool;
 
@@ -477,15 +495,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "scoped".into()
+        fn name() -> &'static str {
+            "scoped"
         }
 
-        fn title() -> String {
-            "Scoped".into()
+        fn title() -> &'static str {
+            "Scoped"
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Any database.".into()
         }
 
@@ -632,15 +650,15 @@ mod tests {
         type Output = Unserializable;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "unserializable".into()
+        fn name() -> &'static str {
+            "unserializable"
         }
 
-        fn title() -> String {
-            "Unserializable".into()
+        fn title() -> &'static str {
+            "Unserializable"
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Returns output that fails to serialize.".into()
         }
 
@@ -691,7 +709,7 @@ mod tests {
 
     #[test]
     fn register_advertises_the_definition() {
-        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>();
+        let router = ToolRouter::<TestBackend>::new().register::<FailingTool, Request>(mode(false, true));
         let tool = router.get("failing").expect("registered");
 
         assert_eq!(tool.title.as_deref(), Some("Failing"));
@@ -701,10 +719,51 @@ mod tests {
         assert_eq!(tool.output_schema, Some(output_schema::<Response>()));
     }
 
+    /// Tool whose description depends on the mode.
+    struct ModalTool;
+
+    impl ToolDefinition for ModalTool {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "modal"
+        }
+
+        fn title() -> &'static str {
+            "Modal"
+        }
+
+        fn description(mode: Mode) -> String {
+            if mode.readonly { "Reads." } else { "Writes." }.into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
+    }
+
+    impl ToolExecution<TestBackend, Request> for ModalTool {
+        async fn invoke(_: &TestBackend, _: Request) -> Result<Response, ErrorData> {
+            Ok(Response { note: "modal".into() })
+        }
+    }
+
+    #[test]
+    fn register_describes_the_tool_for_its_mode() {
+        let read_only = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(true, true));
+        let read_write = ToolRouter::<TestBackend>::new().register::<ModalTool, Request>(mode(false, true));
+
+        let description =
+            |router: &ToolRouter<TestBackend>| router.get("modal").expect("registered").description.clone();
+        assert_eq!(description(&read_only).as_deref(), Some("Reads."));
+        assert_eq!(description(&read_write).as_deref(), Some("Writes."));
+    }
+
     #[test]
     fn each_mode_advertises_its_own_arguments() {
-        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>();
-        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>();
+        let pinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Request>(mode(false, true));
+        let unpinned = ToolRouter::<TestBackend>::new().register::<ScopedTool, Scoped>(mode(false, false));
         let pinned = pinned.get("scoped").expect("registered");
         let unpinned = unpinned.get("scoped").expect("registered");
 
@@ -797,15 +856,15 @@ mod tests {
         type Output = Response;
         type Error = ErrorData;
 
-        fn name() -> Cow<'static, str> {
-            "offline".into()
+        fn name() -> &'static str {
+            "offline"
         }
 
-        fn title() -> String {
-            "Offline".into()
+        fn title() -> &'static str {
+            "Offline"
         }
 
-        fn description() -> Cow<'static, str> {
+        fn description(_: Mode) -> String {
             "Loses its connection.".into()
         }
 

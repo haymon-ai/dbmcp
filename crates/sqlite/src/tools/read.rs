@@ -1,18 +1,19 @@
 //! MCP tool: `read`.
 
-use std::borrow::Cow;
-
 use dbmcp_server::types::ReadResponse;
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::SqliteBackend;
 use crate::error::ToolError;
 use crate::types::ReadRequest;
 
-const NAME: &str = "read";
-const TITLE: &str = "Read";
-const DESCRIPTION: &str = include_str!("../../assets/tools/read/default.md");
+#[derive(TemplateSimple)]
+#[template(path = "tools/read.md")]
+struct Description {
+    mode: Mode,
+}
 
 /// Marker type for the `read` MCP tool.
 pub(crate) struct ReadTool;
@@ -21,16 +22,18 @@ impl ToolDefinition for ReadTool {
     type Output = ReadResponse;
     type Error = ToolError;
 
-    fn name() -> Cow<'static, str> {
-        NAME.into()
+    fn name() -> &'static str {
+        "read"
     }
 
-    fn title() -> String {
-        TITLE.into()
+    fn title() -> &'static str {
+        "Read"
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(mode: Mode) -> String {
+        Description { mode }
+            .render_once()
+            .expect("read description template renders")
     }
 
     fn annotations() -> ToolAnnotations {
@@ -38,7 +41,7 @@ impl ToolDefinition for ReadTool {
             .read_only(true)
             .destructive(false)
             .idempotent(true)
-            .open_world(true)
+            .open_world(false)
     }
 }
 

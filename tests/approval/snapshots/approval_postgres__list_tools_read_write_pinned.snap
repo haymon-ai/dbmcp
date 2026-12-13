@@ -6,7 +6,7 @@ expression: tools
   {
     "name": "explain",
     "title": "Explain",
-    "description": "Return the execution plan for a SQL query to diagnose performance. Use this tool instead of running EXPLAIN directly through `read` — it provides structured JSON output.\n\n<usecase>\nUse when:\n- A query runs slowly and you need to understand why\n- Investigating performance bottlenecks\n- Planning index creation to optimize queries\n- Analyzing join methods, table scan strategies, and sort operations\n</usecase>\n\n<when_not_to_use>\n- Running actual queries → use `read`, or `write` for data changes (not available in read-only mode)\n- Checking table structure → use objects(detail=\"full\")\n</when_not_to_use>\n\n<examples>\n✓ \"Why is my SELECT on orders slow?\" → explain(query=\"SELECT ...\")\n✓ \"Should I add an index?\" → `explain` with analyze=true\n✗ \"Run this SELECT\" → use `read`\n</examples>\n\n<safety>\nSet `analyze` to true for actual execution statistics (EXPLAIN ANALYZE).\nIMPORTANT: EXPLAIN ANALYZE actually executes the query, so only read-only statements are allowed with analyze.\nWhen analyze is false, returns EXPLAIN (FORMAT JSON) output without executing.\nOnly a single SQL statement is accepted.\n</safety>\n\n<what_it_returns>\nA JSON array of execution plan rows showing access methods, join types, row estimates, and costs.\n\nLong string values are cut and end in `…[truncated, N chars total]`, and rows past the response size cap are dropped and counted in `rowsOmitted`; when either happens the response carries `truncated: true` and a `hint`.\n</what_it_returns>\n\n<timeout>\nEach call stops at the configured query timeout; with `analyze`, that includes running the statement. To measure a query known to be slow, pass `timeout` (seconds, at least 1) to allow more time. This only helps if the server allows a higher maximum, which is often the same as the default; a value above it is rejected with an error naming the maximum.\n</timeout>",
+    "description": "Return the execution plan of one SQL statement as JSON (EXPLAIN (FORMAT JSON)), to find out why a query is slow or whether an index would help.\n\nUse this instead of running EXPLAIN through `read`. To run a query use `read`; to change data use `write`. To see a table's columns and indexes use `objects`.\n\nLimits:\n- One statement per call.\n- `analyze` runs the statement, so it accepts read-only statements only.\n\nResults: plan rows with access methods, join types, row estimates and costs. When `truncated` is true, follow `hint`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -38,7 +38,7 @@ expression: tools
       "type": "object",
       "properties": {
         "rows": {
-          "description": "Result rows, each a JSON object keyed by a column name.",
+          "description": "Result rows, keyed by column name.",
           "type": "array",
           "items": {
             "type": "object",
@@ -46,22 +46,16 @@ expression: tools
           }
         },
         "truncated": {
-          "description": "Present and `true` when a character cap cut a value or dropped rows.",
+          "description": "`true` when a cap cut a value or dropped rows.",
           "type": "boolean"
         },
         "hint": {
-          "description": "How to fetch less data; present only when `truncated` is `true`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
         },
         "rowsOmitted": {
-          "description": "Rows the response cap dropped that no cursor can fetch again.",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
           "format": "uint64",
           "minimum": 0
         }
@@ -74,13 +68,13 @@ expression: tools
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": true
+      "openWorldHint": false
     }
   },
   {
     "name": "objects",
     "title": "Objects",
-    "description": "List database objects by kind: names, or full metadata keyed by name.\n\n<usecase>\nUse before writing SQL to discover object names and shapes. Prefer this over querying the catalog through `read`.\n</usecase>\n\n<examples>\n✓ \"What tables are there?\" → objects()\n✓ \"What columns does orders have?\" → objects(search=\"orders\", detail=\"full\")\n✓ \"Which triggers exist?\" → objects(kind=\"trigger\")\n✓ \"Which databases exist?\" → objects(kind=\"database\")\n</examples>\n\n<what_it_returns>\n`detail: \"names\"`: `{\"objects\": [...]}`, a sorted array of name strings.\n`detail: \"full\"`: `{\"objects\": {name: metadata}}`; the name is the key and is not repeated. Metadata per kind:\n- `table`: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- `view`: `schema`, `owner`, `description`, `definition` (the `SELECT` body).\n- `materialized_view`: `schema`, `owner`, `description`, `definition`, `populated`, `indexed`.\n- `trigger`: `schema`, `table`, `status`, `timing`, `events`, `activationLevel`, `functionName`, `definition`; internal triggers excluded.\n- `function`: keyed by `name(arguments)` (one key per overload): `schema`, `name`, `language`, `arguments`, `returnType`, `volatility`, `strict`, `security`, `parallelSafety`, `owner`, `description`, `definition`.\n- `procedure`: keyed by `name(arguments)`: `schema`, `name`, `language`, `arguments`, `security`, `owner`, `description`, `definition`.\n- `database`: names only, every database on the server, or only the pinned one; `search` and `detail` are rejected, and `database` too when the tool takes it.\n</what_it_returns>\n\n<pagination>\nKeep `kind`, `search`, and `detail` the same across pages.\n</pagination>\n",
+    "description": "List the tables, views, materialized views, triggers, functions or procedures in the `public` schema: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `read`.\n\nExamples:\n- objects() → table names\n- objects(search=\"orders\", detail=\"full\") → columns, keys, indexes\n- objects(kind=\"trigger\") → trigger names\n\nMetadata per kind with detail=\"full\":\n- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- view: `schema`, `owner`, `description`, `definition` (the SELECT body).\n- materialized_view: `schema`, `owner`, `description`, `definition`, `populated`, `indexed`.\n- trigger: `schema`, `table`, `status`, `timing`, `events`, `activationLevel`, `functionName`, `definition`; internal triggers excluded.\n- function: keyed by `name(arguments)`, one key per overload: `schema`, `name`, `language`, `arguments`, `returnType`, `volatility`, `strict`, `security`, `parallelSafety`, `owner`, `description`, `definition`.\n- procedure: keyed by `name(arguments)`: `schema`, `name`, `language`, `arguments`, `security`, `owner`, `description`, `definition`.\n- database: names only, and only the pinned one; `search` and `detail` are rejected.\n\nFor several pages, keep kind, search and detail the same.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -161,24 +155,24 @@ expression: tools
       "type": "object",
       "properties": {
         "objects": {
-          "description": "Page of matching objects. Shape depends on the request's `detail`.",
+          "description": "Matching objects: names, or metadata keyed by name, per `detail`.",
           "anyOf": [
             {
-              "description": "Brief mode: sorted array of bare object-name strings.",
+              "description": "Names, sorted.",
               "type": "array",
               "items": {
                 "type": "string"
               }
             },
             {
-              "description": "Detailed mode: name-keyed map; insertion order matches the SQL `ORDER BY` sort.",
+              "description": "Metadata keyed by name.",
               "type": "object",
               "additionalProperties": true
             }
           ]
         },
         "nextCursor": {
-          "description": "Opaque cursor pointing to the next page. Absent when this is the final page.",
+          "description": "Pass as `cursor` for the next page; absent on the last page.",
           "type": "string"
         }
       },
@@ -196,7 +190,7 @@ expression: tools
   {
     "name": "read",
     "title": "Read",
-    "description": "Execute a read-only SQL query. Allowed statements: SELECT, SHOW, EXPLAIN.\n\n<usecase>\nUse when:\n- Querying data from tables (SELECT with WHERE, JOIN, GROUP BY, etc.)\n- Aggregations: COUNT, SUM, AVG, GROUP BY, HAVING\n- Listing server configuration parameters (SHOW)\n</usecase>\n\n<when_not_to_use>\n- Data changes (INSERT, UPDATE, DELETE) → use `write` (not available in read-only mode)\n- Query performance analysis → use `explain`\n- Discovering tables or columns → use objects (pass `detail: \"full\"` to get columns, keys, and indexes)\n</when_not_to_use>\n\n<examples>\n✓ \"SELECT * FROM users WHERE status = 'active'\"\n✓ \"SELECT COUNT(*) FROM orders GROUP BY region\"\n✓ \"SHOW server_version\"\n✗ \"INSERT INTO users ...\" → use `write` (not available in read-only mode)\n✗ \"EXPLAIN SELECT ...\" → use `explain` for structured analysis\n</examples>\n\n<what_it_returns>\nA JSON array of row objects, each keyed by column name.\n\nLong string values are cut and end in `…[truncated, N chars total]`; read the rest with `SUBSTRING`/`SUBSTR`. Rows past the response size cap are dropped: a `SELECT` page ends early and `nextCursor` resumes at the first row left out, while other statements report the count in `rowsOmitted`. When either happens the response carries `truncated: true` and a `hint`.\n</what_it_returns>\n\n<pagination>\n`SELECT` results are paginated. Pass the prior response's `nextCursor` as `cursor` to fetch the next page. Order by a unique key so pages neither skip nor repeat rows. Pages stay within the statement's own `LIMIT` and `OFFSET`. Write a row limit as a literal `LIMIT n`: other forms (`FETCH FIRST`, expressions) make every page read the whole result. `SHOW` and `EXPLAIN` return a single page and ignore `cursor`.\n</pagination>\n\n<timeout>\nEach call stops at the configured query timeout. On a timeout, check the plan with `explain` before retrying: filter on indexed columns, or limit inner result sets before joining or aggregating. For a query known to be slow, pass `timeout` (seconds, at least 1) to allow more time. This only helps if the server allows a higher maximum, which is often the same as the default; a value above it is rejected with an error naming the maximum.\n</timeout>",
+    "description": "Run one read-only SQL statement (SELECT or SHOW) and return its rows.\n\nUse for queries, aggregates and server settings. For query plans use `explain`; to find tables and columns use `objects`. For INSERT, UPDATE, DELETE or DDL use `write`.\n\nLimits:\n- One statement per call.\n- On a timeout, check the plan with `explain`, filter on indexed columns, or reduce inner results before a join or aggregate.\n\nResults: SELECT results come in pages. Pass `nextCursor` back as `cursor`. Order by a unique key so pages do not skip or repeat rows. Write a row limit as a literal `LIMIT n`. A long string ends in \"…[truncated, N chars total]\"; read the rest with SUBSTRING. When `truncated` is true, follow `hint`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -231,7 +225,7 @@ expression: tools
       "type": "object",
       "properties": {
         "rows": {
-          "description": "Result rows, each a JSON object keyed by a column name.",
+          "description": "Result rows, keyed by column name.",
           "type": "array",
           "items": {
             "type": "object",
@@ -239,26 +233,20 @@ expression: tools
           }
         },
         "nextCursor": {
-          "description": "Opaque cursor pointing to the next page. Absent when this is the final\npage, when the result fits in one page, or when the statement is a\nnon-`SELECT` kind that does not paginate (e.g. `SHOW`, `EXPLAIN`).",
+          "description": "Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.",
           "type": "string"
         },
         "truncated": {
-          "description": "Present and `true` when a character cap cut a value or dropped rows.",
+          "description": "`true` when a cap cut a value or dropped rows.",
           "type": "boolean"
         },
         "hint": {
-          "description": "How to fetch less data; present only when `truncated` is `true`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
         },
         "rowsOmitted": {
-          "description": "Rows the response cap dropped that no cursor can fetch again.",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
           "format": "uint64",
           "minimum": 0
         }
@@ -271,13 +259,13 @@ expression: tools
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": true
+      "openWorldHint": false
     }
   },
   {
     "name": "write",
     "title": "Write",
-    "description": "Execute a write SQL query (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP).\n\n<usecase>\nUse when:\n- Inserting, updating, or deleting rows\n- Creating or altering tables, indexes, views, or other schema objects\n- Any data modification operation\n</usecase>\n\n<when_not_to_use>\n- Read-only queries (SELECT, SHOW) → use `read`\n- Query performance analysis → use `explain`\n</when_not_to_use>\n\n<examples>\n✓ \"INSERT INTO users (name, email) VALUES ('Alice', 'alice@example.com')\"\n✓ \"UPDATE orders SET status = 'shipped' WHERE id = 42\"\n✓ \"CREATE TABLE logs (id SERIAL PRIMARY KEY, message TEXT)\"\n✗ \"SELECT * FROM users\" → use `read`\n</examples>\n\n<what_it_returns>\nAn object with:\n- `rows`: rows returned by a `RETURNING` clause, each keyed by column name; empty otherwise.\n- `rowsAffected`: rows inserted, updated, or deleted. `0` for schema changes.\n\nThere is no `lastInsertId`: add `RETURNING id` to get generated keys. No follow-up `SELECT` is needed to confirm a write.\n\nLong string values are cut and end in `…[truncated, N chars total]`, and rows past the response size cap are dropped and counted in `rowsOmitted`; when either happens the response carries `truncated: true` and a `hint`.\n</what_it_returns>",
+    "description": "Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or SHOW use `read`. For plans use `explain`.\n\nLimits:\n- One statement per call.\n\nResults: `rowsAffected`, and the rows of a RETURNING clause. There is no `lastInsertId`: add `RETURNING id` to get generated keys. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -294,7 +282,7 @@ expression: tools
       "type": "object",
       "properties": {
         "rows": {
-          "description": "Rows returned by the statement (e.g. `RETURNING`), each a JSON object keyed by a column name.",
+          "description": "Rows of a `RETURNING` clause, keyed by column name.",
           "type": "array",
           "items": {
             "type": "object",
@@ -302,37 +290,28 @@ expression: tools
           }
         },
         "rowsAffected": {
-          "description": "Number of rows the statement inserted, updated, or deleted; `0` for schema changes.",
+          "description": "Rows inserted, updated or deleted; `0` for schema changes.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
         "lastInsertId": {
-          "description": "Id the database reports for an `INSERT`; absent when none was reported or the target table may have ruled columns.",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "description": "Id an `INSERT` generated; absent when none was reported or the table may have ruled columns.",
+          "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
         "truncated": {
-          "description": "Present and `true` when a character cap cut a value or dropped rows.",
+          "description": "`true` when a cap cut a value or dropped rows.",
           "type": "boolean"
         },
         "hint": {
-          "description": "How to fetch less data; present only when `truncated` is `true`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
         },
         "rowsOmitted": {
-          "description": "Rows the response cap dropped that no cursor can fetch again.",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
           "format": "uint64",
           "minimum": 0
         }
@@ -346,7 +325,7 @@ expression: tools
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
-      "openWorldHint": true
+      "openWorldHint": false
     }
   }
 ]

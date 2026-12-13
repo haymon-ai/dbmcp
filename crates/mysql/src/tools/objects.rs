@@ -1,17 +1,18 @@
 //! MCP tool: `objects`.
 
-use std::borrow::Cow;
-
-use dbmcp_server::{ToolDefinition, ToolExecution};
+use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
+use sailfish::TemplateSimple;
 
 use crate::MysqlBackend;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-const NAME: &str = "objects";
-const TITLE: &str = "Objects";
-const DESCRIPTION: &str = include_str!("../../assets/tools/objects/default.md");
+#[derive(TemplateSimple)]
+#[template(path = "tools/objects.md")]
+struct Description {
+    mode: Mode,
+}
 
 /// Marker type for the `objects` MCP tool.
 pub(crate) struct ObjectsTool;
@@ -20,16 +21,18 @@ impl ToolDefinition for ObjectsTool {
     type Output = ListObjectsResponse;
     type Error = ToolError;
 
-    fn name() -> Cow<'static, str> {
-        NAME.into()
+    fn name() -> &'static str {
+        "objects"
     }
 
-    fn title() -> String {
-        TITLE.into()
+    fn title() -> &'static str {
+        "Objects"
     }
 
-    fn description() -> Cow<'static, str> {
-        DESCRIPTION.into()
+    fn description(mode: Mode) -> String {
+        Description { mode }
+            .render_once()
+            .expect("objects description template renders")
     }
 
     fn annotations() -> ToolAnnotations {

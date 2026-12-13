@@ -188,6 +188,7 @@ fn build_cors_layer(http_config: &http::Config) -> CorsLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dbmcp_server::{Mode, Timeout};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
@@ -196,6 +197,18 @@ mod tests {
     use dbmcp_types::database;
     use secrecy::SecretString;
     use tower::ServiceExt;
+
+    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+    fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+        let mode = Mode {
+            readonly: database.read_only,
+            pinned: database.name.is_some(),
+            rules: privacy.ruled().is_some(),
+            masking: privacy.masks(),
+            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        };
+        SqliteBackend::new(database, privacy, mode)
+    }
 
     fn sqlite_memory_db_config() -> database::Config {
         database::Config {
@@ -224,7 +237,7 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(SqliteBackend::new(&sqlite_memory_db_config(), Privacy::default()));
+        let server = Server::new(new_backend(&sqlite_memory_db_config(), Privacy::default()));
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }

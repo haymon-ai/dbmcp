@@ -13,6 +13,7 @@ use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
+use sailfish::TemplateSimple;
 
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
@@ -20,42 +21,39 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
-const INSTRUCTIONS_READ_ONLY_UNPINNED: &str = include_str!("../assets/instructions/read-only.unpinned.md");
-const INSTRUCTIONS_READ_WRITE_PINNED: &str = include_str!("../assets/instructions/read-write.pinned.md");
-const INSTRUCTIONS_READ_WRITE_UNPINNED: &str = include_str!("../assets/instructions/read-write.unpinned.md");
+#[derive(TemplateSimple)]
+#[template(path = "server/instructions.md")]
+struct Instructions {
+    mode: Mode,
+}
 
-const fn build_instructions(mode: Mode) -> &'static str {
-    match mode {
-        Mode::ReadOnlyPinned => INSTRUCTIONS_READ_ONLY_PINNED,
-        Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY_UNPINNED,
-        Mode::ReadWritePinned => INSTRUCTIONS_READ_WRITE_PINNED,
-        Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE_UNPINNED,
-    }
+fn build_instructions(mode: Mode) -> String {
+    Instructions { mode }
+        .render_once()
+        .expect("instructions template renders")
 }
 
 /// Builds the tools for the server mode.
 fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
-    match mode {
-        Mode::ReadOnlyPinned => ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>()
-            .register::<ReadTool, PinnedReadRequest>()
-            .register::<ExplainTool, PinnedExplainRequest>(),
-        Mode::ReadWritePinned => ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>()
-            .register::<ReadTool, PinnedReadRequest>()
-            .register::<ExplainTool, PinnedExplainRequest>()
-            .register::<WriteTool, PinnedWriteRequest>(),
-        Mode::ReadOnlyUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>()
-            .register::<ReadTool, UnpinnedReadRequest>()
-            .register::<ExplainTool, UnpinnedExplainRequest>(),
-        Mode::ReadWriteUnpinned => ToolRouter::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>()
-            .register::<ReadTool, UnpinnedReadRequest>()
-            .register::<ExplainTool, UnpinnedExplainRequest>()
-            .register::<WriteTool, UnpinnedWriteRequest>(),
+    let mut router = if mode.pinned {
+        ToolRouter::new()
+            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
+            .register::<ReadTool, PinnedReadRequest>(mode)
+            .register::<ExplainTool, PinnedExplainRequest>(mode)
+    } else {
+        ToolRouter::new()
+            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
+            .register::<ReadTool, UnpinnedReadRequest>(mode)
+            .register::<ExplainTool, UnpinnedExplainRequest>(mode)
+    };
+    if !mode.readonly {
+        router = if mode.pinned {
+            router.register::<WriteTool, PinnedWriteRequest>(mode)
+        } else {
+            router.register::<WriteTool, UnpinnedWriteRequest>(mode)
+        };
     }
+    router
 }
 
 /// `PostgreSQL` database backend.
@@ -68,7 +66,7 @@ pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
-    instructions: &'static str,
+    instructions: String,
     tools: ToolRouter<Self>,
 }
 
@@ -87,10 +85,13 @@ impl PostgresBackend {
     ///
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
-    /// tool router. No network I/O happens here.
+    /// tool router for `mode`. No network I/O happens here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an instruction or tool description template fails to render.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
-        let mode = Mode::new(database.read_only, database.name.is_some());
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
             connection: PostgresConnection::new(database),
@@ -150,8 +151,8 @@ impl PostgresBackend {
 }
 
 impl Backend for PostgresBackend {
-    fn instructions(&self) -> &'static str {
-        self.instructions
+    fn instructions(&self) -> &str {
+        &self.instructions
     }
 
     fn tools(&self) -> &ToolRouter<Self> {
@@ -174,6 +175,19 @@ impl Backend for PostgresBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dbmcp_server::Timeout;
+
+    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
+    fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
+        let mode = Mode {
+            readonly: database.read_only,
+            pinned: database.name.is_some(),
+            rules: privacy.ruled().is_some(),
+            masking: privacy.masks(),
+            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        };
+        PostgresBackend::new(database, privacy, mode)
+    }
 
     fn base_config() -> database::Config {
         database::Config {
@@ -188,7 +202,7 @@ mod tests {
     }
 
     fn backend(read_only: bool) -> PostgresBackend {
-        PostgresBackend::new(
+        new_backend(
             &database::Config {
                 read_only,
                 ..base_config()
@@ -199,7 +213,7 @@ mod tests {
 
     /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> PostgresBackend {
-        PostgresBackend::new(
+        new_backend(
             &database::Config {
                 read_only,
                 name: Some("mydb".into()),
@@ -211,7 +225,7 @@ mod tests {
 
     #[tokio::test]
     async fn backend_exposes_connection_default_db() {
-        let backend = PostgresBackend::new(
+        let backend = new_backend(
             &database::Config {
                 name: Some("mydb".into()),
                 ..base_config()
@@ -256,16 +270,48 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(true));
     }
 
-    #[tokio::test]
-    async fn instructions_name_only_registered_tools() {
-        for (read_only, instructions) in [
-            (false, backend(false).instructions()),
-            (true, backend(true).instructions()),
-            (false, pinned_backend(false).instructions()),
-            (true, pinned_backend(true).instructions()),
-        ] {
-            assert!(instructions.contains("`objects`"));
-            assert_eq!(instructions.contains("`write`"), !read_only);
+    /// Every combination of the mode switches.
+    fn modes() -> impl Iterator<Item = Mode> {
+        (0..32_u8).map(|bits| Mode {
+            readonly: bits & 1 != 0,
+            pinned: bits & 2 != 0,
+            rules: bits & 4 != 0,
+            masking: bits & 8 != 0,
+            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
+        })
+    }
+
+    #[test]
+    fn texts_name_only_present_tools_and_parameters() {
+        for mode in modes() {
+            let instructions = build_instructions(mode);
+            assert_eq!(
+                instructions.contains("This server is read-only."),
+                mode.readonly,
+                "{mode:?}"
+            );
+            assert_eq!(
+                instructions.contains("A masked value is final."),
+                mode.masking,
+                "{mode:?}"
+            );
+            let mut texts = vec![instructions];
+            texts.extend(
+                build_tools(mode)
+                    .list_all()
+                    .into_iter()
+                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
+            );
+            let named = |word: &str| texts.iter().any(|text| text.contains(word));
+            assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
+            assert_eq!(
+                named("`database`") || named("kind=\"database\""),
+                !mode.pinned,
+                "{mode:?}"
+            );
+            assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
+            assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
+            assert!(named("`objects`"), "{mode:?}");
         }
     }
 }
