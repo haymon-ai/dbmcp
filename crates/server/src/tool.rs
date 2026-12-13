@@ -47,7 +47,7 @@ use crate::schema::{input_schema, output_schema};
 /// Database backend that [`crate::Server`] serves.
 pub trait Backend: Sized + Send + Sync + 'static {
     /// Returns the instructions advertised to clients.
-    fn instructions(&self) -> &'static str;
+    fn instructions(&self) -> &str;
 
     /// Returns the router holding this backend's tools.
     fn tools(&self) -> &ToolRouter<Self>;

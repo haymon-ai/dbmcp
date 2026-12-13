@@ -27,4 +27,16 @@ impl Mode {
             (false, false) => Self::ReadWriteUnpinned,
         }
     }
+
+    /// Returns whether the mode registers no `write` tool.
+    #[must_use]
+    pub const fn read_only(self) -> bool {
+        matches!(self, Self::ReadOnlyPinned | Self::ReadOnlyUnpinned)
+    }
+
+    /// Returns whether requests carry no `database` parameter.
+    #[must_use]
+    pub const fn pinned(self) -> bool {
+        matches!(self, Self::ReadOnlyPinned | Self::ReadWritePinned)
+    }
 }

@@ -13,6 +13,7 @@ use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
+use sailfish::TemplateSimple;
 
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
@@ -20,18 +21,17 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
-const INSTRUCTIONS_READ_ONLY_UNPINNED: &str = include_str!("../assets/instructions/read-only.unpinned.md");
-const INSTRUCTIONS_READ_WRITE_PINNED: &str = include_str!("../assets/instructions/read-write.pinned.md");
-const INSTRUCTIONS_READ_WRITE_UNPINNED: &str = include_str!("../assets/instructions/read-write.unpinned.md");
+/// Server instructions for one mode, rendered from `templates/server/instructions.md`.
+#[derive(TemplateSimple)]
+#[template(path = "server/instructions.md")]
+struct Instructions {
+    mode: Mode,
+}
 
-const fn build_instructions(mode: Mode) -> &'static str {
-    match mode {
-        Mode::ReadOnlyPinned => INSTRUCTIONS_READ_ONLY_PINNED,
-        Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY_UNPINNED,
-        Mode::ReadWritePinned => INSTRUCTIONS_READ_WRITE_PINNED,
-        Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE_UNPINNED,
-    }
+fn build_instructions(mode: Mode) -> String {
+    Instructions { mode }
+        .render_once()
+        .expect("instructions template renders")
 }
 
 /// Builds the tools for the server mode.
@@ -68,7 +68,7 @@ pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
-    instructions: &'static str,
+    instructions: String,
     tools: ToolRouter<Self>,
 }
 
@@ -150,8 +150,8 @@ impl PostgresBackend {
 }
 
 impl Backend for PostgresBackend {
-    fn instructions(&self) -> &'static str {
-        self.instructions
+    fn instructions(&self) -> &str {
+        &self.instructions
     }
 
     fn tools(&self) -> &ToolRouter<Self> {

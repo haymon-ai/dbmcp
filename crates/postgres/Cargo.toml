@@ -16,6 +16,7 @@ dbmcp-truncate = { workspace = true }
 dbmcp-types = { workspace = true }
 moka = { workspace = true }
 rmcp = { workspace = true }
+sailfish = { workspace = true }
 schemars = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }

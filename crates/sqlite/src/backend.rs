@@ -9,20 +9,24 @@ use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
+use sailfish::TemplateSimple;
 
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
 
-const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-only.md");
-const INSTRUCTIONS_READ_WRITE: &str = include_str!("../assets/instructions/read-write.md");
+/// Server instructions for one mode, rendered from `templates/server/instructions.md`.
+#[derive(TemplateSimple)]
+#[template(path = "server/instructions.md")]
+struct Instructions {
+    mode: Mode,
+}
 
-const fn build_instructions(mode: Mode) -> &'static str {
-    match mode {
-        Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY,
-        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE,
-    }
+fn build_instructions(mode: Mode) -> String {
+    Instructions { mode }
+        .render_once()
+        .expect("instructions template renders")
 }
 
 /// Builds the tools, without `write` in read-only mode.
@@ -49,7 +53,7 @@ pub struct SqliteBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
-    instructions: &'static str,
+    instructions: String,
     tools: ToolRouter<Self>,
 }
 
@@ -127,8 +131,8 @@ impl SqliteBackend {
 }
 
 impl Backend for SqliteBackend {
-    fn instructions(&self) -> &'static str {
-        self.instructions
+    fn instructions(&self) -> &str {
+        &self.instructions
     }
 
     fn tools(&self) -> &ToolRouter<Self> {
@@ -248,10 +252,8 @@ mod tests {
 
     #[tokio::test]
     async fn instructions_match_read_only_mode() {
-        let read_write = backend(false).instructions();
-        assert!(read_write.contains("`write`"));
-        let read_only = backend(true).instructions();
-        assert!(!read_only.contains("`write`"));
+        assert!(backend(false).instructions().contains("`write`"));
+        assert!(!backend(true).instructions().contains("`write`"));
     }
 
     #[tokio::test]
