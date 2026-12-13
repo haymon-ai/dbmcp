@@ -193,7 +193,7 @@
       "format": "number"
     },
     {
-      "name": "DBMCP_DB_READ_ONLY",
+      "name": "DBMCP_DB_READONLY",
       "description": "Enable read-only mode",
       "format": "boolean",
       "default": "true"

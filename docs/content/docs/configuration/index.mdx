@@ -36,7 +36,7 @@ The `master` URL tracks the latest schema; replace `master` with a release tag s
 | [`database.ssl_cert`](/features/database) | `DBMCP_DB_SSL_CERT` | — |
 | [`database.ssl_key`](/features/database) | `DBMCP_DB_SSL_KEY` | — |
 | [`database.ssl_verify_cert`](/features/database) | `DBMCP_DB_SSL_VERIFY_CERT` | `true` |
-| [`database.read_only`](/security/read-only) | `DBMCP_DB_READ_ONLY` | `true` |
+| [`database.readonly`](/security/read-only) | `DBMCP_DB_READONLY` | `true` |
 | [`database.max_pool_size`](/features/database) | `DBMCP_DB_MAX_POOL_SIZE` | `5` |
 | [`database.connection_timeout`](/features/database) | `DBMCP_DB_CONNECTION_TIMEOUT` | — |
 | [`database.query_timeout`](/features/query-timeouts) | `DBMCP_DB_QUERY_TIMEOUT` | `30` |
@@ -120,7 +120,7 @@ Every `DBMCP_*` environment variable name is unchanged, so each removed flag map
 | `--db-ssl-cert` | `DBMCP_DB_SSL_CERT` | `database.ssl_cert` |
 | `--db-ssl-key` | `DBMCP_DB_SSL_KEY` | `database.ssl_key` |
 | `--db-ssl-verify-cert` | `DBMCP_DB_SSL_VERIFY_CERT` | `database.ssl_verify_cert` |
-| `--db-read-only` | `DBMCP_DB_READ_ONLY` | `database.read_only` |
+| `--db-read-only` | `DBMCP_DB_READONLY` | `database.readonly` |
 | `--db-max-pool-size` | `DBMCP_DB_MAX_POOL_SIZE` | `database.max_pool_size` |
 | `--db-connection-timeout` | `DBMCP_DB_CONNECTION_TIMEOUT` | `database.connection_timeout` |
 | `--db-query-timeout` | `DBMCP_DB_QUERY_TIMEOUT` | `database.query_timeout` |

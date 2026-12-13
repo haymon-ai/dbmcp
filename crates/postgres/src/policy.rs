@@ -136,7 +136,7 @@ impl PostgresBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
     /// mode, the reason the column rules stopped the statement, or the
     /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
@@ -148,7 +148,7 @@ impl PostgresBackend {
         database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        let admitted = ruled.admit(access, self.connection.read_only())?;
+        let admitted = ruled.admit(access, self.connection.readonly())?;
         let ran = self
             .connection
             .with_connection(sql, database, timeout_secs, access == Access::Write, async |conn| {

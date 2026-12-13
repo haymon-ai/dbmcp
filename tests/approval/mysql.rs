@@ -12,7 +12,7 @@ use dbmcp_types::database;
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
 fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
     let mode = Mode {
-        readonly: database.read_only,
+        readonly: database.readonly,
         pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
@@ -24,7 +24,7 @@ fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
-fn server(read_only: bool, pinned: bool) -> Server<MysqlBackend> {
+fn server(readonly: bool, pinned: bool) -> Server<MysqlBackend> {
     let database = database::Config {
         backend: database::Backend::Mysql,
         host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
@@ -33,7 +33,7 @@ fn server(read_only: bool, pinned: bool) -> Server<MysqlBackend> {
             .parse()
             .expect("DBMCP_DB_PORT must be a valid port number"),
         name: pinned.then(|| "app".into()),
-        read_only,
+        readonly,
         ..database::Config::default()
     };
     Server::new(new_backend(&database, Privacy::default()))
@@ -62,10 +62,10 @@ async fn test_server_info_read_write_unpinned() {
 }
 
 #[tokio::test]
-async fn test_server_info_read_only_pinned() {
+async fn test_server_info_readonly_pinned() {
     common::run_with_client(server(true, true), |peer| async move {
         let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_read_only_pinned", info, {
+        insta::assert_json_snapshot!("server_info_readonly_pinned", info, {
             ".serverInfo.version" => "[version]"
         });
     })
@@ -73,10 +73,10 @@ async fn test_server_info_read_only_pinned() {
 }
 
 #[tokio::test]
-async fn test_server_info_read_only_unpinned() {
+async fn test_server_info_readonly_unpinned() {
     common::run_with_client(server(true, false), |peer| async move {
         let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_read_only_unpinned", info, {
+        insta::assert_json_snapshot!("server_info_readonly_unpinned", info, {
             ".serverInfo.version" => "[version]"
         });
     })
@@ -102,19 +102,19 @@ async fn test_list_tools_read_write_unpinned() {
 }
 
 #[tokio::test]
-async fn test_list_tools_read_only_pinned() {
+async fn test_list_tools_readonly_pinned() {
     common::run_with_client(server(true, true), |peer| async move {
         let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_read_only_pinned", tools);
+        insta::assert_json_snapshot!("list_tools_readonly_pinned", tools);
     })
     .await;
 }
 
 #[tokio::test]
-async fn test_list_tools_read_only_unpinned() {
+async fn test_list_tools_readonly_unpinned() {
     common::run_with_client(server(true, false), |peer| async move {
         let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_read_only_unpinned", tools);
+        insta::assert_json_snapshot!("list_tools_readonly_unpinned", tools);
     })
     .await;
 }

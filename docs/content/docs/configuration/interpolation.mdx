@@ -3,7 +3,7 @@ title: Interpolation and secrets
 description: Reference environment variables with ${} and keep secrets out of config files
 ---
 
-Every string **value** in the config file is `${}`-interpolated before it is cast to its type, using the syntax below. Keys are never interpolated. Because casting happens afterwards, `port: ${DB_PORT}` and `read_only: ${READ_ONLY}` work.
+Every string **value** in the config file is `${}`-interpolated before it is cast to its type, using the syntax below. Keys are never interpolated. Because casting happens afterwards, `port: ${DB_PORT}` and `readonly: ${READONLY}` work.
 
 | Syntax | Result |
 |--------|--------|

@@ -299,9 +299,9 @@ impl Resolver<'_> {
             ssl_verify_cert: self
                 .bool(registry::DB_SSL_VERIFY_CERT)
                 .unwrap_or(database::Config::DEFAULT_SSL_VERIFY_CERT),
-            read_only: self
-                .bool(registry::DB_READ_ONLY)
-                .unwrap_or(database::Config::DEFAULT_READ_ONLY),
+            readonly: self
+                .bool(registry::DB_READONLY)
+                .unwrap_or(database::Config::DEFAULT_READONLY),
             max_pool_size: self
                 .int(registry::DB_MAX_POOL_SIZE)
                 .unwrap_or(database::Config::DEFAULT_MAX_POOL_SIZE),
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(loaded.log_level, LogLevel::Info);
         assert_eq!(loaded.config.database.backend, database::Backend::Mysql);
         assert_eq!(loaded.config.database.port, 3306);
-        assert!(loaded.config.database.read_only);
+        assert!(loaded.config.database.readonly);
         assert!(loaded.config.http.is_none() && loaded.config.ssh.is_none());
         assert_eq!(
             loaded.config.privacy.map(|privacy| privacy.mode),
@@ -740,7 +740,7 @@ mod tests {
                 "database.host" => db.host.clone().into(),
                 "database.ssl" => db.ssl.into(),
                 "database.ssl_verify_cert" => db.ssl_verify_cert.into(),
-                "database.read_only" => db.read_only.into(),
+                "database.readonly" => db.readonly.into(),
                 "database.max_pool_size" => db.max_pool_size.into(),
                 "database.query_timeout" => db.query_timeout.into(),
                 "database.page_size" => db.page_size.into(),
@@ -1171,12 +1171,12 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "database:\n  port: ${PORT}\n  read_only: \"\"\n  charset: ${NOPE}\n",
+                "database:\n  port: ${PORT}\n  readonly: \"\"\n  charset: ${NOPE}\n",
             )
             .ok();
         let db = &loaded.config.database;
         assert_eq!(db.port, 3306, "an unset variable falls back to the default");
-        assert!(db.read_only);
+        assert!(db.readonly);
         assert_eq!(db.charset.as_deref(), Some(""), "strings keep the empty value");
         assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
 
@@ -1191,13 +1191,13 @@ mod tests {
     fn env_type_errors_name_path_and_source_without_the_value() {
         let error = Fixture::new()
             .env("DBMCP_DB_PORT", "abc-secret")
-            .env("DBMCP_DB_READ_ONLY", "on")
+            .env("DBMCP_DB_READONLY", "on")
             .err();
         assert_eq!(
             error,
             "invalid settings:\n  \
              - DBMCP_DB_PORT: database.port: expected non-negative integer, found string\n  \
-             - DBMCP_DB_READ_ONLY: database.read_only: expected boolean (true/false/1/0/t/f), found string"
+             - DBMCP_DB_READONLY: database.readonly: expected boolean (true/false/1/0/t/f), found string"
         );
         assert!(!error.contains("abc-secret"));
     }

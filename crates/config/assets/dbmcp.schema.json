@@ -146,7 +146,7 @@
           ],
           "default": true
         },
-        "read_only": {
+        "readonly": {
           "description": "Block write operations.",
           "type": [
             "boolean",

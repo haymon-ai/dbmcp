@@ -20,7 +20,7 @@ use std::assert_matches;
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
 fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
     let mode = Mode {
-        readonly: database.read_only,
+        readonly: database.readonly,
         pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
@@ -30,16 +30,16 @@ fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
 }
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
-fn server(read_only: bool) -> Server<SqliteBackend> {
-    server_with_privacy(read_only, None)
+fn server(readonly: bool) -> Server<SqliteBackend> {
+    server_with_privacy(readonly, None)
 }
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
-fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Server<SqliteBackend> {
+fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server<SqliteBackend> {
     let database = database::Config {
         backend: database::Backend::Sqlite,
         name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
-        read_only,
+        readonly,
         ..database::Config::default()
     };
     Server::new(new_backend(
@@ -89,10 +89,10 @@ async fn test_server_info_read_write() {
 }
 
 #[tokio::test]
-async fn test_server_info_read_only() {
+async fn test_server_info_readonly() {
     common::run_with_client(server(true), |peer| async move {
         let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_read_only", info, {
+        insta::assert_json_snapshot!("server_info_readonly", info, {
             ".serverInfo.version" => "[version]"
         });
     })
@@ -109,10 +109,10 @@ async fn test_list_tools_read_write() {
 }
 
 #[tokio::test]
-async fn test_list_tools_read_only() {
+async fn test_list_tools_readonly() {
     common::run_with_client(server(true), |peer| async move {
         let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_read_only", tools);
+        insta::assert_json_snapshot!("list_tools_readonly", tools);
     })
     .await;
 }

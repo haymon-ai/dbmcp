@@ -13,7 +13,7 @@ Claude Code sets `CLAUDECODE=1`; else Codex (ask if unsure). No plugin tools: ne
 
 ## Config file
 
-Absolute paths; if it exists, change only the asked keys, keep the rest (`privacy.*`, `ssh.*`, TLS, `read_only`); print the path.
+Absolute paths; if it exists, change only the asked keys, keep the rest (`privacy.*`, `ssh.*`, TLS, `readonly`); print the path.
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/haymon-ai/dbmcp/v0.24.0/crates/config/assets/dbmcp.schema.json
@@ -67,4 +67,4 @@ Docs: https://dbmcp.haymon.ai/configuration/errors
 
 - Never ask for a secret in chat or read a secret file into context (no `cat`/`echo`/`printenv`/masks); presence only: `grep -Eq '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*[=:][[:space:]]*[^[:space:]#]' <.env>`. YAML holds no secret and no `${VAR:?}` for one, even when asked: set each by its env name in the Password field or env file, which beat the YAML (`database.password` → `DBMCP_DB_PASSWORD`, `ssh.password` → `DBMCP_SSH_PASSWORD`, `ssh.key_passphrase` → `DBMCP_SSH_KEY_PASSPHRASE`, `http.auth_token` → `DBMCP_HTTP_AUTH_TOKEN`, `privacy.key` → `DBMCP_PRIVACY_KEY`).
 - Pasted secret: never repeat or store it; say it is in the transcript; rotate it.
-- Never loosen `database.read_only`, `privacy.*`, `database.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth, nor turn telemetry on or redirect it (`telemetry.mode: otlp`, removing an `off`, any other `telemetry.*`), unless the user's own message asks for that exact change (a "Yes" to the Telemetry question above counts for `otlp` only); never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`read_only: false` lets every MCP client write and run DDL.").
+- Never loosen `database.readonly`, `privacy.*`, `database.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth, nor turn telemetry on or redirect it (`telemetry.mode: otlp`, removing an `off`, any other `telemetry.*`), unless the user's own message asks for that exact change (a "Yes" to the Telemetry question above counts for `otlp` only); never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`readonly: false` lets every MCP client write and run DDL.").

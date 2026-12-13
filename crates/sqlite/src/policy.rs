@@ -72,7 +72,7 @@ impl SqliteBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
     /// mode, the reason the column rules stopped the statement, or the
     /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
@@ -83,13 +83,13 @@ impl SqliteBackend {
         timeout_secs: u64,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
-        let read_only = self.connection.read_only();
-        let admitted = ruled.admit(access, read_only)?;
+        let readonly = self.connection.readonly();
+        let admitted = ruled.admit(access, readonly)?;
         let policy = ruled.policy();
         let ran = self
             .connection
             .with_connection(sql, None, timeout_secs, access == Access::Write, async |conn| {
-                Stop::split(run(conn, read_only, policy, sql, access, &mut |row| window.push(row)).await)
+                Stop::split(run(conn, readonly, policy, sql, access, &mut |row| window.push(row)).await)
             })
             .await;
         Ok(admitted.finish(ran, window).await?)
@@ -99,14 +99,14 @@ impl SqliteBackend {
 /// Plans and executes one statement inside a transaction on `conn`.
 async fn run<'c>(
     conn: &mut sqlx::SqliteConnection,
-    read_only: bool,
+    readonly: bool,
     config: &'c privacy::Config,
     sql: &str,
     access: Access,
     sink: &mut (impl FnMut(Value) + Send),
 ) -> Result<Run<'c>, Stop> {
     // A file opened read-only needs no pragma; `before_acquire` switches it off again.
-    if access == Access::Read && !read_only {
+    if access == Access::Read && !readonly {
         queries::session::query_only(&mut *conn, true).await?;
     }
     let mut tx = queries::policy::begin(conn, access).await?;
@@ -399,7 +399,7 @@ mod tests {
     /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
     fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
         let mode = Mode {
-            readonly: database.read_only,
+            readonly: database.readonly,
             pinned: database.name.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),
@@ -470,17 +470,17 @@ mod tests {
     }
 
     /// Builds a backend on a fresh in-memory database holding [`SETUP`] when writable.
-    async fn backend(read_only: bool, privacy: privacy::Config) -> SqliteBackend {
+    async fn backend(readonly: bool, privacy: privacy::Config) -> SqliteBackend {
         let backend = new_backend(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
-                read_only,
+                readonly,
                 ..database::Config::default()
             },
             Privacy::from_config(Some(&privacy)).expect("privacy builds"),
         );
-        if !read_only {
+        if !readonly {
             sqlx::raw_sql(SETUP)
                 .execute(&backend.connection.pool(None).await)
                 .await
@@ -833,10 +833,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn writes_are_refused_in_read_only_mode() {
+    async fn writes_are_refused_in_readonly_mode() {
         let backend = backend(true, rules_config()).await;
         let error = write(&backend, "CREATE TABLE t (a)").await.expect_err("read-only");
-        assert_eq!(error.to_string(), SqlError::ReadOnlyViolation.to_string());
+        assert_eq!(error.to_string(), SqlError::ReadonlyViolation.to_string());
     }
 
     #[tokio::test]

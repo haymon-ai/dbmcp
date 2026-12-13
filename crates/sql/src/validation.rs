@@ -54,7 +54,7 @@ pub enum StatementKind {
 pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlError> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
-        return Err(SqlError::ReadOnlyViolation);
+        return Err(SqlError::ReadonlyViolation);
     }
     if has_nul(sql, dialect) {
         return Err(SqlError::UnreadableCharacter);
@@ -73,7 +73,7 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
     }
 
     // Must be exactly one statement
-    let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadOnlyViolation)?;
+    let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadonlyViolation)?;
 
     classify(&stmt, trimmed, dialect, true)
 }
@@ -204,7 +204,7 @@ fn classify(stmt: &Statement, sql: &str, dialect: Dialect, runs: bool) -> Result
         Statement::ExplainTable { .. } => Ok(StatementKind::NonSelect),
         Statement::Use(_) => Err(SqlError::UseBlocked),
         Statement::Pragma { .. } => Err(SqlError::PragmaBlocked),
-        _ => Err(SqlError::ReadOnlyViolation),
+        _ => Err(SqlError::ReadonlyViolation),
     }
 }
 
@@ -424,7 +424,7 @@ impl Visitor for DataModifyingQueryChecker {
         if !std::mem::replace(&mut self.nested, true) || matches!(stmt, Statement::Query(_)) {
             ControlFlow::Continue(())
         } else {
-            ControlFlow::Break(SqlError::ReadOnlyViolation)
+            ControlFlow::Break(SqlError::ReadonlyViolation)
         }
     }
 
@@ -440,7 +440,7 @@ impl Visitor for DataModifyingQueryChecker {
     fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<Self::Break> {
         // `SELECT ... INTO new_table` creates a table on PostgreSQL.
         if select.into.is_some() {
-            return ControlFlow::Break(SqlError::ReadOnlyViolation);
+            return ControlFlow::Break(SqlError::ReadonlyViolation);
         }
         ControlFlow::Continue(())
     }
@@ -754,7 +754,7 @@ mod tests {
         assert!(
             !matches!(
                 validate_read("SHOW DATABASES", Dialect::Postgres),
-                Err(SqlError::ReadOnlyViolation)
+                Err(SqlError::ReadonlyViolation)
             ),
             "SHOW DATABASES should not be classified as a write"
         );
@@ -1154,7 +1154,7 @@ mod tests {
     fn test_set_statement_blocked() {
         assert_matches!(
             validate_read("SET @var = 1", Dialect::Mysql),
-            Err(SqlError::ReadOnlyViolation)
+            Err(SqlError::ReadonlyViolation)
         );
     }
 
@@ -1183,7 +1183,7 @@ mod tests {
     }
 
     #[test]
-    fn read_only_violation_all_dialects() {
+    fn readonly_violation_all_dialects() {
         for sql in [
             "INSERT INTO users VALUES (1)",
             "UPDATE users SET name = 'x'",
@@ -1199,7 +1199,7 @@ mod tests {
                 let result = validate_read(sql, dialect);
                 assert_matches!(
                     result,
-                    Err(SqlError::ReadOnlyViolation),
+                    Err(SqlError::ReadonlyViolation),
                     "{dialect:?} should refuse {sql:?}: {result:?}"
                 );
             }
@@ -1272,7 +1272,7 @@ mod tests {
         let result = validate_read("COPY users TO '/tmp/out.csv'", Dialect::Postgres);
         assert_matches!(
             result,
-            Err(SqlError::ReadOnlyViolation),
+            Err(SqlError::ReadonlyViolation),
             "Postgres COPY TO should be blocked: {result:?}"
         );
     }
@@ -1361,7 +1361,7 @@ mod tests {
                 // Some dialects can't parse every form; a parse error is also a rejection.
                 assert!(result.is_err(), "{name} should block {sql:?}, got {result:?}");
                 assert!(
-                    !matches!(result, Err(SqlError::ReadOnlyViolation)),
+                    !matches!(result, Err(SqlError::ReadonlyViolation)),
                     "{name} should flag the function in {sql:?}"
                 );
             }
@@ -1690,8 +1690,8 @@ mod tests {
         ] {
             assert_matches!(
                 validate_read(sql, Dialect::Postgres),
-                Err(SqlError::ReadOnlyViolation),
-                "expected ReadOnlyViolation for {sql:?}"
+                Err(SqlError::ReadonlyViolation),
+                "expected ReadonlyViolation for {sql:?}"
             );
         }
     }
@@ -1734,7 +1734,7 @@ mod tests {
             for sql in ["DELETE FROM users", "UPDATE users SET admin = true", "DROP TABLE users"] {
                 assert_matches!(
                     validate_explain(sql, dialect, true),
-                    Err(SqlError::ReadOnlyViolation),
+                    Err(SqlError::ReadonlyViolation),
                     "{dialect:?}: {sql:?}"
                 );
             }
@@ -1980,8 +1980,8 @@ mod tests {
         ] {
             assert_matches!(
                 validate_read(sql, Dialect::Postgres),
-                Err(SqlError::ReadOnlyViolation),
-                "expected ReadOnlyViolation for {sql:?}"
+                Err(SqlError::ReadonlyViolation),
+                "expected ReadonlyViolation for {sql:?}"
             );
         }
     }

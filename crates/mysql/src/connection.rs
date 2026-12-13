@@ -129,12 +129,12 @@ impl MysqlConnection {
         if let Some(timeout) = config.connection_timeout {
             pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
         }
-        let read_only = config.read_only;
+        let readonly = config.readonly;
         let backend = config.backend;
         pool_ops = pool_ops.after_connect(move |conn, _meta| {
             Box::pin(async move {
-                if read_only {
-                    queries::session::read_only(&mut *conn).await?;
+                if readonly {
+                    queries::session::readonly(&mut *conn).await?;
                 }
                 check_version(conn, backend).await;
                 Ok(())
@@ -207,8 +207,8 @@ impl Connection for MysqlConnection {
         self.config.query_timeout
     }
 
-    fn read_only(&self) -> bool {
-        self.config.read_only
+    fn readonly(&self) -> bool {
+        self.config.readonly
     }
 
     fn is_timeout(error: &sqlx::Error) -> bool {

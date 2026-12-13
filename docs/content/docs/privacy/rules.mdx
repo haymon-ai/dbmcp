@@ -283,7 +283,7 @@ On MySQL, a pruned plan runs with `explain_json_format_version` set to `1` for i
 
 ## Writes
 
-With `DBMCP_DB_READ_ONLY=false`, `write` is checked like a read, and the rows of `RETURNING` are rewritten like query rows. A write must also not copy ruled values into a column that is not ruled the same way, which would launder them:
+With `DBMCP_DB_READONLY=false`, `write` is checked like a read, and the rows of `RETURNING` are rewritten like query rows. A write must also not copy ruled values into a column that is not ruled the same way, which would launder them:
 
 - A target column fed by a ruled column needs a rule with the same operator and entity, and the ruled column must pass through unchanged. An unruled target, or one ruled differently, is refused.
 - A computed value over a ruled column (see [Derived columns](#derived-columns)) is laundering into any target, whatever its rule: stored, it would later read back as a plain column, not as the placeholder. `UPDATE users SET note = IF(email LIKE '%.de', NULL, 'x')` is refused even when `note` carries `email`'s rule; `INSERT INTO copy (email) SELECT email FROM users` passes when `copy.email` does. A column written by several clauses (an upsert's conflict clause, `MERGE` branches) counts as computed when one clause writes a constant or `DEFAULT` beside a plain copy, so `INSERT INTO copy (id, email) SELECT id, email FROM users ON CONFLICT (id) DO UPDATE SET email = DEFAULT` is refused too, as is `UPDATE users SET phone = trim(phone)`.

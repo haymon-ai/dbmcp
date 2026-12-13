@@ -150,14 +150,14 @@ impl<'p> Ruled<'p> {
 
     /// Lets a statement with `access` run under the column rules.
     ///
-    /// `read_only` is the connection's read-only mode.
+    /// `readonly` is the connection's read-only mode.
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadOnlyViolation`] for a write in read-only mode.
-    pub fn admit(self, access: Access, read_only: bool) -> Result<Admitted<'p>, SqlError> {
-        if access == Access::Write && read_only {
-            return Err(SqlError::ReadOnlyViolation);
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only mode.
+    pub fn admit(self, access: Access, readonly: bool) -> Result<Admitted<'p>, SqlError> {
+        if access == Access::Write && readonly {
+            return Err(SqlError::ReadonlyViolation);
         }
         Ok(Admitted {
             redactor: self.redactor,
@@ -394,7 +394,7 @@ mod tests {
         let write = ruled(&config, &redactor)
             .admit(Access::Write, true)
             .expect_err("read-only");
-        assert_matches!(write, SqlError::ReadOnlyViolation, "{write}");
+        assert_matches!(write, SqlError::ReadonlyViolation, "{write}");
         assert!(ruled(&config, &redactor).admit(Access::Read, true).is_ok());
         assert!(ruled(&config, &redactor).admit(Access::Write, false).is_ok());
     }

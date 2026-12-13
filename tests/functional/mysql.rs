@@ -27,7 +27,7 @@ use std::assert_matches;
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
 fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
     let mode = Mode {
-        readonly: database.read_only,
+        readonly: database.readonly,
         pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
@@ -60,7 +60,7 @@ async fn server_version() -> Line {
     Line::parse(version).unwrap_or_else(|| panic!("unparsable VERSION(): {version}"))
 }
 
-fn base_db_config(read_only: bool) -> database::Config {
+fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
         backend: database_backend(),
         host: std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
@@ -71,17 +71,17 @@ fn base_db_config(read_only: bool) -> database::Config {
         user: std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| "root".into()),
         password: std::env::var("DBMCP_DB_PASSWORD").ok().map(Into::into),
         name: Some("app".into()),
-        read_only,
+        readonly,
         ..database::Config::default()
     }
 }
 
 /// Builds a backend; a pinned one serves `app` and refuses any other database.
-fn backend(read_only: bool, pinned: bool, page_size: u16) -> MysqlBackend {
+fn backend(readonly: bool, pinned: bool, page_size: u16) -> MysqlBackend {
     backend_with(&database::Config {
         page_size,
         name: pinned.then(|| "app".into()),
-        ..base_db_config(read_only)
+        ..base_db_config(readonly)
     })
 }
 
@@ -580,15 +580,15 @@ async fn read_refuses_unsafe_sql() {
         (
             "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
             "app",
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
         ),
         (
             "INSERT INTO events (name) VALUES ('hack')",
             "analytics",
-            SqlError::ReadOnlyViolation,
+            SqlError::ReadonlyViolation,
         ),
-        ("", "app", SqlError::ReadOnlyViolation),
-        ("   \t\n  ", "app", SqlError::ReadOnlyViolation),
+        ("", "app", SqlError::ReadonlyViolation),
+        ("   \t\n  ", "app", SqlError::ReadonlyViolation),
         ("SELECT 1; DROP TABLE users", "app", SqlError::MultiStatement),
         ("SELECT LOAD_FILE('/etc/passwd')", "app", SqlError::LoadFileBlocked),
         (
@@ -933,8 +933,8 @@ async fn test_explain_query_select() {
 
 #[tokio::test]
 async fn test_explain_query_analyze_write_blocked() {
-    for read_only in [true, false] {
-        let response = backend(read_only, true, database::Config::DEFAULT_PAGE_SIZE)
+    for readonly in [true, false] {
+        let response = backend(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
                 PinnedExplainRequest {
                     query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
@@ -946,7 +946,7 @@ async fn test_explain_query_analyze_write_blocked() {
             .await;
         assert!(
             response.is_err(),
-            "Expected error for EXPLAIN ANALYZE on write statement (read_only={read_only})"
+            "Expected error for EXPLAIN ANALYZE on write statement (readonly={readonly})"
         );
     }
 }
@@ -1013,8 +1013,8 @@ async fn test_explain_query_analyze() {
 #[tokio::test]
 async fn test_explain_query_plain_write_blocked() {
     // Every EXPLAIN runs in a read-only transaction, which rejects write statements.
-    for read_only in [true, false] {
-        let response = backend(read_only, true, database::Config::DEFAULT_PAGE_SIZE)
+    for readonly in [true, false] {
+        let response = backend(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
                 PinnedExplainRequest {
                     query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
@@ -1025,13 +1025,13 @@ async fn test_explain_query_plain_write_blocked() {
             .await;
         assert!(
             response.is_err(),
-            "Plain EXPLAIN of a write statement must be rejected (read_only={read_only})"
+            "Plain EXPLAIN of a write statement must be rejected (readonly={readonly})"
         );
     }
 }
 
 #[tokio::test]
-async fn test_explain_query_multi_statement_blocked_read_only() {
+async fn test_explain_query_multi_statement_blocked_readonly() {
     let backend = backend(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = backend
@@ -1595,7 +1595,7 @@ async fn test_read_query_with_comments() {
 }
 
 #[tokio::test]
-async fn test_explain_query_analyze_select_allowed_in_read_only() {
+async fn test_explain_query_analyze_select_allowed_in_readonly() {
     let response = backend(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .explain(
             PinnedExplainRequest {
@@ -5244,7 +5244,7 @@ async fn test_read_float_column_full_range() {
 }
 
 #[tokio::test]
-async fn test_read_only_rejects_side_effecting_functions() {
+async fn test_readonly_rejects_side_effecting_functions() {
     let writer = backend(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "DROP FUNCTION IF EXISTS ro_probe_writer",
@@ -5314,14 +5314,14 @@ async fn test_read_only_rejects_side_effecting_functions() {
 }
 
 #[tokio::test]
-async fn test_read_only_session_per_connection() {
+async fn test_readonly_session_per_connection() {
     // MariaDB names the variable `tx_read_only` before 11.1.
     let variable = match database_backend() {
         database::Backend::Mariadb if server_version().await < Line::new(11, 1) => "tx_read_only",
         _ => "transaction_read_only",
     };
-    for (read_only, expected) in [(true, 1), (false, 0)] {
-        let backend = backend(read_only, false, database::Config::DEFAULT_PAGE_SIZE);
+    for (readonly, expected) in [(true, 1), (false, 0)] {
+        let backend = backend(readonly, false, database::Config::DEFAULT_PAGE_SIZE);
         for database in ["app", "analytics"] {
             let rows = backend
                 .read(
@@ -5335,7 +5335,7 @@ async fn test_read_only_session_per_connection() {
                 .unwrap_or_else(|e| panic!("read {variable}: {e:?}"));
             assert_eq!(
                 rows.rows[0]["ro"], expected,
-                "session read-only on {database} (read_only={read_only})"
+                "session read-only on {database} (readonly={readonly})"
             );
         }
     }

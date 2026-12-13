@@ -253,7 +253,7 @@ mod tests {
             self.timeout_secs
         }
 
-        fn read_only(&self) -> bool {
+        fn readonly(&self) -> bool {
             false
         }
 

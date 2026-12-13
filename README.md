@@ -207,7 +207,7 @@ There are no per-setting flags. Booleans accept `true`/`false`, `1`/`0`, `t`/`f`
 - **[Configuration reference](https://dbmcp.haymon.ai/configuration)** — every setting with its YAML key, env var, type, and default, plus [Migrating from CLI flags](https://dbmcp.haymon.ai/configuration#migrating-from-cli-flags)
 - **[Config File](https://dbmcp.haymon.ai/configuration/config-files)** — file schema, `${}` interpolation, env file format, path resolution, Docker, and error output
 
-> **Security note**: Read-only mode is on by default (`DBMCP_DB_READ_ONLY=true`). The default HTTP `Origin` allowlist accepts browser pages from **any port** on `localhost`/`127.0.0.1`/`[::1]`; on shared or development machines, set `DBMCP_HTTP_AUTH_TOKEN` or narrow `DBMCP_HTTP_ALLOWED_ORIGINS` to the explicit origins you trust (e.g. `http://localhost:5173`).
+> **Security note**: Read-only mode is on by default (`DBMCP_DB_READONLY=true`). The default HTTP `Origin` allowlist accepts browser pages from **any port** on `localhost`/`127.0.0.1`/`[::1]`; on shared or development machines, set `DBMCP_HTTP_AUTH_TOKEN` or narrow `DBMCP_HTTP_ALLOWED_ORIGINS` to the explicit origins you trust (e.g. `http://localhost:5173`).
 
 The SSH tunnel is MySQL/MariaDB/PostgreSQL only and uses an embedded SSH client (no `ssh` binary). `DBMCP_DB_HOST`/`DBMCP_DB_PORT` are resolved **by the SSH server**. With both a key and a password set, the key is tried first. See [SSH Tunnel](https://dbmcp.haymon.ai/features/ssh-tunnel) for host-key policies, limitations, and troubleshooting.
 

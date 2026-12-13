@@ -32,7 +32,7 @@ impl MysqlBackend {
     /// character or comment the server reads otherwise.
     /// Returns [`SqlError::ModeDependent`] under a session `sql_mode` or
     /// client charset that lexes quotes and escapes otherwise.
-    /// Returns [`SqlError::ReadOnlyViolation`] if `analyze` is true and
+    /// Returns [`SqlError::ReadonlyViolation`] if `analyze` is true and
     /// the query is a write statement.
     /// Returns [`SqlError::ColumnPolicy`] if `analyze` is true on `MariaDB`
     /// while column rules exist.
@@ -43,7 +43,7 @@ impl MysqlBackend {
     /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::MultiStatement`]: dbmcp_sql::SqlError::MultiStatement
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
-    /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn explain(
         &self,

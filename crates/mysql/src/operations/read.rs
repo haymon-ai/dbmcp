@@ -23,7 +23,7 @@ impl MysqlBackend {
     /// # Errors
     ///
     /// Returns an invalid-params error if [`resolve_timeout`] rejects `timeout`.
-    /// Returns [`SqlError::ReadOnlyViolation`] if the query is not
+    /// Returns [`SqlError::ReadonlyViolation`] if the query is not
     /// read-only, [`SqlError::UseBlocked`] for `USE`,
     /// [`SqlError::DiagnosticsBlocked`] for `SHOW WARNINGS` / `SHOW ERRORS`,
     /// [`SqlError::ExecutableCommentBlocked`] for `/*! … */` / `/*M! … */`,
@@ -37,7 +37,7 @@ impl MysqlBackend {
     /// [`SqlError::ExecutableCommentBlocked`]: dbmcp_sql::SqlError::ExecutableCommentBlocked
     /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`SqlError::Query`]: dbmcp_sql::SqlError::Query
-    /// [`SqlError::ReadOnlyViolation`]: dbmcp_sql::SqlError::ReadOnlyViolation
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn read(

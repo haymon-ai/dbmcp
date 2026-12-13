@@ -358,7 +358,7 @@ mod tests {
             .yaml("ssh:\n  port: 0\ndatabase:\n  pasword: x\n  backend: oracle\n")
             .env_file("# c\nDBMCP_DB_SSL=on\nDBMCP_DB_PAGE_SIZE=0\n")
             .env("DBMCP_TRANSPORT", "sse")
-            .env("DBMCP_DB_READ_ONLY", "on");
+            .env("DBMCP_DB_READONLY", "on");
         let env_file = inputs.env_path().display().to_string();
         let yaml = inputs.yaml_path();
         assert_eq!(
@@ -367,7 +367,7 @@ mod tests {
                 format!("{yaml}:2:9: ssh.port: must be at least 1"),
                 format!(
                     "{yaml}:4:3: database.pasword: unknown field; expected one of backend, host, port, user, \
-                     password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, read_only, \
+                     password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, \
                      max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, \
                      max_cell_chars, max_response_chars"
                 ),
@@ -376,8 +376,7 @@ mod tests {
                     "DBMCP_DB_SSL in {env_file}:2: database.ssl: expected boolean (true/false/1/0/t/f), found string"
                 ),
                 format!("DBMCP_DB_PAGE_SIZE in {env_file}:3: database.page_size: must be at least 1"),
-                "DBMCP_DB_READ_ONLY: database.read_only: expected boolean (true/false/1/0/t/f), found string"
-                    .to_owned(),
+                "DBMCP_DB_READONLY: database.readonly: expected boolean (true/false/1/0/t/f), found string".to_owned(),
                 "DBMCP_TRANSPORT: transport: expected one of stdio, http".to_owned(),
             ]
         );

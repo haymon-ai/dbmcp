@@ -367,7 +367,7 @@ impl MysqlBackend {
     /// Returns [`SqlError::MultiStatement`],
     /// [`SqlError::ExecutableCommentBlocked`], or
     /// [`SqlError::UnreadableCharacter`] for SQL the parser would read
-    /// unlike the server, [`SqlError::ReadOnlyViolation`] for a write in
+    /// unlike the server, [`SqlError::ReadonlyViolation`] for a write in
     /// read-only mode, the reason the column rules stopped the statement,
     /// or the [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
@@ -382,7 +382,7 @@ impl MysqlBackend {
         // sqlx always lets `MySQL` run several statements, and the parser
         // expands executable comments the server may skip.
         validate_single_statement(sql, self.dialect)?;
-        let admitted = ruled.admit(access, self.connection.read_only())?;
+        let admitted = ruled.admit(access, self.connection.readonly())?;
         let backend = self.config.backend;
         let ran = self
             .connection
