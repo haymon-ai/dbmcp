@@ -86,6 +86,10 @@ impl MysqlBackend {
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router for `mode`. No network I/O happens here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an instruction or tool description template fails to render.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         let dialect = match database.backend {

@@ -1,4 +1,4 @@
-//! The server mode: the switches, fixed at startup, that pick the tools and render their texts.
+//! Server mode: startup switches that pick the tools and render their texts.
 
 use crate::types::MAX_TIMEOUT_SECS;
 
