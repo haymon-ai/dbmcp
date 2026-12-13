@@ -17,9 +17,6 @@
 //! [`Source`]: the env layers' setting view (see [`layers::candidates`])
 //! > the last config file setting it.
 //!
-//! A set, removed `DBMCP_PII_*` name (see [`RENAMED`]) is an
-//! [`InputError`] naming its replacement.
-//!
 //! [`Kind`]: crate::registry::Kind
 //! [`files`]: super::files
 
@@ -36,7 +33,7 @@ use crate::choices;
 use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
 use crate::options::LoadOptions;
-use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, RENAMED, Raw, SETTINGS, Setting, TRANSPORT, Value};
+use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::source::Source;
 
 impl InputError {
@@ -184,15 +181,6 @@ fn check(
                 }),
             }
         }
-    }
-    // A removed `DBMCP_PII_*` name names its replacement instead of being ignored.
-    for &(old, setting) in RENAMED {
-        let new = setting.env.unwrap_or(setting.path);
-        errors.extend(layers::candidates(layers, old).map(|(.., source, _)| InputError {
-            from: source,
-            path: setting.path.to_owned(),
-            reason: format!("replaced by {new}"),
-        }));
     }
     if errors.is_empty() {
         return Ok(settings);
