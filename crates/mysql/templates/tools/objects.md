@@ -12,6 +12,6 @@ Metadata per kind with detail="full":
 - trigger: `schema`, `table`, `timing`, `events`, `activationLevel`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
 - function: `schema`, `language`, `arguments`, `returnType`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
 - procedure: `schema`, `language`, `arguments`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.
-<% if !mode.pinned { %>- database: names only; `search`, `detail` and `database` are rejected.
-<% } %>
+- database: names only<% if mode.pinned { %>, and only the pinned one; `search` and `detail` are rejected<% } else { %>; `search`, `detail` and `database` are rejected<% } %>.
+
 For several pages, keep kind, search and detail the same.

@@ -289,7 +289,7 @@ expression: tools
   {
     "name": "write",
     "title": "Write",
-    "description": "Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or SHOW use `read`. For plans use `explain`.\n\nLimits:\n- One statement per call.\n\nResults: `rowsAffected`, and the rows of a RETURNING clause. Add `RETURNING id` to get generated keys. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
+    "description": "Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or SHOW use `read`. For plans use `explain`.\n\nLimits:\n- One statement per call.\n\nResults: `rowsAffected`, and the rows of a RETURNING clause. There is no `lastInsertId`: add `RETURNING id` to get generated keys. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
     "inputSchema": {
       "type": "object",
       "properties": {

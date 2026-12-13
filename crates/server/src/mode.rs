@@ -15,7 +15,7 @@ pub struct Mode {
     pub pinned: bool,
     /// Column rules (`privacy.rules`) exist.
     pub rules: bool,
-    /// Values can come back masked: the privacy mode is not `none`.
+    /// Values can come back masked: global detection runs or column rules exist.
     pub masking: bool,
     /// The per-call `timeout` range, `None` when no value of it can help.
     pub timeout: Option<Timeout>,

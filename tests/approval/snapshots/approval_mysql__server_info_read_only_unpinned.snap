@@ -14,5 +14,5 @@ expression: info
     "description": "The privacy first MCP server for SQL databases.",
     "websiteUrl": "https://dbmcp.haymon.ai"
   },
-  "instructions": "A MySQL or MariaDB server. Use these tools for questions about its data and schema.\n\n- Call `objects` before you write SQL. Do not guess table or column names.\n- This server is read-only. It refuses every data or schema change. Tell the user; do not look for a way around it.\n"
+  "instructions": "A MySQL or MariaDB server. Use these tools for questions about its data and schema.\n\n- Call `objects` before you write SQL. Do not guess table or column names.\n- Tools use the active database. Pass `database` to target another.\n- This server is read-only. It refuses every data or schema change. Tell the user; do not look for a way around it.\n"
 }

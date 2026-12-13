@@ -46,10 +46,14 @@ impl Privacy {
         }
     }
 
-    /// Returns whether a redactor runs, so values can come back masked.
+    /// Returns whether values can come back masked: global detection runs or column rules exist.
     #[must_use]
-    pub const fn masks(&self) -> bool {
-        !matches!(self.0, State::Off)
+    pub fn masks(&self) -> bool {
+        match &self.0 {
+            State::Off => false,
+            State::Redact(redactor) => redactor.detects(),
+            State::Ruled(..) => true,
+        }
     }
 
     fn redactor(&self) -> Option<&Redactor> {
@@ -148,6 +152,23 @@ mod tests {
             let ruled = privacy.ruled().expect("section kept");
             assert_eq!(ruled.policy().rules.iter().count(), 1, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn masks_only_when_detection_runs_or_rules_exist() {
+        assert!(!Privacy::default().masks());
+        let full = Privacy::from_config(Some(&privacy::Config::default())).expect("builds");
+        assert!(full.masks());
+        let rules_mode = privacy::Config {
+            mode: privacy::Mode::Rules,
+            ..privacy::Config::default()
+        };
+        assert!(!Privacy::from_config(Some(&rules_mode)).expect("builds").masks());
+        let ruled = privacy::Config {
+            mode: privacy::Mode::Rules,
+            ..ruled()
+        };
+        assert!(Privacy::from_config(Some(&ruled)).expect("builds").masks());
     }
 
     #[test]

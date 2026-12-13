@@ -14,5 +14,5 @@ expression: info
     "description": "The privacy first MCP server for SQL databases.",
     "websiteUrl": "https://dbmcp.haymon.ai"
   },
-  "instructions": "A PostgreSQL server. Use these tools for questions about its data and schema, and to change them.\n\n- Call `objects` before you write SQL. Do not guess table or column names.\n"
+  "instructions": "A PostgreSQL server. Use these tools for questions about its data and schema, and to change them.\n\n- Call `objects` before you write SQL. Do not guess table or column names.\n- Tools use the active database. Pass `database` to target another.\n"
 }
