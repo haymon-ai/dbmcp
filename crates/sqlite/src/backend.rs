@@ -15,17 +15,13 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
 
-/// Backend-specific instructions for `SQLite` in read-write mode.
-const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
-
-/// Backend-specific instructions for `SQLite` in read-only mode.
 const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-only.md");
+const INSTRUCTIONS_READ_WRITE: &str = include_str!("../assets/instructions/read-write.md");
 
-/// Picks the instructions for the server mode.
 const fn build_instructions(mode: Mode) -> &'static str {
     match mode {
         Mode::ReadOnlyPinned | Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY,
-        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => INSTRUCTIONS,
+        Mode::ReadWritePinned | Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE,
     }
 }
 
@@ -72,11 +68,9 @@ impl SqliteBackend {
     ///
     /// Constructs the `SqliteConnection` (which builds the
     /// lazy pool) and the MCP tool router. No file I/O happens here.
-    ///
-    /// `mode` picks the registered tools and the instructions; read-only
-    /// enforcement on the connection still follows `database.read_only`.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+        let mode = Mode::new(database.read_only, database.name.is_some());
         Self {
             config: database.clone(),
             connection: SqliteConnection::new(database),
@@ -166,16 +160,14 @@ mod tests {
     }
 
     fn backend_with(read_only: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
-        let config = database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
-            read_only,
-            ..database::Config::default()
-        };
         SqliteBackend::new(
-            &config,
+            &database::Config {
+                backend: database::Backend::Sqlite,
+                name: Some(":memory:".into()),
+                read_only,
+                ..database::Config::default()
+            },
             Privacy::from_config(privacy).expect("privacy builds"),
-            Mode::new(config.read_only, config.name.is_some()),
         )
     }
 

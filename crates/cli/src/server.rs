@@ -1,6 +1,6 @@
 //! Server construction and process lifecycle helpers.
 //!
-//! [`serve`] builds the [`Privacy`] state and the server [`Mode`], starts the SSH tunnel when
+//! [`serve`] builds the [`Privacy`] state, starts the SSH tunnel when
 //! configured, maps the configured [`database::Backend`] onto its
 //! `MysqlBackend`, `PostgresBackend` or `SqliteBackend`, and serves it over
 //! the selected transport until the first shutdown signal from
@@ -12,7 +12,7 @@ use std::time::Duration;
 use dbmcp_mysql::MysqlBackend;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresBackend;
-use dbmcp_server::{Backend, ErrorContext, Mode, Server};
+use dbmcp_server::{Backend, ErrorContext, Server};
 use dbmcp_sql::support;
 use dbmcp_sqlite::SqliteBackend;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
@@ -96,8 +96,6 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         Ok(privacy) => privacy,
         Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
     };
-    // A SQLite file always sets `name`, so SQLite is always pinned.
-    let mode = Mode::new(config.database.read_only, config.database.name.is_some());
     let tunnel = match &config.ssh {
         None => None,
         Some(ssh) => match Tunnel::start(ssh, &config.database.host, config.database.port).await {
@@ -106,10 +104,10 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        database::Backend::Sqlite => run(config, telemetry, privacy, mode, tunnel, SqliteBackend::new).await,
-        database::Backend::Postgres => run(config, telemetry, privacy, mode, tunnel, PostgresBackend::new).await,
+        database::Backend::Sqlite => run(config, telemetry, privacy, tunnel, SqliteBackend::new).await,
+        database::Backend::Postgres => run(config, telemetry, privacy, tunnel, PostgresBackend::new).await,
         database::Backend::Mysql | database::Backend::Mariadb => {
-            run(config, telemetry, privacy, mode, tunnel, MysqlBackend::new).await
+            run(config, telemetry, privacy, tunnel, MysqlBackend::new).await
         }
     }
 }
@@ -119,9 +117,8 @@ async fn run<B: Backend>(
     config: &Config,
     telemetry: Telemetry,
     privacy: Privacy,
-    mode: Mode,
     tunnel: Option<TunnelHandle>,
-    factory: fn(&database::Config, Privacy, Mode) -> B,
+    factory: fn(&database::Config, Privacy) -> B,
 ) -> Result<(), ErrorKind> {
     let backend = {
         let mut database = config.database.clone();
@@ -130,7 +127,7 @@ async fn run<B: Backend>(
             database.host = local_addr.ip().to_string();
             database.port = local_addr.port();
         }
-        factory(&database, privacy, mode)
+        factory(&database, privacy)
     };
     let mut server = Server::new(backend);
     if let Some(tunnel) = &tunnel {

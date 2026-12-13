@@ -19,25 +19,17 @@ use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
-/// Backend-specific instructions for MySQL/MariaDB in read-write mode.
-const INSTRUCTIONS: &str = include_str!("../assets/instructions/default.md");
-
-/// Backend-specific instructions for MySQL/MariaDB in read-only mode.
-const INSTRUCTIONS_READ_ONLY: &str = include_str!("../assets/instructions/read-only.md");
-
-/// Backend-specific instructions when a database name is pinned.
-const INSTRUCTIONS_PINNED: &str = include_str!("../assets/instructions/default.pinned.md");
-
-/// Backend-specific instructions for read-only mode with a pinned database.
 const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
+const INSTRUCTIONS_READ_ONLY_UNPINNED: &str = include_str!("../assets/instructions/read-only.unpinned.md");
+const INSTRUCTIONS_READ_WRITE_PINNED: &str = include_str!("../assets/instructions/read-write.pinned.md");
+const INSTRUCTIONS_READ_WRITE_UNPINNED: &str = include_str!("../assets/instructions/read-write.unpinned.md");
 
-/// Picks the instructions for the server mode.
 const fn build_instructions(mode: Mode) -> &'static str {
     match mode {
-        Mode::ReadWriteUnpinned => INSTRUCTIONS,
-        Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY,
-        Mode::ReadWritePinned => INSTRUCTIONS_PINNED,
         Mode::ReadOnlyPinned => INSTRUCTIONS_READ_ONLY_PINNED,
+        Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY_UNPINNED,
+        Mode::ReadWritePinned => INSTRUCTIONS_READ_WRITE_PINNED,
+        Mode::ReadWriteUnpinned => INSTRUCTIONS_READ_WRITE_UNPINNED,
     }
 }
 
@@ -94,11 +86,9 @@ impl MysqlBackend {
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router. No network I/O happens here.
-    ///
-    /// `mode` picks the registered tools and the instructions; read-only
-    /// enforcement on the connection still follows `database.read_only`.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
+    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+        let mode = Mode::new(database.read_only, database.name.is_some());
         let dialect = match database.backend {
             database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
@@ -205,44 +195,38 @@ mod tests {
     }
 
     fn backend(read_only: bool) -> MysqlBackend {
-        let config = database::Config {
-            read_only,
-            ..base_config()
-        };
         MysqlBackend::new(
-            &config,
+            &database::Config {
+                read_only,
+                ..base_config()
+            },
             Privacy::default(),
-            Mode::new(config.read_only, config.name.is_some()),
         )
     }
 
     /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> MysqlBackend {
-        let config = database::Config {
-            read_only,
-            name: Some("mydb".into()),
-            ..base_config()
-        };
         MysqlBackend::new(
-            &config,
+            &database::Config {
+                read_only,
+                name: Some("mydb".into()),
+                ..base_config()
+            },
             Privacy::default(),
-            Mode::new(config.read_only, config.name.is_some()),
         )
     }
 
     #[test]
     fn policy_exists_only_with_column_rules() {
         let with = |rules| {
-            let config = base_config();
             MysqlBackend::new(
-                &config,
+                &base_config(),
                 Privacy::from_config(Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
                     rules: privacy::Rules::new(rules),
                     ..privacy::Config::default()
                 }))
                 .expect("privacy builds"),
-                Mode::new(config.read_only, config.name.is_some()),
             )
         };
         assert!(backend(false).privacy.ruled().is_none());
@@ -315,15 +299,13 @@ mod tests {
             database::Backend::Postgres,
             database::Backend::Sqlite,
         ] {
-            let config = database::Config {
-                backend: kind,
-                read_only: false,
-                ..base_config()
-            };
             let backend = MysqlBackend::new(
-                &config,
+                &database::Config {
+                    backend: kind,
+                    read_only: false,
+                    ..base_config()
+                },
                 Privacy::default(),
-                Mode::new(config.read_only, config.name.is_some()),
             );
             let write = backend
                 .write(

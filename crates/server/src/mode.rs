@@ -1,8 +1,4 @@
 //! The server mode: read-only or read-write, pinned or unpinned.
-//!
-//! The CLI builds one [`Mode`] from the database config and hands it to the
-//! backend, which picks its tool set and instructions from it. Database-level
-//! read-only enforcement still reads the database config.
 
 /// Which tools a backend registers and which instructions it serves.
 ///

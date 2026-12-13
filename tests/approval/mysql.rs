@@ -6,7 +6,7 @@ mod common;
 
 use dbmcp_mysql::MysqlBackend;
 use dbmcp_policy::Privacy;
-use dbmcp_server::{Mode, Server};
+use dbmcp_server::Server;
 use dbmcp_types::database;
 
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
@@ -24,8 +24,7 @@ fn server(read_only: bool, pinned: bool) -> Server<MysqlBackend> {
         read_only,
         ..database::Config::default()
     };
-    let mode = Mode::new(database.read_only, database.name.is_some());
-    Server::new(MysqlBackend::new(&database, Privacy::default(), mode))
+    Server::new(MysqlBackend::new(&database, Privacy::default()))
 }
 
 #[tokio::test]

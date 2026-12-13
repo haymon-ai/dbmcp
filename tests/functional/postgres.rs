@@ -14,7 +14,6 @@ use dbmcp_miniglob::{Segment, parse};
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::types::{Detail, ObjectKind, PinnedObjectsRequest};
 use dbmcp_postgres::{PostgresBackend, ToolError};
-use dbmcp_server::Mode;
 use dbmcp_server::types::{PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest};
 use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
@@ -62,11 +61,7 @@ fn backend(read_only: bool, pinned: bool, page_size: u16) -> PostgresBackend {
 }
 
 fn backend_with(database: &database::Config) -> PostgresBackend {
-    PostgresBackend::new(
-        database,
-        Privacy::default(),
-        Mode::new(database.read_only, database.name.is_some()),
-    )
+    PostgresBackend::new(database, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -3779,11 +3774,9 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 }
 
 fn backend_with_redaction(redact_privacy: bool) -> PostgresBackend {
-    let config = base_db_config(false);
     PostgresBackend::new(
-        &config,
+        &base_db_config(false),
         Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
-        Mode::new(config.read_only, config.name.is_some()),
     )
 }
 
@@ -3791,16 +3784,14 @@ fn backend_with_redaction(redact_privacy: bool) -> PostgresBackend {
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn backend_with_operator(operator: privacy::Operator) -> PostgresBackend {
-    let config = base_db_config(false);
     PostgresBackend::new(
-        &config,
+        &base_db_config(false),
         Privacy::from_config(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
         }))
         .expect("privacy builds"),
-        Mode::new(config.read_only, config.name.is_some()),
     )
 }
 
@@ -4528,15 +4519,13 @@ async fn test_write_query_reports_rows_affected() {
 }
 
 fn backend_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> PostgresBackend {
-    let config = database::Config {
-        max_cell_chars,
-        max_response_chars,
-        ..base_db_config(false)
-    };
     PostgresBackend::new(
-        &config,
+        &database::Config {
+            max_cell_chars,
+            max_response_chars,
+            ..base_db_config(false)
+        },
         Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
-        Mode::new(config.read_only, config.name.is_some()),
     )
 }
 
@@ -4869,20 +4858,18 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
 /// A backend connected as `user` (the default user when `None`) under `rules`.
 fn ruled_backend(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRule>) -> PostgresBackend {
     let base = base_db_config(false);
-    let config = database::Config {
-        page_size,
-        user: user.map_or(base.user.clone(), Into::into),
-        ..base
-    };
     PostgresBackend::new(
-        &config,
+        &database::Config {
+            page_size,
+            user: user.map_or(base.user.clone(), Into::into),
+            ..base
+        },
         Privacy::from_config(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
         }))
         .expect("privacy builds"),
-        Mode::new(config.read_only, config.name.is_some()),
     )
 }
 
@@ -5931,19 +5918,17 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     let events_name_ruled_in = |catalog: &str| {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
         rule.key[0] = Segment::exact(catalog);
-        let config = database::Config {
-            name: None,
-            ..base_db_config(false)
-        };
         PostgresBackend::new(
-            &config,
+            &database::Config {
+                name: None,
+                ..base_db_config(false)
+            },
             Privacy::from_config(Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
                 rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
             }))
             .expect("privacy builds"),
-            Mode::new(config.read_only, config.name.is_some()),
         )
     };
     let analytics = || Some("analytics".into());

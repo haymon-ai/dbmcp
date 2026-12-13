@@ -6,7 +6,7 @@
 mod common;
 
 use dbmcp_policy::Privacy;
-use dbmcp_server::{Mode, Server};
+use dbmcp_server::Server;
 use dbmcp_sqlite::SqliteBackend;
 use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;
@@ -30,11 +30,9 @@ fn server_with_privacy(read_only: bool, privacy: Option<&privacy::Config>) -> Se
         read_only,
         ..database::Config::default()
     };
-    let mode = Mode::new(database.read_only, database.name.is_some());
     Server::new(SqliteBackend::new(
         &database,
         Privacy::from_config(privacy).expect("privacy builds"),
-        mode,
     ))
 }
 
