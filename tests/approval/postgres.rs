@@ -6,7 +6,7 @@ mod common;
 
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresBackend;
-use dbmcp_server::Server;
+use dbmcp_server::{Mode, Server};
 use dbmcp_types::database;
 
 /// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
@@ -25,7 +25,8 @@ fn server(read_only: bool, pinned: bool) -> Server<PostgresBackend> {
         read_only,
         ..database::Config::default()
     };
-    Server::new(PostgresBackend::new(&database, Privacy::default()))
+    let mode = Mode::new(database.read_only, database.name.is_some());
+    Server::new(PostgresBackend::new(&database, Privacy::default(), mode))
 }
 
 #[tokio::test]

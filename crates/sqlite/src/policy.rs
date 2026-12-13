@@ -388,6 +388,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 mod tests {
     use dbmcp_miniglob::Segment;
     use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
+    use dbmcp_server::Mode;
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
@@ -458,14 +459,16 @@ mod tests {
 
     /// Builds a backend on a fresh in-memory database holding [`SETUP`] when writable.
     async fn backend(read_only: bool, privacy: privacy::Config) -> SqliteBackend {
+        let config = database::Config {
+            backend: database::Backend::Sqlite,
+            name: Some(":memory:".into()),
+            read_only,
+            ..database::Config::default()
+        };
         let backend = SqliteBackend::new(
-            &database::Config {
-                backend: database::Backend::Sqlite,
-                name: Some(":memory:".into()),
-                read_only,
-                ..database::Config::default()
-            },
+            &config,
             Privacy::from_config(Some(&privacy)).expect("privacy builds"),
+            Mode::new(config.read_only, config.name.is_some()),
         );
         if !read_only {
             sqlx::raw_sql(SETUP)

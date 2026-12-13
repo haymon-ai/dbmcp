@@ -8,7 +8,7 @@ use dbmcp_server::types::{
     PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
     UnpinnedWriteRequest,
 };
-use dbmcp_server::{Backend, RouterExt};
+use dbmcp_server::{Backend, Mode, RouterExt};
 use dbmcp_sql::{Connection, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -32,27 +32,38 @@ const INSTRUCTIONS_PINNED: &str = include_str!("../assets/instructions/default.p
 /// Backend-specific instructions for read-only mode with a pinned database.
 const INSTRUCTIONS_READ_ONLY_PINNED: &str = include_str!("../assets/instructions/read-only.pinned.md");
 
+/// Picks the instructions for the server mode.
+const fn build_instructions(mode: Mode) -> &'static str {
+    match mode {
+        Mode::ReadWriteUnpinned => INSTRUCTIONS,
+        Mode::ReadOnlyUnpinned => INSTRUCTIONS_READ_ONLY,
+        Mode::ReadWritePinned => INSTRUCTIONS_PINNED,
+        Mode::ReadOnlyPinned => INSTRUCTIONS_READ_ONLY_PINNED,
+    }
+}
+
 /// Builds the tools for the server mode.
-fn build_tools(read_only: bool, pinned: bool) -> ToolRouter<PostgresBackend> {
-    let mut router = if pinned {
-        ToolRouter::new()
+fn build_tools(mode: Mode) -> ToolRouter<PostgresBackend> {
+    match mode {
+        Mode::ReadOnlyPinned => ToolRouter::new()
+            .register::<ObjectsTool, PinnedObjectsRequest>()
+            .register::<ReadTool, PinnedReadRequest>()
+            .register::<ExplainTool, PinnedExplainRequest>(),
+        Mode::ReadWritePinned => ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>()
             .register::<ReadTool, PinnedReadRequest>()
             .register::<ExplainTool, PinnedExplainRequest>()
-    } else {
-        ToolRouter::new()
+            .register::<WriteTool, PinnedWriteRequest>(),
+        Mode::ReadOnlyUnpinned => ToolRouter::new()
+            .register::<ObjectsTool, UnpinnedObjectsRequest>()
+            .register::<ReadTool, UnpinnedReadRequest>()
+            .register::<ExplainTool, UnpinnedExplainRequest>(),
+        Mode::ReadWriteUnpinned => ToolRouter::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>()
             .register::<ReadTool, UnpinnedReadRequest>()
             .register::<ExplainTool, UnpinnedExplainRequest>()
-    };
-    if !read_only {
-        router = if pinned {
-            router.register::<WriteTool, PinnedWriteRequest>()
-        } else {
-            router.register::<WriteTool, UnpinnedWriteRequest>()
-        };
+            .register::<WriteTool, UnpinnedWriteRequest>(),
     }
-    router
 }
 
 /// `PostgreSQL` database backend.
@@ -65,6 +76,7 @@ pub struct PostgresBackend {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
+    instructions: &'static str,
     tools: ToolRouter<Self>,
 }
 
@@ -84,13 +96,17 @@ impl PostgresBackend {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
     /// tool router. No network I/O happens here.
+    ///
+    /// `mode` picks the registered tools and the instructions; read-only
+    /// enforcement on the connection still follows `database.read_only`.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy) -> Self {
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
             connection: PostgresConnection::new(database),
             privacy,
-            tools: build_tools(database.read_only, database.name.is_some()),
+            instructions: build_instructions(mode),
+            tools: build_tools(mode),
         }
     }
 
@@ -145,12 +161,7 @@ impl PostgresBackend {
 
 impl Backend for PostgresBackend {
     fn instructions(&self) -> &'static str {
-        match (self.config.read_only, self.config.name.is_some()) {
-            (false, false) => INSTRUCTIONS,
-            (true, false) => INSTRUCTIONS_READ_ONLY,
-            (false, true) => INSTRUCTIONS_PINNED,
-            (true, true) => INSTRUCTIONS_READ_ONLY_PINNED,
-        }
+        self.instructions
     }
 
     fn tools(&self) -> &ToolRouter<Self> {
@@ -187,35 +198,41 @@ mod tests {
     }
 
     fn backend(read_only: bool) -> PostgresBackend {
+        let config = database::Config {
+            read_only,
+            ..base_config()
+        };
         PostgresBackend::new(
-            &database::Config {
-                read_only,
-                ..base_config()
-            },
+            &config,
             Privacy::default(),
+            Mode::new(config.read_only, config.name.is_some()),
         )
     }
 
     /// Backend whose config pins a specific database name.
     fn pinned_backend(read_only: bool) -> PostgresBackend {
+        let config = database::Config {
+            read_only,
+            name: Some("mydb".into()),
+            ..base_config()
+        };
         PostgresBackend::new(
-            &database::Config {
-                read_only,
-                name: Some("mydb".into()),
-                ..base_config()
-            },
+            &config,
             Privacy::default(),
+            Mode::new(config.read_only, config.name.is_some()),
         )
     }
 
     #[tokio::test]
     async fn backend_exposes_connection_default_db() {
+        let config = database::Config {
+            name: Some("mydb".into()),
+            ..base_config()
+        };
         let backend = PostgresBackend::new(
-            &database::Config {
-                name: Some("mydb".into()),
-                ..base_config()
-            },
+            &config,
             Privacy::default(),
+            Mode::new(config.read_only, config.name.is_some()),
         );
         assert_eq!(backend.connection.default_database_name(), "mydb");
     }
