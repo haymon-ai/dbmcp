@@ -1,4 +1,7 @@
-//! SQL-layer error types for validation, timeout, and query failures.
+//! Value-free SQL error types: [`SqlError`] and its [`ErrorKind`].
+//!
+//! Plain data with no SQL engine behind it, so crates that only report a
+//! failed statement need not build the parser or the database drivers.
 
 use dbmcp_types::privacy::Gate;
 

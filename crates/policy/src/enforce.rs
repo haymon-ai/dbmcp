@@ -15,7 +15,7 @@
 use std::mem;
 
 use dbmcp_privacy::Redactor;
-use dbmcp_sql::SqlError;
+use dbmcp_sql_error::SqlError;
 use dbmcp_truncate::Window;
 use dbmcp_types::privacy::{self, Gate};
 use serde_json::Value;

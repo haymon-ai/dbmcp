@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 dbmcp-miniglob = { workspace = true }
 dbmcp-privacy = { workspace = true }
-dbmcp-sql = { workspace = true }
+dbmcp-sql-error = { workspace = true }
 dbmcp-sql-lineage = { workspace = true }
 dbmcp-truncate = { workspace = true }
 dbmcp-types = { workspace = true }
@@ -21,6 +21,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The tests run statements on an in-memory SQLite database.
+sqlx = { workspace = true, features = ["sqlite"] }
 tokio = { workspace = true }
 
 [lints]

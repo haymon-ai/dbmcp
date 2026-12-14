@@ -1062,7 +1062,7 @@ version = "0.24.0"
 dependencies = [
  "dbmcp-miniglob",
  "dbmcp-privacy",
- "dbmcp-sql",
+ "dbmcp-sql-error",
  "dbmcp-sql-lineage",
  "dbmcp-truncate",
  "dbmcp-types",
@@ -1154,6 +1154,7 @@ dependencies = [
 name = "dbmcp-sql"
 version = "0.24.0"
 dependencies = [
+ "dbmcp-sql-error",
  "dbmcp-sql-lineage",
  "dbmcp-types",
  "futures-util",
@@ -1161,9 +1162,16 @@ dependencies = [
  "sqlparser",
  "sqlx",
  "sqlx-json",
- "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "dbmcp-sql-error"
+version = "0.24.0"
+dependencies = [
+ "dbmcp-types",
+ "thiserror",
 ]
 
 [[package]]

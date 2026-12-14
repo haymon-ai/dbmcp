@@ -9,6 +9,7 @@ use dbmcp_types::{database, privacy};
 
 use crate::catalog::Entry;
 use crate::deny;
+use crate::dialect::dialect;
 use crate::error::{CATALOG_PASSES, Rejection, Variable, reject_lineage};
 use crate::plan::{Facts, Names, covers_ruled, plan, touches_ruled};
 use crate::planned::{Mode, Planned};
@@ -72,7 +73,7 @@ impl<'a> Analysis<'a> {
     pub fn new(sql: &'a str, backend: database::Backend) -> Self {
         Self {
             sql,
-            dialect: dbmcp_sql::dialect(backend),
+            dialect: dialect(backend),
             catalog: Catalog::new(),
             passes: 0,
             rounds: 0,

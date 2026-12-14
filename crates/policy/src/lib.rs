@@ -72,6 +72,7 @@
 mod analysis;
 mod catalog;
 mod deny;
+mod dialect;
 mod enforce;
 mod error;
 mod explain;
