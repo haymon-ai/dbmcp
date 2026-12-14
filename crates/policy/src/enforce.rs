@@ -15,7 +15,7 @@
 use std::mem;
 
 use dbmcp_privacy::{RedactionError, Redactor};
-use dbmcp_sql_error::SqlError;
+use dbmcp_sql_error::{ErrorKind, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::privacy::{self, Gate};
 use serde_json::Value;
@@ -71,6 +71,27 @@ pub enum EnforceError {
     /// The statement ran, but its rows could not be redacted.
     #[error(transparent)]
     Redaction(#[from] RedactionError),
+}
+
+impl EnforceError {
+    /// Returns the value-free class of this error, `None` for a redaction failure.
+    #[must_use]
+    pub const fn kind(&self) -> Option<ErrorKind> {
+        match self {
+            Self::Sql(error) => Some(error.kind()),
+            Self::RuleBlocked(_) => Some(ErrorKind::Refused),
+            Self::Redaction(_) => None,
+        }
+    }
+
+    /// Returns the column-rule check that refused the statement, if any.
+    #[must_use]
+    pub const fn gate(&self) -> Option<Gate> {
+        match self {
+            Self::RuleBlocked(blocked) => Some(blocked.gate()),
+            Self::Sql(_) | Self::Redaction(_) => None,
+        }
+    }
 }
 
 /// Redacted rows and write counts of a statement.
@@ -487,6 +508,7 @@ mod tests {
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
             assert_matches!(error, EnforceError::Sql(SqlError::Withheld(_)));
             assert_eq!(error.to_string(), text);
+            assert_eq!((error.kind(), error.gate()), (Some(ErrorKind::DbError), None));
         }
     }
 
@@ -513,8 +535,9 @@ mod tests {
             let text = stop.to_string();
             let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert_matches!(
-                error, EnforceError::RuleBlocked(ref blocked) if blocked.to_string() == text && blocked.gate() == gate);
+            assert_matches!(error, EnforceError::RuleBlocked(_));
+            assert_eq!(error.to_string(), text);
+            assert_eq!((error.kind(), error.gate()), (Some(ErrorKind::Refused), Some(gate)));
         }
     }
 
@@ -539,5 +562,6 @@ mod tests {
             .await
             .expect_err("unchecked rows are refused");
         assert_matches!(error, EnforceError::Redaction(RedactionError::Internal(_)));
+        assert_eq!((error.kind(), error.gate()), (None, None));
     }
 }

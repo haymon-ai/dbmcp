@@ -111,11 +111,16 @@ impl MysqlBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadonlyViolation`](dbmcp_sql::SqlError::ReadonlyViolation) for a write in read-only
-    /// mode, [`SqlError::ModeDependent`](dbmcp_sql::SqlError::ModeDependent) for a read under a session `sql_mode`
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
+    /// mode, [`SqlError::ModeDependent`] for a read under a session `sql_mode`
     /// or client charset that lexes quotes and escapes unlike the parser,
-    /// the [`SqlError`](dbmcp_sql::SqlError) of a failed statement, [`ToolError::Redaction`]
+    /// the [`SqlError`] of a failed statement, [`RedactionError`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    ///
+    /// [`SqlError`]: dbmcp_sql::SqlError
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
+    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,
@@ -174,6 +179,7 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_policy::EnforceError;
     use dbmcp_server::Timeout;
     use dbmcp_types::privacy;
     use std::assert_matches;
@@ -360,7 +366,7 @@ mod tests {
                 .expect_err("unreadable character rejected");
             assert_matches!(
                 write,
-                ToolError::Sql(SqlError::UnreadableCharacter),
+                ToolError::Statement(EnforceError::Sql(SqlError::UnreadableCharacter)),
                 "{kind:?}: {write}"
             );
             let explain = backend
@@ -375,7 +381,7 @@ mod tests {
                 .expect_err("executable comment rejected");
             assert_matches!(
                 explain,
-                ToolError::Sql(SqlError::ExecutableCommentBlocked),
+                ToolError::Statement(EnforceError::Sql(SqlError::ExecutableCommentBlocked)),
                 "{kind:?}: {explain}"
             );
         }

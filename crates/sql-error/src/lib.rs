@@ -1,7 +1,4 @@
 //! Value-free SQL error types: [`SqlError`] and its [`ErrorKind`].
-//!
-//! Plain data with no SQL engine behind it, so crates that only report a
-//! failed statement need not build the parser or the database drivers.
 
 /// The value-free class of a failed statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

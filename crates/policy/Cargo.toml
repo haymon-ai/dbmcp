@@ -21,7 +21,6 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-# The tests run statements on an in-memory SQLite database.
 sqlx = { workspace = true, features = ["sqlite"] }
 tokio = { workspace = true }
 

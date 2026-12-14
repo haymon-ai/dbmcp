@@ -15,7 +15,7 @@ impl PostgresBackend {
     /// # Errors
     ///
     /// Returns a [`ToolError::Mcp`] when `kind: database` gets `search`,
-    /// `detail: full`, or `database`, and [`ToolError::Sql`] if `database` is
+    /// `detail: full`, or `database`, and [`ToolError::Statement`] if `database` is
     /// invalid or the underlying query fails.
     pub async fn objects(
         &self,

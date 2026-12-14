@@ -3,33 +3,35 @@
 use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
 use dbmcp_server::marked_error;
 use dbmcp_sql::{ErrorKind, SqlError};
+use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
-/// Error a tool call returns: a failed or rule-blocked statement, failed redaction, or an MCP-level error.
+/// Error a tool call returns: a failed or blocked statement or an MCP-level error.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
-    /// The statement failed or was refused.
+    /// The statement failed or was refused, or its rows could not be redacted.
     #[error(transparent)]
-    Sql(#[from] SqlError),
-    /// Column rules blocked the statement.
-    #[error(transparent)]
-    RuleBlocked(#[from] RuleBlocked),
-    /// The statement ran, but its rows could not be redacted.
-    #[error(transparent)]
-    Redaction(#[from] RedactionError),
+    Statement(#[from] EnforceError),
     /// An error already in wire form, such as a rejected parameter.
     #[error("{}", .0.message)]
     Mcp(#[from] ErrorData),
 }
 
-impl From<EnforceError> for ToolError {
-    /// Keeps a failed statement, a rule-blocked one and a failed redaction apart.
-    fn from(error: EnforceError) -> Self {
-        match error {
-            EnforceError::Sql(error) => Self::Sql(error),
-            EnforceError::RuleBlocked(error) => Self::RuleBlocked(error),
-            EnforceError::Redaction(error) => Self::Redaction(error),
-        }
+impl From<SqlError> for ToolError {
+    fn from(error: SqlError) -> Self {
+        Self::Statement(error.into())
+    }
+}
+
+impl From<RuleBlocked> for ToolError {
+    fn from(error: RuleBlocked) -> Self {
+        Self::Statement(error.into())
+    }
+}
+
+impl From<RedactionError> for ToolError {
+    fn from(error: RedactionError) -> Self {
+        Self::Statement(error.into())
     }
 }
 
@@ -38,13 +40,11 @@ impl From<ToolError> for ErrorData {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::Mcp(error) => error,
-            ToolError::RuleBlocked(error) => marked_error(
+            ToolError::Statement(error) => marked_error(
                 error.to_string(),
-                Some(ErrorKind::Refused.as_str()),
-                Some(error.gate().as_str()),
+                error.kind().map(ErrorKind::as_str),
+                error.gate().map(Gate::as_str),
             ),
-            ToolError::Redaction(error) => marked_error(error.to_string(), None, None),
-            ToolError::Sql(error) => marked_error(error.to_string(), Some(error.kind().as_str()), None),
         }
     }
 }

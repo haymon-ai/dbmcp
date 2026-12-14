@@ -91,9 +91,13 @@ impl SqliteBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadonlyViolation`](dbmcp_sql::SqlError::ReadonlyViolation) for a write in read-only
-    /// mode, the [`SqlError`](dbmcp_sql::SqlError) of a failed statement, [`ToolError::Redaction`]
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
+    /// mode, the [`SqlError`] of a failed statement, [`RedactionError`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    ///
+    /// [`SqlError`]: dbmcp_sql::SqlError
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
+    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,
@@ -150,6 +154,7 @@ impl Backend for SqliteBackend {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_policy::EnforceError;
     use dbmcp_server::Timeout;
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
@@ -234,7 +239,11 @@ mod tests {
             )
             .await
             .expect_err("write refused");
-        assert_matches!(error, ToolError::Sql(SqlError::ReadonlyViolation), "{error}");
+        assert_matches!(
+            error,
+            ToolError::Statement(EnforceError::Sql(SqlError::ReadonlyViolation)),
+            "{error}"
+        );
     }
 
     fn tool_names(router: &ToolRouter<SqliteBackend>) -> Vec<String> {

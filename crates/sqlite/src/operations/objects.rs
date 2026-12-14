@@ -14,7 +14,7 @@ impl SqliteBackend {
     /// # Errors
     ///
     /// Returns a [`ToolError::Mcp`] when `kind: view` gets `search`
-    /// or `detail: full`, and [`ToolError::Sql`] if the
+    /// or `detail: full`, and [`ToolError::Statement`] if the
     /// underlying query fails.
     pub async fn objects(
         &self,

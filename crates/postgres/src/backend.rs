@@ -108,11 +108,16 @@ impl PostgresBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadonlyViolation`](dbmcp_sql::SqlError::ReadonlyViolation) for a write in read-only
-    /// mode, [`SqlError::ModeDependent`](dbmcp_sql::SqlError::ModeDependent) for a read while
-    /// `standard_conforming_strings` is off, the [`SqlError`](dbmcp_sql::SqlError) of a failed
-    /// statement, [`ToolError::Redaction`]
+    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
+    /// mode, [`SqlError::ModeDependent`] for a read while
+    /// `standard_conforming_strings` is off, the [`SqlError`] of a failed
+    /// statement, [`RedactionError`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    ///
+    /// [`SqlError`]: dbmcp_sql::SqlError
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
+    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,
