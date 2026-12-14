@@ -1,7 +1,7 @@
 //! Logic of the `read` tool.
 
 use dbmcp_mcp::truncate::{Finished, caps, finish};
-use dbmcp_mcp::types::{PinnedReadRequest, ReadResponse, resolve_timeout};
+use dbmcp_mcp::types::{ReadRequest, ReadResponse, resolve_timeout};
 use dbmcp_policy::Access;
 use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
@@ -42,7 +42,7 @@ impl MysqlSource {
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn read(
         &self,
-        PinnedReadRequest { query, cursor, timeout }: PinnedReadRequest,
+        ReadRequest { query, cursor, timeout }: ReadRequest,
         database: Option<String>,
     ) -> Result<ReadResponse, ToolError> {
         let kind = validate_read(&query, self.dialect)?;

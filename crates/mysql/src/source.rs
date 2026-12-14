@@ -4,8 +4,7 @@
 //! [`operations`](crate::operations).
 
 use dbmcp_mcp::types::{
-    PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
-    UnpinnedWriteRequest,
+    ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
 };
 use dbmcp_mcp::{Mode, RouterExt, Source};
 use dbmcp_policy::{Access, Enforced, Privacy};
@@ -18,7 +17,7 @@ use sailfish::TemplateSimple;
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
+use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -36,9 +35,9 @@ fn build_instructions(mode: Mode) -> String {
 fn build_tools(mode: Mode) -> ToolRouter<MysqlSource> {
     let mut router = if mode.pinned {
         ToolRouter::new()
-            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
-            .register::<ReadTool, PinnedReadRequest>(mode)
-            .register::<ExplainTool, PinnedExplainRequest>(mode)
+            .register::<ObjectsTool, ObjectsRequest>(mode)
+            .register::<ReadTool, ReadRequest>(mode)
+            .register::<ExplainTool, ExplainRequest>(mode)
     } else {
         ToolRouter::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
@@ -47,7 +46,7 @@ fn build_tools(mode: Mode) -> ToolRouter<MysqlSource> {
     };
     if !mode.readonly {
         router = if mode.pinned {
-            router.register::<WriteTool, PinnedWriteRequest>(mode)
+            router.register::<WriteTool, WriteRequest>(mode)
         } else {
             router.register::<WriteTool, UnpinnedWriteRequest>(mode)
         };
@@ -357,7 +356,7 @@ mod tests {
             );
             let write = source
                 .write(
-                    PinnedWriteRequest {
+                    WriteRequest {
                         query: "INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(),
                     },
                     None,
@@ -371,9 +370,9 @@ mod tests {
             );
             let explain = source
                 .explain(
-                    PinnedExplainRequest {
+                    ExplainRequest {
                         query: "SELECT 1 /*!50000 , 2 */".into(),
-                        ..PinnedExplainRequest::default()
+                        ..ExplainRequest::default()
                     },
                     None,
                 )

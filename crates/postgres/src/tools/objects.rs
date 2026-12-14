@@ -6,7 +6,7 @@ use sailfish::TemplateSimple;
 
 use crate::PostgresSource;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsRequest};
+use crate::types::{ListObjectsResponse, ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
@@ -44,8 +44,8 @@ impl ToolDefinition for ObjectsTool {
     }
 }
 
-impl ToolExecution<PostgresSource, PinnedObjectsRequest> for ObjectsTool {
-    async fn invoke(source: &PostgresSource, params: PinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<PostgresSource, ObjectsRequest> for ObjectsTool {
+    async fn invoke(source: &PostgresSource, params: ObjectsRequest) -> Result<Self::Output, Self::Error> {
         source.objects(params, None).await
     }
 }

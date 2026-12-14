@@ -6,7 +6,7 @@ use sailfish::TemplateSimple;
 
 use crate::MysqlSource;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsRequest};
+use crate::types::{ListObjectsResponse, ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
@@ -44,8 +44,8 @@ impl ToolDefinition for ObjectsTool {
     }
 }
 
-impl ToolExecution<MysqlSource, PinnedObjectsRequest> for ObjectsTool {
-    async fn invoke(source: &MysqlSource, params: PinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<MysqlSource, ObjectsRequest> for ObjectsTool {
+    async fn invoke(source: &MysqlSource, params: ObjectsRequest) -> Result<Self::Output, Self::Error> {
         source.objects(params, None).await
     }
 }

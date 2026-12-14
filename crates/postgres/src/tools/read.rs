@@ -1,6 +1,6 @@
 //! MCP tool: `read`.
 
-use dbmcp_mcp::types::{PinnedReadRequest, ReadResponse, UnpinnedReadRequest};
+use dbmcp_mcp::types::{ReadRequest, ReadResponse, UnpinnedReadRequest};
 use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
@@ -44,8 +44,8 @@ impl ToolDefinition for ReadTool {
     }
 }
 
-impl ToolExecution<PostgresSource, PinnedReadRequest> for ReadTool {
-    async fn invoke(source: &PostgresSource, params: PinnedReadRequest) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<PostgresSource, ReadRequest> for ReadTool {
+    async fn invoke(source: &PostgresSource, params: ReadRequest) -> Result<Self::Output, Self::Error> {
         source.read(params, None).await
     }
 }

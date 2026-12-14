@@ -7,7 +7,7 @@ use dbmcp_mcp::types::non_blank;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-pub use dbmcp_mcp::types::{Detail, ListObjectsResponse, Objects};
+pub use dbmcp_mcp::types::{Detail, ListObjectsResponse, Objects, ReadRequest, WriteRequest};
 
 /// Kind of database object the `objects` tool lists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -38,27 +38,6 @@ pub struct ObjectsRequest {
     /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
     #[serde(default)]
     pub cursor: Option<Cursor>,
-}
-
-/// Request for the `write` tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct WriteRequest {
-    /// The SQL query to execute.
-    pub query: String,
-}
-
-/// Request for the `read` tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ReadRequest {
-    /// The SQL query to execute.
-    pub query: String,
-    /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
-    #[serde(default)]
-    pub cursor: Option<Cursor>,
-    /// Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.
-    #[serde(default)]
-    #[schemars(range(min = 1))]
-    pub timeout: Option<u64>,
 }
 
 /// Request for the `explain` tool.

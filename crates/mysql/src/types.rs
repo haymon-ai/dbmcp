@@ -26,9 +26,9 @@ pub enum ObjectKind {
     Database,
 }
 
-/// Request for the `objects` tool on a server pinned to one database.
+/// Request for the `objects` tool.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct PinnedObjectsRequest {
+pub struct ObjectsRequest {
     /// Kind of object to list. Defaults to `table`.
     #[serde(default)]
     pub kind: ObjectKind,
@@ -48,7 +48,7 @@ pub struct PinnedObjectsRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedObjectsRequest {
     #[serde(flatten)]
-    pub base: PinnedObjectsRequest,
+    pub base: ObjectsRequest,
     /// Database to list objects from. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
