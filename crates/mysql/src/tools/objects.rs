@@ -7,7 +7,9 @@ use sailfish::TemplateSimple;
 
 use crate::MysqlSource;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, ObjectsRequest, UnpinnedObjectsRequest};
+use dbmcp_source::types::ListObjectsResponse;
+
+use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]

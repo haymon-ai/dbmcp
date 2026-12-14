@@ -1,6 +1,6 @@
 [package]
 name = "dbmcp-source"
-description = "Database sources for dbmcp"
+description = "Types every dbmcp source shares"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

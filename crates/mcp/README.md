@@ -10,7 +10,8 @@ MCP adapter for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP serve
 ## What you get
 
 - `ToolDefinition`, `ToolExecution` and `RouterExt::register` for the four dbmcp MCP tools (`objects`, `read`, `write`, `explain`)
-- `schemars`-derived JSON schemas
+- Tool input/output JSON schemas built from the `dbmcp-source` types
+- `validate`: argument checks that refuse as invalid params
 - `Server` wrapper advertising server info and source instructions to clients
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

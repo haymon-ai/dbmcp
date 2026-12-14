@@ -12,10 +12,10 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
+use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::Privacy;
-use dbmcp_source::types::{ExplainRequest, ReadRequest, WriteRequest};
+use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;

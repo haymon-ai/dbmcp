@@ -1,4 +1,4 @@
-//! Database sources: the protocol-free side of dbmcp.
+//! What every dbmcp source shares, with no protocol code.
 //!
 //! Provides the server [`Mode`], [`types`] for the requests and responses
 //! the sources share, [`listing`] cursor pagination, and [`truncate`] caps

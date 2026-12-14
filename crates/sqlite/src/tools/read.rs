@@ -2,13 +2,12 @@
 
 use dbmcp_mcp::{ToolDefinition, ToolExecution};
 use dbmcp_source::Mode;
-use dbmcp_source::types::ReadResponse;
+use dbmcp_source::types::{ReadRequest, ReadResponse};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
 use crate::error::ToolError;
-use crate::types::ReadRequest;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]

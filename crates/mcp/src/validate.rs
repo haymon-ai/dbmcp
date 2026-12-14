@@ -1,15 +1,16 @@
 //! Argument checks whose refusals reach the client as invalid params.
 
 use dbmcp_source::types::{Detail, timeout_cap};
+use rmcp::ErrorData;
 
 /// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
 ///
 /// # Errors
 ///
 /// Returns an invalid-params error when either option is set.
-pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<(), rmcp::ErrorData> {
+pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<(), ErrorData> {
     if search.is_some() || detail == Detail::Full {
-        Err(rmcp::ErrorData::invalid_params(
+        Err(ErrorData::invalid_params(
             format!("kind `{kind}` lists names only: omit `search` and `detail`"),
             None,
         ))
@@ -21,31 +22,29 @@ pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<()
 /// Resolves a query tool call's `timeout` argument to the seconds it runs under.
 ///
 /// `None` keeps `default`; `max` caps the request (`0` = only
-/// [`MAX_TIMEOUT_SECS`](dbmcp_source::types::MAX_TIMEOUT_SECS)). A request is rejected while `default` is `0`: the
-/// timeout is then disabled, and a later call would not reset the session
-/// limit this one sets on the pooled connection.
+/// [`MAX_TIMEOUT_SECS`](dbmcp_source::types::MAX_TIMEOUT_SECS)).
+/// A request is rejected while `default` is `0`: the timeout is then
+/// disabled, and a later call would not reset the session limit this
+/// one sets on the pooled connection.
 ///
 /// # Errors
 ///
 /// Returns an invalid-params error when `requested` is `0`, exceeds the cap,
 /// or is set while `default` is `0`.
-pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result<u64, rmcp::ErrorData> {
+pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result<u64, ErrorData> {
     let Some(secs) = requested else {
         return Ok(default);
     };
     let max = timeout_cap(max);
     if secs == 0 {
-        Err(rmcp::ErrorData::invalid_params(
-            "timeout must be at least 1 second",
-            None,
-        ))
+        Err(ErrorData::invalid_params("timeout must be at least 1 second", None))
     } else if default == 0 {
-        Err(rmcp::ErrorData::invalid_params(
+        Err(ErrorData::invalid_params(
             "timeout is unavailable: the server's query timeout is disabled",
             None,
         ))
     } else if secs > max {
-        Err(rmcp::ErrorData::invalid_params(
+        Err(ErrorData::invalid_params(
             format!("timeout {secs}s exceeds the maximum of {max}s"),
             None,
         ))

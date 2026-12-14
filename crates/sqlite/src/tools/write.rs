@@ -2,13 +2,12 @@
 
 use dbmcp_mcp::{ToolDefinition, ToolExecution};
 use dbmcp_source::Mode;
-use dbmcp_source::types::WriteResponse;
+use dbmcp_source::types::{WriteRequest, WriteResponse};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
 use crate::error::ToolError;
-use crate::types::WriteRequest;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]

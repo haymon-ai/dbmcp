@@ -2,14 +2,13 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_source::truncate::{Finished, caps, finish};
-use dbmcp_source::types::WriteResponse;
+use dbmcp_source::types::{WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
 
 use crate::SqliteSource;
 use crate::error::ToolError;
-use crate::types::WriteRequest;
 
 impl SqliteSource {
     /// Executes a write SQL query.

@@ -7,7 +7,9 @@ use rmcp::model::ErrorData;
 use crate::MysqlSource;
 use crate::error::ToolError;
 use crate::queries;
-use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
+use dbmcp_source::types::ListObjectsResponse;
+
+use crate::types::{ObjectKind, ObjectsRequest};
 
 impl MysqlSource {
     /// Lists one page of database objects of the requested kind.

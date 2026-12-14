@@ -5,7 +5,7 @@
 [![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
 
-Database sources for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP server for SQL databases.
+Types every source of [dbmcp](https://dbmcp.haymon.ai) shares — the privacy first MCP server for SQL databases.
 
 A source is a configured, live database. This crate holds what every source shares, with no MCP code.
 

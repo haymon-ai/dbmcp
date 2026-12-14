@@ -7,7 +7,9 @@ use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, ObjectsRequest};
+use dbmcp_source::types::ListObjectsResponse;
+
+use crate::types::ObjectsRequest;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]

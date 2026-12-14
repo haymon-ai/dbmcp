@@ -3,7 +3,7 @@
 use dbmcp_mcp::validate::resolve_timeout;
 use dbmcp_policy::Access;
 use dbmcp_source::truncate::{Finished, caps, finish};
-use dbmcp_source::types::ReadResponse;
+use dbmcp_source::types::{ReadRequest, ReadResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
@@ -11,7 +11,6 @@ use dbmcp_truncate::Window;
 
 use crate::SqliteSource;
 use crate::error::ToolError;
-use crate::types::ReadRequest;
 
 impl SqliteSource {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.

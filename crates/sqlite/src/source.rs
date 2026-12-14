@@ -15,7 +15,9 @@ use sailfish::TemplateSimple;
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
+use dbmcp_source::types::{ReadRequest, WriteRequest};
+
+use crate::types::{ExplainRequest, ObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]

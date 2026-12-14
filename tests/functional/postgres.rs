@@ -12,9 +12,9 @@ mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_policy::Privacy;
-use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
+use dbmcp_postgres::types::{ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresSource, ToolError};
-use dbmcp_source::types::{ExplainRequest, ReadRequest, WriteRequest};
+use dbmcp_source::types::{Detail, ExplainRequest, ReadRequest, WriteRequest};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};

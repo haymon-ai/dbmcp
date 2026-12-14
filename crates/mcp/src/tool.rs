@@ -29,6 +29,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
+use dbmcp_source::Mode;
 use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
@@ -43,7 +44,6 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::schema::{input_schema, output_schema};
-use dbmcp_source::Mode;
 
 /// Database source that [`crate::Server`] serves.
 pub trait Source: Sized + Send + Sync + 'static {

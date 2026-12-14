@@ -1,11 +1,9 @@
 //! `MySQL`/`MariaDB`-specific MCP tool request types.
 
 use dbmcp_source::listing::Cursor;
-use dbmcp_source::types::non_blank;
+use dbmcp_source::types::{Detail, non_blank};
 use schemars::JsonSchema;
 use serde::Deserialize;
-
-pub use dbmcp_source::types::{Detail, ListObjectsResponse, Objects};
 
 /// Kind of database object the `objects` tool lists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

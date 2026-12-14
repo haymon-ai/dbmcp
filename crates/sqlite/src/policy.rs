@@ -394,7 +394,7 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
-    use crate::types::{ReadRequest, WriteRequest};
+    use dbmcp_source::types::{ReadRequest, WriteRequest};
 
     /// Builds the source with the mode `serve` derives from `database` and `privacy`.
     fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {

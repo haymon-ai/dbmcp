@@ -1,7 +1,4 @@
 //! Request and response types every source shares.
-//!
-//! Most structs map to the input or output schema of a single MCP tool;
-//! [`ListObjectsResponse`] is the output of every source's `objects` tool.
 
 use indexmap::IndexMap;
 use schemars::JsonSchema;
