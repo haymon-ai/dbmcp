@@ -3,12 +3,12 @@
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::types::{
+use dbmcp_mcp::types::{
     PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
     UnpinnedWriteRequest,
 };
-use dbmcp_server::{Backend, Mode, RouterExt};
+use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -176,7 +176,7 @@ impl Backend for PostgresBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_server::Timeout;
+    use dbmcp_mcp::Timeout;
 
     /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
     fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {

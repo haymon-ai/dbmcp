@@ -9,7 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use dbmcp_server::{Backend, Server};
+use dbmcp_mcp::{Backend, Server};
 use dbmcp_types::http;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -188,7 +188,7 @@ fn build_cors_layer(http_config: &http::Config) -> CorsLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_server::{Mode, Timeout};
+    use dbmcp_mcp::{Mode, Timeout};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};

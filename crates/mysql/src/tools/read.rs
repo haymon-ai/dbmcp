@@ -1,7 +1,7 @@
 //! MCP tool: `read`.
 
-use dbmcp_server::types::{PinnedReadRequest, ReadResponse, UnpinnedReadRequest};
-use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::types::{PinnedReadRequest, ReadResponse, UnpinnedReadRequest};
+use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 

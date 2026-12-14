@@ -9,8 +9,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dbmcp-mcp = { workspace = true }
 dbmcp-policy = { workspace = true }
-dbmcp-server = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-truncate = { workspace = true }
 dbmcp-types = { workspace = true }

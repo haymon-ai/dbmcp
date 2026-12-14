@@ -3,7 +3,7 @@
 //! Provides duplex transport setup and client lifecycle management
 //! used by tool schema snapshot tests.
 
-use dbmcp_server::{Backend, Server};
+use dbmcp_mcp::{Backend, Server};
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.

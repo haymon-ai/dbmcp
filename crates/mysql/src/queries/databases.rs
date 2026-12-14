@@ -1,6 +1,6 @@
 //! Database listing statement.
 
-use dbmcp_server::listing::Page;
+use dbmcp_mcp::listing::Page;
 use dbmcp_sql::{Connection as _, SqlError};
 
 use crate::connection::MysqlConnection;

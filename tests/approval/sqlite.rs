@@ -5,8 +5,8 @@
 
 mod common;
 
+use dbmcp_mcp::{Mode, Server, Timeout};
 use dbmcp_policy::Privacy;
-use dbmcp_server::{Mode, Server, Timeout};
 use dbmcp_sqlite::SqliteBackend;
 use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;

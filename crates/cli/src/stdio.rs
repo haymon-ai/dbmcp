@@ -3,7 +3,7 @@
 //! Runs the MCP server over stdin/stdout for use with Claude Desktop,
 //! Cursor, and other MCP clients that communicate via stdio.
 
-use dbmcp_server::{Backend, Server};
+use dbmcp_mcp::{Backend, Server};
 use rmcp::ServiceExt;
 use tracing::info;
 

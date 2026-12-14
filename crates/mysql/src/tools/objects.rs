@@ -1,6 +1,6 @@
 //! MCP tool: `objects`.
 
-use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 

@@ -1,6 +1,6 @@
 //! Materialized view listing statements.
 
-use dbmcp_server::listing::Page;
+use dbmcp_mcp::listing::Page;
 use dbmcp_sql::{Connection as _, SqlError};
 use serde_json::Value;
 

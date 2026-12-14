@@ -27,13 +27,13 @@ repository = "https://github.com/haymon-ai/dbmcp"
 dbmcp-cli = { path = "crates/cli", version = "0.24.0" }
 dbmcp-config = { path = "crates/config", version = "0.24.0" }
 dbmcp-env = { path = "crates/env", version = "0.24.0" }
+dbmcp-mcp = { path = "crates/mcp", version = "0.24.0" }
 dbmcp-miniglob = { path = "crates/miniglob", version = "0.24.0" }
 dbmcp-mysql = { path = "crates/mysql", version = "0.24.0" }
 dbmcp-ner = { path = "crates/ner", version = "0.24.0" }
 dbmcp-policy = { path = "crates/policy", version = "0.24.0" }
 dbmcp-postgres = { path = "crates/postgres", version = "0.24.0" }
 dbmcp-privacy = { path = "crates/privacy", version = "0.24.0" }
-dbmcp-server = { path = "crates/server", version = "0.24.0" }
 dbmcp-shutdown = { path = "crates/shutdown", version = "0.24.0" }
 dbmcp-sql = { path = "crates/sql", version = "0.24.0" }
 dbmcp-sql-error = { path = "crates/sql-error", version = "0.24.0" }
@@ -176,11 +176,11 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 dbmcp-config = { workspace = true }
+dbmcp-mcp = { workspace = true }
 dbmcp-miniglob = { workspace = true }
 dbmcp-mysql = { workspace = true }
 dbmcp-policy = { workspace = true }
 dbmcp-postgres = { workspace = true }
-dbmcp-server = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sqlite = { workspace = true }
 dbmcp-telemetry = { workspace = true }

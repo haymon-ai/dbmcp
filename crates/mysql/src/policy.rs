@@ -631,7 +631,7 @@ async fn resolve(
         }
     }
     .await;
-    dbmcp_server::record_catalog_rounds(analysis.rounds());
+    dbmcp_mcp::record_catalog_rounds(analysis.rounds());
     resolved.map(|analyzed| (analyzed, probe, owners))
 }
 

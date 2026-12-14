@@ -1,8 +1,8 @@
 //! Logic of the `read` tool.
 
+use dbmcp_mcp::truncate::{Finished, caps, finish};
+use dbmcp_mcp::types::{PinnedReadRequest, ReadResponse, resolve_timeout};
 use dbmcp_policy::Access;
-use dbmcp_server::truncate::{Finished, caps, finish};
-use dbmcp_server::types::{PinnedReadRequest, ReadResponse, resolve_timeout};
 use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;

@@ -1,4 +1,4 @@
-//! Shared MCP server utilities and request types.
+//! MCP adapter for dbmcp: tool request types, routes and the server wrapper.
 //!
 //! Provides [`types`] for tool request/response schemas,
 //! [`listing`] cursor pagination, the server [`Mode`], the [`tool`]
