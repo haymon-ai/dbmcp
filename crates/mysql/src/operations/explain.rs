@@ -7,11 +7,11 @@ use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 use crate::queries;
 
-impl MysqlBackend {
+impl MysqlSource {
     /// Returns the execution plan for a query.
     ///
     /// The inner query must be a single statement, and read-only when

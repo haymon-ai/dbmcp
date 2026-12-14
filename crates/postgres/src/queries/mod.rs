@@ -1,4 +1,4 @@
-//! Server-authored SQL of the `PostgreSQL` backend.
+//! Server-authored SQL of the `PostgreSQL` source.
 //!
 //! Every SQL statement this crate writes itself lives here, as a private
 //! documented `const` beside the `pub(crate)` function that runs it: one
@@ -8,7 +8,7 @@
 //! and transaction start), and `explain`.
 //!
 //! User SQL stays outside, running through [`Connection`](dbmcp_sql::Connection)
-//! or [`enforce`](crate::PostgresBackend::enforce). [`explain::statement`]
+//! or [`enforce`](crate::PostgresSource::enforce). [`explain::statement`]
 //! is the one exception: it builds the `EXPLAIN` text around user SQL but
 //! does not run it. Test fixtures keep their SQL inline.
 

@@ -1,7 +1,7 @@
 //! `PostgreSQL` connection: pool cache, pool initialization, session reset on release, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`PostgresBackend`](crate::PostgresBackend),
+//! Hides every pool concern from [`PostgresSource`](crate::PostgresSource),
 //! which composes one [`PostgresConnection`] as a field.
 //!
 //! Every pool resets the session of a connection in its `after_release` hook
@@ -37,7 +37,7 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 /// `PgPool::close` waits for connections still in the reset.
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Owns every `PgPool` the backend uses and the logic that builds them.
+/// Owns every `PgPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
     config: database::Config,

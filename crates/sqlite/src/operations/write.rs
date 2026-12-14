@@ -7,11 +7,11 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::types::WriteRequest;
 
-impl SqliteBackend {
+impl SqliteSource {
     /// Executes a write SQL query.
     ///
     /// # Errors

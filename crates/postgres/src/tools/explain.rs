@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
@@ -44,14 +44,14 @@ impl ToolDefinition for ExplainTool {
     }
 }
 
-impl ToolExecution<PostgresBackend, PinnedExplainRequest> for ExplainTool {
-    async fn invoke(backend: &PostgresBackend, params: PinnedExplainRequest) -> Result<Self::Output, Self::Error> {
-        backend.explain(params, None).await
+impl ToolExecution<PostgresSource, PinnedExplainRequest> for ExplainTool {
+    async fn invoke(source: &PostgresSource, params: PinnedExplainRequest) -> Result<Self::Output, Self::Error> {
+        source.explain(params, None).await
     }
 }
 
-impl ToolExecution<PostgresBackend, UnpinnedExplainRequest> for ExplainTool {
-    async fn invoke(backend: &PostgresBackend, params: UnpinnedExplainRequest) -> Result<Self::Output, Self::Error> {
-        backend.explain(params.base, params.database).await
+impl ToolExecution<PostgresSource, UnpinnedExplainRequest> for ExplainTool {
+    async fn invoke(source: &PostgresSource, params: UnpinnedExplainRequest) -> Result<Self::Output, Self::Error> {
+        source.explain(params.base, params.database).await
     }
 }

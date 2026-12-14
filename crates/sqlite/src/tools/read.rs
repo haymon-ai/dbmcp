@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::types::ReadRequest;
 
@@ -45,8 +45,8 @@ impl ToolDefinition for ReadTool {
     }
 }
 
-impl ToolExecution<SqliteBackend, ReadRequest> for ReadTool {
-    async fn invoke(backend: &SqliteBackend, params: ReadRequest) -> Result<Self::Output, Self::Error> {
-        backend.read(params).await
+impl ToolExecution<SqliteSource, ReadRequest> for ReadTool {
+    async fn invoke(source: &SqliteSource, params: ReadRequest) -> Result<Self::Output, Self::Error> {
+        source.read(params).await
     }
 }

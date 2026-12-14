@@ -6,11 +6,11 @@ mod common;
 
 use dbmcp_mcp::{Mode, Server, Timeout};
 use dbmcp_policy::Privacy;
-use dbmcp_postgres::PostgresBackend;
+use dbmcp_postgres::PostgresSource;
 use dbmcp_types::database;
 
-/// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend {
+/// Builds the source with the mode `serve` derives from `database` and `privacy`.
+fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
     let mode = Mode {
         readonly: database.readonly,
         pinned: database.name.is_some(),
@@ -18,13 +18,13 @@ fn new_backend(database: &database::Config, privacy: Privacy) -> PostgresBackend
         masking: privacy.masks(),
         timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
-    PostgresBackend::new(database, privacy, mode)
+    PostgresSource::new(database, privacy, mode)
 }
 
 /// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
-fn server(readonly: bool, pinned: bool) -> Server<PostgresBackend> {
+fn server(readonly: bool, pinned: bool) -> Server<PostgresSource> {
     let database = database::Config {
         backend: database::Backend::Postgres,
         host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
@@ -37,7 +37,7 @@ fn server(readonly: bool, pinned: bool) -> Server<PostgresBackend> {
         readonly,
         ..database::Config::default()
     };
-    Server::new(new_backend(&database, Privacy::default()))
+    Server::new(new_source(&database, Privacy::default()))
 }
 
 #[tokio::test]

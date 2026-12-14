@@ -16,4 +16,4 @@ pub mod types;
 pub use dbmcp_telemetry::record_catalog_rounds;
 pub use mode::{Mode, Timeout};
 pub use server::Server;
-pub use tool::{Backend, ErrorContext, RouterExt, ToolDefinition, ToolExecution, marked_error};
+pub use tool::{ErrorContext, RouterExt, Source, ToolDefinition, ToolExecution, marked_error};

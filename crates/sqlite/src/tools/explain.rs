@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::types::ExplainRequest;
 
@@ -45,8 +45,8 @@ impl ToolDefinition for ExplainTool {
     }
 }
 
-impl ToolExecution<SqliteBackend, ExplainRequest> for ExplainTool {
-    async fn invoke(backend: &SqliteBackend, params: ExplainRequest) -> Result<Self::Output, Self::Error> {
-        backend.explain(params).await
+impl ToolExecution<SqliteSource, ExplainRequest> for ExplainTool {
+    async fn invoke(source: &SqliteSource, params: ExplainRequest) -> Result<Self::Output, Self::Error> {
+        source.explain(params).await
     }
 }

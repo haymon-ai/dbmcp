@@ -1,9 +1,8 @@
-//! MySQL/MariaDB backend crate.
+//! MySQL/MariaDB source crate.
 //!
-//! Provides [`MysqlBackend`] for database operations, served as an MCP
+//! Provides [`MysqlSource`] for database operations, served as an MCP
 //! [`Server`](dbmcp_mcp::Server).
 
-mod backend;
 mod connection;
 mod error;
 mod flavour;
@@ -11,8 +10,9 @@ mod lexical;
 mod operations;
 mod policy;
 mod queries;
+mod source;
 mod tools;
 pub mod types;
 
-pub use backend::MysqlBackend;
 pub use error::ToolError;
+pub use source::MysqlSource;

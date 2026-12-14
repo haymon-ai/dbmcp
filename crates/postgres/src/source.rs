@@ -1,9 +1,13 @@
-//! `SQLite` backend: composes a [`SqliteConnection`] with the MCP tool router.
+//! `PostgreSQL` source: composes a [`PostgresConnection`] with the MCP tool router.
 //!
-//! Pools live in [`SqliteConnection`]; tool logic lives in
+//! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_mcp::types::{
+    PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
+    UnpinnedWriteRequest,
+};
+use dbmcp_mcp::{Mode, RouterExt, Source};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
@@ -11,10 +15,11 @@ use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
 use sailfish::TemplateSimple;
 
-use crate::connection::SqliteConnection;
+use crate::connection::PostgresConnection;
 use crate::error::ToolError;
+
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use crate::types::{ExplainRequest, ObjectsRequest, ReadRequest, WriteRequest};
+use crate::types::{PinnedObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -28,35 +33,45 @@ fn build_instructions(mode: Mode) -> String {
         .expect("instructions template renders")
 }
 
-/// Builds the tools, without `write` in read-only mode.
-fn build_tools(mode: Mode) -> ToolRouter<SqliteBackend> {
-    let router = ToolRouter::new()
-        .register::<ObjectsTool, ObjectsRequest>(mode)
-        .register::<ReadTool, ReadRequest>(mode)
-        .register::<ExplainTool, ExplainRequest>(mode);
-    if mode.readonly {
-        router
+/// Builds the tools for the server mode.
+fn build_tools(mode: Mode) -> ToolRouter<PostgresSource> {
+    let mut router = if mode.pinned {
+        ToolRouter::new()
+            .register::<ObjectsTool, PinnedObjectsRequest>(mode)
+            .register::<ReadTool, PinnedReadRequest>(mode)
+            .register::<ExplainTool, PinnedExplainRequest>(mode)
     } else {
-        router.register::<WriteTool, WriteRequest>(mode)
+        ToolRouter::new()
+            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
+            .register::<ReadTool, UnpinnedReadRequest>(mode)
+            .register::<ExplainTool, UnpinnedExplainRequest>(mode)
+    };
+    if !mode.readonly {
+        router = if mode.pinned {
+            router.register::<WriteTool, PinnedWriteRequest>(mode)
+        } else {
+            router.register::<WriteTool, UnpinnedWriteRequest>(mode)
+        };
     }
+    router
 }
 
-/// `SQLite` file-based database backend.
+/// `PostgreSQL` source.
 ///
-/// Composes one `SqliteConnection` (which owns the pool and
-/// the pool initialization logic) with the per-backend MCP tool router.
+/// Composes one `PostgresConnection` (which owns every pool
+/// and the pool initialization logic) with its MCP tool router.
 #[derive(Clone)]
-pub struct SqliteBackend {
+pub struct PostgresSource {
     pub(crate) config: database::Config,
-    pub(crate) connection: SqliteConnection,
+    pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
     instructions: String,
     tools: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for SqliteBackend {
+impl std::fmt::Debug for PostgresSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SqliteBackend")
+        f.debug_struct("PostgresSource")
             .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
@@ -64,11 +79,12 @@ impl std::fmt::Debug for SqliteBackend {
     }
 }
 
-impl SqliteBackend {
-    /// Creates a new `SQLite` backend.
+impl PostgresSource {
+    /// Creates a new `PostgreSQL` source.
     ///
-    /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) and the MCP tool router for `mode`. No file I/O happens here.
+    /// Constructs the `PostgresConnection` (which builds the
+    /// lazy default pool and the per-database pool cache) and the MCP
+    /// tool router for `mode`. No network I/O happens here.
     ///
     /// # Panics
     ///
@@ -77,7 +93,7 @@ impl SqliteBackend {
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
-            connection: SqliteConnection::new(database),
+            connection: PostgresConnection::new(database),
             privacy,
             instructions: build_instructions(mode),
             tools: build_tools(mode),
@@ -92,32 +108,36 @@ impl SqliteBackend {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, the [`SqlError`] of a failed statement, [`RedactionError`]
+    /// mode, [`SqlError::ModeDependent`] for a read while
+    /// `standard_conforming_strings` is off, the [`SqlError`] of a failed
+    /// statement, [`RedactionError`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
     /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
     /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,
         access: Access,
         timeout_secs: u64,
+        database: Option<&str>,
         window: &mut Window,
     ) -> Result<Enforced, ToolError> {
         if let Some(ruled) = self.privacy.ruled() {
-            return self.enforce(ruled, sql, access, timeout_secs, window).await;
+            return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
         let (rows_affected, last_insert_id) = match access {
             Access::Read => {
                 self.connection
-                    .read_json(sql, None, timeout_secs, |row| window.push(row))
+                    .read_json(sql, database, timeout_secs, |row| window.push(row))
                     .await?;
                 (0, None)
             }
             Access::Write => {
                 self.connection
-                    .execute_json(sql, None, timeout_secs, |row| window.push(row))
+                    .execute_json(sql, database, timeout_secs, |row| window.push(row))
                     .await?
             }
         };
@@ -130,7 +150,7 @@ impl SqliteBackend {
     }
 }
 
-impl Backend for SqliteBackend {
+impl Source for PostgresSource {
     fn instructions(&self) -> &str {
         &self.instructions
     }
@@ -154,16 +174,11 @@ impl Backend for SqliteBackend {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::Timeout;
-    use dbmcp_policy::EnforceError;
-    use dbmcp_sql::SqlError;
-    use dbmcp_types::privacy;
-
     use super::*;
-    use std::assert_matches;
+    use dbmcp_mcp::Timeout;
 
-    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-    fn new_backend(database: &database::Config, privacy: Privacy) -> SqliteBackend {
+    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
+    fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
         let mode = Mode {
             readonly: database.readonly,
             pinned: database.name.is_some(),
@@ -171,82 +186,56 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
         };
-        SqliteBackend::new(database, privacy, mode)
+        PostgresSource::new(database, privacy, mode)
     }
 
-    fn backend(readonly: bool) -> SqliteBackend {
-        backend_with(readonly, None)
+    fn base_config() -> database::Config {
+        database::Config {
+            backend: database::Backend::Postgres,
+            host: "pg.example.com".into(),
+            port: 5433,
+            user: "pgadmin".into(),
+            password: Some("pgpass".into()),
+            name: None,
+            ..database::Config::default()
+        }
     }
 
-    fn backend_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteBackend {
-        new_backend(
+    fn source(readonly: bool) -> PostgresSource {
+        new_source(
             &database::Config {
-                backend: database::Backend::Sqlite,
-                name: Some(":memory:".into()),
                 readonly,
-                ..database::Config::default()
+                ..base_config()
             },
-            Privacy::from_config(privacy).expect("privacy builds"),
+            Privacy::default(),
         )
     }
 
-    fn window() -> Window {
-        Window::new(0, None, dbmcp_truncate::Caps::default())
-    }
-
-    async fn execute_email(backend: &SqliteBackend) -> Result<Enforced, ToolError> {
-        let mut window = window();
-        backend
-            .execute(
-                "SELECT 'jane.doe@example.com' AS email",
-                Access::Read,
-                backend.config.query_timeout,
-                &mut window,
-            )
-            .await
+    /// Source whose config pins a specific database name.
+    fn pinned_source(readonly: bool) -> PostgresSource {
+        new_source(
+            &database::Config {
+                readonly,
+                name: Some("mydb".into()),
+                ..base_config()
+            },
+            Privacy::default(),
+        )
     }
 
     #[tokio::test]
-    async fn execute_redacts_rows_without_rules() {
-        let enforced = execute_email(&backend_with(false, Some(&privacy::Config::default())))
-            .await
-            .expect("read runs");
-        assert_eq!(enforced.rows.len(), 1);
-        let email = enforced.rows[0]["email"].as_str().expect("email is text");
-        assert!(email.starts_with("<EMAIL_ADDRESS"), "not redacted: {email}");
-        assert_eq!((enforced.rows_affected, enforced.last_insert_id), (0, None));
-    }
-
-    #[tokio::test]
-    async fn execute_passes_rows_through_with_privacy_off() {
-        let enforced = execute_email(&backend(false)).await.expect("read runs, not refused");
-        assert_eq!(
-            enforced.rows,
-            vec![serde_json::json!({ "email": "jane.doe@example.com" })]
+    async fn source_exposes_connection_default_db() {
+        let source = new_source(
+            &database::Config {
+                name: Some("mydb".into()),
+                ..base_config()
+            },
+            Privacy::default(),
         );
+        assert_eq!(source.connection.default_database_name(), "mydb");
     }
 
-    #[tokio::test]
-    async fn execute_refuses_writes_in_readonly_mode() {
-        let backend = backend(true);
-        let mut window = window();
-        let error = backend
-            .execute(
-                "CREATE TABLE t (a INTEGER)",
-                Access::Write,
-                backend.config.query_timeout,
-                &mut window,
-            )
-            .await
-            .expect_err("write refused");
-        assert_matches!(
-            error,
-            ToolError::Statement(EnforceError::Sql(SqlError::ReadonlyViolation)),
-            "{error}"
-        );
-    }
-
-    fn tool_names(router: &ToolRouter<SqliteBackend>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<PostgresSource>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -258,37 +247,37 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        assert_eq!(
-            tool_names(&backend(false).tools),
-            ["explain", "objects", "read", "write"]
-        );
+        for router in [source(false).tools, pinned_source(false).tools] {
+            assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
+        }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        assert_eq!(tool_names(&backend(true).tools), ["explain", "objects", "read"]);
+        for router in [source(true).tools, pinned_source(true).tools] {
+            assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
+        }
     }
 
     #[tokio::test]
-    async fn objects_annotations() {
-        let router = backend(false).tools;
-        let tool = router.get("objects").expect("objects registered");
-
-        let annotations = tool.annotations.as_ref().expect("annotations present");
+    async fn objects_is_readonly_and_write_destructive() {
+        let router = source(false).tools;
+        let objects = router.get("objects").expect("objects registered");
+        let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
-        assert_eq!(annotations.destructive_hint, Some(false));
-        assert_eq!(annotations.idempotent_hint, Some(true));
-        assert_eq!(annotations.open_world_hint, Some(false));
+        let write = router.get("write").expect("write registered");
+        let annotations = write.annotations.as_ref().expect("annotations present");
+        assert_eq!(annotations.destructive_hint, Some(true));
     }
 
-    /// Every combination of the mode switches, pinned as `SQLite` always is.
+    /// Every combination of the mode switches.
     fn modes() -> impl Iterator<Item = Mode> {
-        (0..16_u8).map(|bits| Mode {
+        (0..32_u8).map(|bits| Mode {
             readonly: bits & 1 != 0,
-            pinned: true,
-            rules: bits & 2 != 0,
-            masking: bits & 4 != 0,
-            timeout: (bits & 8 != 0).then_some(Timeout { default: 30, max: 120 }),
+            pinned: bits & 2 != 0,
+            rules: bits & 4 != 0,
+            masking: bits & 8 != 0,
+            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
         })
     }
 

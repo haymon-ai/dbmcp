@@ -1,7 +1,7 @@
 //! `MySQL`/`MariaDB` connection: pool cache, pool initialization, and [`Connection`] impl.
 //!
 //! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`MysqlBackend`](crate::MysqlBackend),
+//! Hides every pool concern from [`MysqlSource`](crate::MysqlSource),
 //! which composes one [`MysqlConnection`] as a field.
 
 use std::time::Duration;
@@ -22,7 +22,7 @@ use crate::queries;
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 
-/// Owns every `MySqlPool` the backend uses and the logic that builds them.
+/// Owns every `MySqlPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct MysqlConnection {
     config: database::Config,

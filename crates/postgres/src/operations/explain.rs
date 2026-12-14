@@ -7,11 +7,11 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::error::ToolError;
 use crate::queries;
 
-impl PostgresBackend {
+impl PostgresSource {
     /// Returns the execution plan for a query.
     ///
     /// The inner query must be a single statement, and read-only when

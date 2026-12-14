@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
@@ -44,14 +44,14 @@ impl ToolDefinition for ExplainTool {
     }
 }
 
-impl ToolExecution<MysqlBackend, PinnedExplainRequest> for ExplainTool {
-    async fn invoke(backend: &MysqlBackend, params: PinnedExplainRequest) -> Result<Self::Output, Self::Error> {
-        backend.explain(params, None).await
+impl ToolExecution<MysqlSource, PinnedExplainRequest> for ExplainTool {
+    async fn invoke(source: &MysqlSource, params: PinnedExplainRequest) -> Result<Self::Output, Self::Error> {
+        source.explain(params, None).await
     }
 }
 
-impl ToolExecution<MysqlBackend, UnpinnedExplainRequest> for ExplainTool {
-    async fn invoke(backend: &MysqlBackend, params: UnpinnedExplainRequest) -> Result<Self::Output, Self::Error> {
-        backend.explain(params.base, params.database).await
+impl ToolExecution<MysqlSource, UnpinnedExplainRequest> for ExplainTool {
+    async fn invoke(source: &MysqlSource, params: UnpinnedExplainRequest) -> Result<Self::Output, Self::Error> {
+        source.explain(params.base, params.database).await
     }
 }

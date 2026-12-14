@@ -1,4 +1,4 @@
-//! Server-authored SQL of the `SQLite` backend.
+//! Server-authored SQL of the `SQLite` source.
 //!
 //! Every SQL statement this crate writes itself lives here, as a private
 //! documented `const` beside the `pub(crate)` function that runs it: one
@@ -7,7 +7,7 @@
 //! transaction start), and `explain`.
 //!
 //! User SQL stays outside, running through [`Connection`](dbmcp_sql::Connection)
-//! or [`enforce`](crate::SqliteBackend::enforce). [`explain::statement`]
+//! or [`enforce`](crate::SqliteSource::enforce). [`explain::statement`]
 //! is the one exception: it builds the `EXPLAIN` text around user SQL but
 //! does not run it. Test fixtures keep their SQL inline.
 

@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::types::WriteRequest;
 
@@ -45,8 +45,8 @@ impl ToolDefinition for WriteTool {
     }
 }
 
-impl ToolExecution<SqliteBackend, WriteRequest> for WriteTool {
-    async fn invoke(backend: &SqliteBackend, params: WriteRequest) -> Result<Self::Output, Self::Error> {
-        backend.write(params).await
+impl ToolExecution<SqliteSource, WriteRequest> for WriteTool {
+    async fn invoke(source: &SqliteSource, params: WriteRequest) -> Result<Self::Output, Self::Error> {
+        source.write(params).await
     }
 }

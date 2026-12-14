@@ -5,7 +5,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::MysqlBackend;
+use crate::MysqlSource;
 use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
@@ -44,14 +44,14 @@ impl ToolDefinition for ReadTool {
     }
 }
 
-impl ToolExecution<MysqlBackend, PinnedReadRequest> for ReadTool {
-    async fn invoke(backend: &MysqlBackend, params: PinnedReadRequest) -> Result<Self::Output, Self::Error> {
-        backend.read(params, None).await
+impl ToolExecution<MysqlSource, PinnedReadRequest> for ReadTool {
+    async fn invoke(source: &MysqlSource, params: PinnedReadRequest) -> Result<Self::Output, Self::Error> {
+        source.read(params, None).await
     }
 }
 
-impl ToolExecution<MysqlBackend, UnpinnedReadRequest> for ReadTool {
-    async fn invoke(backend: &MysqlBackend, params: UnpinnedReadRequest) -> Result<Self::Output, Self::Error> {
-        backend.read(params.base, params.database).await
+impl ToolExecution<MysqlSource, UnpinnedReadRequest> for ReadTool {
+    async fn invoke(source: &MysqlSource, params: UnpinnedReadRequest) -> Result<Self::Output, Self::Error> {
+        source.read(params.base, params.database).await
     }
 }

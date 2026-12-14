@@ -1,17 +1,17 @@
-//! `PostgreSQL` backend crate.
+//! `PostgreSQL` source crate.
 //!
-//! Provides [`PostgresBackend`] for database operations, served as an MCP
+//! Provides [`PostgresSource`] for database operations, served as an MCP
 //! [`Server`](dbmcp_mcp::Server).
 
-mod backend;
 mod connection;
 mod error;
 mod operations;
 mod policy;
 mod queries;
+mod source;
 mod tools;
 pub mod types;
 mod version;
 
-pub use backend::PostgresBackend;
 pub use error::ToolError;
+pub use source::PostgresSource;

@@ -1,4 +1,4 @@
-//! MySQL/MariaDB backend: composes a [`MysqlConnection`] with the MCP tool router.
+//! MySQL/MariaDB source: composes a [`MysqlConnection`] with the MCP tool router.
 //!
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
@@ -7,7 +7,7 @@ use dbmcp_mcp::types::{
     PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
     UnpinnedWriteRequest,
 };
-use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_mcp::{Mode, RouterExt, Source};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
@@ -33,7 +33,7 @@ fn build_instructions(mode: Mode) -> String {
 }
 
 /// Builds the tools for the server mode.
-fn build_tools(mode: Mode) -> ToolRouter<MysqlBackend> {
+fn build_tools(mode: Mode) -> ToolRouter<MysqlSource> {
     let mut router = if mode.pinned {
         ToolRouter::new()
             .register::<ObjectsTool, PinnedObjectsRequest>(mode)
@@ -55,12 +55,12 @@ fn build_tools(mode: Mode) -> ToolRouter<MysqlBackend> {
     router
 }
 
-/// MySQL/MariaDB database backend.
+/// MySQL/MariaDB source.
 ///
 /// Composes one `MysqlConnection` (which owns the pool and
-/// the pool initialization logic) with the per-backend MCP tool router.
+/// the pool initialization logic) with its MCP tool router.
 #[derive(Clone)]
-pub struct MysqlBackend {
+pub struct MysqlSource {
     pub(crate) config: database::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
@@ -69,9 +69,9 @@ pub struct MysqlBackend {
     tools: ToolRouter<Self>,
 }
 
-impl std::fmt::Debug for MysqlBackend {
+impl std::fmt::Debug for MysqlSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MysqlBackend")
+        f.debug_struct("MysqlSource")
             .field("readonly", &self.config.readonly)
             .field("privacy", &self.privacy)
             .field("connection", &self.connection)
@@ -79,8 +79,8 @@ impl std::fmt::Debug for MysqlBackend {
     }
 }
 
-impl MysqlBackend {
-    /// Creates a new `MySQL` backend.
+impl MysqlSource {
+    /// Creates a new `MySQL` source.
     ///
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool) and the MCP tool router for `mode`. No network I/O happens here.
@@ -154,7 +154,7 @@ impl MysqlBackend {
     }
 }
 
-impl Backend for MysqlBackend {
+impl Source for MysqlSource {
     fn instructions(&self) -> &str {
         &self.instructions
     }
@@ -186,8 +186,8 @@ mod tests {
 
     use super::*;
 
-    /// Builds the backend with the mode `serve` derives from `database` and `privacy`.
-    fn new_backend(database: &database::Config, privacy: Privacy) -> MysqlBackend {
+    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
+    fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
         let mode = Mode {
             readonly: database.readonly,
             pinned: database.name.is_some(),
@@ -195,7 +195,7 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
         };
-        MysqlBackend::new(database, privacy, mode)
+        MysqlSource::new(database, privacy, mode)
     }
 
     fn base_config() -> database::Config {
@@ -210,8 +210,8 @@ mod tests {
         }
     }
 
-    fn backend(readonly: bool) -> MysqlBackend {
-        new_backend(
+    fn source(readonly: bool) -> MysqlSource {
+        new_source(
             &database::Config {
                 readonly,
                 ..base_config()
@@ -220,9 +220,9 @@ mod tests {
         )
     }
 
-    /// Backend whose config pins a specific database name.
-    fn pinned_backend(readonly: bool) -> MysqlBackend {
-        new_backend(
+    /// Source whose config pins a specific database name.
+    fn pinned_source(readonly: bool) -> MysqlSource {
+        new_source(
             &database::Config {
                 readonly,
                 name: Some("mydb".into()),
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn policy_exists_only_with_column_rules() {
         let with = |rules| {
-            new_backend(
+            new_source(
                 &base_config(),
                 Privacy::from_config(Some(&privacy::Config {
                     operator: dbmcp_types::privacy::Operator::Mask,
@@ -245,7 +245,7 @@ mod tests {
                 .expect("privacy builds"),
             )
         };
-        assert!(backend(false).privacy.ruled().is_none());
+        assert!(source(false).privacy.ruled().is_none());
         assert!(with(Vec::new()).privacy.ruled().is_none());
         let rule = dbmcp_types::privacy::ColumnRule {
             name: "emails".into(),
@@ -257,7 +257,7 @@ mod tests {
         assert!(with(vec![rule]).privacy.ruled().is_some());
     }
 
-    fn tool_names(router: &ToolRouter<MysqlBackend>) -> Vec<String> {
+    fn tool_names(router: &ToolRouter<MysqlSource>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
             .into_iter()
@@ -269,21 +269,21 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [backend(false).tools, pinned_backend(false).tools] {
+        for router in [source(false).tools, pinned_source(false).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        for router in [backend(true).tools, pinned_backend(true).tools] {
+        for router in [source(true).tools, pinned_source(true).tools] {
             assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_readonly_and_write_destructive() {
-        let router = backend(false).tools;
+        let router = source(false).tools;
         let objects = router.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
@@ -347,7 +347,7 @@ mod tests {
             database::Backend::Postgres,
             database::Backend::Sqlite,
         ] {
-            let backend = new_backend(
+            let source = new_source(
                 &database::Config {
                     backend: kind,
                     readonly: false,
@@ -355,7 +355,7 @@ mod tests {
                 },
                 Privacy::default(),
             );
-            let write = backend
+            let write = source
                 .write(
                     PinnedWriteRequest {
                         query: "INSERT INTO t VALUES (1) --\u{a0}; USE mydb".into(),
@@ -369,7 +369,7 @@ mod tests {
                 ToolError::Statement(EnforceError::Sql(SqlError::UnreadableCharacter)),
                 "{kind:?}: {write}"
             );
-            let explain = backend
+            let explain = source
                 .explain(
                     PinnedExplainRequest {
                         query: "SELECT 1 /*!50000 , 2 */".into(),

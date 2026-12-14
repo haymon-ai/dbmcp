@@ -2,7 +2,7 @@
 
 use crate::types::timeout_cap;
 
-/// Which tools a backend registers, and what its instructions and tool texts say.
+/// Which tools a source registers, and what its instructions and tool texts say.
 ///
 /// Built once at startup; the tool list never changes for the life of the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Request and response types for MCP tool parameters.
 //!
 //! Most structs map to the input or output schema of a single MCP tool;
-//! [`ListObjectsResponse`] is the output of every backend's `objects` tool.
+//! [`ListObjectsResponse`] is the output of every source's `objects` tool.
 
 use indexmap::IndexMap;
 use schemars::JsonSchema;

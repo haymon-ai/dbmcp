@@ -4,7 +4,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::SqliteBackend;
+use crate::SqliteSource;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, ObjectsRequest};
 
@@ -44,8 +44,8 @@ impl ToolDefinition for ObjectsTool {
     }
 }
 
-impl ToolExecution<SqliteBackend, ObjectsRequest> for ObjectsTool {
-    async fn invoke(backend: &SqliteBackend, params: ObjectsRequest) -> Result<Self::Output, Self::Error> {
-        backend.objects(params).await
+impl ToolExecution<SqliteSource, ObjectsRequest> for ObjectsTool {
+    async fn invoke(source: &SqliteSource, params: ObjectsRequest) -> Result<Self::Output, Self::Error> {
+        source.objects(params).await
     }
 }

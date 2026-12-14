@@ -4,7 +4,7 @@ use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
-use crate::PostgresBackend;
+use crate::PostgresSource;
 use crate::error::ToolError;
 use crate::types::{ListObjectsResponse, PinnedObjectsRequest, UnpinnedObjectsRequest};
 
@@ -44,14 +44,14 @@ impl ToolDefinition for ObjectsTool {
     }
 }
 
-impl ToolExecution<PostgresBackend, PinnedObjectsRequest> for ObjectsTool {
-    async fn invoke(backend: &PostgresBackend, params: PinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
-        backend.objects(params, None).await
+impl ToolExecution<PostgresSource, PinnedObjectsRequest> for ObjectsTool {
+    async fn invoke(source: &PostgresSource, params: PinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
+        source.objects(params, None).await
     }
 }
 
-impl ToolExecution<PostgresBackend, UnpinnedObjectsRequest> for ObjectsTool {
-    async fn invoke(backend: &PostgresBackend, params: UnpinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
-        backend.objects(params.base, params.database).await
+impl ToolExecution<PostgresSource, UnpinnedObjectsRequest> for ObjectsTool {
+    async fn invoke(source: &PostgresSource, params: UnpinnedObjectsRequest) -> Result<Self::Output, Self::Error> {
+        source.objects(params.base, params.database).await
     }
 }
