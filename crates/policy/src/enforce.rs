@@ -32,12 +32,42 @@ pub enum Access {
     Write,
 }
 
-/// Why [`Admitted::finish`] failed: the statement, or redacting its rows.
+/// Column rules blocked a statement.
+///
+/// The reason names no value; the gate names the check that refused it.
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}")]
+pub struct RuleBlocked {
+    reason: String,
+    gate: Gate,
+}
+
+impl RuleBlocked {
+    /// Blocks a statement for `reason` at `gate`.
+    #[must_use]
+    pub fn new(reason: impl Into<String>, gate: Gate) -> Self {
+        Self {
+            reason: reason.into(),
+            gate,
+        }
+    }
+
+    /// Returns the check that refused the statement.
+    #[must_use]
+    pub const fn gate(&self) -> Gate {
+        self.gate
+    }
+}
+
+/// Why [`Admitted::finish`] failed: the statement, the column rules, or redacting its rows.
 #[derive(Debug, thiserror::Error)]
 pub enum EnforceError {
     /// The statement was refused or failed.
     #[error(transparent)]
     Sql(#[from] SqlError),
+    /// Column rules or the backend blocked the statement.
+    #[error(transparent)]
+    RuleBlocked(#[from] RuleBlocked),
     /// The statement ran, but its rows could not be redacted.
     #[error(transparent)]
     Redaction(#[from] RedactionError),
@@ -199,10 +229,10 @@ impl Admitted<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ColumnPolicy`] with the reason and gate the column rules
-    /// or the backend stopped the statement, [`SqlError::Withheld`] for a
-    /// database error (withheld or not), else the [`SqlError`] of anything else
-    /// that failed, each as [`EnforceError::Sql`]; [`EnforceError::Redaction`]
+    /// Returns [`EnforceError::RuleBlocked`] with the reason and gate the column
+    /// rules or the backend stopped the statement, [`EnforceError::Sql`] with
+    /// [`SqlError::Withheld`] for a database error (withheld or not) or the
+    /// [`SqlError`] of anything else that failed, and [`EnforceError::Redaction`]
     /// with the redactor's error.
     pub async fn finish<E: std::fmt::Display + Into<Gate>>(
         self,
@@ -212,10 +242,10 @@ impl Admitted<'_> {
         let Run { planned, executed } = ran?.map_err(|stop| {
             let text = stop.to_string();
             match stop {
-                Stop::Rejected(rejection) => SqlError::ColumnPolicy(text, Some(rejection.gate())),
-                Stop::Unfit(_) => SqlError::ColumnPolicy(text, Some(Gate::Result)),
-                Stop::Refused(refusal) => SqlError::ColumnPolicy(text, Some(refusal.into())),
-                Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(text),
+                Stop::Rejected(rejection) => RuleBlocked::new(text, rejection.gate()).into(),
+                Stop::Unfit(_) => RuleBlocked::new(text, Gate::Result).into(),
+                Stop::Refused(refusal) => RuleBlocked::new(text, refusal.into()).into(),
+                Stop::Withheld(_) | Stop::Sql(_) => EnforceError::Sql(SqlError::Withheld(text)),
             }
         })?;
         let rows = mem::take(&mut window.items).into_iter().map(values).collect();
@@ -471,7 +501,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refusals_finish_as_column_policy() {
+    async fn refusals_finish_as_rule_blocked() {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
         let mut window = Window::new(0, None, Caps::default());
@@ -484,7 +514,7 @@ mod tests {
             let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
             assert_matches!(
-                error, EnforceError::Sql(SqlError::ColumnPolicy(ref message, Some(found))) if *message == text && found == gate);
+                error, EnforceError::RuleBlocked(ref blocked) if blocked.to_string() == text && blocked.gate() == gate);
         }
     }
 

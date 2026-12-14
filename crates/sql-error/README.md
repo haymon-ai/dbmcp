@@ -9,7 +9,7 @@ Value-free SQL error types, part of [dbmcp](https://dbmcp.haymon.ai).
 
 ## What you get
 
-- `SqlError`: every way a statement can be refused or fail, with no value in its message
+- `SqlError`: every way SQL validation or execution can refuse or fail a statement, with no value in its message
 - `ErrorKind`: the value-free class of a failed statement (`refused`, `db_error`, `timeout`, `connection`)
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

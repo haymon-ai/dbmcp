@@ -1170,7 +1170,6 @@ dependencies = [
 name = "dbmcp-sql-error"
 version = "0.24.0"
 dependencies = [
- "dbmcp-types",
  "thiserror",
 ]
 

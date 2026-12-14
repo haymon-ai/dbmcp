@@ -3,8 +3,6 @@
 //! Plain data with no SQL engine behind it, so crates that only report a
 //! failed statement need not build the parser or the database drivers.
 
-use dbmcp_types::privacy::Gate;
-
 /// The value-free class of a failed statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -133,13 +131,6 @@ pub enum SqlError {
     #[error("Database error: {0}")]
     Connection(String),
 
-    /// Column rules stopped the statement.
-    ///
-    /// The message names no value. The gate names the check that refused it,
-    /// `None` when no check ran.
-    #[error("{0}")]
-    ColumnPolicy(String, Option<Gate>),
-
     /// A statement under column rules failed in the database.
     ///
     /// The message is the error's text, or a value-free label when withheld.
@@ -166,20 +157,10 @@ impl SqlError {
             | Self::PragmaBlocked
             | Self::MultiStatement
             | Self::ModeDependent(_)
-            | Self::Parse(_)
-            | Self::ColumnPolicy(..) => ErrorKind::Refused,
+            | Self::Parse(_) => ErrorKind::Refused,
             Self::Query(_) | Self::Withheld(_) => ErrorKind::DbError,
             Self::QueryTimeout { .. } => ErrorKind::Timeout,
             Self::Connection(_) => ErrorKind::Connection,
-        }
-    }
-
-    /// Returns the column-rule check that refused the statement, if any.
-    #[must_use]
-    pub const fn gate(&self) -> Option<Gate> {
-        match self {
-            Self::ColumnPolicy(_, gate) => *gate,
-            _ => None,
         }
     }
 }
@@ -226,22 +207,11 @@ mod tests {
             SqlError::MultiStatement,
             SqlError::ModeDependent("sql_mode ANSI_QUOTES is set".into()),
             SqlError::Parse("SQL parse error: unexpected token".into()),
-            SqlError::ColumnPolicy("denied".into(), Some(Gate::Reference)),
-            SqlError::ColumnPolicy("denied".into(), None),
         ];
         for error in refusals {
             let shown = error.to_string();
             assert_eq!(error.kind(), ErrorKind::Refused, "{shown}");
         }
-    }
-
-    #[test]
-    fn only_a_gated_column_policy_names_its_gate() {
-        let gated = SqlError::ColumnPolicy("denied".into(), Some(Gate::Wildcard));
-        assert_eq!(gated.gate(), Some(Gate::Wildcard));
-        assert_eq!(SqlError::ColumnPolicy("denied".into(), None).gate(), None);
-        assert_eq!(SqlError::ReadonlyViolation.gate(), None);
-        assert_eq!(SqlError::Withheld("withheld".into()).gate(), None);
     }
 
     #[test]

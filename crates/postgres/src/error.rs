@@ -1,17 +1,19 @@
 //! The error a tool call returns, and its MCP wire form.
 
-use dbmcp_policy::{EnforceError, RedactionError};
+use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
 use dbmcp_server::marked_error;
-use dbmcp_sql::SqlError;
-use dbmcp_types::privacy::Gate;
+use dbmcp_sql::{ErrorKind, SqlError};
 use rmcp::model::ErrorData;
 
-/// Error a tool call returns: a failed statement, failed redaction, or an MCP-level error.
+/// Error a tool call returns: a failed or rule-blocked statement, failed redaction, or an MCP-level error.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     /// The statement failed or was refused.
     #[error(transparent)]
     Sql(#[from] SqlError),
+    /// Column rules blocked the statement.
+    #[error(transparent)]
+    RuleBlocked(#[from] RuleBlocked),
     /// The statement ran, but its rows could not be redacted.
     #[error(transparent)]
     Redaction(#[from] RedactionError),
@@ -21,10 +23,11 @@ pub enum ToolError {
 }
 
 impl From<EnforceError> for ToolError {
-    /// Keeps a failed statement and a failed redaction apart.
+    /// Keeps a failed statement, a rule-blocked one and a failed redaction apart.
     fn from(error: EnforceError) -> Self {
         match error {
             EnforceError::Sql(error) => Self::Sql(error),
+            EnforceError::RuleBlocked(error) => Self::RuleBlocked(error),
             EnforceError::Redaction(error) => Self::Redaction(error),
         }
     }
@@ -35,19 +38,20 @@ impl From<ToolError> for ErrorData {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::Mcp(error) => error,
-            ToolError::Redaction(error) => marked_error(error.to_string(), None, None),
-            ToolError::Sql(error) => marked_error(
+            ToolError::RuleBlocked(error) => marked_error(
                 error.to_string(),
-                Some(error.kind().as_str()),
-                error.gate().map(Gate::as_str),
+                Some(ErrorKind::Refused.as_str()),
+                Some(error.gate().as_str()),
             ),
+            ToolError::Redaction(error) => marked_error(error.to_string(), None, None),
+            ToolError::Sql(error) => marked_error(error.to_string(), Some(error.kind().as_str()), None),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_policy::RedactionError;
+    use dbmcp_policy::{RedactionError, RuleBlocked};
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy::Gate;
     use rmcp::model::{ErrorCode, ErrorData};
@@ -61,7 +65,7 @@ mod tests {
 
     #[test]
     fn a_gated_refusal_carries_kind_and_gate() {
-        let error = wire(SqlError::ColumnPolicy("denied".into(), Some(Gate::Wildcard)));
+        let error = wire(RuleBlocked::new("denied", Gate::Wildcard));
         assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(error.message, "denied");
         assert_eq!(error.data, Some(json!({ "kind": "refused", "gate": "wildcard" })));
