@@ -3,12 +3,12 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::types::{
+use dbmcp_mcp::types::{
     PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest, UnpinnedExplainRequest, UnpinnedReadRequest,
     UnpinnedWriteRequest,
 };
-use dbmcp_server::{Backend, Mode, RouterExt};
+use dbmcp_mcp::{Backend, Mode, RouterExt};
+use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -178,9 +178,9 @@ impl Backend for MysqlBackend {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::Timeout;
     use dbmcp_miniglob::Segment;
     use dbmcp_policy::EnforceError;
-    use dbmcp_server::Timeout;
     use dbmcp_types::privacy;
     use std::assert_matches;
 

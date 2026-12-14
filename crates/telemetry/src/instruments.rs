@@ -1113,7 +1113,7 @@ mod tests {
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
             .collect();
         clients.extend(["past the cap".to_owned(), String::new()]);
-        // rmcp's `ProtocolVersion::KNOWN_VERSIONS` (guarded in `dbmcp-server`), then absent.
+        // rmcp's `ProtocolVersion::KNOWN_VERSIONS` (guarded in `dbmcp-mcp`), then absent.
         let protocols = [
             Some("2024-11-05"),
             Some("2025-03-26"),

@@ -180,7 +180,7 @@ async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyze
         }
     }
     .await;
-    dbmcp_server::record_catalog_rounds(analysis.rounds());
+    dbmcp_mcp::record_catalog_rounds(analysis.rounds());
     resolved
 }
 
@@ -386,9 +386,9 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::{Mode, Timeout};
     use dbmcp_miniglob::Segment;
     use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
-    use dbmcp_server::{Mode, Timeout};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;

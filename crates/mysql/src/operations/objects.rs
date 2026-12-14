@@ -1,7 +1,7 @@
 //! Logic of the `objects` tool.
 
-use dbmcp_server::listing;
-use dbmcp_server::types::names_only;
+use dbmcp_mcp::listing;
+use dbmcp_mcp::types::names_only;
 use rmcp::model::ErrorData;
 
 use crate::MysqlBackend;

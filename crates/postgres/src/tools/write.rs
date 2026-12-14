@@ -1,7 +1,7 @@
 //! MCP tool: `write`.
 
-use dbmcp_server::types::{PinnedWriteRequest, UnpinnedWriteRequest, WriteResponse};
-use dbmcp_server::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::types::{PinnedWriteRequest, UnpinnedWriteRequest, WriteResponse};
+use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 

@@ -3,8 +3,8 @@
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
+use dbmcp_mcp::{Backend, Mode, RouterExt};
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_server::{Backend, Mode, RouterExt};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -154,8 +154,8 @@ impl Backend for SqliteBackend {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::Timeout;
     use dbmcp_policy::EnforceError;
-    use dbmcp_server::Timeout;
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
 

@@ -1,6 +1,6 @@
 [package]
-name = "dbmcp-server"
-description = "Server for dbmcp"
+name = "dbmcp-mcp"
+description = "MCP adapter for dbmcp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

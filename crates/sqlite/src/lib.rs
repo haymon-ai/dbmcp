@@ -1,7 +1,7 @@
 //! `SQLite` backend crate.
 //!
 //! Provides [`SqliteBackend`] for database operations, served as an MCP
-//! [`Server`](dbmcp_server::Server).
+//! [`Server`](dbmcp_mcp::Server).
 
 mod backend;
 mod connection;

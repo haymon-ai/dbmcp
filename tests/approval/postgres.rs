@@ -4,9 +4,9 @@
 
 mod common;
 
+use dbmcp_mcp::{Mode, Server, Timeout};
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresBackend;
-use dbmcp_server::{Mode, Server, Timeout};
 use dbmcp_types::database;
 
 /// Builds the backend with the mode `serve` derives from `database` and `privacy`.

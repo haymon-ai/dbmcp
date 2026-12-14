@@ -1,7 +1,7 @@
 //! The error a tool call returns, and its MCP wire form.
 
+use dbmcp_mcp::marked_error;
 use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
-use dbmcp_server::marked_error;
 use dbmcp_sql::{ErrorKind, SqlError};
 use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
