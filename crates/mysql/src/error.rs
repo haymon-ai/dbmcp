@@ -1,19 +1,38 @@
 //! The error a tool call returns, and its MCP wire form.
 
+use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
 use dbmcp_server::marked_error;
 use dbmcp_sql::{ErrorKind, SqlError};
 use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
-/// Error a tool call returns: a failed statement or an MCP-level error.
+/// Error a tool call returns: a failed or blocked statement or an MCP-level error.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
-    /// The statement failed or was refused.
+    /// The statement failed or was refused, or its rows could not be redacted.
     #[error(transparent)]
-    Sql(#[from] SqlError),
+    Statement(#[from] EnforceError),
     /// An error already in wire form, such as a rejected parameter.
     #[error("{}", .0.message)]
     Mcp(#[from] ErrorData),
+}
+
+impl From<SqlError> for ToolError {
+    fn from(error: SqlError) -> Self {
+        Self::Statement(error.into())
+    }
+}
+
+impl From<RuleBlocked> for ToolError {
+    fn from(error: RuleBlocked) -> Self {
+        Self::Statement(error.into())
+    }
+}
+
+impl From<RedactionError> for ToolError {
+    fn from(error: RedactionError) -> Self {
+        Self::Statement(error.into())
+    }
 }
 
 impl From<ToolError> for ErrorData {
@@ -21,7 +40,7 @@ impl From<ToolError> for ErrorData {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::Mcp(error) => error,
-            ToolError::Sql(error) => marked_error(
+            ToolError::Statement(error) => marked_error(
                 error.to_string(),
                 error.kind().map(ErrorKind::as_str),
                 error.gate().map(Gate::as_str),
@@ -32,6 +51,7 @@ impl From<ToolError> for ErrorData {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_policy::{RedactionError, RuleBlocked};
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy::Gate;
     use rmcp::model::{ErrorCode, ErrorData};
@@ -45,7 +65,7 @@ mod tests {
 
     #[test]
     fn a_gated_refusal_carries_kind_and_gate() {
-        let error = wire(SqlError::ColumnPolicy("denied".into(), Some(Gate::Wildcard)));
+        let error = wire(RuleBlocked::new("denied", Gate::Wildcard));
         assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(error.message, "denied");
         assert_eq!(error.data, Some(json!({ "kind": "refused", "gate": "wildcard" })));
@@ -61,9 +81,9 @@ mod tests {
 
     #[test]
     fn a_redaction_failure_carries_no_data() {
-        let error = wire(SqlError::Redaction("unexpected shape".into()));
+        let error = wire(RedactionError::Internal("unexpected shape".into()));
         assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
-        assert_eq!(error.message, "unexpected shape");
+        assert_eq!(error.message, "PII redaction internal failure: unexpected shape");
         assert_eq!(error.data, None);
     }
 

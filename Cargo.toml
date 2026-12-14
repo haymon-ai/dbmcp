@@ -36,6 +36,7 @@ dbmcp-privacy = { path = "crates/privacy", version = "0.24.0" }
 dbmcp-server = { path = "crates/server", version = "0.24.0" }
 dbmcp-shutdown = { path = "crates/shutdown", version = "0.24.0" }
 dbmcp-sql = { path = "crates/sql", version = "0.24.0" }
+dbmcp-sql-error = { path = "crates/sql-error", version = "0.24.0" }
 dbmcp-sql-lineage = { path = "crates/sql-lineage", version = "0.24.0" }
 dbmcp-sqlite = { path = "crates/sqlite", version = "0.24.0" }
 dbmcp-ssh = { path = "crates/ssh", version = "0.24.0" }

@@ -286,7 +286,8 @@ This is a Cargo workspace with the following crates:
 |-------|------|-------------|
 | `dbmcp` | `.` (root) | Binary shim |
 | `dbmcp-cli` | `crates/cli/` | CLI parsing, transports, server bootstrap |
-| `dbmcp-sql` | `crates/sql/` | Shared error types, validation, and identifier utilities |
+| `dbmcp-sql` | `crates/sql/` | Validation, identifier utilities, and the shared `Connection` trait |
+| `dbmcp-sql-error` | `crates/sql-error/` | Value-free SQL error types |
 | `dbmcp-config` | `crates/config/` | Configuration loading and validation |
 | `dbmcp-env` | `crates/env/` | Env files, `${}` substitution, and the process env stacked above them |
 | `dbmcp-types` | `crates/types/` | Shared configuration types and privacy vocabulary |

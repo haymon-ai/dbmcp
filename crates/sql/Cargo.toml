@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dbmcp-sql-error = { workspace = true }
 dbmcp-sql-lineage = { workspace = true }
 dbmcp-types = { workspace = true }
 futures-util = { workspace = true }
@@ -16,7 +17,6 @@ serde_json = { workspace = true }
 sqlparser = { workspace = true }
 sqlx = { workspace = true }
 sqlx-json = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 

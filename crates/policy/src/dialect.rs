@@ -5,7 +5,7 @@ use dbmcp_types::database;
 
 /// Returns the SQL dialect `backend` speaks.
 #[must_use]
-pub fn dialect(backend: database::Backend) -> Dialect {
+pub(crate) fn dialect(backend: database::Backend) -> Dialect {
     match backend {
         database::Backend::Mysql => Dialect::Mysql,
         database::Backend::Mariadb => Dialect::Mariadb,

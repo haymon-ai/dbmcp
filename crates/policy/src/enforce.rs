@@ -14,8 +14,8 @@
 
 use std::mem;
 
-use dbmcp_privacy::Redactor;
-use dbmcp_sql::SqlError;
+use dbmcp_privacy::{RedactionError, Redactor};
+use dbmcp_sql_error::{ErrorKind, SqlError};
 use dbmcp_truncate::Window;
 use dbmcp_types::privacy::{self, Gate};
 use serde_json::Value;
@@ -30,6 +30,68 @@ pub enum Access {
     Read,
     /// Commits; refused in read-only mode.
     Write,
+}
+
+/// Column rules blocked a statement.
+///
+/// The reason names no value; the gate names the check that refused it.
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}")]
+pub struct RuleBlocked {
+    reason: String,
+    gate: Gate,
+}
+
+impl RuleBlocked {
+    /// Blocks a statement for `reason` at `gate`.
+    #[must_use]
+    pub fn new(reason: impl Into<String>, gate: Gate) -> Self {
+        Self {
+            reason: reason.into(),
+            gate,
+        }
+    }
+
+    /// Returns the check that refused the statement.
+    #[must_use]
+    pub const fn gate(&self) -> Gate {
+        self.gate
+    }
+}
+
+/// Why [`Admitted::finish`] failed: the statement, the column rules, or redacting its rows.
+#[derive(Debug, thiserror::Error)]
+pub enum EnforceError {
+    /// The statement was refused or failed.
+    #[error(transparent)]
+    Sql(#[from] SqlError),
+    /// Column rules or the backend blocked the statement.
+    #[error(transparent)]
+    RuleBlocked(#[from] RuleBlocked),
+    /// The statement ran, but its rows could not be redacted.
+    #[error(transparent)]
+    Redaction(#[from] RedactionError),
+}
+
+impl EnforceError {
+    /// Returns the value-free class of this error, `None` for a redaction failure.
+    #[must_use]
+    pub const fn kind(&self) -> Option<ErrorKind> {
+        match self {
+            Self::Sql(error) => Some(error.kind()),
+            Self::RuleBlocked(_) => Some(ErrorKind::Refused),
+            Self::Redaction(_) => None,
+        }
+    }
+
+    /// Returns the column-rule check that refused the statement, if any.
+    #[must_use]
+    pub const fn gate(&self) -> Option<Gate> {
+        match self {
+            Self::RuleBlocked(blocked) => Some(blocked.gate()),
+            Self::Sql(_) | Self::Redaction(_) => None,
+        }
+    }
 }
 
 /// Redacted rows and write counts of a statement.
@@ -188,29 +250,27 @@ impl Admitted<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ColumnPolicy`] with the reason and gate the column rules
-    /// or the backend stopped the statement, [`SqlError::Withheld`] for a
-    /// database error (withheld or not), [`SqlError::Redaction`] with the
-    /// redactor's error, else the [`SqlError`] of anything else that failed.
+    /// Returns [`EnforceError::RuleBlocked`] with the reason and gate the column
+    /// rules or the backend stopped the statement, [`EnforceError::Sql`] with
+    /// [`SqlError::Withheld`] for a database error (withheld or not) or the
+    /// [`SqlError`] of anything else that failed, and [`EnforceError::Redaction`]
+    /// with the redactor's error.
     pub async fn finish<E: std::fmt::Display + Into<Gate>>(
         self,
         ran: Result<Result<Run<'_>, Stop<E>>, SqlError>,
         window: &mut Window,
-    ) -> Result<Enforced, SqlError> {
+    ) -> Result<Enforced, EnforceError> {
         let Run { planned, executed } = ran?.map_err(|stop| {
             let text = stop.to_string();
             match stop {
-                Stop::Rejected(rejection) => SqlError::ColumnPolicy(text, Some(rejection.gate())),
-                Stop::Unfit(_) => SqlError::ColumnPolicy(text, Some(Gate::Result)),
-                Stop::Refused(refusal) => SqlError::ColumnPolicy(text, Some(refusal.into())),
-                Stop::Withheld(_) | Stop::Sql(_) => SqlError::Withheld(text),
+                Stop::Rejected(rejection) => RuleBlocked::new(text, rejection.gate()).into(),
+                Stop::Unfit(_) => RuleBlocked::new(text, Gate::Result).into(),
+                Stop::Refused(refusal) => RuleBlocked::new(text, refusal.into()).into(),
+                Stop::Withheld(_) | Stop::Sql(_) => EnforceError::Sql(SqlError::Withheld(text)),
             }
         })?;
         let rows = mem::take(&mut window.items).into_iter().map(values).collect();
-        let rows = planned
-            .redact(self.redactor, executed.names, rows)
-            .await
-            .map_err(|error| SqlError::Redaction(error.to_string()))?;
+        let rows = planned.redact(self.redactor, executed.names, rows).await?;
         Ok(Enforced {
             rows,
             rows_affected: executed.rows_affected,
@@ -446,8 +506,9 @@ mod tests {
             let text = stop.to_string();
             let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert_matches!(error, SqlError::Withheld(_));
+            assert_matches!(error, EnforceError::Sql(SqlError::Withheld(_)));
             assert_eq!(error.to_string(), text);
+            assert_eq!((error.kind(), error.gate()), (Some(ErrorKind::DbError), None));
         }
     }
 
@@ -462,7 +523,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refusals_finish_as_column_policy() {
+    async fn refusals_finish_as_rule_blocked() {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
         let mut window = Window::new(0, None, Caps::default());
@@ -474,13 +535,14 @@ mod tests {
             let text = stop.to_string();
             let admitted = ruled(&config, &redactor).admit(Access::Read, false).expect("admitted");
             let error = admitted.finish(Ok(Err(stop)), &mut window).await.expect_err("stopped");
-            assert_matches!(
-                error, SqlError::ColumnPolicy(ref message, Some(found)) if *message == text && found == gate);
+            assert_matches!(error, EnforceError::RuleBlocked(_));
+            assert_eq!(error.to_string(), text);
+            assert_eq!((error.kind(), error.gate()), (Some(ErrorKind::Refused), Some(gate)));
         }
     }
 
     #[tokio::test]
-    async fn redaction_failures_finish_without_a_kind() {
+    async fn redaction_failures_finish_as_redaction_errors() {
         let config = privacy::Config::default();
         let redactor = redactor(&config);
         let mut window = Window::new(0, None, Caps::default());
@@ -499,7 +561,7 @@ mod tests {
             .finish(Ok(Ok::<_, TestStop>(run)), &mut window)
             .await
             .expect_err("unchecked rows are refused");
-        assert_matches!(error, SqlError::Redaction(_));
-        assert_eq!(error.kind(), None);
+        assert_matches!(error, EnforceError::Redaction(RedactionError::Internal(_)));
+        assert_eq!((error.kind(), error.gate()), (None, None));
     }
 }

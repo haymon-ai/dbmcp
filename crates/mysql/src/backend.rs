@@ -9,7 +9,7 @@ use dbmcp_server::types::{
     UnpinnedWriteRequest,
 };
 use dbmcp_server::{Backend, Mode, RouterExt};
-use dbmcp_sql::{Connection, Dialect, SqlError};
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -114,8 +114,13 @@ impl MysqlBackend {
     /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
     /// mode, [`SqlError::ModeDependent`] for a read under a session `sql_mode`
     /// or client charset that lexes quotes and escapes unlike the parser,
-    /// the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// the [`SqlError`] of a failed statement, [`RedactionError`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
+    ///
+    /// [`SqlError`]: dbmcp_sql::SqlError
+    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
+    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
+    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,
@@ -140,11 +145,7 @@ impl MysqlBackend {
                     .await?
             }
         };
-        let rows = self
-            .privacy
-            .redact_rows(std::mem::take(&mut window.items))
-            .await
-            .map_err(|error| SqlError::Redaction(error.to_string()))?;
+        let rows = self.privacy.redact_rows(std::mem::take(&mut window.items)).await?;
         Ok(Enforced {
             rows,
             rows_affected,
@@ -178,6 +179,7 @@ impl Backend for MysqlBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
+    use dbmcp_policy::EnforceError;
     use dbmcp_server::Timeout;
     use dbmcp_types::privacy;
     use std::assert_matches;
@@ -364,7 +366,7 @@ mod tests {
                 .expect_err("unreadable character rejected");
             assert_matches!(
                 write,
-                ToolError::Sql(SqlError::UnreadableCharacter),
+                ToolError::Statement(EnforceError::Sql(SqlError::UnreadableCharacter)),
                 "{kind:?}: {write}"
             );
             let explain = backend
@@ -379,7 +381,7 @@ mod tests {
                 .expect_err("executable comment rejected");
             assert_matches!(
                 explain,
-                ToolError::Sql(SqlError::ExecutableCommentBlocked),
+                ToolError::Statement(EnforceError::Sql(SqlError::ExecutableCommentBlocked)),
                 "{kind:?}: {explain}"
             );
         }
