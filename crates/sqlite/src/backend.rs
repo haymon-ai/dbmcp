@@ -5,7 +5,7 @@
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_server::{Backend, Mode, RouterExt};
-use dbmcp_sql::{Connection, SqlError};
+use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -91,8 +91,8 @@ impl SqliteBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, the [`SqlError`] of a failed statement, [`SqlError::Redaction`]
+    /// Returns [`SqlError::ReadonlyViolation`](dbmcp_sql::SqlError::ReadonlyViolation) for a write in read-only
+    /// mode, the [`SqlError`](dbmcp_sql::SqlError) of a failed statement, [`ToolError::Redaction`]
     /// when redaction fails, or the errors of [`enforce`](Self::enforce).
     pub(crate) async fn execute(
         &self,
@@ -117,11 +117,7 @@ impl SqliteBackend {
                     .await?
             }
         };
-        let rows = self
-            .privacy
-            .redact_rows(std::mem::take(&mut window.items))
-            .await
-            .map_err(|error| SqlError::Redaction(error.to_string()))?;
+        let rows = self.privacy.redact_rows(std::mem::take(&mut window.items)).await?;
         Ok(Enforced {
             rows,
             rows_affected,
@@ -155,6 +151,7 @@ impl Backend for SqliteBackend {
 #[cfg(test)]
 mod tests {
     use dbmcp_server::Timeout;
+    use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
 
     use super::*;

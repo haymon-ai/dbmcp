@@ -1,19 +1,33 @@
 //! The error a tool call returns, and its MCP wire form.
 
+use dbmcp_policy::{EnforceError, RedactionError};
 use dbmcp_server::marked_error;
-use dbmcp_sql::{ErrorKind, SqlError};
+use dbmcp_sql::SqlError;
 use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
-/// Error a tool call returns: a failed statement or an MCP-level error.
+/// Error a tool call returns: a failed statement, failed redaction, or an MCP-level error.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     /// The statement failed or was refused.
     #[error(transparent)]
     Sql(#[from] SqlError),
+    /// The statement ran, but its rows could not be redacted.
+    #[error(transparent)]
+    Redaction(#[from] RedactionError),
     /// An error already in wire form, such as a rejected parameter.
     #[error("{}", .0.message)]
     Mcp(#[from] ErrorData),
+}
+
+impl From<EnforceError> for ToolError {
+    /// Keeps a failed statement and a failed redaction apart.
+    fn from(error: EnforceError) -> Self {
+        match error {
+            EnforceError::Sql(error) => Self::Sql(error),
+            EnforceError::Redaction(error) => Self::Redaction(error),
+        }
+    }
 }
 
 impl From<ToolError> for ErrorData {
@@ -21,9 +35,10 @@ impl From<ToolError> for ErrorData {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::Mcp(error) => error,
+            ToolError::Redaction(error) => marked_error(error.to_string(), None, None),
             ToolError::Sql(error) => marked_error(
                 error.to_string(),
-                error.kind().map(ErrorKind::as_str),
+                Some(error.kind().as_str()),
                 error.gate().map(Gate::as_str),
             ),
         }
@@ -32,6 +47,7 @@ impl From<ToolError> for ErrorData {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_policy::RedactionError;
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy::Gate;
     use rmcp::model::{ErrorCode, ErrorData};
@@ -61,9 +77,9 @@ mod tests {
 
     #[test]
     fn a_redaction_failure_carries_no_data() {
-        let error = wire(SqlError::Redaction("unexpected shape".into()));
+        let error = wire(RedactionError::Internal("unexpected shape".into()));
         assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
-        assert_eq!(error.message, "unexpected shape");
+        assert_eq!(error.message, "PII redaction internal failure: unexpected shape");
         assert_eq!(error.data, None);
     }
 

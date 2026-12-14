@@ -83,7 +83,7 @@ mod relation;
 #[cfg(test)]
 mod tests;
 
-pub use dbmcp_privacy::{RedactorInitError, ShapeError};
+pub use dbmcp_privacy::{RedactionError, RedactorInitError, ShapeError};
 pub use dbmcp_sql_lineage::{
     Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, Withheld,
     WrittenName,
@@ -91,7 +91,7 @@ pub use dbmcp_sql_lineage::{
 
 pub use self::analysis::{Analysis, Analyzed, Step};
 pub use self::catalog::{Cascade, CascadeAction, CatalogColumn, Entry, Family, Member, Relation};
-pub use self::enforce::{Access, Admitted, Enforced, Executed, Ruled, Run, Stop, settle};
+pub use self::enforce::{Access, Admitted, EnforceError, Enforced, Executed, Ruled, Run, Stop, settle};
 pub use self::error::{CATALOG_PASSES, LineageClass, Rejection, Unfit, Variable};
 pub use self::planned::Planned;
 pub use self::privacy::Privacy;

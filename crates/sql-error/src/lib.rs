@@ -145,19 +145,13 @@ pub enum SqlError {
     /// The message is the error's text, or a value-free label when withheld.
     #[error("{0}")]
     Withheld(String),
-
-    /// The rows of a statement could not be redacted.
-    ///
-    /// The message names no value. The only variant without an [`ErrorKind`].
-    #[error("{0}")]
-    Redaction(String),
 }
 
 impl SqlError {
-    /// Returns the value-free class of this error, `None` for a redaction failure.
+    /// Returns the value-free class of this error.
     #[must_use]
-    pub const fn kind(&self) -> Option<ErrorKind> {
-        Some(match self {
+    pub const fn kind(&self) -> ErrorKind {
+        match self {
             Self::ReadonlyViolation
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)
@@ -177,8 +171,7 @@ impl SqlError {
             Self::Query(_) | Self::Withheld(_) => ErrorKind::DbError,
             Self::QueryTimeout { .. } => ErrorKind::Timeout,
             Self::Connection(_) => ErrorKind::Connection,
-            Self::Redaction(_) => return None,
-        })
+        }
     }
 
     /// Returns the column-rule check that refused the statement, if any.
@@ -238,7 +231,7 @@ mod tests {
         ];
         for error in refusals {
             let shown = error.to_string();
-            assert_eq!(error.kind(), Some(ErrorKind::Refused), "{shown}");
+            assert_eq!(error.kind(), ErrorKind::Refused, "{shown}");
         }
     }
 
@@ -258,7 +251,7 @@ mod tests {
             SqlError::Withheld("query failed (SQLSTATE 23505)".into()),
         ] {
             let shown = error.to_string();
-            assert_eq!(error.kind(), Some(ErrorKind::DbError), "{shown}");
+            assert_eq!(error.kind(), ErrorKind::DbError, "{shown}");
         }
     }
 
@@ -268,16 +261,11 @@ mod tests {
             elapsed_secs: 1.0,
             sql: "SELECT 1".into(),
         };
-        assert_eq!(timeout.kind(), Some(ErrorKind::Timeout));
+        assert_eq!(timeout.kind(), ErrorKind::Timeout);
 
         let connection = SqlError::Connection("reset".into());
         assert_eq!(connection.to_string(), "Database error: reset");
-        assert_eq!(connection.kind(), Some(ErrorKind::Connection));
-    }
-
-    #[test]
-    fn redaction_failures_carry_no_kind() {
-        assert_eq!(SqlError::Redaction("unexpected shape".into()).kind(), None);
+        assert_eq!(connection.kind(), ErrorKind::Connection);
     }
 
     #[test]
