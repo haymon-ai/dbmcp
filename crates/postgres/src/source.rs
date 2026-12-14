@@ -3,11 +3,12 @@
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::types::{
+use dbmcp_mcp::{RouterExt, Source};
+use dbmcp_policy::{Access, Enforced, Privacy};
+use dbmcp_source::Mode;
+use dbmcp_source::types::{
     ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
 };
-use dbmcp_mcp::{Mode, RouterExt, Source};
-use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -174,7 +175,7 @@ impl Source for PostgresSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_mcp::Timeout;
+    use dbmcp_source::Timeout;
 
     /// Builds the source with the mode `serve` derives from `database` and `privacy`.
     fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {

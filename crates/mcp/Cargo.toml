@@ -9,11 +9,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-base64 = { workspace = true }
+dbmcp-source = { workspace = true }
 dbmcp-telemetry = { workspace = true }
-dbmcp-truncate = { workspace = true }
 http = { workspace = true }
-indexmap = { workspace = true }
 rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

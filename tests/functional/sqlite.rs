@@ -13,9 +13,9 @@
 mod probe;
 mod rows;
 
-use dbmcp_mcp::{Mode, Timeout};
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_policy::Privacy;
+use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{Detail, ExplainRequest, ObjectKind, ObjectsRequest, ReadRequest, WriteRequest};
 use dbmcp_sqlite::{SqliteSource, ToolError};
@@ -541,7 +541,7 @@ async fn test_read_query_null_values() {
 
 async fn collect_all_paged(source: &SqliteSource) -> Vec<String> {
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let request = ObjectsRequest {
             cursor,
@@ -592,7 +592,7 @@ async fn test_list_tables_respects_configured_page_size() {
 
 async fn collect_all_paged_read_query(source: &SqliteSource, query: &str) -> Vec<Value> {
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let request = ReadRequest {
             query: query.into(),
@@ -714,7 +714,7 @@ async fn test_read_query_pagination_strips_trailing_semicolon() {
 
 #[tokio::test]
 async fn test_read_query_cursor_does_not_bypass_readonly() {
-    use dbmcp_mcp::listing::Cursor;
+    use dbmcp_source::listing::Cursor;
     let source = source_with_page_size(2);
     let result = source
         .read(ReadRequest {
@@ -733,7 +733,7 @@ async fn test_read_query_cursor_does_not_bypass_readonly() {
 async fn test_read_query_non_select_single_page_with_cursor_ignored() {
     // EXPLAIN is classified as NonSelect; cursor must be ignored (no error,
     // no nextCursor, response identical to the no-cursor call).
-    use dbmcp_mcp::listing::Cursor;
+    use dbmcp_source::listing::Cursor;
     let source = source_with_page_size(2);
 
     let without_cursor = source
@@ -836,7 +836,7 @@ async fn test_list_views_pagination_traverses_pages() {
     let source_full = source(true);
 
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source_paged
             .objects(ObjectsRequest {
@@ -976,7 +976,7 @@ async fn test_list_tables_search_sql_meta_payloads_are_safe() {
 async fn test_list_tables_search_paginates_filtered_results() {
     let source = source_with_page_size(1);
     let mut collected = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .objects(ObjectsRequest {
@@ -1169,7 +1169,7 @@ async fn test_list_tables_detailed_reports_trigger() {
 async fn test_list_tables_detailed_paginates() {
     let source = source_with_page_size(1);
     let mut collected = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .objects(ObjectsRequest {
@@ -1373,7 +1373,7 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
 async fn test_list_triggers_search_paginates_filtered_results() {
     let source = source_with_page_size(2);
     let mut collected: Vec<String> = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .objects(ObjectsRequest {
@@ -1520,7 +1520,7 @@ async fn test_list_triggers_detailed_search_narrows_payload() {
 async fn test_list_triggers_detailed_paginates() {
     let source = source_with_page_size(2);
     let mut collected: Vec<String> = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .objects(ObjectsRequest {
@@ -2695,7 +2695,7 @@ async fn read_query_cuts_long_cells_and_reports_truncation() {
         .expect("read_query");
     assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
     assert!(response.truncation.truncated);
-    assert_eq!(response.truncation.hint, Some(dbmcp_mcp::truncate::HINT));
+    assert_eq!(response.truncation.hint, Some(dbmcp_source::truncate::HINT));
 }
 
 #[tokio::test]

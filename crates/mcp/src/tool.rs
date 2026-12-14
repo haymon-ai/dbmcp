@@ -42,8 +42,8 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::Mode;
 use crate::schema::{input_schema, output_schema};
+use dbmcp_source::Mode;
 
 /// Database source that [`crate::Server`] serves.
 pub trait Source: Sized + Send + Sync + 'static {
@@ -781,9 +781,9 @@ mod tests {
 
     #[test]
     fn reserved_chars_cover_the_envelope_and_every_field_beside_rows() {
-        use crate::listing::Cursor;
-        use crate::truncate::{HINT, RESERVED_CHARS, Truncation};
-        use crate::types::{ReadResponse, WriteResponse};
+        use dbmcp_source::listing::Cursor;
+        use dbmcp_source::truncate::{HINT, RESERVED_CHARS, Truncation};
+        use dbmcp_source::types::{ReadResponse, WriteResponse};
 
         let read = serde_json::to_value(ReadResponse {
             rows: Vec::new(),

@@ -1,7 +1,7 @@
 //! Logic of the `objects` tool.
 
-use dbmcp_mcp::listing;
-use dbmcp_mcp::types::names_only;
+use dbmcp_mcp::validate::names_only;
+use dbmcp_source::listing;
 use rmcp::model::ErrorData;
 
 use crate::MysqlSource;

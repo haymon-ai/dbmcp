@@ -17,6 +17,7 @@ dbmcp-mysql = { workspace = true }
 dbmcp-policy = { workspace = true }
 dbmcp-postgres = { workspace = true }
 dbmcp-shutdown = { workspace = true }
+dbmcp-source = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sqlite = { workspace = true }
 dbmcp-ssh = { workspace = true }

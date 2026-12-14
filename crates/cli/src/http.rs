@@ -188,7 +188,7 @@ fn build_cors_layer(http_config: &http::Config) -> CorsLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_mcp::{Mode, Timeout};
+    use dbmcp_source::{Mode, Timeout};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};

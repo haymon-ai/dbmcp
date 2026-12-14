@@ -1,4 +1,4 @@
-//! Request and response types for MCP tool parameters.
+//! Request and response types every source shares.
 //!
 //! Most structs map to the input or output schema of a single MCP tool;
 //! [`ListObjectsResponse`] is the output of every source's `objects` tool.
@@ -103,22 +103,6 @@ pub enum Detail {
     Full,
 }
 
-/// Rejects `search` and `detail: full` for an `objects` kind that lists names only.
-///
-/// # Errors
-///
-/// Returns an invalid-params error when either option is set.
-pub fn names_only(kind: &str, search: Option<&str>, detail: Detail) -> Result<(), rmcp::ErrorData> {
-    if search.is_some() || detail == Detail::Full {
-        Err(rmcp::ErrorData::invalid_params(
-            format!("kind `{kind}` lists names only: omit `search` and `detail`"),
-            None,
-        ))
-    } else {
-        Ok(())
-    }
-}
-
 /// Deserializes an optional string, trimmed; a blank one counts as unset.
 ///
 /// # Errors
@@ -177,7 +161,8 @@ pub struct UnpinnedReadRequest {
 pub const MAX_TIMEOUT_SECS: u64 = i32::MAX as u64 / 1000;
 
 /// The largest `timeout` a call may pass for the configured `max` (`0` = only [`MAX_TIMEOUT_SECS`]).
-pub(crate) const fn timeout_cap(max: u64) -> u64 {
+#[must_use]
+pub const fn timeout_cap(max: u64) -> u64 {
     if max == 0 || max > MAX_TIMEOUT_SECS {
         MAX_TIMEOUT_SECS
     } else {
@@ -185,47 +170,11 @@ pub(crate) const fn timeout_cap(max: u64) -> u64 {
     }
 }
 
-/// Resolves a query tool call's `timeout` argument to the seconds it runs under.
-///
-/// `None` keeps `default`; `max` caps the request (`0` = only
-/// [`MAX_TIMEOUT_SECS`]). A request is rejected while `default` is `0`: the
-/// timeout is then disabled, and a later call would not reset the session
-/// limit this one sets on the pooled connection.
-///
-/// # Errors
-///
-/// Returns an invalid-params error when `requested` is `0`, exceeds the cap,
-/// or is set while `default` is `0`.
-pub fn resolve_timeout(requested: Option<u64>, default: u64, max: u64) -> Result<u64, rmcp::ErrorData> {
-    let Some(secs) = requested else {
-        return Ok(default);
-    };
-    let max = timeout_cap(max);
-    if secs == 0 {
-        Err(rmcp::ErrorData::invalid_params(
-            "timeout must be at least 1 second",
-            None,
-        ))
-    } else if default == 0 {
-        Err(rmcp::ErrorData::invalid_params(
-            "timeout is unavailable: the server's query timeout is disabled",
-            None,
-        ))
-    } else if secs > max {
-        Err(rmcp::ErrorData::invalid_params(
-            format!("timeout {secs}s exceeds the maximum of {max}s"),
-            None,
-        ))
-    } else {
-        Ok(secs)
-    }
-}
-
 /// Response for the `explain` tool.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ExplainResponse {
     /// Result rows, keyed by column name.
-    #[schemars(with = "Vec<rmcp::model::JsonObject>")]
+    #[schemars(with = "Vec<serde_json::Map<String, Value>>")]
     pub rows: Vec<Value>,
     /// Whether a cap cut the rows; see [`Truncation`].
     #[serde(flatten)]
@@ -236,7 +185,7 @@ pub struct ExplainResponse {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct WriteResponse {
     /// Rows of a `RETURNING` clause, keyed by column name.
-    #[schemars(with = "Vec<rmcp::model::JsonObject>")]
+    #[schemars(with = "Vec<serde_json::Map<String, Value>>")]
     pub rows: Vec<Value>,
     /// Rows inserted, updated or deleted; `0` for schema changes.
     #[serde(rename = "rowsAffected")]
@@ -254,7 +203,7 @@ pub struct WriteResponse {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ReadResponse {
     /// Result rows, keyed by column name.
-    #[schemars(with = "Vec<rmcp::model::JsonObject>")]
+    #[schemars(with = "Vec<serde_json::Map<String, Value>>")]
     pub rows: Vec<Value>,
     /// Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
@@ -292,8 +241,8 @@ pub struct UnpinnedExplainRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        Detail, IndexMap, ListObjectsResponse, MAX_TIMEOUT_SECS, ReadResponse, Truncation, UnpinnedExplainRequest,
-        UnpinnedReadRequest, UnpinnedWriteRequest, WriteResponse, names_only, resolve_timeout,
+        IndexMap, ListObjectsResponse, ReadResponse, Truncation, UnpinnedExplainRequest, UnpinnedReadRequest,
+        UnpinnedWriteRequest, WriteResponse,
     };
     use serde_json::{Value, json};
 
@@ -305,13 +254,6 @@ mod tests {
         let text = serde_json::to_string(&ListObjectsResponse::detailed(objects, None)).expect("serializes");
         let sorted = r#"{"a":{"b":3,"y":2},"z":1}"#;
         assert_eq!(text, format!(r#"{{"objects":{{"users":{sorted},"orders":{sorted}}}}}"#));
-    }
-
-    #[test]
-    fn names_only_rejects_search_and_full_detail() {
-        assert!(names_only("view", None, Detail::Names).is_ok());
-        assert!(names_only("view", Some("ord"), Detail::Names).is_err());
-        assert!(names_only("view", None, Detail::Full).is_err());
     }
 
     #[test]
@@ -381,38 +323,6 @@ mod tests {
         };
         let value: Value = serde_json::to_value(response).expect("serialize");
         assert_eq!(value, json!({"rows": [], "rowsAffected": 0}));
-    }
-
-    #[test]
-    fn resolve_timeout_defaults_and_enforces_the_cap() {
-        assert_eq!(resolve_timeout(None, 30, 120).expect("default"), 30);
-        assert_eq!(resolve_timeout(Some(5), 30, 120).expect("shorter"), 5);
-        assert_eq!(resolve_timeout(Some(120), 30, 120).expect("at cap"), 120);
-        assert_eq!(resolve_timeout(Some(9999), 30, 0).expect("no cap"), 9999);
-        assert_eq!(resolve_timeout(None, 0, 0).expect("disabled default"), 0);
-
-        let zero = resolve_timeout(Some(0), 30, 120).expect_err("zero");
-        assert_eq!(zero.message, "timeout must be at least 1 second");
-        let over = resolve_timeout(Some(121), 30, 120).expect_err("over cap");
-        assert_eq!(over.message, "timeout 121s exceeds the maximum of 120s");
-
-        for (secs, max) in [(u64::MAX, 0), (MAX_TIMEOUT_SECS + 1, u64::MAX)] {
-            let err = resolve_timeout(Some(secs), 30, max).expect_err("above the server limit");
-            assert_eq!(
-                err.message,
-                format!("timeout {secs}s exceeds the maximum of {MAX_TIMEOUT_SECS}s")
-            );
-        }
-        assert_eq!(
-            resolve_timeout(Some(MAX_TIMEOUT_SECS), 30, 0).expect("at the server limit"),
-            MAX_TIMEOUT_SECS
-        );
-
-        let disabled = resolve_timeout(Some(5), 0, 0).expect_err("timeout disabled");
-        assert_eq!(
-            disabled.message,
-            "timeout is unavailable: the server's query timeout is disabled"
-        );
     }
 
     #[test]

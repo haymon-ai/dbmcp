@@ -1,8 +1,8 @@
 //! Logic of the `write` tool.
 
-use dbmcp_mcp::truncate::{Finished, caps, finish};
-use dbmcp_mcp::types::{WriteRequest, WriteResponse};
 use dbmcp_policy::{Access, Enforced};
+use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::types::{WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;

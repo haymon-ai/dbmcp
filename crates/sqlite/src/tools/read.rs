@@ -1,7 +1,8 @@
 //! MCP tool: `read`.
 
-use dbmcp_mcp::types::ReadResponse;
-use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::{ToolDefinition, ToolExecution};
+use dbmcp_source::Mode;
+use dbmcp_source::types::ReadResponse;
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 

@@ -3,11 +3,12 @@
 //! Pools live in [`MysqlConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::types::{
+use dbmcp_mcp::{RouterExt, Source};
+use dbmcp_policy::{Access, Enforced, Privacy};
+use dbmcp_source::Mode;
+use dbmcp_source::types::{
     ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
 };
-use dbmcp_mcp::{Mode, RouterExt, Source};
-use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
@@ -177,9 +178,9 @@ impl Source for MysqlSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::Timeout;
     use dbmcp_miniglob::Segment;
     use dbmcp_policy::EnforceError;
+    use dbmcp_source::Timeout;
     use dbmcp_types::privacy;
     use std::assert_matches;
 

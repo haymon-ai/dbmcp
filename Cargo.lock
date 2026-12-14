@@ -939,6 +939,7 @@ dependencies = [
  "dbmcp-mysql",
  "dbmcp-policy",
  "dbmcp-postgres",
+ "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-sqlite",
  "dbmcp-telemetry",
@@ -967,6 +968,7 @@ dependencies = [
  "dbmcp-policy",
  "dbmcp-postgres",
  "dbmcp-shutdown",
+ "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-sqlite",
  "dbmcp-ssh",
@@ -1018,11 +1020,9 @@ dependencies = [
 name = "dbmcp-mcp"
 version = "0.24.0"
 dependencies = [
- "base64 0.23.1",
+ "dbmcp-source",
  "dbmcp-telemetry",
- "dbmcp-truncate",
  "http",
- "indexmap",
  "rmcp",
  "schemars",
  "serde",
@@ -1047,6 +1047,7 @@ dependencies = [
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
+ "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-truncate",
  "dbmcp-types",
@@ -1099,6 +1100,7 @@ dependencies = [
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
+ "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-truncate",
  "dbmcp-types",
@@ -1151,6 +1153,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbmcp-source"
+version = "0.24.0"
+dependencies = [
+ "base64 0.23.1",
+ "dbmcp-truncate",
+ "indexmap",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "dbmcp-sql"
 version = "0.24.0"
 dependencies = [
@@ -1188,6 +1203,7 @@ dependencies = [
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
+ "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-truncate",
  "dbmcp-types",

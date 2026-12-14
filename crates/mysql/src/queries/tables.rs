@@ -1,6 +1,6 @@
 //! Table listing statements.
 
-use dbmcp_mcp::listing::Page;
+use dbmcp_source::listing::Page;
 use dbmcp_sql::{Connection as _, SqlError};
 use serde_json::Value;
 

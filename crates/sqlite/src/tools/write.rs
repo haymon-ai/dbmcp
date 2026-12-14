@@ -1,7 +1,8 @@
 //! MCP tool: `write`.
 
-use dbmcp_mcp::types::WriteResponse;
-use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::{ToolDefinition, ToolExecution};
+use dbmcp_source::Mode;
+use dbmcp_source::types::WriteResponse;
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
