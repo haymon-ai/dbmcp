@@ -10,11 +10,11 @@
 mod probe;
 mod rows;
 
-use dbmcp_mcp::types::{PinnedExplainRequest, PinnedReadRequest, PinnedWriteRequest};
+use dbmcp_mcp::types::{ExplainRequest, ReadRequest, WriteRequest};
 use dbmcp_mcp::{Mode, Timeout};
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_policy::Privacy;
-use dbmcp_postgres::types::{Detail, ObjectKind, PinnedObjectsRequest};
+use dbmcp_postgres::types::{Detail, ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresSource, ToolError};
 use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
@@ -37,7 +37,7 @@ fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
 async fn server_version_num() -> i64 {
     let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT current_setting('server_version_num')::int AS v".into(),
                 ..Default::default()
             },
@@ -93,7 +93,7 @@ async fn assert_statement_gone(marker: &str) {
     loop {
         let response = observer
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: sql.clone(),
                     ..Default::default()
                 },
@@ -116,7 +116,7 @@ async fn assert_statement_gone(marker: &str) {
 async fn session_timeout(source: &PostgresSource) -> u64 {
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'".into(),
                 ..Default::default()
             },
@@ -155,7 +155,7 @@ async fn assert_timed_out<T>(source: &PostgresSource, result: Result<T, ToolErro
     assert_statement_gone(marker).await;
     source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1 AS one".into(),
                 ..Default::default()
             },
@@ -171,7 +171,7 @@ async fn test_write_query_insert_and_verify() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')".into(),
             },
             Some("app".into()),
@@ -182,7 +182,7 @@ async fn test_write_query_insert_and_verify() {
     // Verify the row was inserted
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT name FROM users WHERE email = 'write@test.com'".into(),
                 ..Default::default()
             },
@@ -197,7 +197,7 @@ async fn test_write_query_insert_and_verify() {
     // Clean up
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM users WHERE email = 'write@test.com'".into(),
             },
             Some("app".into()),
@@ -212,7 +212,7 @@ async fn test_write_query_update() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')".into(),
             },
             Some("app".into()),
@@ -222,7 +222,7 @@ async fn test_write_query_update() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE users SET name = 'After' WHERE email = 'update@test.com'".into(),
             },
             Some("app".into()),
@@ -232,7 +232,7 @@ async fn test_write_query_update() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT name FROM users WHERE email = 'update@test.com'".into(),
                 ..Default::default()
             },
@@ -246,7 +246,7 @@ async fn test_write_query_update() {
     // Clean up
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM users WHERE email = 'update@test.com'".into(),
             },
             Some("app".into()),
@@ -261,7 +261,7 @@ async fn test_write_query_delete() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')".into(),
             },
             Some("app".into()),
@@ -271,7 +271,7 @@ async fn test_write_query_delete() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM users WHERE email = 'delete@test.com'".into(),
             },
             Some("app".into()),
@@ -281,7 +281,7 @@ async fn test_write_query_delete() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT * FROM users WHERE email = 'delete@test.com'".into(),
                 ..Default::default()
             },
@@ -299,7 +299,7 @@ async fn test_lists_databases() {
 
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -317,7 +317,7 @@ async fn test_lists_tables() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
-        .objects(PinnedObjectsRequest::default(), Some("app".into()))
+        .objects(ObjectsRequest::default(), Some("app".into()))
         .await
         .unwrap();
     let tables = response.objects.as_brief().expect("brief mode").to_vec();
@@ -336,7 +336,7 @@ async fn test_executes_sql() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT * FROM users ORDER BY id".into(),
                 ..Default::default()
             },
@@ -352,7 +352,7 @@ async fn assert_nul_refused(source: &PostgresSource, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
     let error = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -363,7 +363,7 @@ async fn assert_nul_refused(source: &PostgresSource, query: &str) {
     assert_eq!(error.to_string(), refused, "read {query:?}");
     let error = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -373,7 +373,7 @@ async fn assert_nul_refused(source: &PostgresSource, query: &str) {
         .expect_err("explain refuses a NUL");
     assert_eq!(error.to_string(), refused, "explain {query:?}");
     let error = source
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect_err("write refuses a NUL");
     assert_eq!(error.to_string(), refused, "write {query:?}");
@@ -398,7 +398,7 @@ async fn nul_byte_is_refused_and_connection_stays_usable() {
 
         let rows = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: "SELECT 2 AS b".into(),
                     ..Default::default()
                 },
@@ -429,7 +429,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
         format!("ALTER ROLE {role} SET standard_conforming_strings = off"),
     ] {
         admin
-            .write(PinnedWriteRequest { query: sql.clone() }, None)
+            .write(WriteRequest { query: sql.clone() }, None)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
@@ -444,7 +444,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
     let sql = r"SELECT '\''; SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE; --'";
     let err = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: sql.into(),
                 ..Default::default()
             },
@@ -456,7 +456,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
 
     let err = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT 1".into(),
                 ..Default::default()
             },
@@ -469,7 +469,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
     drop(source);
     admin
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: format!("DROP ROLE {role}"),
             },
             None,
@@ -503,7 +503,7 @@ async fn read_refuses_unsafe_sql() {
     ] {
         let err = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: sql.into(),
                     ..Default::default()
                 },
@@ -520,7 +520,7 @@ async fn test_lists_tables_cross_database() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
-        .objects(PinnedObjectsRequest::default(), Some("analytics".into()))
+        .objects(ObjectsRequest::default(), Some("analytics".into()))
         .await
         .unwrap();
     let tables = response.objects.as_brief().expect("brief mode").to_vec();
@@ -541,7 +541,7 @@ async fn test_executes_sql_cross_database() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT * FROM events ORDER BY id".into(),
                 ..Default::default()
             },
@@ -558,7 +558,7 @@ async fn test_lists_databases_includes_cross_db() {
 
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -579,7 +579,7 @@ async fn test_returns_error_for_nonexistent_database() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
-        .objects(PinnedObjectsRequest::default(), Some("nonexistent_db_xyz".into()))
+        .objects(ObjectsRequest::default(), Some("nonexistent_db_xyz".into()))
         .await;
 
     assert!(response.is_err(), "Expected error for nonexistent database");
@@ -590,7 +590,7 @@ async fn test_uses_default_pool_for_matching_database() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
-        .objects(PinnedObjectsRequest::default(), Some("app".into()))
+        .objects(ObjectsRequest::default(), Some("app".into()))
         .await
         .unwrap();
     let tables = response.objects.as_brief().expect("brief mode").to_vec();
@@ -609,7 +609,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
     let password = "qt_read_timeout_pw";
     admin
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: format!("DROP ROLE IF EXISTS {role}"),
             },
             None,
@@ -618,7 +618,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
         .expect("drop role");
     admin
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"),
             },
             None,
@@ -627,7 +627,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
         .expect("create role");
     admin
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: format!("ALTER ROLE {role} SET statement_timeout = '1s'"),
             },
             None,
@@ -642,7 +642,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
 
     let result = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: slow_sql("qt_mapped_zero_read"),
                 ..Default::default()
             },
@@ -658,7 +658,7 @@ async fn test_server_timeout_mapped_under_zero() {
     // One call: the session reset clears a `SET` before the next call.
     let sql = format!("SET statement_timeout = '1s'; {}", slow_sql("qt_mapped_zero"));
 
-    let result = source.write(PinnedWriteRequest { query: sql }, None).await;
+    let result = source.write(WriteRequest { query: sql }, None).await;
     assert_timed_out(&source, result, "qt_mapped_zero").await;
 }
 
@@ -682,7 +682,7 @@ async fn test_read_query_timeout_sets_session_timeout() {
     });
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'".into(),
                 timeout: Some(7),
                 ..Default::default()
@@ -708,7 +708,7 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
     });
     let err = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1".into(),
                 timeout: Some(11),
                 ..Default::default()
@@ -731,7 +731,7 @@ async fn test_explain_query_timeout_raises_the_limit() {
     let sql = format!("SELECT '{marker}' AS m, pg_sleep(1.2)");
     let result = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: sql.clone(),
                 analyze: true,
                 ..Default::default()
@@ -742,7 +742,7 @@ async fn test_explain_query_timeout_raises_the_limit() {
     assert_timed_out(&source, result, marker).await;
     source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: sql,
                 analyze: true,
                 timeout: Some(5),
@@ -762,7 +762,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
     });
     let err = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT 1".into(),
                 timeout: Some(11),
                 ..Default::default()
@@ -784,7 +784,7 @@ async fn test_query_timeout_zero_leaves_server_defaults() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1 AS value".into(),
                 ..Default::default()
             },
@@ -800,7 +800,7 @@ async fn test_server_timeout_stops_slow_read() {
     let start = std::time::Instant::now();
     let result = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: slow_sql("qt_server_read"),
                 ..Default::default()
             },
@@ -820,7 +820,7 @@ async fn test_server_timeout_stops_slow_write() {
         slow_sql("qt_server_write")
     );
     let start = std::time::Instant::now();
-    let result = source.write(PinnedWriteRequest { query: sql }, None).await;
+    let result = source.write(WriteRequest { query: sql }, None).await;
     let elapsed = start.elapsed();
     assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
     assert_timed_out(&source, result, "qt_server_write").await;
@@ -832,7 +832,7 @@ async fn test_explain_query_select() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT * FROM users".into(),
                 ..Default::default()
             },
@@ -850,7 +850,7 @@ async fn test_explain_query_analyze() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT * FROM users".into(),
                 analyze: true,
                 ..Default::default()
@@ -868,7 +868,7 @@ async fn test_explain_query_analyze_write_blocked() {
     for readonly in [true, false] {
         let response = source(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
             .explain(
-                PinnedExplainRequest {
+                ExplainRequest {
                     query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
                     analyze: true,
                     ..Default::default()
@@ -889,7 +889,7 @@ async fn test_explain_query_plain_write_allowed() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
                 ..Default::default()
             },
@@ -910,7 +910,7 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT 1; CREATE TABLE readonly_probe_explain(i int)".into(),
                 ..Default::default()
             },
@@ -928,7 +928,7 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT to_regclass('readonly_probe_explain')::text AS t".into(),
                 ..Default::default()
             },
@@ -945,7 +945,7 @@ async fn test_explain_query_invalid_query() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "NOT VALID SQL AT ALL".into(),
                 ..Default::default()
             },
@@ -960,7 +960,7 @@ async fn test_list_tables_omitted_database_falls_back_to_default() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
-        .objects(PinnedObjectsRequest::default(), None)
+        .objects(ObjectsRequest::default(), None)
         .await
         .expect("omitted db should default to --db-name");
     let names = response.objects.as_brief().expect("brief mode");
@@ -981,7 +981,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
     ] {
         let response = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: sql.into(),
                     ..Default::default()
                 },
@@ -1005,7 +1005,7 @@ async fn test_read_query_explain_select_allowed() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "EXPLAIN SELECT * FROM users".into(),
                 ..Default::default()
             },
@@ -1027,7 +1027,7 @@ async fn test_read_query_dangerous_functions_blocked() {
     ] {
         let response = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: sql.into(),
                     ..Default::default()
                 },
@@ -1048,7 +1048,7 @@ async fn test_write_query_cross_database() {
 
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')".into(),
             },
             Some("analytics".into()),
@@ -1058,7 +1058,7 @@ async fn test_write_query_cross_database() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT name FROM events WHERE name = 'cross_test'".into(),
                 ..Default::default()
             },
@@ -1072,7 +1072,7 @@ async fn test_write_query_cross_database() {
     // Clean up
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM events WHERE name = 'cross_test'".into(),
             },
             Some("analytics".into()),
@@ -1087,7 +1087,7 @@ async fn test_explain_query_cross_database() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT * FROM events".into(),
                 ..Default::default()
             },
@@ -1105,7 +1105,7 @@ async fn test_read_query_with_comments() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "/* fetch users */ SELECT * FROM users ORDER BY id".into(),
                 ..Default::default()
             },
@@ -1123,7 +1123,7 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
 
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT * FROM users".into(),
                 analyze: true,
                 ..Default::default()
@@ -1145,7 +1145,7 @@ async fn test_write_query_invalid_sql() {
 
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "NOT VALID SQL AT ALL".into(),
             },
             Some("app".into()),
@@ -1160,7 +1160,7 @@ async fn test_read_query_with_line_comment() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "-- get users\nSELECT * FROM users ORDER BY id".into(),
                 ..Default::default()
             },
@@ -1177,7 +1177,7 @@ async fn test_read_query_control_char_database_name_rejected() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let result = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1".into(),
                 ..Default::default()
             },
@@ -1191,7 +1191,7 @@ async fn test_read_query_control_char_database_name_rejected() {
 async fn test_list_tables_control_char_database_rejected() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let result = source
-        .objects(PinnedObjectsRequest::default(), Some("test\x00db".into()))
+        .objects(ObjectsRequest::default(), Some("test\x00db".into()))
         .await;
     assert!(result.is_err(), "control char in database name should be rejected");
 }
@@ -1204,7 +1204,7 @@ async fn collect_all_paged(source: &PostgresSource) -> Vec<String> {
     loop {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     cursor: cursor.take(),
                     ..Default::default()
                 },
@@ -1229,7 +1229,7 @@ async fn test_list_tables_pagination_traverses_pages() {
     let collected = collect_all_paged(&source_paged).await;
 
     let single_page = source_full
-        .objects(PinnedObjectsRequest::default(), Some(PG_DB.into()))
+        .objects(ObjectsRequest::default(), Some(PG_DB.into()))
         .await
         .expect("single page");
 
@@ -1246,7 +1246,7 @@ async fn test_list_tables_pagination_traverses_pages() {
 async fn test_list_tables_respects_configured_page_size() {
     let source = source(false, true, 2);
     let first = source
-        .objects(PinnedObjectsRequest::default(), Some(PG_DB.into()))
+        .objects(ObjectsRequest::default(), Some(PG_DB.into()))
         .await
         .expect("first page");
     assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
@@ -1260,7 +1260,7 @@ async fn collect_all_paged_databases(source: &PostgresSource) -> Vec<String> {
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
     loop {
-        let request = PinnedObjectsRequest {
+        let request = ObjectsRequest {
             kind: ObjectKind::Database,
             cursor,
             ..Default::default()
@@ -1284,7 +1284,7 @@ async fn test_list_databases_pagination_traverses_pages() {
 
     let single_page = source_full
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -1307,7 +1307,7 @@ async fn test_list_databases_respects_configured_page_size() {
     let source = source(false, false, 1);
     let first = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -1328,7 +1328,7 @@ async fn collect_all_paged_read_query(source: &PostgresSource, query: &str) -> V
     loop {
         let response = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: query.into(),
                     cursor: cursor.take(),
                     ..Default::default()
@@ -1356,7 +1356,7 @@ async fn test_read_query_pagination_traverses_pages() {
 
     let single = source_full
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -1380,7 +1380,7 @@ async fn test_read_query_pagination_empty_result_no_next_cursor() {
     let source = source(false, true, 2);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT id FROM users WHERE id = -1".into(),
                 ..Default::default()
             },
@@ -1397,7 +1397,7 @@ async fn test_read_query_pagination_preserves_inner_limit() {
     let source = source(false, true, 2);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1".into(),
                 ..Default::default()
             },
@@ -1423,7 +1423,7 @@ async fn test_read_query_non_select_show_server_version_single_page() {
 
     let without_cursor = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SHOW server_version".into(),
                 ..Default::default()
             },
@@ -1434,7 +1434,7 @@ async fn test_read_query_non_select_show_server_version_single_page() {
 
     let with_cursor = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SHOW server_version".into(),
                 cursor: Some(Cursor { offset: 100 }),
                 ..Default::default()
@@ -1459,7 +1459,7 @@ async fn test_read_query_non_select_explain_single_page() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "EXPLAIN SELECT 1".into(),
                 ..Default::default()
             },
@@ -1480,7 +1480,7 @@ async fn test_read_query_returns_non_null_temporal_columns() {
 
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: r#"SELECT "date", "time", "timestamp", "timestamptz" FROM temporal WHERE id = 1"#.into(),
                 ..Default::default()
             },
@@ -1508,7 +1508,7 @@ async fn test_list_views_returns_seeded_views() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 ..Default::default()
             },
@@ -1533,7 +1533,7 @@ async fn test_list_views_excludes_base_tables() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 ..Default::default()
             },
@@ -1556,7 +1556,7 @@ async fn test_list_views_empty_for_view_less_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 ..Default::default()
             },
@@ -1582,7 +1582,7 @@ async fn test_list_views_pagination_traverses_pages() {
     loop {
         let response = source_paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::View,
                     cursor: cursor.take(),
                     ..Default::default()
@@ -1600,7 +1600,7 @@ async fn test_list_views_pagination_traverses_pages() {
 
     let single = source_full
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 cursor: cursor.take(),
                 ..Default::default()
@@ -1619,7 +1619,7 @@ async fn test_list_views_pagination_traverses_pages() {
 async fn list_views_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 search: search.map(str::to_owned),
                 ..Default::default()
@@ -1634,7 +1634,7 @@ async fn list_views_brief(source: &PostgresSource, search: Option<&str>) -> Vec<
 async fn list_views_detailed(source: &PostgresSource, search: Option<&str>) -> IndexMap<String, Value> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 search: search.map(str::to_owned),
                 detail: Detail::Full,
@@ -1697,7 +1697,7 @@ async fn test_list_views_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::View,
                     search: Some(payload.into()),
                     ..Default::default()
@@ -1723,7 +1723,7 @@ async fn test_list_views_search_paginates_filtered_results() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::View,
                     cursor: cursor.take(),
                     search: Some("active".into()),
@@ -1742,7 +1742,7 @@ async fn test_list_views_search_paginates_filtered_results() {
 
     let single = full
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::View,
                 cursor: cursor.take(),
                 search: Some("active".into()),
@@ -1879,7 +1879,7 @@ async fn test_list_views_detailed_paginates() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::View,
                     cursor: cursor.take(),
                     detail: Detail::Full,
@@ -1957,7 +1957,7 @@ async fn test_list_triggers_returns_seeded_triggers() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 ..Default::default()
             },
@@ -1982,7 +1982,7 @@ async fn test_list_triggers_excludes_internal_triggers() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 ..Default::default()
             },
@@ -2006,7 +2006,7 @@ async fn test_list_triggers_empty_for_trigger_less_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 ..Default::default()
             },
@@ -2024,7 +2024,7 @@ async fn test_list_triggers_search_filter_returns_only_matches() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("audit".into()),
                 ..Default::default()
@@ -2043,7 +2043,7 @@ async fn test_list_triggers_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let upper = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("AUDIT".into()),
                 ..Default::default()
@@ -2054,7 +2054,7 @@ async fn test_list_triggers_search_is_case_insensitive() {
         .expect("upper");
     let lower = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("audit".into()),
                 ..Default::default()
@@ -2071,7 +2071,7 @@ async fn test_list_triggers_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("nonexistent_trigger_xyz".into()),
                 ..Default::default()
@@ -2093,7 +2093,7 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let plain = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("audit".into()),
                 ..Default::default()
@@ -2104,7 +2104,7 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
         .expect("plain");
     let with_wildcard = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("%audit%".into()),
                 ..Default::default()
@@ -2122,7 +2122,7 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Trigger,
                     search: Some(payload.into()),
                     ..Default::default()
@@ -2147,7 +2147,7 @@ async fn test_list_triggers_search_paginates_filtered_results() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Trigger,
                     cursor: cursor.take(),
                     search: Some("before".into()),
@@ -2167,7 +2167,7 @@ async fn test_list_triggers_search_paginates_filtered_results() {
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("before".into()),
                 ..Default::default()
@@ -2188,7 +2188,7 @@ async fn test_list_triggers_detailed_returns_full_metadata_for_orders_audit() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("orders_audit_trigger".into()),
                 detail: Detail::Full,
@@ -2223,7 +2223,7 @@ async fn test_list_triggers_detailed_disabled_status() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("block_inventory_delete".into()),
                 detail: Detail::Full,
@@ -2246,7 +2246,7 @@ async fn test_list_triggers_detailed_partitioned_parent() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("logs_redact_before_insert".into()),
                 detail: Detail::Full,
@@ -2269,7 +2269,7 @@ async fn test_list_triggers_detailed_with_search_only_includes_filtered() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 search: Some("audit".into()),
                 detail: Detail::Full,
@@ -2294,7 +2294,7 @@ async fn test_list_triggers_detailed_paginates() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Trigger,
                     cursor: cursor.take(),
                     detail: Detail::Full,
@@ -2316,7 +2316,7 @@ async fn test_list_triggers_detailed_paginates() {
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 ..Default::default()
             },
@@ -2336,7 +2336,7 @@ async fn test_list_triggers_detailed_internal_triggers_excluded() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Trigger,
                 detail: Detail::Full,
                 ..Default::default()
@@ -2359,7 +2359,7 @@ async fn test_list_functions_returns_seeded_functions() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Function,
                 ..Default::default()
             },
@@ -2386,7 +2386,7 @@ async fn test_list_functions_returns_seeded_functions() {
 async fn list_functions_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Function,
                 search: search.map(str::to_string),
                 ..Default::default()
@@ -2404,7 +2404,7 @@ async fn list_functions_detailed(
 ) -> indexmap::IndexMap<String, serde_json::Value> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Function,
                 search: Some(search.into()),
                 detail: Detail::Full,
@@ -2445,7 +2445,7 @@ async fn test_list_functions_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Function,
                 search: Some("nonexistent_function_xyz".into()),
                 ..Default::default()
@@ -2482,7 +2482,7 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Function,
                     search: Some(payload.into()),
                     ..Default::default()
@@ -2506,7 +2506,7 @@ async fn test_list_functions_search_paginates_filtered_results() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Function,
                     cursor: cursor.take(),
                     search: Some("calc_order".into()),
@@ -2661,7 +2661,7 @@ async fn test_list_functions_detailed_paginates() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Function,
                     cursor: cursor.take(),
                     search: Some("calc_order".into()),
@@ -2691,7 +2691,7 @@ async fn test_list_procedures_returns_seeded_procedures() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Procedure,
                 ..Default::default()
             },
@@ -2718,7 +2718,7 @@ async fn test_list_procedures_returns_seeded_procedures() {
 async fn list_procedures_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Procedure,
                 search: search.map(str::to_string),
                 ..Default::default()
@@ -2736,7 +2736,7 @@ async fn list_procedures_detailed(
 ) -> indexmap::IndexMap<String, serde_json::Value> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Procedure,
                 search: Some(search.into()),
                 detail: Detail::Full,
@@ -2777,7 +2777,7 @@ async fn test_list_procedures_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Procedure,
                 search: Some("nonexistent_procedure_xyz".into()),
                 ..Default::default()
@@ -2812,7 +2812,7 @@ async fn test_list_procedures_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Procedure,
                     search: Some(payload.into()),
                     ..Default::default()
@@ -2836,7 +2836,7 @@ async fn test_list_procedures_search_paginates_filtered_results() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Procedure,
                     cursor: cursor.take(),
                     search: Some("archive_order".into()),
@@ -3003,7 +3003,7 @@ async fn test_list_procedures_detailed_paginates() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::Procedure,
                     cursor: cursor.take(),
                     search: Some("archive_order".into()),
@@ -3058,7 +3058,7 @@ async fn test_list_materialized_views_returns_seeded_matviews() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::MaterializedView,
                 ..Default::default()
             },
@@ -3083,7 +3083,7 @@ async fn test_list_materialized_views_empty_for_empty_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::MaterializedView,
                 ..Default::default()
             },
@@ -3104,7 +3104,7 @@ async fn test_list_materialized_views_empty_for_empty_database() {
 async fn list_matviews_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::MaterializedView,
                 search: search.map(str::to_owned),
                 ..Default::default()
@@ -3119,7 +3119,7 @@ async fn list_matviews_brief(source: &PostgresSource, search: Option<&str>) -> V
 async fn list_matviews_detailed(source: &PostgresSource, search: Option<&str>) -> IndexMap<String, Value> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::MaterializedView,
                 search: search.map(str::to_owned),
                 detail: Detail::Full,
@@ -3186,7 +3186,7 @@ async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::MaterializedView,
                     search: Some(payload.into()),
                     ..Default::default()
@@ -3212,7 +3212,7 @@ async fn test_list_materialized_views_search_paginates_filtered_results() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::MaterializedView,
                     cursor: cursor.take(),
                     search: Some("orders".into()),
@@ -3231,7 +3231,7 @@ async fn test_list_materialized_views_search_paginates_filtered_results() {
 
     let single = full
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::MaterializedView,
                 cursor: cursor.take(),
                 search: Some("orders".into()),
@@ -3365,7 +3365,7 @@ async fn test_list_materialized_views_detailed_reports_populated_false_for_with_
     let writer = source(false, true, 50);
     writer
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "REFRESH MATERIALIZED VIEW mv_pending_data".into(),
             },
             Some("app".into()),
@@ -3422,7 +3422,7 @@ async fn test_list_materialized_views_detailed_paginates() {
     loop {
         let response = paged
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     kind: ObjectKind::MaterializedView,
                     cursor: cursor.take(),
                     detail: Detail::Full,
@@ -3499,7 +3499,7 @@ async fn test_list_materialized_views_detailed_excludes_regular_views() {
 async fn search_names(source: &PostgresSource, search: &str) -> Vec<String> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 search: Some(search.into()),
                 ..Default::default()
             },
@@ -3553,7 +3553,7 @@ async fn test_list_tables_search_sql_meta_payloads_are_safe() {
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let result = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     search: Some(payload.into()),
                     ..Default::default()
                 },
@@ -3576,7 +3576,7 @@ async fn test_list_tables_search_paginates_filtered_results() {
     loop {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     cursor: cursor.take(),
                     search: Some("order".into()),
                     ..Default::default()
@@ -3602,7 +3602,7 @@ async fn test_list_tables_search_paginates_filtered_results() {
 async fn detailed_objects(source: &PostgresSource, search: &str) -> IndexMap<String, Value> {
     let response = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 search: Some(search.into()),
                 detail: Detail::Full,
                 ..Default::default()
@@ -3732,7 +3732,7 @@ async fn test_list_tables_detailed_paginates() {
     loop {
         let response = source
             .objects(
-                PinnedObjectsRequest {
+                ObjectsRequest {
                     cursor: cursor.take(),
                     search: Some("order".into()),
                     detail: Detail::Full,
@@ -3762,7 +3762,7 @@ async fn test_list_tables_detailed_key_order_matches_brief_order() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let brief = source
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 search: Some("order".into()),
                 ..Default::default()
             },
@@ -3813,7 +3813,7 @@ async fn read_query_redacts_email_when_enabled() {
     let source = source_with_redaction(true);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
                 ..Default::default()
             },
@@ -3830,7 +3830,7 @@ async fn read_query_unchanged_when_disabled() {
     let source = source_with_redaction(false);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
                 ..Default::default()
             },
@@ -3846,7 +3846,7 @@ async fn write_query_redacts_returning_clause() {
     let source = source_with_redaction(true);
     let rows = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO users (name, email) VALUES ('PIIRet', 'piiret@example.com') RETURNING email".into(),
             },
             None,
@@ -3858,7 +3858,7 @@ async fn write_query_redacts_returning_clause() {
 
     source_with_redaction(false)
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM users WHERE name = 'PIIRet'".into(),
             },
             None,
@@ -3872,7 +3872,7 @@ async fn explain_analyze_redacts_plan_text() {
     let source = source_with_redaction(true);
     let rows = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
                 analyze: true,
                 ..Default::default()
@@ -3892,7 +3892,7 @@ async fn explain_analyze_redacts_plan_text() {
 async fn read_query_hashes_email_keys_in_json_and_jsonb() {
     let rows = source_with_operator(privacy::Operator::Hash)
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: r#"SELECT '{"x@y.com": 1}'::json AS j, '{"x@y.com": 1}'::jsonb AS jb"#.into(),
                 ..Default::default()
             },
@@ -3909,7 +3909,7 @@ async fn read_query_hashes_email_keys_in_json_and_jsonb() {
 async fn read_query_suffixes_colliding_email_keys_in_json_and_jsonb() {
     let rows = source_with_operator(privacy::Operator::Replace)
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query:
                     r#"SELECT '{"a@b.com": 1, "c@d.com": 2}'::json AS j, '{"a@b.com": 1, "c@d.com": 2}'::jsonb AS jb"#
                         .into(),
@@ -3941,7 +3941,7 @@ async fn read_query_applies_each_operator() {
         let source = source_with_operator(operator);
         let rows = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"),
                     ..Default::default()
                 },
@@ -3962,7 +3962,7 @@ async fn test_read_types_without_rust_decode_keep_text() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT '6f1c2a4e-3b9d-4c1a-9e2f-1a2b3c4d5e6f'::uuid AS uuid, '10.0.0.1/24'::inet AS inet, \
                 interval '1 day 2 hours' AS span, '12:00:00+02'::timetz AS timetz, B'101'::bit(3) AS bits, \
                 ARRAY[1, 2] AS ints, int4range(1, 5) AS range, ROW(1, 'a') AS record, \
@@ -4001,7 +4001,7 @@ async fn test_read_types_without_rust_decode_keep_text() {
 async fn test_read_numeric_columns_round_trip() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
-        .read(PinnedReadRequest { query: "SELECT label, n_small, n_int, n_overflow, f4, f8, m_small, m_overflow FROM numeric_samples ORDER BY id"
+        .read(ReadRequest { query: "SELECT label, n_small, n_int, n_overflow, f4, f8, m_small, m_overflow FROM numeric_samples ORDER BY id"
                 .into(), ..Default::default() }, Some("app".into()))
         .await
         .unwrap();
@@ -4068,7 +4068,7 @@ async fn test_read_numeric_columns_round_trip() {
 async fn test_read_numeric_aggregation_exact_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
-        .read(PinnedReadRequest { query: "SELECT SUM(n_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
+        .read(ReadRequest { query: "SELECT SUM(n_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
                 .into(), ..Default::default() }, Some("app".into()))
         .await
         .unwrap();
@@ -4085,7 +4085,7 @@ async fn test_read_numeric_avg_preserves_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT AVG(n_int)::numeric(20, 6) AS avg_int FROM numeric_samples \
                 WHERE label IN ('basic', 'trailing_zero')"
                     .into(),
@@ -4105,7 +4105,7 @@ async fn test_read_numeric_special_values_keep_text() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'NaN'::numeric AS n_nan, \
                        'Infinity'::numeric AS n_inf, \
                        '-Infinity'::numeric AS n_neg_inf"
@@ -4131,7 +4131,7 @@ async fn test_read_float_nan_inf_emit_null() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'NaN'::float8 AS f_nan, \
                        'Infinity'::float8 AS f_inf, \
                        '-Infinity'::float8 AS f_neg_inf, \
@@ -4161,7 +4161,7 @@ async fn test_read_numeric_huge_magnitude_emits_string() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1e30::numeric AS huge, (-1e30)::numeric AS huge_neg".into(),
                 ..Default::default()
             },
@@ -4194,7 +4194,7 @@ async fn test_read_numeric_f64_underflow_emits_string() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1e-500::numeric AS tiny, (-1e-500)::numeric AS tiny_neg".into(),
                 ..Default::default()
             },
@@ -4225,7 +4225,7 @@ async fn test_read_float8_extreme_magnitude() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 1e308::float8 AS big, (-1e308)::float8 AS big_neg, \
                        'Infinity'::float8 / 1e308::float8 AS overflows"
                     .into(),
@@ -4261,7 +4261,7 @@ async fn test_pii_redaction_applies_to_numeric_overflow_string() {
     let source = source_with_redaction(true);
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT n_overflow FROM numeric_samples WHERE label = 'overflow'".into(),
                 ..Default::default()
             },
@@ -4300,7 +4300,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
          AS $$ BEGIN RETURN nextval('ro_probe_seq'); END $$",
     ] {
         writer
-            .write(PinnedWriteRequest { query: query.into() }, Some("app".into()))
+            .write(WriteRequest { query: query.into() }, Some("app".into()))
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
@@ -4314,7 +4314,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
     ] {
         let response = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: query.into(),
                     ..Default::default()
                 },
@@ -4324,7 +4324,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
         assert!(response.is_err(), "readQuery must reject {query:?}");
         let response = source
             .explain(
-                PinnedExplainRequest {
+                ExplainRequest {
                     query: query.into(),
                     analyze: true,
                     ..Default::default()
@@ -4337,7 +4337,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
     // The planner constant-folds IMMUTABLE calls, so plain EXPLAIN runs them too.
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT ro_probe_immutable()".into(),
                 ..Default::default()
             },
@@ -4348,7 +4348,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT count(*) AS n FROM ro_probe".into(),
                 ..Default::default()
             },
@@ -4360,7 +4360,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
 
     let rows = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT is_called FROM ro_probe_seq".into(),
                 ..Default::default()
             },
@@ -4378,7 +4378,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
         "DROP SEQUENCE ro_probe_seq",
     ] {
         writer
-            .write(PinnedWriteRequest { query: query.into() }, Some("app".into()))
+            .write(WriteRequest { query: query.into() }, Some("app".into()))
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
@@ -4390,7 +4390,7 @@ async fn test_readonly_discards_session_settings() {
     let writer = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     writer
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "CREATE OR REPLACE FUNCTION ro_probe_set_path() RETURNS text LANGUAGE sql VOLATILE \
              AS $$ SELECT set_config('search_path', 'ro_probe_evil', false) $$"
                     .into(),
@@ -4403,7 +4403,7 @@ async fn test_readonly_discards_session_settings() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT ro_probe_set_path()".into(),
                 ..Default::default()
             },
@@ -4415,7 +4415,7 @@ async fn test_readonly_discards_session_settings() {
     for _ in 0..10 {
         let rows = source
             .read(
-                PinnedReadRequest {
+                ReadRequest {
                     query: "SELECT current_setting('search_path') AS sp".into(),
                     ..Default::default()
                 },
@@ -4428,7 +4428,7 @@ async fn test_readonly_discards_session_settings() {
 
     writer
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DROP FUNCTION ro_probe_set_path()".into(),
             },
             Some("app".into()),
@@ -4444,7 +4444,7 @@ async fn test_readonly_session_per_connection() {
         for database in ["app", "analytics"] {
             let rows = source
                 .read(
-                    PinnedReadRequest {
+                    ReadRequest {
                         query: "SELECT current_setting('default_transaction_read_only') AS ro".into(),
                         ..Default::default()
                     },
@@ -4476,7 +4476,7 @@ async fn test_write_query_reports_rows_affected() {
     let db = Some("app".to_string());
 
     let insert = source
-        .write(PinnedWriteRequest { query: "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')"
+        .write(WriteRequest { query: "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')"
                 .into() }, db.clone())
         .await
         .unwrap();
@@ -4489,7 +4489,7 @@ async fn test_write_query_reports_rows_affected() {
 
     let returning = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE users SET name = 'Counted' WHERE email LIKE 'counter_@test.com' RETURNING id".into(),
             },
             db.clone(),
@@ -4501,7 +4501,7 @@ async fn test_write_query_reports_rows_affected() {
 
     let create = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "CREATE TABLE counter_ddl (id INT PRIMARY KEY)".into(),
             },
             db.clone(),
@@ -4511,7 +4511,7 @@ async fn test_write_query_reports_rows_affected() {
     assert_eq!(create.rows_affected, 0);
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DROP TABLE counter_ddl".into(),
             },
             db.clone(),
@@ -4521,7 +4521,7 @@ async fn test_write_query_reports_rows_affected() {
 
     let delete = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DELETE FROM users WHERE email LIKE 'counter_@test.com'".into(),
             },
             db,
@@ -4547,7 +4547,7 @@ async fn read_query_cuts_long_cells_and_reports_truncation() {
     let source = source_with_caps(4, 0, false);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'abcdefghij' AS s".into(),
                 ..Default::default()
             },
@@ -4568,7 +4568,7 @@ async fn read_query_response_cap_defers_dropped_rows_to_the_next_page() {
 
     let first = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -4591,7 +4591,7 @@ async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
     let source = source_with_caps(0, 12, false);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SHOW ALL".into(),
                 ..Default::default()
             },
@@ -4610,7 +4610,7 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
     let source = source_with_caps(0, 12, false);
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE users SET name = name WHERE id IN (1, 2, 3) RETURNING id".into(),
             },
             Some("app".into()),
@@ -4628,7 +4628,7 @@ async fn read_query_redacts_before_cutting() {
     let source = source_with_caps(14, 0, true);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'contact jane.doe@example.com now' AS msg".into(),
                 ..Default::default()
             },
@@ -4645,7 +4645,7 @@ async fn read_query_default_caps_leave_small_results_unchanged() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT 'abc' AS s".into(),
                 ..Default::default()
             },
@@ -4710,7 +4710,7 @@ async fn test_read_query_pagination_late_error_fails_skipped_page() {
     let source = source(false, true, 2);
     let result = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: format!("{LATE_ERROR} FETCH FIRST 100 ROWS ONLY"),
                 ..Default::default()
             },
@@ -4725,7 +4725,7 @@ async fn test_read_query_pagination_late_error_spares_merged_first_page() {
     let source = source(false, true, 2);
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: format!("{LATE_ERROR} LIMIT 100"),
                 ..Default::default()
             },
@@ -4893,7 +4893,7 @@ fn source_with_rules(page_size: u16) -> PostgresSource {
 async fn ruled_read(source: &PostgresSource, query: &str) -> Result<Vec<Value>, ToolError> {
     source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -5234,7 +5234,7 @@ async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
     let source = source_with_rules(100);
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT email FROM users WHERE id = 1".into(),
                 ..Default::default()
             },
@@ -5254,7 +5254,7 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
     let source = source_with_rules(100);
     let error = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT email FROM users WHERE id = 1".into(),
                 analyze: true,
                 ..Default::default()
@@ -5298,7 +5298,7 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
     let source = source_with_rules(100);
     let error = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT id FROM users WHERE email = 'x'".into(),
                 ..Default::default()
             },
@@ -5315,7 +5315,7 @@ async fn column_rules_leave_unruled_explain_plans_whole() {
     let source = source_with_rules(100);
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT note FROM audit WHERE note = 'x'".into(),
                 ..Default::default()
             },
@@ -5341,7 +5341,7 @@ async fn column_rules_refuse_laundering_writes() {
     let source = source_with_rules(100);
     let error = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO audit (note) SELECT email FROM users".into(),
             },
             None,
@@ -5360,7 +5360,7 @@ async fn column_rules_redact_returning_rows() {
     let source = source_with_rules(100);
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE policy_hashed SET email = email WHERE id = 2 RETURNING id, email".into(),
             },
             None,
@@ -5373,7 +5373,7 @@ async fn column_rules_redact_returning_rows() {
 
 async fn ruled_write(source: &PostgresSource, query: &str) -> Result<u64, ToolError> {
     source
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .map(|response| response.rows_affected)
 }
@@ -5626,7 +5626,7 @@ async fn column_rules_keep_positions_across_pages() {
     let query = "SELECT id, email FROM users ORDER BY id";
     let first = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -5638,7 +5638,7 @@ async fn column_rules_keep_positions_across_pages() {
     assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
     let second = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 cursor: first.next_cursor,
                 ..Default::default()
@@ -5782,7 +5782,7 @@ async fn column_rules_run_concurrent_index_statements() {
         "DROP INDEX policy_audit_note",
     ] {
         source
-            .write(PinnedWriteRequest { query: query.into() }, None)
+            .write(WriteRequest { query: query.into() }, None)
             .await
             .expect(query);
     }
@@ -5797,7 +5797,7 @@ async fn column_rules_replace_and_drop_views() {
         "DROP VIEW policy_audit_view",
     ] {
         source
-            .write(PinnedWriteRequest { query: query.into() }, None)
+            .write(WriteRequest { query: query.into() }, None)
             .await
             .expect(query);
     }
@@ -5820,7 +5820,7 @@ async fn column_rules_refuse_multi_statement_writes() {
     let source = source_with_rules(100);
     let error = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE audit SET note = 'a' WHERE id = 1; UPDATE audit SET note = 'ok' WHERE id = 1".into(),
             },
             None,
@@ -5868,7 +5868,7 @@ async fn column_rules_refuse_every_statement_when_strings_lex_differently() {
     if server_version_num().await >= 190_000 {
         let error = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
             .write(
-                PinnedWriteRequest {
+                WriteRequest {
                     query: "SET standard_conforming_strings = off".into(),
                 },
                 None,
@@ -5889,13 +5889,13 @@ async fn column_rules_refuse_bare_creates_shadowed_further_along_the_search_path
     let query = "CREATE OR REPLACE VIEW user_emails AS SELECT id, email FROM users";
     // `policy_shadow` creates in `shadow`, but `user_emails` resolves to `public`.
     let error = ruled_source(Some("policy_shadow"), 100, standard_rules())
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect_err("shadowed view");
     assert!(error.to_string().contains("column policy"), "{error}");
     // For `postgres` the same statement replaces `public.user_emails` itself.
     source_with_rules(100)
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect("replace in the creation schema");
 }
@@ -5904,19 +5904,19 @@ async fn column_rules_refuse_bare_creates_shadowed_further_along_the_search_path
 async fn column_rules_refuse_bare_creates_when_pg_temp_leads_the_search_path() {
     let query = "CREATE TABLE policy_temp_copy AS SELECT note FROM audit";
     let error = ruled_source(Some("policy_temp"), 100, standard_rules())
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect_err("pg_temp first");
     assert!(error.to_string().contains("column policy"), "{error}");
     // The same create lands in `public` for `postgres`.
     let source = source_with_rules(100);
     source
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect("create");
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "DROP TABLE policy_temp_copy".into(),
             },
             None,
@@ -5949,7 +5949,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     let ruled = events_name_ruled_in("analytics");
     let events = ruled
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -5965,7 +5965,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     );
     let error = ruled
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT id FROM events WHERE name = 'signup'".into(),
                 ..Default::default()
             },
@@ -5977,7 +5977,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
     // The same rule keyed to `app` leaves `analytics.public.events` alone.
     let events = events_name_ruled_in("app")
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: query.into(),
                 ..Default::default()
             },
@@ -5993,7 +5993,7 @@ async fn column_rules_withhold_errors_raised_at_commit() {
     let query = "INSERT INTO policy_deferred (email) VALUES ('alice@example.com')";
     // The trigger must stay deferred: only then does the error arise at COMMIT.
     let unruled = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
-        .write(PinnedWriteRequest { query: query.into() }, None)
+        .write(WriteRequest { query: query.into() }, None)
         .await
         .expect_err("unruled commit");
     assert!(unruled.to_string().contains("alice@example.com"), "{unruled}");
@@ -6009,7 +6009,7 @@ async fn column_rules_withhold_errors_raised_at_commit() {
             privacy::Operator::Replace,
         )],
     )
-    .write(PinnedWriteRequest { query: query.into() }, None)
+    .write(WriteRequest { query: query.into() }, None)
     .await
     .expect_err("ruled commit");
     assert!(error.to_string().contains("withheld"), "{error}");
@@ -6039,7 +6039,7 @@ async fn read_query_keys_follow_select_order() {
 async fn write_query_returning_keys_follow_returning_order() {
     let response = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE users SET name = name WHERE id = 1 RETURNING name, id, email".into(),
             },
             Some(PG_DB.into()),
@@ -6135,7 +6135,7 @@ async fn column_rules_on_members_prune_explain_of_their_parent() {
     let source = ruled_source(None, 100, vec![email_rule("ptab_1")]);
     let response = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT id FROM ptab WHERE id = 1".into(),
                 ..Default::default()
             },
@@ -6149,7 +6149,7 @@ async fn column_rules_on_members_prune_explain_of_their_parent() {
     }
     let error = source
         .explain(
-            PinnedExplainRequest {
+            ExplainRequest {
                 query: "SELECT id FROM ptab WHERE id = 1".into(),
                 analyze: true,
                 ..Default::default()
@@ -6180,7 +6180,7 @@ async fn column_rules_on_members_refuse_laundering_through_their_parent() {
     let source = ruled_source(None, 100, vec![email_rule("ptab_1")]);
     let error = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "INSERT INTO audit (note) SELECT email FROM ptab".into(),
             },
             None,
@@ -6221,14 +6221,14 @@ async fn column_rules_refuse_writes_routed_into_an_unruled_member() {
     let insert = "INSERT INTO ptab (id, email, note) SELECT id + 100, email, note FROM ptab_1 WHERE id < 0";
     let source = ruled_source(None, 100, vec![email_rule("ptab_1")]);
     let error = source
-        .write(PinnedWriteRequest { query: insert.into() }, None)
+        .write(WriteRequest { query: insert.into() }, None)
         .await
         .expect_err("ptab and ptab_2 are unruled");
     assert!(error.to_string().contains("would weaken the rules"), "{error}");
     let source = ruled_source(None, 100, vec![email_rule("ptab")]);
     for insert in [insert, &insert.replacen("INTO ptab ", "INTO ptab_1 ", 1)] {
         let response = source
-            .write(PinnedWriteRequest { query: insert.into() }, None)
+            .write(WriteRequest { query: insert.into() }, None)
             .await
             .expect("every member reads back under ptab's rule");
         assert_eq!(response.rows_affected, 0, "{insert}");
@@ -6240,7 +6240,7 @@ async fn column_rules_on_a_child_refuse_copying_through_the_parent() {
     let source = ruled_source(None, 100, vec![email_rule("inh_child")]);
     let error = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE inh_parent SET note = email WHERE id < 0".into(),
             },
             None,
@@ -6255,7 +6255,7 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
     let source = ruled_source(None, 100, vec![email_rule("ptab_1")]);
     let error = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE ptab SET id = 160 WHERE id = 1".into(),
             },
             None,
@@ -6270,7 +6270,7 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
     );
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "UPDATE ptab_1 SET id = 60 WHERE id < 0".into(),
             },
             None,
@@ -6284,7 +6284,7 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
 async fn test_objects_kind_database_lists_only_the_pinned_database() {
     let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -6303,7 +6303,7 @@ async fn test_objects_kind_database_lists_a_pinned_template_database() {
         ..base_db_config(true)
     })
     .objects(
-        PinnedObjectsRequest {
+        ObjectsRequest {
             kind: ObjectKind::Database,
             ..Default::default()
         },
@@ -6318,7 +6318,7 @@ async fn test_objects_kind_database_lists_a_pinned_template_database() {
 async fn test_objects_kind_database_rejects_database_parameter() {
     let error = source(false, false, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
-            PinnedObjectsRequest {
+            ObjectsRequest {
                 kind: ObjectKind::Database,
                 ..Default::default()
             },
@@ -6333,7 +6333,7 @@ async fn test_objects_kind_database_rejects_database_parameter() {
 async fn read_value(source: &PostgresSource, sql: &str) -> Value {
     let response = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: sql.into(),
                 ..Default::default()
             },
@@ -6350,7 +6350,7 @@ async fn session_reset_clears_search_path() {
     let pid = backend_pid(&source).await;
     source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "SET search_path = pg_catalog".into(),
             },
             None,
@@ -6371,7 +6371,7 @@ async fn backend_pid(source: &PostgresSource) -> Value {
 /// Runs `sql` through `write` and panics on an error.
 async fn write_ok(source: &PostgresSource, sql: &str) {
     source
-        .write(PinnedWriteRequest { query: sql.into() }, None)
+        .write(WriteRequest { query: sql.into() }, None)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"));
 }
@@ -6445,7 +6445,7 @@ async fn session_reset_forgets_sequence_values() {
 
     let result = source
         .read(
-            PinnedReadRequest {
+            ReadRequest {
                 query: "SELECT lastval() AS v".into(),
                 ..Default::default()
             },
@@ -6547,7 +6547,7 @@ async fn failed_session_reset_closes_the_connection() {
     // sqlx does not roll back a transaction it did not start, so `DISCARD ALL` fails.
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "BEGIN; SELECT pg_backend_pid() AS pid".into(),
             },
             None,
@@ -6558,7 +6558,7 @@ async fn failed_session_reset_closes_the_connection() {
 
     let response = source
         .write(
-            PinnedWriteRequest {
+            WriteRequest {
                 query: "SELECT pg_backend_pid() AS pid, now() = statement_timestamp() AS fresh".into(),
             },
             None,

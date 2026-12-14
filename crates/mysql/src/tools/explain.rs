@@ -1,6 +1,6 @@
 //! MCP tool: `explain`.
 
-use dbmcp_mcp::types::{ExplainResponse, PinnedExplainRequest, UnpinnedExplainRequest};
+use dbmcp_mcp::types::{ExplainRequest, ExplainResponse, UnpinnedExplainRequest};
 use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
@@ -44,8 +44,8 @@ impl ToolDefinition for ExplainTool {
     }
 }
 
-impl ToolExecution<MysqlSource, PinnedExplainRequest> for ExplainTool {
-    async fn invoke(source: &MysqlSource, params: PinnedExplainRequest) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<MysqlSource, ExplainRequest> for ExplainTool {
+    async fn invoke(source: &MysqlSource, params: ExplainRequest) -> Result<Self::Output, Self::Error> {
         source.explain(params, None).await
     }
 }

@@ -129,9 +129,9 @@ pub fn non_blank<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<St
     Ok(value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
-/// Request for the `write` tool on a server pinned to one database.
+/// Request for the `write` tool.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct PinnedWriteRequest {
+pub struct WriteRequest {
     /// The SQL query to execute.
     pub query: String,
 }
@@ -140,15 +140,15 @@ pub struct PinnedWriteRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedWriteRequest {
     #[serde(flatten)]
-    pub base: PinnedWriteRequest,
+    pub base: WriteRequest,
     /// Database to run the query against. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
 }
 
-/// Request for the `read` tool on a server pinned to one database.
+/// Request for the `read` tool.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct PinnedReadRequest {
+pub struct ReadRequest {
     /// The SQL query to execute.
     pub query: String,
     /// Opaque cursor from a prior response's `nextCursor`; omit for the first page.
@@ -164,7 +164,7 @@ pub struct PinnedReadRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedReadRequest {
     #[serde(flatten)]
-    pub base: PinnedReadRequest,
+    pub base: ReadRequest,
     /// Database to run the query against. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,
@@ -265,9 +265,9 @@ pub struct ReadResponse {
     pub truncation: Truncation,
 }
 
-/// Request for the `explain` tool on a server pinned to one database.
+/// Request for the `explain` tool.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct PinnedExplainRequest {
+pub struct ExplainRequest {
     /// The SQL query to explain.
     pub query: String,
     /// If true, run the statement and report actual execution statistics (EXPLAIN ANALYZE; ANALYZE on `MariaDB`). Only allowed for read-only statements. Defaults to false.
@@ -283,7 +283,7 @@ pub struct PinnedExplainRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpinnedExplainRequest {
     #[serde(flatten)]
-    pub base: PinnedExplainRequest,
+    pub base: ExplainRequest,
     /// Database to explain against. Defaults to the active database.
     #[serde(default, deserialize_with = "non_blank")]
     pub database: Option<String>,

@@ -1,7 +1,7 @@
 //! Logic of the `write` tool.
 
 use dbmcp_mcp::truncate::{Finished, caps, finish};
-use dbmcp_mcp::types::{PinnedWriteRequest, WriteResponse};
+use dbmcp_mcp::types::{WriteRequest, WriteResponse};
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
@@ -37,7 +37,7 @@ impl MysqlSource {
     /// [`SqlError::UseBlocked`]: dbmcp_sql::SqlError::UseBlocked
     pub async fn write(
         &self,
-        PinnedWriteRequest { query }: PinnedWriteRequest,
+        WriteRequest { query }: WriteRequest,
         database: Option<String>,
     ) -> Result<WriteResponse, ToolError> {
         validate_write(&query, self.dialect)?;

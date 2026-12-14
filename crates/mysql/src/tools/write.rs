@@ -1,6 +1,6 @@
 //! MCP tool: `write`.
 
-use dbmcp_mcp::types::{PinnedWriteRequest, UnpinnedWriteRequest, WriteResponse};
+use dbmcp_mcp::types::{UnpinnedWriteRequest, WriteRequest, WriteResponse};
 use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
@@ -44,8 +44,8 @@ impl ToolDefinition for WriteTool {
     }
 }
 
-impl ToolExecution<MysqlSource, PinnedWriteRequest> for WriteTool {
-    async fn invoke(source: &MysqlSource, params: PinnedWriteRequest) -> Result<Self::Output, Self::Error> {
+impl ToolExecution<MysqlSource, WriteRequest> for WriteTool {
+    async fn invoke(source: &MysqlSource, params: WriteRequest) -> Result<Self::Output, Self::Error> {
         source.write(params, None).await
     }
 }

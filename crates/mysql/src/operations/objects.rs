@@ -7,7 +7,7 @@ use rmcp::model::ErrorData;
 use crate::MysqlSource;
 use crate::error::ToolError;
 use crate::queries;
-use crate::types::{ListObjectsResponse, ObjectKind, PinnedObjectsRequest};
+use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
 
 impl MysqlSource {
     /// Lists one page of database objects of the requested kind.
@@ -19,12 +19,12 @@ impl MysqlSource {
     /// invalid or the underlying query fails.
     pub async fn objects(
         &self,
-        PinnedObjectsRequest {
+        ObjectsRequest {
             kind,
             search,
             detail,
             cursor,
-        }: PinnedObjectsRequest,
+        }: ObjectsRequest,
         database: Option<String>,
     ) -> Result<ListObjectsResponse, ToolError> {
         let requested = database.as_deref();

@@ -1,7 +1,7 @@
 //! Logic of the `explain` tool.
 
 use dbmcp_mcp::truncate::{Finished, caps, finish};
-use dbmcp_mcp::types::{ExplainResponse, PinnedExplainRequest, resolve_timeout};
+use dbmcp_mcp::types::{ExplainRequest, ExplainResponse, resolve_timeout};
 use dbmcp_policy::{Access, RuleBlocked};
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
@@ -46,11 +46,11 @@ impl MysqlSource {
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn explain(
         &self,
-        PinnedExplainRequest {
+        ExplainRequest {
             query,
             analyze,
             timeout,
-        }: PinnedExplainRequest,
+        }: ExplainRequest,
         database: Option<String>,
     ) -> Result<ExplainResponse, ToolError> {
         validate_explain(&query, self.dialect, analyze)?;
