@@ -56,11 +56,10 @@ fn build_tools(mode: Mode) -> ToolRouter<PostgresSource> {
     router
 }
 
-/// `PostgreSQL` database source.
+/// `PostgreSQL` source.
 ///
 /// Composes one `PostgresConnection` (which owns every pool
-/// and the pool initialization logic) with the per-source MCP tool
-/// router.
+/// and the pool initialization logic) with its MCP tool router.
 #[derive(Clone)]
 pub struct PostgresSource {
     pub(crate) config: database::Config,

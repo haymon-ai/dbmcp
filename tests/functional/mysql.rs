@@ -36,7 +36,7 @@ fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
     MysqlSource::new(database, privacy, mode)
 }
 
-/// Returns the source under test from `DBMCP_DB_BACKEND` (default `Mysql`).
+/// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
 fn database_backend() -> database::Backend {
     match std::env::var("DBMCP_DB_BACKEND").as_deref() {
         Ok("mariadb") => database::Backend::Mariadb,
@@ -127,7 +127,7 @@ async fn assert_statement_gone(marker: &str) {
     }
 }
 
-/// Reads the session statement timeout variable for the source under test.
+/// Reads the session statement timeout variable for the backend under test.
 async fn session_timeout(source: &MysqlSource) -> f64 {
     let variable = match database_backend() {
         database::Backend::Mariadb => "max_statement_time",
@@ -892,7 +892,7 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
         eprintln!("skip: needs DBMCP_DB_BACKEND=mariadb");
         return;
     }
-    // Source mismatch: MariaDB rejects max_execution_time, so the SET only warns
+    // Backend mismatch: MariaDB rejects max_execution_time, so the SET only warns
     // and the backstop fires at the timeout, without grace.
     let source = source_with(&database::Config {
         backend: database::Backend::Mysql,
@@ -3383,7 +3383,7 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 
 #[tokio::test]
 async fn list_tables_detailed_excludes_system_schemas_passes_through_validation() {
-    // The active-database identifier reaches the SQL via per-source quoting;
+    // The active-database identifier reaches the SQL via per-backend quoting;
     // `information_schema` is a normal name and the call succeeds, returning
     // whatever metadata that schema's TABLE rows expose. Regression pin.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);

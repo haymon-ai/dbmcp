@@ -37,7 +37,7 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 /// `PgPool::close` waits for connections still in the reset.
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Owns every `PgPool` the backend uses and the logic that builds them.
+/// Owns every `PgPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
     config: database::Config,

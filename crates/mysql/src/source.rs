@@ -55,10 +55,10 @@ fn build_tools(mode: Mode) -> ToolRouter<MysqlSource> {
     router
 }
 
-/// MySQL/MariaDB database source.
+/// MySQL/MariaDB source.
 ///
 /// Composes one `MysqlConnection` (which owns the pool and
-/// the pool initialization logic) with the per-source MCP tool router.
+/// the pool initialization logic) with its MCP tool router.
 #[derive(Clone)]
 pub struct MysqlSource {
     pub(crate) config: database::Config,

@@ -1,4 +1,4 @@
-//! Server-authored SQL of the `MySQL`/`MariaDB` backend.
+//! Server-authored SQL of the `MySQL`/`MariaDB` source.
 //!
 //! Every SQL statement this crate writes itself lives here, as a private
 //! documented `const` beside the `pub(crate)` function that runs it: one

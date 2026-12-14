@@ -22,7 +22,7 @@ use crate::queries;
 /// Maximum number of cached per-database connection pools.
 pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 
-/// Owns every `MySqlPool` the backend uses and the logic that builds them.
+/// Owns every `MySqlPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct MysqlConnection {
     config: database::Config,

@@ -41,7 +41,7 @@ impl<S> fmt::Debug for Server<S> {
 }
 
 impl<S: Source> Server<S> {
-    /// Creates a new server from a source.
+    /// Wraps `source` in an `Arc`; clones of the server share it.
     pub fn new(source: S) -> Self {
         Self {
             source: Arc::new(source),
