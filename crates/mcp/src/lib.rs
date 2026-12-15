@@ -9,4 +9,4 @@ pub mod tool;
 pub mod validate;
 
 pub use server::Server;
-pub use tool::{ErrorContext, RouterExt, Source, ToolDefinition, ToolExecution, marked_error};
+pub use tool::{ErrorContext, Source, ToolDefinition, ToolExecution, ToolManager, marked_error};

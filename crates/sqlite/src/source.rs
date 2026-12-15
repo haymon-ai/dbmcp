@@ -1,15 +1,14 @@
-//! `SQLite` source: composes a [`SqliteConnection`] with the MCP tool router.
+//! `SQLite` source: composes a [`SqliteConnection`] with the MCP tool manager.
 //!
 //! Pools live in [`SqliteConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::{RouterExt, Source};
+use dbmcp_mcp::{Source, ToolManager};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::Mode;
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
-use rmcp::handler::server::router::tool::ToolRouter;
 use sailfish::TemplateSimple;
 
 use crate::connection::SqliteConnection;
@@ -32,29 +31,29 @@ fn build_instructions(mode: Mode) -> String {
 }
 
 /// Builds the tools, without `write` in read-only mode.
-fn build_tools(mode: Mode) -> ToolRouter<SqliteSource> {
-    let router = ToolRouter::new()
+fn build_tools(mode: Mode) -> ToolManager<SqliteSource> {
+    let tools = ToolManager::new()
         .register::<ObjectsTool, ObjectsRequest>(mode)
         .register::<ReadTool, ReadRequest>(mode)
         .register::<ExplainTool, ExplainRequest>(mode);
     if mode.readonly {
-        router
+        tools
     } else {
-        router.register::<WriteTool, WriteRequest>(mode)
+        tools.register::<WriteTool, WriteRequest>(mode)
     }
 }
 
 /// `SQLite` file-based source.
 ///
 /// Composes one `SqliteConnection` (which owns the pool and
-/// the pool initialization logic) with its MCP tool router.
+/// the pool initialization logic) with its MCP tool manager.
 #[derive(Clone)]
 pub struct SqliteSource {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
     instructions: String,
-    tools: ToolRouter<Self>,
+    tools: ToolManager<Self>,
 }
 
 impl std::fmt::Debug for SqliteSource {
@@ -71,7 +70,7 @@ impl SqliteSource {
     /// Creates a new `SQLite` source.
     ///
     /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) and the MCP tool router for `mode`. No file I/O happens here.
+    /// lazy pool) and the MCP tool manager for `mode`. No file I/O happens here.
     ///
     /// # Panics
     ///
@@ -138,7 +137,7 @@ impl Source for SqliteSource {
         &self.instructions
     }
 
-    fn tools(&self) -> &ToolRouter<Self> {
+    fn tools(&self) -> &ToolManager<Self> {
         &self.tools
     }
 
@@ -249,8 +248,8 @@ mod tests {
         );
     }
 
-    fn tool_names(router: &ToolRouter<SqliteSource>) -> Vec<String> {
-        let mut names: Vec<String> = router
+    fn tool_names(tools: &ToolManager<SqliteSource>) -> Vec<String> {
+        let mut names: Vec<String> = tools
             .list_all()
             .into_iter()
             .map(|tool| tool.name.into_owned())
@@ -274,8 +273,8 @@ mod tests {
 
     #[tokio::test]
     async fn objects_annotations() {
-        let router = source(false).tools;
-        let tool = router.get("objects").expect("objects registered");
+        let tools = source(false).tools;
+        let tool = tools.get("objects").expect("objects registered");
 
         let annotations = tool.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));

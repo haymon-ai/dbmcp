@@ -1,9 +1,9 @@
-//! `PostgreSQL` source: composes a [`PostgresConnection`] with the MCP tool router.
+//! `PostgreSQL` source: composes a [`PostgresConnection`] with the MCP tool manager.
 //!
 //! Pools live in [`PostgresConnection`]; tool logic lives in
 //! [`operations`](crate::operations).
 
-use dbmcp_mcp::{RouterExt, Source};
+use dbmcp_mcp::{Source, ToolManager};
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
@@ -12,7 +12,6 @@ use dbmcp_source::types::{
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
-use rmcp::handler::server::router::tool::ToolRouter;
 use sailfish::TemplateSimple;
 
 use crate::connection::PostgresConnection;
@@ -34,39 +33,39 @@ fn build_instructions(mode: Mode) -> String {
 }
 
 /// Builds the tools for the server mode.
-fn build_tools(mode: Mode) -> ToolRouter<PostgresSource> {
-    let mut router = if mode.pinned {
-        ToolRouter::new()
+fn build_tools(mode: Mode) -> ToolManager<PostgresSource> {
+    let mut tools = if mode.pinned {
+        ToolManager::new()
             .register::<ObjectsTool, ObjectsRequest>(mode)
             .register::<ReadTool, ReadRequest>(mode)
             .register::<ExplainTool, ExplainRequest>(mode)
     } else {
-        ToolRouter::new()
+        ToolManager::new()
             .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
             .register::<ReadTool, UnpinnedReadRequest>(mode)
             .register::<ExplainTool, UnpinnedExplainRequest>(mode)
     };
     if !mode.readonly {
-        router = if mode.pinned {
-            router.register::<WriteTool, WriteRequest>(mode)
+        tools = if mode.pinned {
+            tools.register::<WriteTool, WriteRequest>(mode)
         } else {
-            router.register::<WriteTool, UnpinnedWriteRequest>(mode)
+            tools.register::<WriteTool, UnpinnedWriteRequest>(mode)
         };
     }
-    router
+    tools
 }
 
 /// `PostgreSQL` source.
 ///
 /// Composes one `PostgresConnection` (which owns every pool
-/// and the pool initialization logic) with its MCP tool router.
+/// and the pool initialization logic) with its MCP tool manager.
 #[derive(Clone)]
 pub struct PostgresSource {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
     instructions: String,
-    tools: ToolRouter<Self>,
+    tools: ToolManager<Self>,
 }
 
 impl std::fmt::Debug for PostgresSource {
@@ -84,7 +83,7 @@ impl PostgresSource {
     ///
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
-    /// tool router for `mode`. No network I/O happens here.
+    /// tool manager for `mode`. No network I/O happens here.
     ///
     /// # Panics
     ///
@@ -155,7 +154,7 @@ impl Source for PostgresSource {
         &self.instructions
     }
 
-    fn tools(&self) -> &ToolRouter<Self> {
+    fn tools(&self) -> &ToolManager<Self> {
         &self.tools
     }
 
@@ -235,8 +234,8 @@ mod tests {
         assert_eq!(source.connection.default_database_name(), "mydb");
     }
 
-    fn tool_names(router: &ToolRouter<PostgresSource>) -> Vec<String> {
-        let mut names: Vec<String> = router
+    fn tool_names(tools: &ToolManager<PostgresSource>) -> Vec<String> {
+        let mut names: Vec<String> = tools
             .list_all()
             .into_iter()
             .map(|tool| tool.name.into_owned())
@@ -247,25 +246,25 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for router in [source(false).tools, pinned_source(false).tools] {
-            assert_eq!(tool_names(&router), ["explain", "objects", "read", "write"]);
+        for tools in [source(false).tools, pinned_source(false).tools] {
+            assert_eq!(tool_names(&tools), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        for router in [source(true).tools, pinned_source(true).tools] {
-            assert_eq!(tool_names(&router), ["explain", "objects", "read"]);
+        for tools in [source(true).tools, pinned_source(true).tools] {
+            assert_eq!(tool_names(&tools), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_readonly_and_write_destructive() {
-        let router = source(false).tools;
-        let objects = router.get("objects").expect("objects registered");
+        let tools = source(false).tools;
+        let objects = tools.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
-        let write = router.get("write").expect("write registered");
+        let write = tools.get("write").expect("write registered");
         let annotations = write.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.destructive_hint, Some(true));
     }
