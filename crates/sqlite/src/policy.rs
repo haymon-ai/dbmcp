@@ -28,6 +28,7 @@ use dbmcp_policy::{
 };
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
+use dbmcp_telemetry::record_catalog_rounds;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
@@ -180,7 +181,7 @@ async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyze
         }
     }
     .await;
-    dbmcp_mcp::record_catalog_rounds(analysis.rounds());
+    record_catalog_rounds(analysis.rounds());
     resolved
 }
 
