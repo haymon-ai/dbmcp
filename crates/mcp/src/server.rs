@@ -2,7 +2,8 @@
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports. It advertises the shared server info and the
-//! source's [`Source::instructions`].
+//! source's [`Features::instructions`], and routes calls to the tools of its
+//! [`Features::tools`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,13 +16,15 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
-use crate::tool::{ErrorContext, Source};
+use crate::tool::{ErrorContext, Features, ToolManager};
 
 /// Cloneable MCP server over one source `S`.
 ///
 /// Clones share the source's [`Arc`], and with it the connection pools.
 pub struct Server<S> {
     source: Arc<S>,
+    tools: Arc<ToolManager<S>>,
+    instructions: Arc<str>,
     error_context: Option<ErrorContext>,
 }
 
@@ -29,6 +32,8 @@ impl<S> Clone for Server<S> {
     fn clone(&self) -> Self {
         Self {
             source: Arc::clone(&self.source),
+            tools: Arc::clone(&self.tools),
+            instructions: Arc::clone(&self.instructions),
             error_context: self.error_context.clone(),
         }
     }
@@ -40,10 +45,13 @@ impl<S> fmt::Debug for Server<S> {
     }
 }
 
-impl<S: Source> Server<S> {
-    /// Wraps `source` in an `Arc`; clones of the server share it.
+impl<S: Features> Server<S> {
+    /// Wraps `source` in an `Arc` with the tools and instructions its mode
+    /// offers; clones of the server share all three.
     pub fn new(source: S) -> Self {
         Self {
+            tools: Arc::new(source.tools()),
+            instructions: source.instructions().into(),
             source: Arc::new(source),
             error_context: None,
         }
@@ -67,7 +75,7 @@ impl<S: Source> Server<S> {
     }
 }
 
-impl<S: Source> ServerHandler for Server<S> {
+impl<S: Features> ServerHandler for Server<S> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         let server_info = Implementation::new("dbmcp", env!("CARGO_PKG_VERSION"))
@@ -76,7 +84,7 @@ impl<S: Source> ServerHandler for Server<S> {
             .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
-            .with_instructions(self.source.instructions())
+            .with_instructions(&*self.instructions)
     }
 
     async fn call_tool(
@@ -87,8 +95,7 @@ impl<S: Source> ServerHandler for Server<S> {
         if let Some(error_context) = &self.error_context {
             context.extensions.insert(error_context.clone());
         }
-        self.source
-            .tools()
+        self.tools
             .0
             .call(ToolCallContext::new(&*self.source, request, context))
             .await
@@ -103,11 +110,11 @@ impl<S: Source> ServerHandler for Server<S> {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.source.tools().list_all()))
+        Ok(ListToolsResult::with_all_items(self.tools.list_all()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.source.tools().get(name).cloned()
+        self.tools.get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.

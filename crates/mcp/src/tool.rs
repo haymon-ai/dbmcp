@@ -2,9 +2,9 @@
 //!
 //! A tool implements [`ToolDefinition`] for what every argument type shares,
 //! its description rendered for the server [`Mode`], and [`ToolExecution`] once
-//! per argument type it accepts. A source builds its [`ToolManager`] with
-//! [`ToolManager::register`], naming the mode and the argument type for that
-//! mode itself.
+//! per argument type it accepts. A source builds its [`ToolManager`] in
+//! [`Features::tools`] with [`ToolManager::register`], naming the mode and
+//! the argument type for that mode itself.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
@@ -29,7 +29,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dbmcp_source::Mode;
+use dbmcp_source::{Mode, Source};
 use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
@@ -44,27 +44,6 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::schema::{input_schema, output_schema};
-
-/// Database source that [`crate::Server`] serves.
-pub trait Source: Sized + Send + Sync + 'static {
-    /// Returns the instructions advertised to clients.
-    fn instructions(&self) -> &str;
-
-    /// Returns the manager holding this source's tools.
-    fn tools(&self) -> &ToolManager<Self>;
-
-    /// Rewrites a tool error message before it is returned to the client.
-    ///
-    /// Sources use this to apply PII redaction to error text. The returned
-    /// string is sent verbatim, so implementations must fail closed.
-    fn redact(&self, message: &str) -> impl Future<Output = String> + Send;
-
-    /// Resolves to `true` when the default database answers a trivial query.
-    fn ping(&self) -> impl Future<Output = bool> + Send;
-
-    /// Awaits a clean close of all connection pools. Idempotent.
-    fn shutdown(&self) -> impl Future<Output = ()> + Send;
-}
 
 /// Supplies extra context appended to selected tool error messages.
 ///
@@ -225,6 +204,17 @@ impl<S: Source> Default for ToolManager<S> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// What a source offers MCP clients: its tools and server instructions.
+///
+/// [`Server::new`](crate::Server::new) calls each method once.
+pub trait Features: Source + Sized {
+    /// The tools this source offers in its mode.
+    fn tools(&self) -> ToolManager<Self>;
+
+    /// Server instructions for this source's mode, sent on `initialize`.
+    fn instructions(&self) -> String;
 }
 
 /// Wraps each text block of `result` in an untrusted-data envelope.
@@ -400,25 +390,17 @@ mod tests {
     /// Test source whose hook optionally masks the email in [`ERROR`].
     struct TestSource {
         redact: bool,
-        tools: ToolManager<Self>,
     }
 
     impl TestSource {
         fn new(redact: bool) -> Self {
-            Self {
-                redact,
-                tools: ToolManager::new(),
-            }
+            Self { redact }
         }
     }
 
     impl Source for TestSource {
-        fn instructions(&self) -> &'static str {
-            ""
-        }
-
-        fn tools(&self) -> &ToolManager<Self> {
-            &self.tools
+        fn mode(&self) -> Mode {
+            mode(true, true)
         }
 
         async fn redact(&self, message: &str) -> String {

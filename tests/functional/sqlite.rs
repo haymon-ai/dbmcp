@@ -1758,7 +1758,7 @@ async fn read_query_applies_each_operator() {
 
 #[tokio::test]
 async fn hash_operator_error_token_matches_row_token() {
-    use dbmcp_mcp::Source;
+    use dbmcp_source::Source;
 
     let source = source_with_operator(privacy::Operator::Hash);
     let select = ReadRequest {

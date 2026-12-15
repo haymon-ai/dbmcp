@@ -9,7 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use dbmcp_mcp::{Server, Source};
+use dbmcp_mcp::{Features, Server};
 use dbmcp_types::http;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -39,7 +39,7 @@ use crate::server::DRAIN_TIMEOUT;
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
-pub(crate) async fn serve<S: Source>(
+pub(crate) async fn serve<S: Features>(
     server: Server<S>,
     config: &http::Config,
     signal: impl Future<Output = ()> + Send + 'static,
@@ -95,7 +95,7 @@ pub(crate) async fn serve<S: Source>(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router<S: Source>(
+fn build_http_router<S: Features>(
     http_config: &http::Config,
     server: Server<S>,
     cancel_token: &CancellationToken,

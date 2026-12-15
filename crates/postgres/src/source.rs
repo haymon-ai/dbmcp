@@ -1,71 +1,28 @@
-//! `PostgreSQL` source: composes a [`PostgresConnection`] with the MCP tool manager.
+//! `PostgreSQL` source: composes a [`PostgresConnection`] with privacy and mode.
 //!
 //! Pools live in [`PostgresConnection`]; tool logic lives in
-//! [`operations`](crate::operations).
+//! [`operations`](crate::operations), its MCP tools and instructions in
+//! [`mcp`](crate::mcp).
 
-use dbmcp_mcp::{Source, ToolManager};
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_source::Mode;
-use dbmcp_source::types::{
-    ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
-};
+use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
-use sailfish::TemplateSimple;
 
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
 
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
-
-#[derive(TemplateSimple)]
-#[template(path = "server/instructions.md")]
-struct Instructions {
-    mode: Mode,
-}
-
-fn build_instructions(mode: Mode) -> String {
-    Instructions { mode }
-        .render_once()
-        .expect("instructions template renders")
-}
-
-/// Builds the tools for the server mode.
-fn build_tools(mode: Mode) -> ToolManager<PostgresSource> {
-    let mut tools = if mode.pinned {
-        ToolManager::new()
-            .register::<ObjectsTool, ObjectsRequest>(mode)
-            .register::<ReadTool, ReadRequest>(mode)
-            .register::<ExplainTool, ExplainRequest>(mode)
-    } else {
-        ToolManager::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
-            .register::<ReadTool, UnpinnedReadRequest>(mode)
-            .register::<ExplainTool, UnpinnedExplainRequest>(mode)
-    };
-    if !mode.readonly {
-        tools = if mode.pinned {
-            tools.register::<WriteTool, WriteRequest>(mode)
-        } else {
-            tools.register::<WriteTool, UnpinnedWriteRequest>(mode)
-        };
-    }
-    tools
-}
-
 /// `PostgreSQL` source.
 ///
 /// Composes one `PostgresConnection` (which owns every pool
-/// and the pool initialization logic) with its MCP tool manager.
+/// and the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct PostgresSource {
     pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
-    instructions: String,
-    tools: ToolManager<Self>,
+    pub(crate) mode: Mode,
 }
 
 impl std::fmt::Debug for PostgresSource {
@@ -84,18 +41,13 @@ impl PostgresSource {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache) and the MCP
     /// tool manager for `mode`. No network I/O happens here.
-    ///
-    /// # Panics
-    ///
-    /// Panics if an instruction or tool description template fails to render.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
             connection: PostgresConnection::new(database),
             privacy,
-            instructions: build_instructions(mode),
-            tools: build_tools(mode),
+            mode,
         }
     }
 
@@ -150,12 +102,8 @@ impl PostgresSource {
 }
 
 impl Source for PostgresSource {
-    fn instructions(&self) -> &str {
-        &self.instructions
-    }
-
-    fn tools(&self) -> &ToolManager<Self> {
-        &self.tools
+    fn mode(&self) -> Mode {
+        self.mode
     }
 
     async fn redact(&self, message: &str) -> String {
@@ -174,6 +122,7 @@ impl Source for PostgresSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dbmcp_mcp::{Features, ToolManager};
     use dbmcp_source::Timeout;
 
     /// Builds the source with the mode `serve` derives from `database` and `privacy`.
@@ -246,71 +195,26 @@ mod tests {
 
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
-        for tools in [source(false).tools, pinned_source(false).tools] {
+        for tools in [source(false).tools(), pinned_source(false).tools()] {
             assert_eq!(tool_names(&tools), ["explain", "objects", "read", "write"]);
         }
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        for tools in [source(true).tools, pinned_source(true).tools] {
+        for tools in [source(true).tools(), pinned_source(true).tools()] {
             assert_eq!(tool_names(&tools), ["explain", "objects", "read"]);
         }
     }
 
     #[tokio::test]
     async fn objects_is_readonly_and_write_destructive() {
-        let tools = source(false).tools;
+        let tools = source(false).tools();
         let objects = tools.get("objects").expect("objects registered");
         let annotations = objects.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.read_only_hint, Some(true));
         let write = tools.get("write").expect("write registered");
         let annotations = write.annotations.as_ref().expect("annotations present");
         assert_eq!(annotations.destructive_hint, Some(true));
-    }
-
-    /// Every combination of the mode switches.
-    fn modes() -> impl Iterator<Item = Mode> {
-        (0..32_u8).map(|bits| Mode {
-            readonly: bits & 1 != 0,
-            pinned: bits & 2 != 0,
-            rules: bits & 4 != 0,
-            masking: bits & 8 != 0,
-            timeout: (bits & 16 != 0).then_some(Timeout { default: 30, max: 120 }),
-        })
-    }
-
-    #[test]
-    fn texts_name_only_present_tools_and_parameters() {
-        for mode in modes() {
-            let instructions = build_instructions(mode);
-            assert_eq!(
-                instructions.contains("This server is read-only."),
-                mode.readonly,
-                "{mode:?}"
-            );
-            assert_eq!(
-                instructions.contains("A masked value is final."),
-                mode.masking,
-                "{mode:?}"
-            );
-            let mut texts = vec![instructions];
-            texts.extend(
-                build_tools(mode)
-                    .list_all()
-                    .into_iter()
-                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
-            );
-            let named = |word: &str| texts.iter().any(|text| text.contains(word));
-            assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
-            assert_eq!(
-                named("`database`") || named("kind=\"database\""),
-                !mode.pinned,
-                "{mode:?}"
-            );
-            assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
-            assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
-            assert!(named("`objects`"), "{mode:?}");
-        }
     }
 }

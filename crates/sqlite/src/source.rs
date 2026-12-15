@@ -1,59 +1,28 @@
-//! `SQLite` source: composes a [`SqliteConnection`] with the MCP tool manager.
+//! `SQLite` source: composes a [`SqliteConnection`] with privacy and mode.
 //!
 //! Pools live in [`SqliteConnection`]; tool logic lives in
-//! [`operations`](crate::operations).
+//! [`operations`](crate::operations), its MCP tools and instructions in
+//! [`mcp`](crate::mcp).
 
-use dbmcp_mcp::{Source, ToolManager};
 use dbmcp_policy::{Access, Enforced, Privacy};
-use dbmcp_source::Mode;
+use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
-use sailfish::TemplateSimple;
 
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use dbmcp_source::types::{ReadRequest, WriteRequest};
-
-use crate::types::{ExplainRequest, ObjectsRequest};
-
-#[derive(TemplateSimple)]
-#[template(path = "server/instructions.md")]
-struct Instructions {
-    mode: Mode,
-}
-
-fn build_instructions(mode: Mode) -> String {
-    Instructions { mode }
-        .render_once()
-        .expect("instructions template renders")
-}
-
-/// Builds the tools, without `write` in read-only mode.
-fn build_tools(mode: Mode) -> ToolManager<SqliteSource> {
-    let tools = ToolManager::new()
-        .register::<ObjectsTool, ObjectsRequest>(mode)
-        .register::<ReadTool, ReadRequest>(mode)
-        .register::<ExplainTool, ExplainRequest>(mode);
-    if mode.readonly {
-        tools
-    } else {
-        tools.register::<WriteTool, WriteRequest>(mode)
-    }
-}
 
 /// `SQLite` file-based source.
 ///
 /// Composes one `SqliteConnection` (which owns the pool and
-/// the pool initialization logic) with its MCP tool manager.
+/// the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct SqliteSource {
     pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
-    instructions: String,
-    tools: ToolManager<Self>,
+    pub(crate) mode: Mode,
 }
 
 impl std::fmt::Debug for SqliteSource {
@@ -70,19 +39,14 @@ impl SqliteSource {
     /// Creates a new `SQLite` source.
     ///
     /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) and the MCP tool manager for `mode`. No file I/O happens here.
-    ///
-    /// # Panics
-    ///
-    /// Panics if an instruction or tool description template fails to render.
+    /// lazy pool) and stores `mode`. No file I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {
             config: database.clone(),
             connection: SqliteConnection::new(database),
             privacy,
-            instructions: build_instructions(mode),
-            tools: build_tools(mode),
+            mode,
         }
     }
 
@@ -133,12 +97,8 @@ impl SqliteSource {
 }
 
 impl Source for SqliteSource {
-    fn instructions(&self) -> &str {
-        &self.instructions
-    }
-
-    fn tools(&self) -> &ToolManager<Self> {
-        &self.tools
+    fn mode(&self) -> Mode {
+        self.mode
     }
 
     async fn redact(&self, message: &str) -> String {
@@ -156,6 +116,7 @@ impl Source for SqliteSource {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::{Features, ToolManager};
     use dbmcp_policy::EnforceError;
     use dbmcp_source::Timeout;
     use dbmcp_sql::SqlError;
@@ -261,19 +222,19 @@ mod tests {
     #[tokio::test]
     async fn router_exposes_four_tools_in_read_write_mode() {
         assert_eq!(
-            tool_names(&source(false).tools),
+            tool_names(&source(false).tools()),
             ["explain", "objects", "read", "write"]
         );
     }
 
     #[tokio::test]
     async fn router_hides_write_in_readonly_mode() {
-        assert_eq!(tool_names(&source(true).tools), ["explain", "objects", "read"]);
+        assert_eq!(tool_names(&source(true).tools()), ["explain", "objects", "read"]);
     }
 
     #[tokio::test]
     async fn objects_annotations() {
-        let tools = source(false).tools;
+        let tools = source(false).tools();
         let tool = tools.get("objects").expect("objects registered");
 
         let annotations = tool.annotations.as_ref().expect("annotations present");
@@ -281,50 +242,5 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.idempotent_hint, Some(true));
         assert_eq!(annotations.open_world_hint, Some(false));
-    }
-
-    /// Every combination of the mode switches, pinned as `SQLite` always is.
-    fn modes() -> impl Iterator<Item = Mode> {
-        (0..16_u8).map(|bits| Mode {
-            readonly: bits & 1 != 0,
-            pinned: true,
-            rules: bits & 2 != 0,
-            masking: bits & 4 != 0,
-            timeout: (bits & 8 != 0).then_some(Timeout { default: 30, max: 120 }),
-        })
-    }
-
-    #[test]
-    fn texts_name_only_present_tools_and_parameters() {
-        for mode in modes() {
-            let instructions = build_instructions(mode);
-            assert_eq!(
-                instructions.contains("This server is read-only."),
-                mode.readonly,
-                "{mode:?}"
-            );
-            assert_eq!(
-                instructions.contains("A masked value is final."),
-                mode.masking,
-                "{mode:?}"
-            );
-            let mut texts = vec![instructions];
-            texts.extend(
-                build_tools(mode)
-                    .list_all()
-                    .into_iter()
-                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
-            );
-            let named = |word: &str| texts.iter().any(|text| text.contains(word));
-            assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
-            assert_eq!(
-                named("`database`") || named("kind=\"database\""),
-                !mode.pinned,
-                "{mode:?}"
-            );
-            assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
-            assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
-            assert!(named("`objects`"), "{mode:?}");
-        }
     }
 }
