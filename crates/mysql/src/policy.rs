@@ -41,6 +41,7 @@ use dbmcp_policy::{
 use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
+use dbmcp_telemetry::record_catalog_rounds;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
@@ -631,7 +632,7 @@ async fn resolve(
         }
     }
     .await;
-    dbmcp_mcp::record_catalog_rounds(analysis.rounds());
+    record_catalog_rounds(analysis.rounds());
     resolved.map(|analyzed| (analyzed, probe, owners))
 }
 

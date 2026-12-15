@@ -13,6 +13,7 @@ dbmcp-mcp = { workspace = true }
 dbmcp-policy = { workspace = true }
 dbmcp-source = { workspace = true }
 dbmcp-sql = { workspace = true }
+dbmcp-telemetry = { workspace = true }
 dbmcp-truncate = { workspace = true }
 dbmcp-types = { workspace = true }
 moka = { workspace = true }
