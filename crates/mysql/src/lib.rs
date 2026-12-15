@@ -7,6 +7,7 @@ mod connection;
 mod error;
 mod flavour;
 mod lexical;
+mod mcp;
 mod operations;
 mod policy;
 mod queries;

@@ -5,6 +5,7 @@
 
 mod connection;
 mod error;
+mod mcp;
 mod operations;
 mod policy;
 mod queries;

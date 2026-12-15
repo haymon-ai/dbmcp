@@ -9,7 +9,7 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mcp::{ErrorContext, Server, Source};
+use dbmcp_mcp::{ErrorContext, Features, Server};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
@@ -121,7 +121,7 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
 }
 
 /// Builds one source with `factory`, serves its transport, then closes its pools.
-async fn run<S: Source>(
+async fn run<S: Features>(
     config: &Config,
     telemetry: Telemetry,
     privacy: Privacy,
