@@ -89,6 +89,7 @@ impl<S: Source> ServerHandler for Server<S> {
         }
         self.source
             .tools()
+            .0
             .call(ToolCallContext::new(&*self.source, request, context))
             .await
     }

@@ -1,9 +1,9 @@
-//! MCP tool definitions and their routes.
+//! MCP tool definitions and the manager that routes them.
 //!
 //! A tool implements [`ToolDefinition`] for what every argument type shares,
 //! its description rendered for the server [`Mode`], and [`ToolExecution`] once
-//! per argument type it accepts. A source builds its [`ToolRouter`] with
-//! [`RouterExt::register`], naming the mode and the argument type for that
+//! per argument type it accepts. A source builds its [`ToolManager`] with
+//! [`ToolManager::register`], naming the mode and the argument type for that
 //! mode itself.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
@@ -50,8 +50,8 @@ pub trait Source: Sized + Send + Sync + 'static {
     /// Returns the instructions advertised to clients.
     fn instructions(&self) -> &str;
 
-    /// Returns the router holding this source's tools.
-    fn tools(&self) -> &ToolRouter<Self>;
+    /// Returns the manager holding this source's tools.
+    fn tools(&self) -> &ToolManager<Self>;
 
     /// Rewrites a tool error message before it is returned to the client.
     ///
@@ -165,22 +165,26 @@ pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'st
     fn invoke(source: &S, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
 }
 
-/// Registers dbmcp tools on an rmcp [`ToolRouter`].
-pub trait RouterExt<S: Source> {
+/// The tools of one source.
+///
+/// [`register`](Self::register) is the only way in, so every call passes
+/// through the untrusted-data envelope.
+pub struct ToolManager<S>(pub(crate) ToolRouter<S>);
+
+impl<S: Source> ToolManager<S> {
+    /// An empty manager.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(ToolRouter::new())
+    }
+
     /// Adds tool `T` taking arguments `P`, described for `mode`.
     ///
     /// Each text block of the tool's results, error messages included, is
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
     /// is unchanged. Error messages pass through [`Source::redact`].
     #[must_use]
-    fn register<T, P>(self, mode: Mode) -> Self
-    where
-        T: ToolExecution<S, P>,
-        P: DeserializeOwned + JsonSchema + Send + 'static;
-}
-
-impl<S: Source> RouterExt<S> for ToolRouter<S> {
-    fn register<T, P>(self, mode: Mode) -> Self
+    pub fn register<T, P>(self, mode: Mode) -> Self
     where
         T: ToolExecution<S, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
@@ -189,7 +193,37 @@ impl<S: Source> RouterExt<S> for ToolRouter<S> {
             .with_title(T::title())
             .with_raw_output_schema(output_schema::<T::Output>())
             .with_annotations(T::annotations());
-        self.with_route(ToolRoute::new(tool, invoke::<S, T, P>))
+        Self(self.0.with_route(ToolRoute::new(tool, invoke::<S, T, P>)))
+    }
+
+    /// Returns every registered tool.
+    #[must_use]
+    pub fn list_all(&self) -> Vec<Tool> {
+        self.0.list_all()
+    }
+
+    /// Returns the tool named `name`, if registered.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Tool> {
+        self.0.get(name)
+    }
+}
+
+impl<S> Clone for ToolManager<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<S> std::fmt::Debug for ToolManager<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolManager").finish_non_exhaustive()
+    }
+}
+
+impl<S: Source> Default for ToolManager<S> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -366,14 +400,14 @@ mod tests {
     /// Test source whose hook optionally masks the email in [`ERROR`].
     struct TestSource {
         redact: bool,
-        router: ToolRouter<Self>,
+        tools: ToolManager<Self>,
     }
 
     impl TestSource {
         fn new(redact: bool) -> Self {
             Self {
                 redact,
-                router: ToolRouter::new(),
+                tools: ToolManager::new(),
             }
         }
     }
@@ -383,8 +417,8 @@ mod tests {
             ""
         }
 
-        fn tools(&self) -> &ToolRouter<Self> {
-            &self.router
+        fn tools(&self) -> &ToolManager<Self> {
+            &self.tools
         }
 
         async fn redact(&self, message: &str) -> String {
@@ -707,8 +741,8 @@ mod tests {
 
     #[test]
     fn register_advertises_the_definition() {
-        let router = ToolRouter::<TestSource>::new().register::<FailingTool, Request>(mode(false, true));
-        let tool = router.get("failing").expect("registered");
+        let tools = ToolManager::<TestSource>::new().register::<FailingTool, Request>(mode(false, true));
+        let tool = tools.get("failing").expect("registered");
 
         assert_eq!(tool.title.as_deref(), Some("Failing"));
         assert_eq!(tool.description.as_deref(), Some("Always fails."));
@@ -749,19 +783,18 @@ mod tests {
 
     #[test]
     fn register_describes_the_tool_for_its_mode() {
-        let readonly = ToolRouter::<TestSource>::new().register::<ModalTool, Request>(mode(true, true));
-        let read_write = ToolRouter::<TestSource>::new().register::<ModalTool, Request>(mode(false, true));
+        let readonly = ToolManager::<TestSource>::new().register::<ModalTool, Request>(mode(true, true));
+        let read_write = ToolManager::<TestSource>::new().register::<ModalTool, Request>(mode(false, true));
 
-        let description =
-            |router: &ToolRouter<TestSource>| router.get("modal").expect("registered").description.clone();
+        let description = |tools: &ToolManager<TestSource>| tools.get("modal").expect("registered").description.clone();
         assert_eq!(description(&readonly).as_deref(), Some("Reads."));
         assert_eq!(description(&read_write).as_deref(), Some("Writes."));
     }
 
     #[test]
     fn each_mode_advertises_its_own_arguments() {
-        let pinned = ToolRouter::<TestSource>::new().register::<ScopedTool, Request>(mode(false, true));
-        let unpinned = ToolRouter::<TestSource>::new().register::<ScopedTool, Scoped>(mode(false, false));
+        let pinned = ToolManager::<TestSource>::new().register::<ScopedTool, Request>(mode(false, true));
+        let unpinned = ToolManager::<TestSource>::new().register::<ScopedTool, Scoped>(mode(false, false));
         let pinned = pinned.get("scoped").expect("registered");
         let unpinned = unpinned.get("scoped").expect("registered");
 
