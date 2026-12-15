@@ -62,7 +62,7 @@ Formatting, linting, error handling and docs: [CONTRIBUTING.md#coding-standards]
 
 Source crates:
 - Every server-authored SQL statement lives in `src/queries/` (`const` beside the `pub(crate)` fn that runs it); operations, `policy.rs`, `connection.rs`, `source.rs` call those fns. Test fixtures exempt.
-- `src/tools/<tool>.rs` holds only the tool shape (description template struct, marker, `ToolDefinition` with its name, title and annotations inline, one `ToolExecution` per request type: pinned and unpinned on MySQL/PostgreSQL, one on SQLite); each `invoke` forwards to `src/operations/<tool>.rs`. `mcp.rs` registers them in `build_tools`. Descriptions are sailfish templates in `templates/tools/<tool>.md`, rendered by `ToolDefinition::description(mode)`.
+- `src/tools/<tool>.rs` holds only the tool shape (description template struct, marker, `ToolDefinition` with its name, title and annotations inline, one `ToolExecution` per request type: pinned and unpinned on MySQL/PostgreSQL, one on SQLite); each `invoke` forwards to `src/operations/<tool>.rs`. `mcp.rs` registers them in `Features::tools`. Descriptions are sailfish templates in `templates/tools/<tool>.md`, rendered by `ToolDefinition::description(mode)`.
 - Files in `tools/`, `operations/`, and `queries/` import what they use explicitly; no prelude.
 
 Commits, PRs, versioning: [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -17,48 +17,42 @@ struct Instructions {
     mode: Mode,
 }
 
-fn build_instructions(mode: Mode) -> String {
-    Instructions { mode }
-        .render_once()
-        .expect("instructions template renders")
-}
-
-/// Builds the tools for the server mode.
-fn build_tools(mode: Mode) -> ToolManager<MysqlSource> {
-    let mut tools = if mode.pinned {
-        ToolManager::new()
-            .register::<ObjectsTool, ObjectsRequest>(mode)
-            .register::<ReadTool, ReadRequest>(mode)
-            .register::<ExplainTool, ExplainRequest>(mode)
-    } else {
-        ToolManager::new()
-            .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
-            .register::<ReadTool, UnpinnedReadRequest>(mode)
-            .register::<ExplainTool, UnpinnedExplainRequest>(mode)
-    };
-    if !mode.readonly {
-        tools = if mode.pinned {
-            tools.register::<WriteTool, WriteRequest>(mode)
-        } else {
-            tools.register::<WriteTool, UnpinnedWriteRequest>(mode)
-        };
-    }
-    tools
-}
-
 impl Features for MysqlSource {
     fn tools(&self) -> ToolManager<Self> {
-        build_tools(self.mode)
+        let mode = self.mode;
+        let mut tools = if mode.pinned {
+            ToolManager::new()
+                .register::<ObjectsTool, ObjectsRequest>(mode)
+                .register::<ReadTool, ReadRequest>(mode)
+                .register::<ExplainTool, ExplainRequest>(mode)
+        } else {
+            ToolManager::new()
+                .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
+                .register::<ReadTool, UnpinnedReadRequest>(mode)
+                .register::<ExplainTool, UnpinnedExplainRequest>(mode)
+        };
+        if !mode.readonly {
+            tools = if mode.pinned {
+                tools.register::<WriteTool, WriteRequest>(mode)
+            } else {
+                tools.register::<WriteTool, UnpinnedWriteRequest>(mode)
+            };
+        }
+        tools
     }
 
     fn instructions(&self) -> String {
-        build_instructions(self.mode)
+        Instructions { mode: self.mode }
+            .render_once()
+            .expect("instructions template renders")
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
+    use dbmcp_types::database;
 
     use super::*;
 
@@ -73,10 +67,18 @@ mod tests {
         })
     }
 
-    #[test]
-    fn texts_name_only_present_tools_and_parameters() {
+    #[tokio::test]
+    async fn texts_name_only_present_tools_and_parameters() {
         for mode in modes() {
-            let instructions = build_instructions(mode);
+            let source = MysqlSource::new(
+                &database::Config {
+                    backend: database::Backend::Mysql,
+                    ..database::Config::default()
+                },
+                Privacy::default(),
+                mode,
+            );
+            let instructions = source.instructions();
             assert_eq!(
                 instructions.contains("This server is read-only."),
                 mode.readonly,
@@ -89,7 +91,8 @@ mod tests {
             );
             let mut texts = vec![instructions];
             texts.extend(
-                build_tools(mode)
+                source
+                    .tools()
                     .list_all()
                     .into_iter()
                     .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
