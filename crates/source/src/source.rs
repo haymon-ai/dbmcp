@@ -3,11 +3,8 @@
 use crate::Mode;
 
 /// A configured database: its mode, redaction, and lifecycle.
-///
-/// The operations are inherent methods of each source; its MCP tools and
-/// instructions come from `dbmcp-mcp`'s `Features`.
 pub trait Source: Send + Sync + 'static {
-    /// What this source offers; fixed for the life of the process.
+    /// This source's [`Mode`].
     fn mode(&self) -> Mode;
 
     /// Rewrites an error message before it is returned to the client.

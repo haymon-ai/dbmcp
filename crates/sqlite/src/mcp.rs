@@ -1,4 +1,4 @@
-//! The MCP side of [`SqliteSource`]: its server instructions and the tools it registers.
+//! MCP tools and server instructions for [`SqliteSource`].
 
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::Mode;
@@ -15,11 +15,6 @@ struct Instructions {
     mode: Mode,
 }
 
-/// Renders the server instructions for `mode`.
-///
-/// # Panics
-///
-/// Panics if the instructions template fails to render.
 fn build_instructions(mode: Mode) -> String {
     Instructions { mode }
         .render_once()

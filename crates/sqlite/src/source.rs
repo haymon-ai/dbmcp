@@ -1,8 +1,7 @@
 //! `SQLite` source: composes a [`SqliteConnection`] with privacy and mode.
 //!
-//! Pools live in [`SqliteConnection`]; tool logic lives in
-//! [`operations`](crate::operations), its MCP tools and instructions in
-//! [`mcp`](crate::mcp).
+//! Pools live in [`SqliteConnection`], tool logic in [`operations`](crate::operations),
+//! MCP wiring in [`mcp`](crate::mcp).
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::{Mode, Source};
@@ -39,7 +38,7 @@ impl SqliteSource {
     /// Creates a new `SQLite` source.
     ///
     /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) and stores `mode`. No file I/O happens here.
+    /// lazy pool). No file I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {

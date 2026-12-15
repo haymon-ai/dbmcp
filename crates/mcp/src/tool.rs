@@ -207,8 +207,6 @@ impl<S: Source> Default for ToolManager<S> {
 }
 
 /// What a source offers MCP clients: its tools and server instructions.
-///
-/// [`Server::new`](crate::Server::new) calls each method once.
 pub trait Features: Source + Sized {
     /// The tools this source offers in its mode.
     fn tools(&self) -> ToolManager<Self>;

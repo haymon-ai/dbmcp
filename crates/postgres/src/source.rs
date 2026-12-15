@@ -1,8 +1,7 @@
 //! `PostgreSQL` source: composes a [`PostgresConnection`] with privacy and mode.
 //!
-//! Pools live in [`PostgresConnection`]; tool logic lives in
-//! [`operations`](crate::operations), its MCP tools and instructions in
-//! [`mcp`](crate::mcp).
+//! Pools live in [`PostgresConnection`], tool logic in [`operations`](crate::operations),
+//! MCP wiring in [`mcp`](crate::mcp).
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::{Mode, Source};
@@ -39,8 +38,7 @@ impl PostgresSource {
     /// Creates a new `PostgreSQL` source.
     ///
     /// Constructs the `PostgresConnection` (which builds the
-    /// lazy default pool and the per-database pool cache) and the MCP
-    /// tool manager for `mode`. No network I/O happens here.
+    /// lazy default pool and the per-database pool cache). No network I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
         Self {

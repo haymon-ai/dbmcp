@@ -1,8 +1,7 @@
 //! MCP adapter for dbmcp: tool routes and the server wrapper.
 //!
 //! Provides the [`tool`] definitions and routes, [`validate`] argument
-//! checks, and the [`Server`] wrapper over any source that implements
-//! [`Features`].
+//! checks, the [`Features`] trait and the [`Server`] wrapper.
 
 mod schema;
 mod server;

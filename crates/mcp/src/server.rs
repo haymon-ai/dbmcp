@@ -2,8 +2,7 @@
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports. It advertises the shared server info and the
-//! source's [`Features::instructions`], and routes calls to the tools of its
-//! [`Features::tools`].
+//! source's [`Features::instructions`] and routes calls to its [`Features::tools`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -46,8 +45,7 @@ impl<S> fmt::Debug for Server<S> {
 }
 
 impl<S: Features> Server<S> {
-    /// Wraps `source` in an `Arc` with the tools and instructions its mode
-    /// offers; clones of the server share all three.
+    /// Builds `source`'s tools and instructions once; clones share them.
     pub fn new(source: S) -> Self {
         Self {
             tools: Arc::new(source.tools()),
