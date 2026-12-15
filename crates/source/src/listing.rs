@@ -1,15 +1,13 @@
-//! Cursor pagination and paged listing for MCP tool responses.
+//! Cursor pagination and paged listing for tool responses.
 //!
-//! Implements the cursor conventions described in the MCP specification
-//! (`cursor` / `nextCursor`, opaque tokens). Cursors are base64url-encoded
+//! Cursors are opaque tokens (`cursor` / `nextCursor`), base64url-encoded
 //! JSON objects of the form `{"offset": <offset>}`. The encoding is an
 //! implementation detail — clients MUST treat cursors as opaque strings.
 //!
 //! Tool requests declare their cursor as [`Option<Cursor>`]; the custom
 //! `Serialize`/`Deserialize` impls encode to / decode from the base64url
 //! wire string, so sources never see the raw cursor string. Decode
-//! errors surface as serde errors, which rmcp reports as a tool result
-//! with `isError: true` when parsing tool arguments.
+//! errors surface as serde errors.
 //!
 //! Sources page their results through two entry points: [`objects`]
 //! for a brief/detailed `objects` kind, and [`names`] for a names-only
@@ -20,7 +18,7 @@ use std::borrow::Cow;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rmcp::schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{Error as DeError, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;

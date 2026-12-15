@@ -1,13 +1,15 @@
 //! Logic of the `objects` tool.
 
-use dbmcp_mcp::listing;
-use dbmcp_mcp::types::names_only;
+use dbmcp_mcp::validate::names_only;
+use dbmcp_source::listing;
 use rmcp::model::ErrorData;
 
 use crate::MysqlSource;
 use crate::error::ToolError;
 use crate::queries;
-use crate::types::{ListObjectsResponse, ObjectKind, ObjectsRequest};
+use dbmcp_source::types::ListObjectsResponse;
+
+use crate::types::{ObjectKind, ObjectsRequest};
 
 impl MysqlSource {
     /// Lists one page of database objects of the requested kind.

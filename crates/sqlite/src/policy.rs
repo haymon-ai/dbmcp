@@ -386,15 +386,15 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::{Mode, Timeout};
     use dbmcp_miniglob::Segment;
     use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
+    use dbmcp_source::{Mode, Timeout};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
 
     use super::*;
-    use crate::types::{ReadRequest, WriteRequest};
+    use dbmcp_source::types::{ReadRequest, WriteRequest};
 
     /// Builds the source with the mode `serve` derives from `database` and `privacy`.
     fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {

@@ -1,12 +1,15 @@
 //! MCP tool: `objects`.
 
-use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::{ToolDefinition, ToolExecution};
+use dbmcp_source::Mode;
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::PostgresSource;
 use crate::error::ToolError;
-use crate::types::{ListObjectsResponse, ObjectsRequest, UnpinnedObjectsRequest};
+use dbmcp_source::types::ListObjectsResponse;
+
+use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]

@@ -9,10 +9,11 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mcp::{ErrorContext, Mode, Server, Source, Timeout};
+use dbmcp_mcp::{ErrorContext, Server, Source};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
+use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support;
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};

@@ -1,8 +1,9 @@
 //! Logic of the `explain` tool.
 
-use dbmcp_mcp::truncate::{Finished, caps, finish};
-use dbmcp_mcp::types::{ExplainRequest, ExplainResponse, resolve_timeout};
+use dbmcp_mcp::validate::resolve_timeout;
 use dbmcp_policy::{Access, RuleBlocked};
+use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::types::{ExplainRequest, ExplainResponse};
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};

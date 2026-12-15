@@ -11,12 +11,12 @@
 mod probe;
 mod rows;
 
-use dbmcp_mcp::types::{ExplainRequest, ReadRequest, WriteRequest};
-use dbmcp_mcp::{Mode, Timeout};
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_mysql::types::{Detail, ObjectKind, Objects, ObjectsRequest};
+use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::Privacy;
+use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest};
+use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
@@ -1642,7 +1642,7 @@ const MY_DB: &str = "app";
 
 async fn collect_all_paged(source: &MysqlSource) -> Vec<String> {
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .objects(
@@ -1700,7 +1700,7 @@ async fn test_list_tables_respects_configured_page_size() {
 
 async fn collect_all_paged_databases(source: &MysqlSource) -> Vec<String> {
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let request = ObjectsRequest {
             kind: ObjectKind::Database,
@@ -1766,7 +1766,7 @@ async fn test_list_databases_respects_configured_page_size() {
 
 async fn collect_all_paged_read_query(source: &MysqlSource, query: &str) -> Vec<Value> {
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source
             .read(
@@ -1861,7 +1861,7 @@ async fn test_read_query_pagination_preserves_inner_limit() {
 async fn test_read_query_non_select_show_tables_single_page() {
     // SHOW TABLES is NonSelect; cursor must be ignored (no error, no nextCursor,
     // response identical to the no-cursor call) and all rows returned.
-    use dbmcp_mcp::listing::Cursor;
+    use dbmcp_source::listing::Cursor;
     let source = source(false, true, 2);
 
     let without_cursor = source
@@ -2216,7 +2216,7 @@ async fn test_list_views_pagination_traverses_pages() {
     let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_mcp::listing::Cursor> = None;
+    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
         let response = source_paged
             .objects(
@@ -5448,7 +5448,7 @@ async fn read_query_cuts_long_cells_and_reports_truncation() {
         .expect("read_query");
     assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
     assert!(response.truncation.truncated);
-    assert_eq!(response.truncation.hint, Some(dbmcp_mcp::truncate::HINT));
+    assert_eq!(response.truncation.hint, Some(dbmcp_source::truncate::HINT));
 }
 
 #[tokio::test]

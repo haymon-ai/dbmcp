@@ -2,12 +2,10 @@
 //!
 //! `SQLite` operates on a single file, so these types have no `database` field.
 
-use dbmcp_mcp::listing::Cursor;
-use dbmcp_mcp::types::non_blank;
+use dbmcp_source::listing::Cursor;
+use dbmcp_source::types::{Detail, non_blank};
 use schemars::JsonSchema;
 use serde::Deserialize;
-
-pub use dbmcp_mcp::types::{Detail, ListObjectsResponse, Objects, ReadRequest, WriteRequest};
 
 /// Kind of database object the `objects` tool lists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

@@ -35,6 +35,7 @@ dbmcp-policy = { path = "crates/policy", version = "0.24.0" }
 dbmcp-postgres = { path = "crates/postgres", version = "0.24.0" }
 dbmcp-privacy = { path = "crates/privacy", version = "0.24.0" }
 dbmcp-shutdown = { path = "crates/shutdown", version = "0.24.0" }
+dbmcp-source = { path = "crates/source", version = "0.24.0" }
 dbmcp-sql = { path = "crates/sql", version = "0.24.0" }
 dbmcp-sql-error = { path = "crates/sql-error", version = "0.24.0" }
 dbmcp-sql-lineage = { path = "crates/sql-lineage", version = "0.24.0" }
@@ -181,6 +182,7 @@ dbmcp-miniglob = { workspace = true }
 dbmcp-mysql = { workspace = true }
 dbmcp-policy = { workspace = true }
 dbmcp-postgres = { workspace = true }
+dbmcp-source = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sqlite = { workspace = true }
 dbmcp-telemetry = { workspace = true }

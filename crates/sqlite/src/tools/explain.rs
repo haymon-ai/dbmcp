@@ -1,7 +1,8 @@
 //! MCP tool: `explain`.
 
-use dbmcp_mcp::types::ExplainResponse;
-use dbmcp_mcp::{Mode, ToolDefinition, ToolExecution};
+use dbmcp_mcp::{ToolDefinition, ToolExecution};
+use dbmcp_source::Mode;
+use dbmcp_source::types::ExplainResponse;
 use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
