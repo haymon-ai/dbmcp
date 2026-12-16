@@ -6,6 +6,7 @@ mod error;
 mod http;
 mod lifecycle;
 mod logging;
+mod metrics;
 mod probe;
 mod stdio;
 

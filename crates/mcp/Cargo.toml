@@ -10,7 +10,6 @@ repository.workspace = true
 
 [dependencies]
 dbmcp-source = { workspace = true }
-dbmcp-telemetry = { workspace = true }
 http = { workspace = true }
 rmcp = { workspace = true }
 schemars = { workspace = true }

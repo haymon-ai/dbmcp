@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mcp::{ErrorContext, Features, Server};
+use dbmcp_mcp::{ErrorContext, Features, Outcome, Server};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
@@ -11,7 +11,7 @@ use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support;
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
+use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, database};
 use rmcp::model::Implementation;
 use tracing::{info, warn};
@@ -19,6 +19,7 @@ use tracing::{info, warn};
 use crate::App;
 use crate::answer::Answer;
 use crate::error::ErrorKind;
+use crate::metrics::Metrics;
 use crate::{http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -114,7 +115,7 @@ async fn run<S: Features>(
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let mut server = Server::new(info, source);
+    let mut server = Server::new(info, source).with_observer(Metrics);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
         server = server.with_error_context(ErrorContext::new(move |outcome| {
@@ -180,8 +181,8 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::Outcome;
     use dbmcp_sql::ErrorKind;
-    use dbmcp_telemetry::Outcome;
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
     const fn counted(kind: ErrorKind) -> Outcome {

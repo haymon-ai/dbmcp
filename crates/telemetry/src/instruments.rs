@@ -95,22 +95,6 @@ impl Outcome {
             Self::ToolError => "tool_error",
         })
     }
-
-    /// Returns the outcome whose `error.type` is `kind`, if any.
-    #[must_use]
-    pub fn from_kind(kind: &str) -> Option<Self> {
-        [
-            Self::Refused,
-            Self::DbError,
-            Self::Timeout,
-            Self::Connection,
-            Self::Invalid,
-            Self::Cancelled,
-            Self::ToolError,
-        ]
-        .into_iter()
-        .find(|outcome| outcome.error_type() == Some(kind))
-    }
 }
 
 /// Why the process exits; the `dbmcp.exit.reason` of `dbmcp.process.exits`.
@@ -905,15 +889,6 @@ mod tests {
             .collect();
         expected.sort();
         assert_eq!(harness.points("dbmcp.policy.refusals"), expected);
-    }
-
-    #[test]
-    fn from_kind_reads_each_error_type_back() {
-        for outcome in OUTCOMES {
-            let back = outcome.error_type().and_then(Outcome::from_kind);
-            assert_eq!(back, (outcome != Outcome::Ok).then_some(outcome));
-        }
-        assert_eq!(Outcome::from_kind("spoof"), None);
     }
 
     #[test]

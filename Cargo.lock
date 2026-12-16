@@ -1088,7 +1088,6 @@ name = "dbmcp-mcp"
 version = "0.24.0"
 dependencies = [
  "dbmcp-source",
- "dbmcp-telemetry",
  "http",
  "rmcp",
  "schemars",
