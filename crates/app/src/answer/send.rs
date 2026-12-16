@@ -20,11 +20,13 @@ pub(crate) struct Answer {
 impl Answer {
     /// Builds the answer to `kind`, given the config if it loaded.
     ///
-    /// Without a config, an argument, environment or load failure gets a
-    /// report unless its sources select HTTP. With one, an SSH or privacy
-    /// init failure gets a report under stdio. Every other error only gets
-    /// its stderr line. An init failure without a config gets nothing:
-    /// `serve` answers it with the config, so `main` must not again.
+    /// Without a config, a config load failure gets a report unless its
+    /// sources select HTTP. With one, an SSH or privacy init failure gets a
+    /// report under stdio. Every other error only gets its stderr line. An
+    /// init failure without a config gets nothing: `serve` answers it with
+    /// the config, so `App::run` must not again. Argument and environment
+    /// failures never come here: `App::run` answers them through
+    /// `report_early`.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
             None if matches!(kind, ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) => {

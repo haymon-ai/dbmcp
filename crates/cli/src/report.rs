@@ -66,7 +66,7 @@ mod tests {
     }
 
     fn clap_line(args: &[&str]) -> String {
-        let error = crate::cli::command("dbmcp", "0.0.0")
+        let error = crate::cli::command("dbmcp", "0.0.0", "")
             .try_get_matches_from(args)
             .expect_err("arguments are rejected");
         arguments(&error)

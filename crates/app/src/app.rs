@@ -14,7 +14,7 @@ use crate::{lifecycle, logging};
 /// One dbmcp process, composed in code.
 ///
 /// A binary names and describes itself, then calls [`App::run`] from
-/// `main`, passing its own `env!("CARGO_BIN_NAME")`, `env!("CARGO_PKG_VERSION")`,
+/// `main`, passing its own `env!("CARGO_PKG_NAME")`, `env!("CARGO_PKG_VERSION")`,
 /// `env!("CARGO_PKG_DESCRIPTION")` and `env!("CARGO_PKG_HOMEPAGE")`:
 ///
 /// ```no_run
@@ -33,7 +33,8 @@ use crate::{lifecycle, logging};
 /// from the config. No member here changes them.
 #[derive(Builder, Debug)]
 pub struct App {
-    /// The binary's name, for `--help` and `--version`: the caller's `env!("CARGO_BIN_NAME")`.
+    /// The binary's name, for `--help`, `--version` and the MCP `serverInfo.name`:
+    /// the caller's `env!("CARGO_PKG_NAME")`.
     #[builder(start_fn)]
     pub(crate) name: &'static str,
 
@@ -41,7 +42,7 @@ pub struct App {
     #[builder(start_fn)]
     pub(crate) version: &'static str,
 
-    /// The server's description in the MCP handshake: the caller's `env!("CARGO_PKG_DESCRIPTION")`.
+    /// The server's description, for `--help` and the MCP handshake: the caller's `env!("CARGO_PKG_DESCRIPTION")`.
     pub(crate) description: &'static str,
 
     /// The server's website in the MCP handshake: the caller's `env!("CARGO_PKG_HOMEPAGE")`.
@@ -49,8 +50,10 @@ pub struct App {
 }
 
 impl App {
-    /// Runs the process: parses the command line, starts the Tokio runtime,
-    /// loads the config and serves until shutdown.
+    /// Runs the whole process until shutdown.
+    ///
+    /// Parses the command line, starts the Tokio runtime, loads the config
+    /// and serves.
     ///
     /// Call it from a synchronous `main`, outside any runtime. A failure is
     /// reported here (stderr, and the stdio handshake when a client waits),
@@ -61,7 +64,7 @@ impl App {
     ///
     /// Panics if the Tokio runtime cannot be built.
     pub fn run(self) -> ExitCode {
-        let options = match dbmcp_cli::parse(self.name, self.version) {
+        let options = match dbmcp_cli::parse(self.name, self.version, self.description) {
             Ok(Some(options)) => options,
             Ok(None) => return ExitCode::SUCCESS,
             Err(error) => {

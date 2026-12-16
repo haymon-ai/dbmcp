@@ -6,7 +6,7 @@
 use dbmcp_mcp::{Features, Server};
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 
-/// Wraps `source` in a [`Server`] advertising this package's Cargo metadata, as the `dbmcp` binary does.
+/// Wraps `source` in a [`Server`] advertising this package's Cargo metadata, from the same `CARGO_PKG_*` values the `dbmcp` binary passes.
 pub fn new_server<S: Features>(source: S) -> Server<S> {
     Server::new(
         env!("CARGO_PKG_NAME"),

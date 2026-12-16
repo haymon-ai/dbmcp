@@ -1,5 +1,6 @@
-//! The dbmcp application: the builder a binary composes in its `main`, and
-//! the process lifecycle it runs.
+//! The dbmcp application builder and the process lifecycle it runs.
+//!
+//! A binary composes the builder in its `main`.
 //!
 //! [`App`] names the binary; [`App::run`] owns the whole lifecycle:
 //! the command line through `dbmcp-cli`, the Tokio runtime, config load,
