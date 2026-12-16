@@ -61,21 +61,44 @@ impl Outcome {
 mod tests {
     use super::Outcome;
 
+    const ALL: [Outcome; 8] = [
+        Outcome::Ok,
+        Outcome::Refused,
+        Outcome::DbError,
+        Outcome::Timeout,
+        Outcome::Connection,
+        Outcome::Invalid,
+        Outcome::Cancelled,
+        Outcome::ToolError,
+    ];
+
     #[test]
     fn from_kind_reads_each_error_type_back() {
-        for outcome in [
-            Outcome::Ok,
-            Outcome::Refused,
-            Outcome::DbError,
-            Outcome::Timeout,
-            Outcome::Connection,
-            Outcome::Invalid,
-            Outcome::Cancelled,
-            Outcome::ToolError,
-        ] {
+        for outcome in ALL {
             let back = outcome.error_type().and_then(Outcome::from_kind);
             assert_eq!(back, (outcome != Outcome::Ok).then_some(outcome));
         }
         assert_eq!(Outcome::from_kind("spoof"), None);
+    }
+
+    /// `dbmcp-telemetry` lists these by hand as its `ERRORS`.
+    #[test]
+    fn error_types_are_the_telemetry_worst_case() {
+        let spelled: Vec<Option<&str>> = ALL.into_iter().map(Outcome::error_type).collect();
+
+        assert_eq!(
+            spelled,
+            [
+                None,
+                Some("refused"),
+                Some("db_error"),
+                Some("timeout"),
+                Some("connection"),
+                Some("invalid"),
+                Some("cancelled"),
+                Some("tool_error"),
+            ],
+            "update the telemetry `ERRORS` list, then this one"
+        );
     }
 }

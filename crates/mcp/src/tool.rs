@@ -75,7 +75,7 @@ struct CallPart {
     /// The server's observers; a call routed without a server has none.
     observers: Option<Observers>,
     /// The request's `_meta` client info, else the peer's `initialize` one;
-    /// stateless HTTP reports rmcp's own name, counted as unknown.
+    /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     protocol: Option<&'static str>,
@@ -275,14 +275,8 @@ where
         let mut output = None;
         let (outcome, gate, result) = match parse_json_object::<P>(arguments) {
             Ok(params) => {
-                let (outcome, gate, mut result) = tokio::select! {
-                    called = call::<S, T, P>(source, params, part.context.as_ref()) => called,
-                    () = part.cancel.cancelled() => (
-                        Outcome::Cancelled,
-                        None,
-                        CallToolResult::error(vec![ContentBlock::text(CANCELLED)]),
-                    ),
-                };
+                let (outcome, gate, mut result) =
+                    call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
                 if outcome == Outcome::Ok {
                     output = Some(measure(&result));
                 }
@@ -327,22 +321,34 @@ fn measure(result: &CallToolResult) -> (usize, bool) {
 
 /// Runs tool `T`; returns how the call ended, the column-rule gate that
 /// refused it, if any, and its result before the envelope.
+///
+/// A cancel while the tool runs ends the call as [`Outcome::Cancelled`]. A
+/// cancel while its error message is redacted keeps the tool's outcome and
+/// gate, so a refusal is still reported, and returns the cancel message.
 async fn call<S, T, P>(
     source: &S,
     params: P,
     context: Option<&ErrorContext>,
+    cancel: &CancellationToken,
 ) -> (Outcome, Option<String>, CallToolResult)
 where
     S: Source,
     T: ToolExecution<S, P>,
     P: DeserializeOwned + JsonSchema + Send + 'static,
 {
-    let error = match T::invoke(source, params).await {
-        Ok(output) => match serde_json::to_value(output) {
-            Ok(value) => return (Outcome::Ok, None, CallToolResult::structured(value)),
-            Err(error) => ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None),
-        },
-        Err(error) => error.into(),
+    let invoked = tokio::select! {
+        invoked = T::invoke(source, params) => invoked.map_err(Into::into).and_then(|output| {
+            serde_json::to_value(output).map_err(|error| {
+                ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None)
+            })
+        }),
+        () = cancel.cancelled() => {
+            return (Outcome::Cancelled, None, CallToolResult::error(vec![ContentBlock::text(CANCELLED)]));
+        }
+    };
+    let error = match invoked {
+        Ok(value) => return (Outcome::Ok, None, CallToolResult::structured(value)),
+        Err(error) => error,
     };
     let outcome = outcome(&error);
     let gate = gate(&error, outcome).map(str::to_owned);
@@ -350,11 +356,11 @@ where
         Some(context) => format!("{} ({context})", error.message),
         None => error.message.into_owned(),
     };
-    (
-        outcome,
-        gate,
-        CallToolResult::error(vec![ContentBlock::text(source.redact(&message).await)]),
-    )
+    let text = tokio::select! {
+        redacted = source.redact(&message) => redacted,
+        () = cancel.cancelled() => CANCELLED.to_owned(),
+    };
+    (outcome, gate, CallToolResult::error(vec![ContentBlock::text(text)]))
 }
 
 /// Builds an internal error marked with a value-free `kind` and refusal `gate`.
@@ -908,6 +914,75 @@ mod tests {
         }
     }
 
+    /// Source whose redaction cancels the call and never finishes.
+    struct StallingSource {
+        cancel: CancellationToken,
+    }
+
+    impl Source for StallingSource {
+        fn mode(&self) -> Mode {
+            mode(true, true)
+        }
+
+        async fn redact(&self, _: &str) -> String {
+            self.cancel.cancel();
+            std::future::pending().await
+        }
+
+        async fn ping(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&self) {}
+    }
+
+    /// Tool refused at the `wildcard` gate.
+    struct RefusedTool;
+
+    impl ToolDefinition for RefusedTool {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "refused"
+        }
+
+        fn title() -> &'static str {
+            "Refused"
+        }
+
+        fn description(_: Mode) -> String {
+            "Always refused.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
+    }
+
+    impl ToolExecution<StallingSource, Request> for RefusedTool {
+        async fn invoke(_: &StallingSource, _: Request) -> Result<Response, ErrorData> {
+            Err(marked_error("denied".into(), Some("refused"), Some("wildcard")))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_redaction_keeps_the_refusal() {
+        let cancel = CancellationToken::new();
+        let source = StallingSource { cancel: cancel.clone() };
+
+        let (outcome, gate, result) =
+            call::<StallingSource, RefusedTool, Request>(&source, Request::default(), None, &cancel).await;
+
+        assert_eq!((outcome, gate.as_deref()), (Outcome::Refused, Some("wildcard")));
+        assert_eq!(result.is_error, Some(true));
+        assert!(
+            matches!(&result.content[..], [ContentBlock::Text(text)] if text.text == CANCELLED),
+            "{:?}",
+            result.content
+        );
+    }
+
     fn malformed() -> JsonObject {
         serde_json::json!({"marker": 5, "database": "other"})
             .as_object()
@@ -939,9 +1014,14 @@ mod tests {
     async fn calls_report_their_outcome() {
         let source = TestSource::new(false);
 
-        let (ok, _, _) = call::<TestSource, RowsTool, Request>(&source, Request::default(), None).await;
-        let (failed, _, _) = call::<TestSource, FailingTool, Request>(&source, Request::default(), None).await;
-        let (offline, _, _) = call::<TestSource, OfflineTool, Request>(&source, Request::default(), None).await;
+        let (ok, _, _) =
+            call::<TestSource, RowsTool, Request>(&source, Request::default(), None, &CancellationToken::new()).await;
+        let (failed, _, _) =
+            call::<TestSource, FailingTool, Request>(&source, Request::default(), None, &CancellationToken::new())
+                .await;
+        let (offline, _, _) =
+            call::<TestSource, OfflineTool, Request>(&source, Request::default(), None, &CancellationToken::new())
+                .await;
 
         assert_eq!(
             [ok, failed, offline],

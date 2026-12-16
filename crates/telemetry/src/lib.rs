@@ -18,7 +18,5 @@ mod sample;
 mod telemetry;
 mod throttle;
 
-pub use instruments::{
-    ExitReason, Outcome, Server, connected, record_catalog_rounds, record_refusal, tool_call, tool_output,
-};
+pub use instruments::{ExitReason, Server, connected, record_catalog_rounds, record_refusal, tool_call, tool_output};
 pub use telemetry::{Telemetry, start};

@@ -1,8 +1,9 @@
 //! The call observer: what a [`Server`](crate::Server) reports per call.
 //!
-//! A [`CallObserver`] sees one value-free [`CallRecord`] per routed tool
-//! call, after the outcome is known. No field can hold a result value, a
-//! bind value or an error text.
+//! A [`CallObserver`] sees one [`CallRecord`] per routed tool call, after
+//! the outcome is known. The record holds no result value, bind value or
+//! error message. Its `client` and `gate` are strings passed through
+//! unchecked: the client's own name and the gate a tool error names.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,14 +12,16 @@ use crate::outcome::Outcome;
 
 /// Observes every routed tool call and client handshake of a [`Server`](crate::Server).
 pub trait CallObserver: Send + Sync + 'static {
-    /// Called once per tool call. Must not block: queue and return.
+    /// Called once per tool call, inside the call before its result is
+    /// returned. Must not block: queue and return. Must not panic: release
+    /// builds abort, and the call's result is lost.
     fn on_call(&self, record: &CallRecord<'_>);
 
-    /// Called when a client finishes its handshake. Must not block.
+    /// Called when a client finishes its handshake. Must not block or panic.
     fn on_initialized(&self) {}
 }
 
-/// The value-free facts of one tool call.
+/// The facts of one tool call, with no result value or error message.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
@@ -31,7 +34,8 @@ pub struct CallRecord<'a> {
     pub client: Option<&'a str>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     pub protocol: Option<&'static str>,
-    /// The column-rule check that refused the call, if one did.
+    /// The column-rule check that refused the call, if one did, as the
+    /// tool error names it; not checked against the known gates.
     pub gate: Option<&'a str>,
     /// The chars of a successful result's text, before the envelope.
     pub chars: Option<usize>,
