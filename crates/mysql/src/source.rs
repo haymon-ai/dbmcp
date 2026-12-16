@@ -106,10 +106,6 @@ impl MysqlSource {
 }
 
 impl Source for MysqlSource {
-    fn mode(&self) -> Mode {
-        self.mode
-    }
-
     async fn redact(&self, message: &str) -> String {
         self.privacy.redact_message(message).await
     }
