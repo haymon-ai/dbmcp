@@ -2,7 +2,8 @@
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
 //! stdio and HTTP transports. It advertises the caller's server info and the
-//! source's [`Features::instructions`] and routes calls to its [`Features::tools`].
+//! source's [`Features::instructions`] and routes calls to its [`Features::tools`],
+//! reporting each call and handshake to its [`CallObserver`]s.
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
+use crate::observer::{CallObserver, Observers};
 use crate::tool::{ErrorContext, Features, ToolManager};
 
 /// Cloneable MCP server over one source `S`.
@@ -26,6 +28,7 @@ pub struct Server<S> {
     tools: Arc<ToolManager<S>>,
     instructions: Arc<str>,
     error_context: Option<ErrorContext>,
+    observers: Observers,
 }
 
 impl<S> Clone for Server<S> {
@@ -36,6 +39,7 @@ impl<S> Clone for Server<S> {
             tools: Arc::clone(&self.tools),
             instructions: Arc::clone(&self.instructions),
             error_context: self.error_context.clone(),
+            observers: self.observers.clone(),
         }
     }
 }
@@ -55,7 +59,15 @@ impl<S: Features> Server<S> {
             instructions: source.instructions().into(),
             source: Arc::new(source),
             error_context: None,
+            observers: Observers::default(),
         }
+    }
+
+    /// Adds an observer of every routed call and client handshake.
+    #[must_use]
+    pub fn with_observer(mut self, observer: impl CallObserver) -> Self {
+        self.observers = self.observers.with(observer);
+        self
     }
 
     /// Appends `context` to tool error messages it selects, before redaction.
@@ -92,6 +104,7 @@ impl<S: Features> ServerHandler for Server<S> {
         if let Some(error_context) = &self.error_context {
             context.extensions.insert(error_context.clone());
         }
+        context.extensions.insert(self.observers.clone());
         self.tools
             .0
             .call(ToolCallContext::new(&*self.source, request, context))
@@ -114,9 +127,9 @@ impl<S: Features> ServerHandler for Server<S> {
         self.tools.get(name).cloned()
     }
 
-    /// Logs the handshake, as rmcp's default does, and asks telemetry for an early export.
+    /// Logs the handshake, as rmcp's default does, and tells every observer.
     async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
-        dbmcp_telemetry::connected();
+        self.observers.on_initialized();
     }
 }

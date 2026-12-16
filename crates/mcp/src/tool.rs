@@ -19,18 +19,15 @@
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
 //!
-//! Every routed call is counted and timed by `dbmcp-telemetry`, from route
-//! entry to its final result; an error's value-free `kind` marker classifies
-//! it but never reaches the client. A successful call also records its
-//! result's chars, before the envelope. A refused call whose error names a
-//! column-rule gate also counts that refusal by gate.
+//! Every routed call ends in one [`CallRecord`] for the server's
+//! [`CallObserver`](crate::CallObserver)s; an error's value-free `kind`
+//! marker classifies it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
 use dbmcp_source::{Mode, Source};
-use dbmcp_telemetry::Outcome;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
@@ -43,6 +40,8 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::observer::{CallRecord, Observers};
+use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
 
 /// Supplies extra context appended to selected tool error messages.
@@ -64,14 +63,15 @@ impl ErrorContext {
     }
 }
 
-/// Extractor for the request's [`ErrorContext`], client name, and protocol version.
+/// Extractor for what tool routing reads from the request.
 ///
 /// Unlike rmcp's `Extensions` extractor, it does not clone the whole map.
 #[derive(Default)]
 struct CallPart {
     context: Option<ErrorContext>,
+    observers: Option<Observers>,
     /// The request's `_meta` client info, else the peer's `initialize` one;
-    /// stateless HTTP reports rmcp's own name, counted as unknown.
+    /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     protocol: Option<&'static str>,
@@ -101,6 +101,7 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             .map(ProtocolVersion::as_str);
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
+            observers: context.extensions.get::<Observers>().cloned(),
             client,
             protocol,
             cancel: context.ct.clone(),
@@ -251,7 +252,7 @@ const CANCELLED: &str = "tool call cancelled";
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
 /// Parses `arguments` as `P`, runs tool `T`, marks its result untrusted, and
-/// records the call.
+/// reports the call to the server's observers.
 ///
 /// A rejected `arguments` is returned as rmcp's parameter error. Any tool
 /// error, including an output serialization failure, becomes an `isError`
@@ -267,36 +268,37 @@ where
     let started = Instant::now();
     let name = T::name();
     Box::pin(async move {
-        let (outcome, result) = match parse_json_object::<P>(arguments) {
+        let mut output = None;
+        let (outcome, gate, result) = match parse_json_object::<P>(arguments) {
             Ok(params) => {
-                let (outcome, mut result) = tokio::select! {
-                    called = call::<S, T, P>(source, params, part.context.as_ref()) => called,
-                    () = part.cancel.cancelled() => (
-                        Outcome::Cancelled,
-                        CallToolResult::error(vec![ContentBlock::text(CANCELLED)]),
-                    ),
-                };
-                if outcome == Outcome::Ok {
-                    record_output(name, &result);
+                let (outcome, gate, mut result) =
+                    call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
+                if outcome == Outcome::Ok && part.observers.is_some() {
+                    output = Some(measure(&result));
                 }
                 mark_untrusted(&mut result);
-                (outcome, Ok(result))
+                (outcome, gate, Ok(result))
             }
-            Err(error) => (outcome(&error), Err(error)),
+            Err(error) => (outcome(&error), None, Err(error)),
         };
-        dbmcp_telemetry::tool_call(
-            name.into(),
-            outcome,
-            part.client.as_deref(),
-            part.protocol,
-            started.elapsed(),
-        );
+        if let Some(observers) = &part.observers {
+            observers.on_call(&CallRecord {
+                tool: name,
+                outcome,
+                client: part.client.as_deref(),
+                protocol: part.protocol,
+                gate: gate.as_deref(),
+                chars: output.map(|(chars, _)| chars),
+                truncated: output.is_some_and(|(_, truncated)| truncated),
+                duration: started.elapsed(),
+            });
+        }
         result
     })
 }
 
-/// Records the chars of a successful result's text, before the envelope wraps it.
-fn record_output(name: &'static str, result: &CallToolResult) {
+/// A result's text chars before the envelope, and its `truncated` flag.
+fn measure(result: &CallToolResult) -> (usize, bool) {
     let chars: usize = result
         .content
         .iter()
@@ -309,39 +311,55 @@ fn record_output(name: &'static str, result: &CallToolResult) {
         .structured_content
         .as_ref()
         .is_some_and(|value| value["truncated"] == true);
-    dbmcp_telemetry::tool_output(name.into(), chars, truncated);
+    (chars, truncated)
 }
 
-async fn call<S, T, P>(source: &S, params: P, context: Option<&ErrorContext>) -> (Outcome, CallToolResult)
+/// Runs tool `T`; returns its outcome, refusal gate and pre-envelope result.
+///
+/// A cancel while the tool runs ends the call as [`Outcome::Cancelled`]. A
+/// cancel while its error message is redacted keeps the tool's outcome and
+/// gate, so a refusal is still reported, and returns the cancel message.
+async fn call<S, T, P>(
+    source: &S,
+    params: P,
+    context: Option<&ErrorContext>,
+    cancel: &CancellationToken,
+) -> (Outcome, Option<String>, CallToolResult)
 where
     S: Source,
     T: ToolExecution<S, P>,
     P: DeserializeOwned + JsonSchema + Send + 'static,
 {
-    let error = match T::invoke(source, params).await {
-        Ok(output) => match serde_json::to_value(output) {
-            Ok(value) => return (Outcome::Ok, CallToolResult::structured(value)),
-            Err(error) => ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None),
-        },
-        Err(error) => error.into(),
+    let invoked = tokio::select! {
+        invoked = T::invoke(source, params) => invoked.map_err(Into::into).and_then(|output| {
+            serde_json::to_value(output).map_err(|error| {
+                ErrorData::internal_error(format!("Failed to serialize structured content: {error}"), None)
+            })
+        }),
+        () = cancel.cancelled() => {
+            return (Outcome::Cancelled, None, CallToolResult::error(vec![ContentBlock::text(CANCELLED)]));
+        }
+    };
+    let error = match invoked {
+        Ok(value) => return (Outcome::Ok, None, CallToolResult::structured(value)),
+        Err(error) => error,
     };
     let outcome = outcome(&error);
-    if let Some(gate) = gate(&error, outcome) {
-        dbmcp_telemetry::record_refusal(T::name().into(), gate);
-    }
+    let gate = gate(&error, outcome).map(str::to_owned);
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
         None => error.message.into_owned(),
     };
-    (
-        outcome,
-        CallToolResult::error(vec![ContentBlock::text(source.redact(&message).await)]),
-    )
+    let text = tokio::select! {
+        redacted = source.redact(&message) => redacted,
+        () = cancel.cancelled() => CANCELLED.to_owned(),
+    };
+    (outcome, gate, CallToolResult::error(vec![ContentBlock::text(text)]))
 }
 
 /// Builds an internal error marked with a value-free `kind` and refusal `gate`.
 ///
-/// Tool routing reads the marker back for telemetry. Without a
+/// Tool routing reads the marker back for the call's observers. Without a
 /// `kind` the error carries no `data`.
 #[must_use]
 pub fn marked_error(message: String, kind: Option<&str>, gate: Option<&str>) -> ErrorData {
@@ -890,6 +908,75 @@ mod tests {
         }
     }
 
+    /// Source whose redaction cancels the call and never finishes.
+    struct StallingSource {
+        cancel: CancellationToken,
+    }
+
+    impl Source for StallingSource {
+        fn mode(&self) -> Mode {
+            mode(true, true)
+        }
+
+        async fn redact(&self, _: &str) -> String {
+            self.cancel.cancel();
+            std::future::pending().await
+        }
+
+        async fn ping(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&self) {}
+    }
+
+    /// Tool refused at the `wildcard` gate.
+    struct RefusedTool;
+
+    impl ToolDefinition for RefusedTool {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "refused"
+        }
+
+        fn title() -> &'static str {
+            "Refused"
+        }
+
+        fn description(_: Mode) -> String {
+            "Always refused.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
+    }
+
+    impl<S: Source> ToolExecution<S, Request> for RefusedTool {
+        async fn invoke(_: &S, _: Request) -> Result<Response, ErrorData> {
+            Err(marked_error("denied".into(), Some("refused"), Some("wildcard")))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_redaction_keeps_the_refusal() {
+        let cancel = CancellationToken::new();
+        let source = StallingSource { cancel: cancel.clone() };
+
+        let (outcome, gate, result) =
+            call::<StallingSource, RefusedTool, Request>(&source, Request::default(), None, &cancel).await;
+
+        assert_eq!((outcome, gate.as_deref()), (Outcome::Refused, Some("wildcard")));
+        assert_eq!(result.is_error, Some(true));
+        assert!(
+            matches!(&result.content[..], [ContentBlock::Text(text)] if text.text == CANCELLED),
+            "{:?}",
+            result.content
+        );
+    }
+
     fn malformed() -> JsonObject {
         serde_json::json!({"marker": 5, "database": "other"})
             .as_object()
@@ -920,10 +1007,12 @@ mod tests {
     #[tokio::test]
     async fn calls_report_their_outcome() {
         let source = TestSource::new(false);
+        let cancel = CancellationToken::new();
 
-        let (ok, _) = call::<TestSource, RowsTool, Request>(&source, Request::default(), None).await;
-        let (failed, _) = call::<TestSource, FailingTool, Request>(&source, Request::default(), None).await;
-        let (offline, _) = call::<TestSource, OfflineTool, Request>(&source, Request::default(), None).await;
+        let (ok, _, _) = call::<TestSource, RowsTool, Request>(&source, Request::default(), None, &cancel).await;
+        let (failed, _, _) = call::<TestSource, FailingTool, Request>(&source, Request::default(), None, &cancel).await;
+        let (offline, _, _) =
+            call::<TestSource, OfflineTool, Request>(&source, Request::default(), None, &cancel).await;
 
         assert_eq!(
             [ok, failed, offline],
@@ -1086,5 +1175,49 @@ mod tests {
         assert_eq!(error_text(&output), "Database error: reset");
         let serialized = serde_json::to_string(&output.expect("tool result")).expect("serializes");
         assert!(!serialized.contains("kind"), "{serialized}");
+    }
+
+    type Recorded = (&'static str, Outcome, Option<String>, Option<usize>, bool);
+
+    /// Observer keeping every record it sees.
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<std::sync::Mutex<Vec<Recorded>>>);
+
+    impl crate::CallObserver for Recorder {
+        fn on_call(&self, record: &CallRecord<'_>) {
+            self.0.lock().expect("recorder lock").push((
+                record.tool,
+                record.outcome,
+                record.gate.map(str::to_owned),
+                record.chars,
+                record.truncated,
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn observers_see_each_call_once_with_its_value_free_facts() {
+        let source = TestSource::new(false);
+        let recorder = Recorder::default();
+        let part = || CallPart {
+            observers: Some(Observers::default().with(recorder.clone())),
+            ..CallPart::default()
+        };
+
+        let _ = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), part()).await;
+        let _ = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), part()).await;
+        let _ = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), part()).await;
+        let _ = invoke::<TestSource, RowsTool, Request>(&source, malformed(), part()).await;
+
+        let chars = serde_json::json!({ "note": NOTE }).to_string().chars().count();
+        assert_eq!(
+            *recorder.0.lock().expect("recorder lock"),
+            [
+                ("rows", Outcome::Ok, None, Some(chars), false),
+                ("refused", Outcome::Refused, Some("wildcard".to_owned()), None, false),
+                ("offline", Outcome::Connection, None, None, false),
+                ("rows", Outcome::Invalid, None, None, false),
+            ]
+        );
     }
 }

@@ -59,60 +59,6 @@ const OTHER: &str = "other";
 /// The instruments of the running pipeline; unset while telemetry is off.
 static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
 
-/// How a tool call ended; the `error.type` of `dbmcp.tool.calls` and `dbmcp.tool.duration`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// The tool returned its result.
-    Ok,
-    /// dbmcp refused the statement.
-    Refused,
-    /// The database reported an error.
-    DbError,
-    /// The statement outlasted the query timeout.
-    Timeout,
-    /// The database could not be reached.
-    Connection,
-    /// The call's parameters were rejected.
-    Invalid,
-    /// The call was cancelled before it finished.
-    Cancelled,
-    /// Any other tool failure.
-    ToolError,
-}
-
-impl Outcome {
-    /// Returns the `error.type` value, or `None` for [`Outcome::Ok`].
-    #[must_use]
-    pub const fn error_type(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Ok => return None,
-            Self::Refused => "refused",
-            Self::DbError => "db_error",
-            Self::Timeout => "timeout",
-            Self::Connection => "connection",
-            Self::Invalid => "invalid",
-            Self::Cancelled => "cancelled",
-            Self::ToolError => "tool_error",
-        })
-    }
-
-    /// Returns the outcome whose `error.type` is `kind`, if any.
-    #[must_use]
-    pub fn from_kind(kind: &str) -> Option<Self> {
-        [
-            Self::Refused,
-            Self::DbError,
-            Self::Timeout,
-            Self::Connection,
-            Self::Invalid,
-            Self::Cancelled,
-            Self::ToolError,
-        ]
-        .into_iter()
-        .find(|outcome| outcome.error_type() == Some(kind))
-    }
-}
-
 /// Why the process exits; the `dbmcp.exit.reason` of `dbmcp.process.exits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitReason {
@@ -270,14 +216,14 @@ impl Instruments {
     pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
-        outcome: Outcome,
+        error: Option<&'static str>,
         client: Option<&str>,
         protocol: Option<&'static str>,
         duration: Duration,
     ) {
         let client = self.admit(client_name(client));
         let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version));
-        if outcome == Outcome::Ok && !self.readied.swap(true, Ordering::AcqRel) {
+        if error.is_none() && !self.readied.swap(true, Ordering::AcqRel) {
             let (line, tier) =
                 (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
             let mut attributes = vec![
@@ -290,7 +236,7 @@ impl Instruments {
             self.ready.add(1, &attributes);
         }
         let mut attributes = vec![KeyValue::new("gen_ai.tool.name", name), self.network.clone()];
-        attributes.extend(outcome.error_type().map(|error| KeyValue::new("error.type", error)));
+        attributes.extend(error.map(|error| KeyValue::new("error.type", error)));
         self.duration.record(duration.as_secs_f64(), &attributes);
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
         attributes.extend(protocol);
@@ -357,20 +303,22 @@ impl Instruments {
 
 /// Counts one call of tool `name` and records how long it took.
 ///
+/// `error` is the call's `error.type`, such as `refused`; `None` for a call
+/// that returned its result.
 /// `client` is the client's raw name, guarded to a bounded set of labels.
 /// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
-/// reaches `dbmcp.tool.duration`. The first `Ok` call of the process also
+/// reaches `dbmcp.tool.duration`. The first successful call of the process also
 /// counts `dbmcp.process.ready` with the server [`crate::start`] was given.
 /// Asks for an early export; a no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
-    outcome: Outcome,
+    error: Option<&'static str>,
     client: Option<&str>,
     protocol: Option<&'static str>,
     duration: Duration,
 ) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_call(name, outcome, client, protocol, duration);
+        instruments.tool_call(name, error, client, protocol, duration);
     }
 }
 
@@ -458,15 +406,17 @@ mod tests {
     use crate::resource;
     use crate::telemetry::{MAX_REQUEST, meter_provider};
 
-    const OUTCOMES: [Outcome; 8] = [
-        Outcome::Ok,
-        Outcome::Refused,
-        Outcome::DbError,
-        Outcome::Timeout,
-        Outcome::Connection,
-        Outcome::Invalid,
-        Outcome::Cancelled,
-        Outcome::ToolError,
+    /// Every `error.type` of a tool call, `None` for success; `dbmcp-mcp`'s
+    /// `error_types_are_the_telemetry_worst_case` guards the list.
+    const ERRORS: [Option<&str>; 8] = [
+        None,
+        Some("refused"),
+        Some("db_error"),
+        Some("timeout"),
+        Some("connection"),
+        Some("invalid"),
+        Some("cancelled"),
+        Some("tool_error"),
     ];
 
     const DURATION: Duration = Duration::from_millis(3);
@@ -600,7 +550,7 @@ mod tests {
 
     #[test]
     fn recording_without_start_is_a_no_op() {
-        tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+        tool_call("read".into(), None, Some("claude-code"), None, DURATION);
         record_catalog_rounds(1);
         record_refusal("read".into(), "reference");
 
@@ -637,7 +587,7 @@ mod tests {
         let harness = Harness::new();
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+            .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
         harness.instruments.tool_output("read".into(), 100, false);
         harness.instruments.record_catalog_rounds(2);
 
@@ -669,10 +619,10 @@ mod tests {
             ]));
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+                .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
             harness
                 .instruments
-                .tool_call("write".into(), Outcome::Refused, Some("claude-code"), None, DURATION);
+                .tool_call("write".into(), Some("refused"), Some("claude-code"), None, DURATION);
             harness.instruments.tool_output("read".into(), 100, false);
             harness.instruments.record_catalog_rounds(2);
             harness.instruments.record_refusal("read".into(), "reference");
@@ -785,23 +735,13 @@ mod tests {
     #[test]
     fn each_outcome_has_its_attribute_set_and_ok_has_no_error_type() {
         let harness = Harness::new();
-        let errors = [
-            None,
-            Some("refused"),
-            Some("db_error"),
-            Some("timeout"),
-            Some("connection"),
-            Some("invalid"),
-            Some("cancelled"),
-            Some("tool_error"),
-        ];
-        for outcome in OUTCOMES {
+        for error in ERRORS {
             harness
                 .instruments
-                .tool_call("explain".into(), outcome, Some("cursor"), None, DURATION);
+                .tool_call("explain".into(), error, Some("cursor"), None, DURATION);
         }
 
-        let mut expected: Vec<Point> = errors
+        let mut expected: Vec<Point> = ERRORS
             .iter()
             .map(|error| {
                 let mut set = attributes(&[
@@ -822,10 +762,10 @@ mod tests {
     #[test]
     fn each_call_records_one_duration_in_seconds_without_client_or_protocol() {
         let harness = Harness::new();
-        for outcome in OUTCOMES {
+        for error in ERRORS {
             harness.instruments.tool_call(
                 "explain".into(),
-                outcome,
+                error,
                 Some("cursor"),
                 Some("2025-11-25"),
                 Duration::from_millis(1500),
@@ -851,7 +791,7 @@ mod tests {
             points, expected,
             "one duration per counted call, same tool, outcome, transport"
         );
-        assert_eq!(durations.sums, [1.5; OUTCOMES.len()]);
+        assert_eq!(durations.sums, [1.5; ERRORS.len()]);
     }
 
     #[test]
@@ -908,20 +848,11 @@ mod tests {
     }
 
     #[test]
-    fn from_kind_reads_each_error_type_back() {
-        for outcome in OUTCOMES {
-            let back = outcome.error_type().and_then(Outcome::from_kind);
-            assert_eq!(back, (outcome != Outcome::Ok).then_some(outcome));
-        }
-        assert_eq!(Outcome::from_kind("spoof"), None);
-    }
-
-    #[test]
     fn ready_fires_once_on_the_first_ok_call_with_line_tier_and_client() {
         let harness = Harness::new();
         harness
             .instruments
-            .tool_call("read".into(), Outcome::DbError, Some("first"), None, DURATION);
+            .tool_call("read".into(), Some("db_error"), Some("first"), None, DURATION);
         assert!(
             harness.points("dbmcp.process.ready").is_empty(),
             "an error is not ready"
@@ -929,10 +860,10 @@ mod tests {
 
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("claude-code"), None, DURATION);
+            .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"), None, DURATION);
+            .tool_call("read".into(), None, Some("cursor"), None, DURATION);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -948,7 +879,7 @@ mod tests {
         );
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"), None, DURATION);
+            .tool_call("read".into(), None, Some("cursor"), None, DURATION);
         assert!(harness.points("dbmcp.process.ready").is_empty(), "ready fired again");
     }
 
@@ -958,7 +889,7 @@ mod tests {
             let harness = Harness::new();
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Ok, Some("cursor"), protocol, DURATION);
+                .tool_call("read".into(), None, Some("cursor"), protocol, DURATION);
 
             let mut exported = harness.export();
             for name in ["dbmcp.process.ready", "dbmcp.tool.calls"] {
@@ -978,14 +909,14 @@ mod tests {
         let harness = Harness::new();
         harness.instruments.tool_call(
             "read".into(),
-            Outcome::DbError,
+            Some("db_error"),
             Some("cursor"),
             Some("2026-07-28"),
             DURATION,
         );
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Ok, Some("cursor"), Some("2025-06-18"), DURATION);
+            .tool_call("read".into(), None, Some("cursor"), Some("2025-06-18"), DURATION);
 
         let ready = harness.points("dbmcp.process.ready");
         assert_eq!(ready.len(), 1, "{ready:?}");
@@ -997,7 +928,7 @@ mod tests {
         let harness = Harness::with(Transport::Stdio, || None);
         harness
             .instruments
-            .tool_call("objects".into(), Outcome::Ok, None, None, DURATION);
+            .tool_call("objects".into(), None, None, None, DURATION);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
@@ -1057,11 +988,11 @@ mod tests {
         for name in names.iter().chain(&names) {
             harness
                 .instruments
-                .tool_call("read".into(), Outcome::Invalid, Some(name), None, DURATION);
+                .tool_call("read".into(), Some("invalid"), Some(name), None, DURATION);
         }
         harness
             .instruments
-            .tool_call("read".into(), Outcome::Invalid, Some(""), None, DURATION);
+            .tool_call("read".into(), Some("invalid"), Some(""), None, DURATION);
 
         let mut sent: Vec<_> = harness
             .points("dbmcp.tool.calls")
@@ -1130,9 +1061,9 @@ mod tests {
                 for gate in Gate::ALL {
                     instruments.record_refusal(tool.into(), gate.as_str());
                 }
-                for outcome in OUTCOMES {
+                for error in ERRORS {
                     for protocol in protocols {
-                        instruments.tool_call(tool.into(), outcome, Some(client), protocol, DURATION);
+                        instruments.tool_call(tool.into(), error, Some(client), protocol, DURATION);
                     }
                 }
             }

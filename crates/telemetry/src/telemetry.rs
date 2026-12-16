@@ -504,7 +504,7 @@ mod tests {
     }
 
     fn call(instruments: &Instruments) {
-        instruments.tool_call("read".into(), crate::Outcome::Ok, None, None, Duration::ZERO);
+        instruments.tool_call("read".into(), None, None, None, Duration::ZERO);
     }
 
     #[test]
