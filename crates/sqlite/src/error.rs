@@ -1,7 +1,7 @@
 //! The error a tool call returns, and its MCP wire form.
 
 use dbmcp_mcp::marked_error;
-use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
+use dbmcp_policy::{EnforceError, RedactionError};
 use dbmcp_sql::{ErrorKind, SqlError};
 use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
@@ -19,12 +19,6 @@ pub enum ToolError {
 
 impl From<SqlError> for ToolError {
     fn from(error: SqlError) -> Self {
-        Self::Statement(error.into())
-    }
-}
-
-impl From<RuleBlocked> for ToolError {
-    fn from(error: RuleBlocked) -> Self {
         Self::Statement(error.into())
     }
 }
@@ -51,7 +45,7 @@ impl From<ToolError> for ErrorData {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_policy::{RedactionError, RuleBlocked};
+    use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy::Gate;
     use rmcp::model::{ErrorCode, ErrorData};
@@ -65,7 +59,7 @@ mod tests {
 
     #[test]
     fn a_gated_refusal_carries_kind_and_gate() {
-        let error = wire(RuleBlocked::new("denied", Gate::Wildcard));
+        let error = wire(EnforceError::from(RuleBlocked::new("denied", Gate::Wildcard)));
         assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(error.message, "denied");
         assert_eq!(error.data, Some(json!({ "kind": "refused", "gate": "wildcard" })));

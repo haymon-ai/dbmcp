@@ -58,11 +58,13 @@ impl MysqlSource {
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.
         if analyze && self.config.backend == database::Backend::Mariadb && self.privacy.ruled().is_some() {
-            return Err(RuleBlocked::new(
-                "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE",
-                privacy::Gate::ExplainAnalyze,
-            )
-            .into());
+            return Err(ToolError::Statement(
+                RuleBlocked::new(
+                    "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE",
+                    privacy::Gate::ExplainAnalyze,
+                )
+                .into(),
+            ));
         }
 
         let timeout = resolve_timeout(timeout, self.config.query_timeout, self.config.max_query_timeout)?;
