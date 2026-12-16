@@ -1,7 +1,7 @@
 //! Shared MCP server wrapper and metadata.
 //!
 //! Provides the cloneable, generic [`Server`] consumed by the
-//! stdio and HTTP transports. It advertises the shared server info and the
+//! stdio and HTTP transports. It advertises the caller's server info and the
 //! source's [`Features::instructions`] and routes calls to its [`Features::tools`].
 
 use std::fmt;
@@ -21,6 +21,7 @@ use crate::tool::{ErrorContext, Features, ToolManager};
 ///
 /// Clones share the source's [`Arc`], and with it the connection pools.
 pub struct Server<S> {
+    info: Arc<Implementation>,
     source: Arc<S>,
     tools: Arc<ToolManager<S>>,
     instructions: Arc<str>,
@@ -30,6 +31,7 @@ pub struct Server<S> {
 impl<S> Clone for Server<S> {
     fn clone(&self) -> Self {
         Self {
+            info: Arc::clone(&self.info),
             source: Arc::clone(&self.source),
             tools: Arc::clone(&self.tools),
             instructions: Arc::clone(&self.instructions),
@@ -45,9 +47,10 @@ impl<S> fmt::Debug for Server<S> {
 }
 
 impl<S: Features> Server<S> {
-    /// Builds `source`'s tools and instructions once; clones share them.
-    pub fn new(source: S) -> Self {
+    /// Builds `source`'s tools and instructions once; `info` is the handshake's `serverInfo`.
+    pub fn new(info: Implementation, source: S) -> Self {
         Self {
+            info: Arc::new(info),
             tools: Arc::new(source.tools()),
             instructions: source.instructions().into(),
             source: Arc::new(source),
@@ -76,12 +79,8 @@ impl<S: Features> Server<S> {
 impl<S: Features> ServerHandler for Server<S> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
-        let server_info = Implementation::new("dbmcp", env!("CARGO_PKG_VERSION"))
-            .with_title("dbmcp")
-            .with_description("The privacy first MCP server for SQL databases.")
-            .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
         ServerConfig::new(capabilities)
-            .with_server_info(server_info)
+            .with_server_info(Implementation::clone(&self.info))
             .with_instructions(&*self.instructions)
     }
 

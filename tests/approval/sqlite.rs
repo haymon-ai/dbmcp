@@ -43,7 +43,7 @@ fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Ser
         readonly,
         ..database::Config::default()
     };
-    Server::new(new_source(
+    common::new_server(new_source(
         &database,
         Privacy::from_config(privacy).expect("privacy builds"),
     ))

@@ -24,8 +24,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
 
 use crate::error::ErrorKind;
+use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
-use crate::server::DRAIN_TIMEOUT;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
@@ -195,6 +195,7 @@ mod tests {
     use dbmcp_policy::Privacy;
     use dbmcp_sqlite::SqliteSource;
     use dbmcp_types::database;
+    use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
@@ -237,7 +238,10 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(new_source(&sqlite_memory_db_config(), Privacy::default()));
+        let server = Server::new(
+            Implementation::new("test", "0"),
+            new_source(&sqlite_memory_db_config(), Privacy::default()),
+        );
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }

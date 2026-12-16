@@ -12,10 +12,6 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 ## What you get
 
 - Two flags only, `--config-file` and `--env-file`; every setting comes from env vars, env files, or YAML config files
-- The `transport` setting picks `stdio` or `http` (Streamable HTTP)
-- A failed start is reported on stderr and answered on the stdio handshake, so the client shows why
-- `GET /healthz` and `GET /readyz` probes under the HTTP transport
-- Tracing setup and server bootstrap for every supported backend
-- `run()` entry point used by the `dbmcp` binary
+- A value-free line for a rejected command line, so the app can answer the stdio handshake without echoing arguments
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

@@ -4,7 +4,16 @@
 //! used by tool schema snapshot tests.
 
 use dbmcp_mcp::{Features, Server};
+use rmcp::model::Implementation;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
+
+/// Wraps `source` in a [`Server`] with this package's Cargo metadata, as the binary does.
+pub fn new_server<S: Features>(source: S) -> Server<S> {
+    let info = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+        .with_description(env!("CARGO_PKG_DESCRIPTION"))
+        .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
+    Server::new(info, source)
+}
 
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.
 ///

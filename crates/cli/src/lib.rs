@@ -1,18 +1,9 @@
-//! Command-line interface for the dbmcp MCP server.
-//!
-//! Parses the `--config-file` / `--env-file` flags with clap, loads the
-//! configuration, initialises tracing, and serves the selected transport
-//! (`stdio` or `http`).
+//! Command-line parsing for dbmcp: [`parse`] and its [`Error`].
 
-mod answer;
 mod args;
 mod cli;
 mod error;
-mod http;
-mod probe;
-mod server;
-mod stdio;
+mod report;
 
-pub use answer::report;
-pub use cli::run;
+pub use cli::parse;
 pub use error::Error;
