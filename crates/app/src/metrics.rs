@@ -1,9 +1,4 @@
-//! [`Metrics`]: the call observer that feeds `dbmcp-telemetry`.
-//!
-//! [`lifecycle`](crate::lifecycle) installs it on the server, so `dbmcp-mcp`
-//! needs no telemetry dependency. Every routed call is counted and timed; a
-//! successful one also records its result's chars, and a refused one whose
-//! error names a column-rule gate counts that refusal by gate.
+//! [`Metrics`]: the call observer feeding `dbmcp-telemetry`.
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 

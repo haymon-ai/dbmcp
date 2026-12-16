@@ -20,11 +20,8 @@
 //! is unchanged.
 //!
 //! Every routed call ends in one [`CallRecord`] for the server's
-//! [`CallObserver`](crate::CallObserver)s, timed from route entry to its
-//! final result; an error's value-free `kind` marker classifies it but never
-//! reaches the client. A successful call's record carries its result's chars,
-//! before the envelope; a refused call's carries the column-rule gate its
-//! error names.
+//! [`CallObserver`](crate::CallObserver)s; an error's value-free `kind`
+//! marker classifies it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -66,13 +63,12 @@ impl ErrorContext {
     }
 }
 
-/// Extractor for the request's [`ErrorContext`], observers, client name, and protocol version.
+/// Extractor for what tool routing reads from the request.
 ///
 /// Unlike rmcp's `Extensions` extractor, it does not clone the whole map.
 #[derive(Default)]
 struct CallPart {
     context: Option<ErrorContext>,
-    /// The server's observers; a call routed without a server has none.
     observers: Option<Observers>,
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
@@ -277,7 +273,7 @@ where
             Ok(params) => {
                 let (outcome, gate, mut result) =
                     call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
-                if outcome == Outcome::Ok {
+                if outcome == Outcome::Ok && part.observers.is_some() {
                     output = Some(measure(&result));
                 }
                 mark_untrusted(&mut result);
@@ -301,8 +297,7 @@ where
     })
 }
 
-/// Counts the chars of a successful result's text, before the envelope
-/// wraps it, and whether the result was truncated.
+/// A result's text chars before the envelope, and its `truncated` flag.
 fn measure(result: &CallToolResult) -> (usize, bool) {
     let chars: usize = result
         .content
@@ -319,8 +314,7 @@ fn measure(result: &CallToolResult) -> (usize, bool) {
     (chars, truncated)
 }
 
-/// Runs tool `T`; returns how the call ended, the column-rule gate that
-/// refused it, if any, and its result before the envelope.
+/// Runs tool `T`; returns its outcome, refusal gate and pre-envelope result.
 ///
 /// A cancel while the tool runs ends the call as [`Outcome::Cancelled`]. A
 /// cancel while its error message is redacted keeps the tool's outcome and
@@ -960,8 +954,8 @@ mod tests {
         }
     }
 
-    impl ToolExecution<StallingSource, Request> for RefusedTool {
-        async fn invoke(_: &StallingSource, _: Request) -> Result<Response, ErrorData> {
+    impl<S: Source> ToolExecution<S, Request> for RefusedTool {
+        async fn invoke(_: &S, _: Request) -> Result<Response, ErrorData> {
             Err(marked_error("denied".into(), Some("refused"), Some("wildcard")))
         }
     }
@@ -1013,15 +1007,12 @@ mod tests {
     #[tokio::test]
     async fn calls_report_their_outcome() {
         let source = TestSource::new(false);
+        let cancel = CancellationToken::new();
 
-        let (ok, _, _) =
-            call::<TestSource, RowsTool, Request>(&source, Request::default(), None, &CancellationToken::new()).await;
-        let (failed, _, _) =
-            call::<TestSource, FailingTool, Request>(&source, Request::default(), None, &CancellationToken::new())
-                .await;
+        let (ok, _, _) = call::<TestSource, RowsTool, Request>(&source, Request::default(), None, &cancel).await;
+        let (failed, _, _) = call::<TestSource, FailingTool, Request>(&source, Request::default(), None, &cancel).await;
         let (offline, _, _) =
-            call::<TestSource, OfflineTool, Request>(&source, Request::default(), None, &CancellationToken::new())
-                .await;
+            call::<TestSource, OfflineTool, Request>(&source, Request::default(), None, &cancel).await;
 
         assert_eq!(
             [ok, failed, offline],
@@ -1186,36 +1177,6 @@ mod tests {
         assert!(!serialized.contains("kind"), "{serialized}");
     }
 
-    struct GatedTool;
-
-    impl ToolDefinition for GatedTool {
-        type Output = Response;
-        type Error = ErrorData;
-
-        fn name() -> &'static str {
-            "gated"
-        }
-
-        fn title() -> &'static str {
-            "Gated"
-        }
-
-        fn description(_: Mode) -> String {
-            "Refused by a column rule.".into()
-        }
-
-        fn annotations() -> ToolAnnotations {
-            ToolAnnotations::new()
-        }
-    }
-
-    impl ToolExecution<TestSource, Request> for GatedTool {
-        async fn invoke(_: &TestSource, _: Request) -> Result<Response, ErrorData> {
-            Err(marked_error("denied".into(), Some("refused"), Some("wildcard")))
-        }
-    }
-
-    /// What [`Recorder`] keeps of a [`CallRecord`]: tool, outcome, gate, chars, truncated.
     type Recorded = (&'static str, Outcome, Option<String>, Option<usize>, bool);
 
     /// Observer keeping every record it sees.
@@ -1244,7 +1205,7 @@ mod tests {
         };
 
         let _ = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), part()).await;
-        let _ = invoke::<TestSource, GatedTool, Request>(&source, JsonObject::new(), part()).await;
+        let _ = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), part()).await;
         let _ = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), part()).await;
         let _ = invoke::<TestSource, RowsTool, Request>(&source, malformed(), part()).await;
 
@@ -1253,7 +1214,7 @@ mod tests {
             *recorder.0.lock().expect("recorder lock"),
             [
                 ("rows", Outcome::Ok, None, Some(chars), false),
-                ("gated", Outcome::Refused, Some("wildcard".to_owned()), None, false),
+                ("refused", Outcome::Refused, Some("wildcard".to_owned()), None, false),
                 ("offline", Outcome::Connection, None, None, false),
                 ("rows", Outcome::Invalid, None, None, false),
             ]

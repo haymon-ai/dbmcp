@@ -14,7 +14,7 @@ MCP adapter for [dbmcp](https://dbmcp.haymon.ai) — the privacy first MCP serve
 - `validate`: argument checks that refuse as invalid params
 - `Features`: the tools and instructions a source brings
 - `Server` wrapper advertising server info and source instructions to clients
-- `CallObserver`, added with `Server::with_observer`: sees one `CallRecord` per routed tool call (tool, `Outcome`, client, protocol, refusal gate, result size, duration) and each client handshake; a `Server` without observers records nothing
-- `Outcome`: how a tool call ended, with its `error_type` spelling
+- `CallObserver` (`Server::with_observer`): one value-free `CallRecord` per routed tool call, plus each client handshake
+- `Outcome`: how a tool call ended
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

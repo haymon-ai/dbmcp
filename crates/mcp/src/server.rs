@@ -63,8 +63,7 @@ impl<S: Features> Server<S> {
         }
     }
 
-    /// Adds `observer` after those already added; it sees every routed call
-    /// and client handshake. A server without observers reports nothing.
+    /// Adds an observer of every routed call and client handshake.
     #[must_use]
     pub fn with_observer(mut self, observer: impl CallObserver) -> Self {
         self.observers = self.observers.with(observer);

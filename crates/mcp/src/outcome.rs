@@ -1,9 +1,6 @@
 //! How a routed tool call ended.
 
-/// How a tool call ended, as tool routing classifies it.
-///
-/// Value-free: [`CallRecord`](crate::CallRecord) carries it to observers,
-/// and [`ErrorContext`](crate::ErrorContext) sees it for each tool error.
+/// How a routed tool call ended; value-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// The tool returned its result.

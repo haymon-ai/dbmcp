@@ -1,9 +1,4 @@
-//! The call observer: what a [`Server`](crate::Server) reports per call.
-//!
-//! A [`CallObserver`] sees one [`CallRecord`] per routed tool call, after
-//! the outcome is known. The record holds no result value, bind value or
-//! error message. Its `client` and `gate` are strings passed through
-//! unchecked: the client's own name and the gate a tool error names.
+//! [`CallObserver`] and the value-free [`CallRecord`] it sees per routed call.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,17 +20,14 @@ pub trait CallObserver: Send + Sync + 'static {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
-    /// The tool name.
     pub tool: &'static str,
-    /// How the call ended.
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
     pub client: Option<&'a str>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     pub protocol: Option<&'static str>,
-    /// The column-rule check that refused the call, if one did, as the
-    /// tool error names it; not checked against the known gates.
+    /// The column-rule gate the tool error names; unchecked.
     pub gate: Option<&'a str>,
     /// The chars of a successful result's text, before the envelope.
     pub chars: Option<usize>,
@@ -45,13 +37,11 @@ pub struct CallRecord<'a> {
     pub duration: Duration,
 }
 
-/// The observers of one server; [`Server`](crate::Server) puts them in each
-/// call's extensions for tool routing.
+/// A server's observers, passed to tool routing in each call's extensions.
 #[derive(Clone, Default)]
 pub(crate) struct Observers(Arc<[Arc<dyn CallObserver>]>);
 
 impl Observers {
-    /// These observers followed by `observer`.
     pub(crate) fn with(&self, observer: impl CallObserver) -> Self {
         let mut observers = self.0.to_vec();
         observers.push(Arc::new(observer));
