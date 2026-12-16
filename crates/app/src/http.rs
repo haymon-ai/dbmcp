@@ -195,6 +195,7 @@ mod tests {
     use dbmcp_policy::Privacy;
     use dbmcp_sqlite::SqliteSource;
     use dbmcp_types::database;
+    use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
@@ -238,10 +239,7 @@ mod tests {
             allow_unauthenticated: false,
         };
         let server = Server::new(
-            "test",
-            "0",
-            "test server",
-            "https://example.com",
+            Implementation::new("test", "0"),
             new_source(&sqlite_memory_db_config(), Privacy::default()),
         );
         let cancel = CancellationToken::new();

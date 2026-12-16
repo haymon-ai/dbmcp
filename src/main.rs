@@ -1,8 +1,4 @@
-//! dbmcp entry point: the privacy first MCP server for SQL databases.
-//!
-//! Installs mimalloc as the global allocator and runs the [`App`] under
-//! its own Cargo package name, version, description and homepage: the app parses the command
-//! line, starts the Tokio runtime and reports a failed start.
+//! dbmcp entry point: mimalloc, then [`App::run`] with this package's Cargo metadata.
 
 use dbmcp_app::App;
 use mimalloc::MiMalloc;

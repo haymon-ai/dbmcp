@@ -7,7 +7,6 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// Installs the stderr subscriber; keeps one that is already installed.
 pub(crate) fn init(log_level: LogLevel) {
-    // Fails only if a subscriber is already installed; keep that one.
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(level(log_level))
@@ -33,7 +32,6 @@ fn filter(level: LogLevel) -> Targets {
         .with_target("rmcp", LevelFilter::OFF)
 }
 
-/// Maps the configured log level to its tracing level.
 fn level(level: LogLevel) -> tracing::Level {
     match level {
         LogLevel::Error => tracing::Level::ERROR,

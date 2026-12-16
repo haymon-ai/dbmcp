@@ -6,9 +6,9 @@ use dbmcp_types::{Config, Transport};
 
 use super::report::Report;
 use super::respond;
-use crate::error::{Error, ErrorKind};
+use crate::error::ErrorKind;
 
-/// What one failed start writes to stderr and answers to the client.
+/// One failed start's stderr line and client report.
 #[derive(Debug)]
 pub(crate) struct Answer {
     /// The stderr line, the error's full text.
@@ -18,15 +18,9 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    /// Builds the answer to `kind`, given the config if it loaded.
+    /// Builds the answer to `kind`; `config` is `Some` once loaded.
     ///
-    /// Without a config, a config load failure gets a report unless its
-    /// sources select HTTP. With one, an SSH or privacy init failure gets a
-    /// report under stdio. Every other error only gets its stderr line. An
-    /// init failure without a config gets nothing: `serve` answers it with
-    /// the config, so `App::run` must not again. Argument and environment
-    /// failures never come here: `App::run` answers them through
-    /// `report_early`.
+    /// An init failure without a config gets nothing: `serve` already answered it.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
             None if matches!(kind, ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) => {
@@ -59,25 +53,14 @@ impl Answer {
     }
 }
 
-/// Writes `error` to stderr, then answers the stdio handshake when it applies.
-///
-/// Call it once, with the error [`crate::App::run`] returned. It returns at once
-/// when stdin is a terminal, the error is not a startup failure, or the
-/// transport is HTTP; else once stdin closes, the client is gone, or a
-/// deadline passes.
-pub(crate) fn report(error: &Error) {
-    Answer::new(&error.0, None).send();
-}
-
 /// Reports a failure from before the application ran, e.g. bad flags.
 ///
 /// `line` goes to stderr in full. `class` and `problem` go to the waiting
 /// stdio client, so the caller must keep them free of values.
 pub(crate) fn report_early(class: &str, problem: String, line: &str) {
-    let report = Report::stated(class, problem);
     Answer {
         line: Some(line.to_owned()),
-        report: (!http_in_env()).then_some(report),
+        report: (!http_in_env()).then(|| Report::stated(class, problem)),
     }
     .send();
 }

@@ -1,10 +1,4 @@
-//! Source construction and process lifecycle.
-//!
-//! [`serve`] builds the [`Privacy`] state and the server [`Mode`], starts the SSH tunnel when
-//! configured, maps the configured [`database::Backend`] onto its
-//! `MysqlSource`, `PostgresSource` or `SqliteSource`, and serves it over
-//! the selected transport until the first shutdown signal from
-//! [`dbmcp_shutdown::signal`].
+//! [`serve`]: builds the configured backend's source and runs it until shutdown.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -19,6 +13,7 @@ use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
 use dbmcp_types::{Config, Transport, database};
+use rmcp::model::Implementation;
 use tracing::{info, warn};
 
 use crate::App;
@@ -51,33 +46,9 @@ const _: () =
 
 /// Serves `config`'s source over its transport as `app`, then closes the pools.
 ///
-/// Does **not** establish a database connection up front. Each adapter
-/// defers pool creation until the first tool invocation, allowing the MCP
-/// server to start and respond to protocol messages even when the
-/// database is unreachable. The caller is expected to pass a fully
-/// validated [`Config`].
-///
-/// Builds the [`Privacy`] state before the SSH tunnel, so a model that
-/// does not load stops startup before any connection. When `config.ssh` is
-/// set, it then starts the SSH tunnel and points the adapter at its
-/// loopback address. While the tunnel reports a failure, tool errors
-/// caused by an unreachable database gain a `(SSH tunnel: <cause>)` suffix
-/// before PII redaction; other errors are left alone. The pools and
-/// telemetry shut down on every exit path once the transport stops,
-/// including when it fails.
-///
-/// # Errors
-///
-/// Returns [`ErrorKind::Privacy`] when the redactor cannot be built (e.g. a
-/// fail-closed NER model load),
-/// [`ErrorKind::Ssh`] when the SSH tunnel cannot start,
-/// [`ErrorKind::Bind`] when the HTTP listener cannot bind, and the
-/// transport's error when it fails to start or serve.
-///
-/// # Panics
-///
-/// Never in practice: the HTTP config is always built alongside the
-/// `http` transport.
+/// Pools open on the first tool call, so the server starts with the database down.
+/// Privacy is built before the SSH tunnel: a failed model load stops startup first.
+/// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     if config.database.readonly {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
@@ -140,7 +111,10 @@ async fn run<S: Features>(
         }
         factory(&database, privacy, mode)
     };
-    let mut server = Server::new(app.name, app.version, app.description, app.homepage, source);
+    let info = Implementation::new(app.name, app.version)
+        .with_description(app.description)
+        .with_website_url(app.homepage);
+    let mut server = Server::new(info, source);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
         server = server.with_error_context(ErrorContext::new(move |outcome| {

@@ -3,10 +3,8 @@
 //! [`Report`] holds a failure's class, its problems, and the load
 //! warnings; [`Report::render`] turns them into the JSON-RPC error message
 //! the responder sends. The first line stands alone, since Claude
-//! Code shows a model only its first 200 characters. Values are filtered
-//! for the client only: the home directory becomes `~`, a `${VAR:?msg}`
-//! message is cut to the variable's name, and third-party texts become a
-//! fixed reason. stderr keeps the full text.
+//! Code shows a model only its first 200 characters. Client text is
+//! value-filtered; stderr keeps the full text.
 
 use std::path::Path;
 
@@ -40,19 +38,13 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for an error that happens before the config loads.
-    ///
-    /// Returns `None` for errors raised later, e.g. once a transport runs.
-    /// A caller's own failure (bad flags) arrives through [`Report::stated`].
+    /// Builds the report for a config load failure; `None` for any other error.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
-        let (class, problems, warnings) = match kind {
-            ErrorKind::Config(error) => (error.class(), error.problems(), error.warnings.clone()),
-            _ => return None,
-        };
+        let ErrorKind::Config(error) = kind else { return None };
         Some(Self {
-            class,
-            problems,
-            warnings,
+            class: error.class(),
+            problems: error.problems(),
+            warnings: error.warnings.clone(),
         })
     }
 
@@ -65,20 +57,14 @@ impl Report {
         }
     }
 
-    /// Builds the report for a server init failure under `config`.
-    ///
-    /// Returns `None` for errors that are not init failures.
+    /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
             ErrorKind::Ssh(error) => ("SSH tunnel", ssh(error)),
             ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
             _ => return None,
         };
-        Some(Self {
-            class: class.into(),
-            problems: vec![problem],
-            warnings: Vec::new(),
-        })
+        Some(Self::stated(class, problem))
     }
 
     /// Renders the client's message, folding `home` and its canonical path to `~`.

@@ -1,7 +1,4 @@
-//! Command-line entry.
-//!
-//! Contains [`parse`]: builds the clap command for the binary's name,
-//! version and description, parses [`Arguments`] and returns the loader inputs.
+//! [`parse`] and the clap command it builds.
 
 use clap::{CommandFactory, FromArgMatches};
 use dbmcp_config::LoadOptions;
@@ -22,9 +19,6 @@ pub(crate) fn command(bin: &'static str, version: &'static str, about: &'static 
 ///
 /// Returns an error if the command-line arguments are invalid or the
 /// process environment cannot be read.
-///
-/// `bin` and `version` are the installed binary's name and version, used
-/// in `--help` and `--version`; `about` is the description `--help` prints.
 pub fn parse(bin: &'static str, version: &'static str, about: &'static str) -> Result<Option<LoadOptions>, Error> {
     let parsed = command(bin, version, about)
         .try_get_matches()

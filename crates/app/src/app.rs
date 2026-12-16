@@ -7,15 +7,11 @@ use dbmcp_config::LoadOptions;
 use dbmcp_types::LogLevel;
 use tracing::warn;
 
-use crate::answer;
-use crate::error::{Error, ErrorKind};
+use crate::answer::{self, Answer};
+use crate::error::ErrorKind;
 use crate::{lifecycle, logging};
 
-/// One dbmcp process, composed in code.
-///
-/// A binary names and describes itself, then calls [`App::run`] from
-/// `main`, passing its own `env!("CARGO_PKG_NAME")`, `env!("CARGO_PKG_VERSION")`,
-/// `env!("CARGO_PKG_DESCRIPTION")` and `env!("CARGO_PKG_HOMEPAGE")`:
+/// One dbmcp process, named by the binary's Cargo metadata.
 ///
 /// ```no_run
 /// use dbmcp_app::App;
@@ -28,37 +24,27 @@ use crate::{lifecycle, logging};
 ///         .run()
 /// }
 /// ```
-///
-/// Protection settings (read-only, privacy, TLS, SSH host keys) come only
-/// from the config. No member here changes them.
 #[derive(Builder, Debug)]
 pub struct App {
-    /// The binary's name, for `--help`, `--version` and the MCP `serverInfo.name`:
-    /// the caller's `env!("CARGO_PKG_NAME")`.
+    /// For `--help`, `--version` and `serverInfo`.
     #[builder(start_fn)]
     pub(crate) name: &'static str,
 
-    /// The binary's version, for `--version`: the caller's `env!("CARGO_PKG_VERSION")`.
+    /// For `--version` and `serverInfo`.
     #[builder(start_fn)]
     pub(crate) version: &'static str,
 
-    /// The server's description, for `--help` and the MCP handshake: the caller's `env!("CARGO_PKG_DESCRIPTION")`.
+    /// For `--help` and `serverInfo`.
     pub(crate) description: &'static str,
 
-    /// The server's website in the MCP handshake: the caller's `env!("CARGO_PKG_HOMEPAGE")`.
+    /// For `serverInfo`.
     pub(crate) homepage: &'static str,
 }
 
 impl App {
-    /// Runs the whole process until shutdown.
+    /// Runs the process until shutdown; call it from a synchronous `main`.
     ///
-    /// Parses the command line, starts the Tokio runtime, loads the config
-    /// and serves.
-    ///
-    /// Call it from a synchronous `main`, outside any runtime. A failure is
-    /// reported here (stderr, and the stdio handshake when a client waits),
-    /// so the returned code is all the binary has left to do. A global
-    /// tracing subscriber that is already installed is kept.
+    /// It reports a failure itself (stderr, stdio handshake), so only the exit code is left.
     ///
     /// # Panics
     ///
@@ -84,19 +70,14 @@ impl App {
         match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                answer::report(&error);
+                Answer::new(&error, None).send();
                 ExitCode::FAILURE
             }
         }
     }
 
-    /// Loads the config, starts tracing, then serves until shutdown.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the configuration cannot be loaded or fails
-    /// validation, and every error of [`lifecycle::serve`].
-    async fn start(self, options: &LoadOptions) -> Result<(), Error> {
+    /// Loads the config, starts tracing, then serves.
+    async fn start(self, options: &LoadOptions) -> Result<(), ErrorKind> {
         let loaded = dbmcp_config::load(options);
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
@@ -108,7 +89,7 @@ impl App {
         for warning in warnings {
             warn!("{warning}");
         }
-        let config = loaded.map_err(ErrorKind::from)?.config;
-        Ok(lifecycle::serve(&self, &config).await?)
+        let config = loaded?.config;
+        lifecycle::serve(&self, &config).await
     }
 }

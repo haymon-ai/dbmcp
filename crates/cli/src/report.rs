@@ -3,10 +3,7 @@
 //! clap's own text quotes values and positional tokens, so it stays on
 //! stderr; [`arguments`] builds a value-free line for the MCP client.
 
-/// Renders a clap error as one line, never echoing an argument's value.
-///
-/// The line is built from clap's error kind and the flag's name alone;
-/// clap's own text quotes values and positional tokens, so it stays on stderr.
+/// Renders a clap error as one line from its kind and flag name, never a value.
 pub(crate) fn arguments(error: &clap::Error) -> String {
     use clap::error::{ContextKind, ContextValue, ErrorKind as Clap};
 

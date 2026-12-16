@@ -1,7 +1,4 @@
-//! Command-line error types.
-//!
-//! Defines the opaque public [`Error`] returned by [`crate::parse`], the
-//! internal [`ErrorKind`], and [`EnvironmentError`].
+//! Why the command line or the process environment is unusable.
 
 use std::process::ExitCode;
 

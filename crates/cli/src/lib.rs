@@ -1,9 +1,4 @@
-//! Command-line interface for the dbmcp MCP server.
-//!
-//! Parses the `--config-file` / `--env-file` flags with clap into the
-//! loader's `LoadOptions`, and words a rejected command line for the
-//! waiting MCP client without echoing a value. `dbmcp-app` calls [`parse`]
-//! from `App::run`; this crate does not know the app.
+//! Command-line parsing for dbmcp: [`parse`] and its [`Error`].
 
 mod args;
 mod cli;

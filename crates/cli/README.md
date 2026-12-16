@@ -13,6 +13,5 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 
 - Two flags only, `--config-file` and `--env-file`; every setting comes from env vars, env files, or YAML config files
 - A value-free line for a rejected command line, so the app can answer the stdio handshake without echoing arguments
-- `parse()` entry point, called by `dbmcp-app`'s `App::run`
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)
