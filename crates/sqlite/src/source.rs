@@ -116,31 +116,18 @@ impl Source for SqliteSource {
 #[cfg(test)]
 mod tests {
     use dbmcp_policy::EnforceError;
-    use dbmcp_source::Timeout;
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
 
     use super::*;
     use std::assert_matches;
 
-    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
-    fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
-        let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
-            rules: privacy.ruled().is_some(),
-            masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-        };
-        SqliteSource::new(database, privacy, mode)
-    }
-
     fn source(readonly: bool) -> SqliteSource {
         source_with(readonly, None)
     }
 
     fn source_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteSource {
-        new_source(
+        SqliteSource::new(
             &database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -148,6 +135,13 @@ mod tests {
                 ..database::Config::default()
             },
             Privacy::from_config(privacy).expect("privacy builds"),
+            Mode {
+                readonly,
+                pinned: true,
+                rules: false,
+                masking: false,
+                timeout: None,
+            },
         )
     }
 

@@ -126,48 +126,29 @@ impl Source for MysqlSource {
 #[cfg(test)]
 mod tests {
     use dbmcp_policy::EnforceError;
-    use dbmcp_source::Timeout;
     use dbmcp_source::types::{ExplainRequest, WriteRequest};
+    use dbmcp_sql::SqlError;
     use std::assert_matches;
 
     use super::*;
 
-    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
-    fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
-        let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
-            rules: privacy.ruled().is_some(),
-            masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-        };
-        MysqlSource::new(database, privacy, mode)
-    }
-
-    fn base_config() -> database::Config {
-        database::Config {
-            backend: database::Backend::Mysql,
-            host: "db.example.com".into(),
-            port: 3307,
-            user: "admin".into(),
-            password: Some("s3cret".into()),
-            name: None,
-            ..database::Config::default()
-        }
-    }
-
     #[tokio::test]
     async fn hint_guards_run_on_both_dialects() {
-        use dbmcp_sql::SqlError;
-
         for kind in [database::Backend::Mysql, database::Backend::Mariadb] {
-            let source = new_source(
+            let source = MysqlSource::new(
                 &database::Config {
                     backend: kind,
                     readonly: false,
-                    ..base_config()
+                    ..database::Config::default()
                 },
                 Privacy::default(),
+                Mode {
+                    readonly: false,
+                    pinned: false,
+                    rules: false,
+                    masking: false,
+                    timeout: None,
+                },
             );
             let write = source
                 .write(

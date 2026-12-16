@@ -78,13 +78,20 @@ mod tests {
                 mode.masking,
                 "{mode:?}"
             );
+            let tools = source.tools().list_all();
+            let mut registered: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+            registered.sort_unstable();
+            let expected: &[&str] = if mode.readonly {
+                &["explain", "objects", "read"]
+            } else {
+                &["explain", "objects", "read", "write"]
+            };
+            assert_eq!(registered, expected, "{mode:?}");
             let mut texts = vec![instructions];
             texts.extend(
-                source
-                    .tools()
-                    .list_all()
-                    .into_iter()
-                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.description.as_deref().map(str::to_owned)),
             );
             let named = |word: &str| texts.iter().any(|text| text.contains(word));
             assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
@@ -96,34 +103,6 @@ mod tests {
             assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
             assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
             assert!(named("`objects`"), "{mode:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn tools_follow_the_mode() {
-        for mode in modes() {
-            let source = SqliteSource::new(
-                &database::Config {
-                    backend: database::Backend::Sqlite,
-                    name: Some(":memory:".into()),
-                    ..database::Config::default()
-                },
-                Privacy::default(),
-                mode,
-            );
-            let mut names: Vec<String> = source
-                .tools()
-                .list_all()
-                .into_iter()
-                .map(|tool| tool.name.into_owned())
-                .collect();
-            names.sort();
-            let expected: &[&str] = if mode.readonly {
-                &["explain", "objects", "read"]
-            } else {
-                &["explain", "objects", "read", "write"]
-            };
-            assert_eq!(names, expected, "{mode:?}");
         }
     }
 }
