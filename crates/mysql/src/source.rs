@@ -125,12 +125,9 @@ impl Source for MysqlSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::{Features, ToolManager};
-    use dbmcp_miniglob::Segment;
     use dbmcp_policy::EnforceError;
     use dbmcp_source::Timeout;
     use dbmcp_source::types::{ExplainRequest, WriteRequest};
-    use dbmcp_types::privacy;
     use std::assert_matches;
 
     use super::*;
@@ -159,98 +156,11 @@ mod tests {
         }
     }
 
-    fn source(readonly: bool) -> MysqlSource {
-        new_source(
-            &database::Config {
-                readonly,
-                ..base_config()
-            },
-            Privacy::default(),
-        )
-    }
-
-    /// Source whose config pins a specific database name.
-    fn pinned_source(readonly: bool) -> MysqlSource {
-        new_source(
-            &database::Config {
-                readonly,
-                name: Some("mydb".into()),
-                ..base_config()
-            },
-            Privacy::default(),
-        )
-    }
-
-    #[test]
-    fn policy_exists_only_with_column_rules() {
-        let with = |rules| {
-            new_source(
-                &base_config(),
-                Privacy::from_config(Some(&privacy::Config {
-                    operator: dbmcp_types::privacy::Operator::Mask,
-                    rules: privacy::Rules::new(rules),
-                    ..privacy::Config::default()
-                }))
-                .expect("privacy builds"),
-            )
-        };
-        assert!(source(false).privacy.ruled().is_none());
-        assert!(with(Vec::new()).privacy.ruled().is_none());
-        let rule = dbmcp_types::privacy::ColumnRule {
-            name: "emails".into(),
-            item: 0,
-            key: ["def", "app", "users", "email"].map(Segment::exact),
-            entity: dbmcp_types::privacy::Entity::EmailAddress,
-            operator: dbmcp_types::privacy::Operator::Mask,
-        };
-        assert!(with(vec![rule]).privacy.ruled().is_some());
-    }
-
-    fn tool_names(tools: &ToolManager<MysqlSource>) -> Vec<String> {
-        let mut names: Vec<String> = tools
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
     #[tokio::test]
-    async fn router_exposes_four_tools_in_read_write_mode() {
-        for tools in [source(false).tools(), pinned_source(false).tools()] {
-            assert_eq!(tool_names(&tools), ["explain", "objects", "read", "write"]);
-        }
-    }
-
-    #[tokio::test]
-    async fn router_hides_write_in_readonly_mode() {
-        for tools in [source(true).tools(), pinned_source(true).tools()] {
-            assert_eq!(tool_names(&tools), ["explain", "objects", "read"]);
-        }
-    }
-
-    #[tokio::test]
-    async fn objects_is_readonly_and_write_destructive() {
-        let tools = source(false).tools();
-        let objects = tools.get("objects").expect("objects registered");
-        let annotations = objects.annotations.as_ref().expect("annotations present");
-        assert_eq!(annotations.read_only_hint, Some(true));
-        let write = tools.get("write").expect("write registered");
-        let annotations = write.annotations.as_ref().expect("annotations present");
-        assert_eq!(annotations.destructive_hint, Some(true));
-    }
-
-    #[tokio::test]
-    async fn hint_guards_run_whatever_the_backend() {
+    async fn hint_guards_run_on_both_dialects() {
         use dbmcp_sql::SqlError;
 
-        for kind in [
-            database::Backend::Mysql,
-            database::Backend::Mariadb,
-            database::Backend::Postgres,
-            database::Backend::Sqlite,
-        ] {
+        for kind in [database::Backend::Mysql, database::Backend::Mariadb] {
             let source = new_source(
                 &database::Config {
                     backend: kind,

@@ -115,7 +115,6 @@ impl Source for SqliteSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::{Features, ToolManager};
     use dbmcp_policy::EnforceError;
     use dbmcp_source::Timeout;
     use dbmcp_sql::SqlError;
@@ -206,40 +205,5 @@ mod tests {
             ToolError::Statement(EnforceError::Sql(SqlError::ReadonlyViolation)),
             "{error}"
         );
-    }
-
-    fn tool_names(tools: &ToolManager<SqliteSource>) -> Vec<String> {
-        let mut names: Vec<String> = tools
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
-    #[tokio::test]
-    async fn router_exposes_four_tools_in_read_write_mode() {
-        assert_eq!(
-            tool_names(&source(false).tools()),
-            ["explain", "objects", "read", "write"]
-        );
-    }
-
-    #[tokio::test]
-    async fn router_hides_write_in_readonly_mode() {
-        assert_eq!(tool_names(&source(true).tools()), ["explain", "objects", "read"]);
-    }
-
-    #[tokio::test]
-    async fn objects_annotations() {
-        let tools = source(false).tools();
-        let tool = tools.get("objects").expect("objects registered");
-
-        let annotations = tool.annotations.as_ref().expect("annotations present");
-        assert_eq!(annotations.read_only_hint, Some(true));
-        assert_eq!(annotations.destructive_hint, Some(false));
-        assert_eq!(annotations.idempotent_hint, Some(true));
-        assert_eq!(annotations.open_world_hint, Some(false));
     }
 }

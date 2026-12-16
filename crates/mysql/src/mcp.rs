@@ -109,4 +109,31 @@ mod tests {
             assert!(named("`objects`"), "{mode:?}");
         }
     }
+
+    #[tokio::test]
+    async fn tools_follow_the_mode() {
+        for mode in modes() {
+            let source = MysqlSource::new(
+                &database::Config {
+                    backend: database::Backend::Mysql,
+                    ..database::Config::default()
+                },
+                Privacy::default(),
+                mode,
+            );
+            let mut names: Vec<String> = source
+                .tools()
+                .list_all()
+                .into_iter()
+                .map(|tool| tool.name.into_owned())
+                .collect();
+            names.sort();
+            let expected: &[&str] = if mode.readonly {
+                &["explain", "objects", "read"]
+            } else {
+                &["explain", "objects", "read", "write"]
+            };
+            assert_eq!(names, expected, "{mode:?}");
+        }
+    }
 }
