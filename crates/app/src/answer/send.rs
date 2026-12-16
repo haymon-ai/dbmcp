@@ -59,12 +59,25 @@ impl Answer {
 
 /// Writes `error` to stderr, then answers the stdio handshake when it applies.
 ///
-/// Call it once, with the error [`crate::run`] returned. It returns at once
+/// Call it once, with the error [`crate::App::run`] returned. It returns at once
 /// when stdin is a terminal, the error is not a startup failure, or the
 /// transport is HTTP; else once stdin closes, the client is gone, or a
 /// deadline passes.
-pub fn report(error: &Error) {
+pub(crate) fn report(error: &Error) {
     Answer::new(&error.0, None).send();
+}
+
+/// Reports a failure from before the application ran, e.g. bad flags.
+///
+/// `line` goes to stderr in full. `class` and `problem` go to the waiting
+/// stdio client, so the caller must keep them free of values.
+pub(crate) fn report_early(class: &str, problem: String, line: &str) {
+    let report = Report::stated(class, problem);
+    Answer {
+        line: Some(line.to_owned()),
+        report: (!http_in_env()).then_some(report),
+    }
+    .send();
 }
 
 /// Whether stdin is a terminal, where no client waits for a reply.
@@ -80,8 +93,13 @@ fn stdin_is_terminal() -> bool {
 fn http_selected(kind: &ErrorKind) -> bool {
     match kind {
         ErrorKind::Config(error) => error.transport == Some(Transport::Http),
-        _ => std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str()),
+        _ => http_in_env(),
     }
+}
+
+/// Whether the raw process env selects the HTTP transport.
+fn http_in_env() -> bool {
+    std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str())
 }
 
 #[cfg(test)]

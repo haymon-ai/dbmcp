@@ -1,14 +1,13 @@
-//! Application-level error types.
+//! Command-line error types.
 //!
-//! Defines the opaque public [`Error`] returned by [`crate::run`] and the
-//! internal [`ErrorKind`] used for server startup and transport failures,
-//! and [`EnvironmentError`].
+//! Defines the opaque public [`Error`] returned by [`crate::parse`], the
+//! internal [`ErrorKind`], and [`EnvironmentError`].
 
 use std::process::ExitCode;
 
-use dbmcp_config::LoadError;
+use crate::report::arguments;
 
-/// Error returned when the CLI fails to start or run the server.
+/// Error returned when the command line or the process environment is unusable.
 ///
 /// The underlying cause is private; render it with [`std::fmt::Display`].
 #[derive(Debug, thiserror::Error)]
@@ -23,7 +22,25 @@ impl Error {
     pub fn exit_code(&self) -> ExitCode {
         match &self.0 {
             ErrorKind::Arguments(error) => u8::try_from(error.exit_code()).map_or(ExitCode::FAILURE, ExitCode::from),
-            _ => ExitCode::FAILURE,
+            ErrorKind::Environment(_) => ExitCode::FAILURE,
+        }
+    }
+
+    /// Returns a value-free class and problem for the waiting MCP client.
+    ///
+    /// The full [`std::fmt::Display`] line may quote values; it belongs on
+    /// stderr only.
+    #[must_use]
+    pub fn client_report(&self) -> (&'static str, String) {
+        match &self.0 {
+            ErrorKind::Arguments(clap) => ("invalid arguments", arguments(clap)),
+            ErrorKind::Environment(environment) => {
+                let class = match environment {
+                    EnvironmentError::NotUtf8(_) => "invalid environment",
+                    EnvironmentError::WorkingDir(_) => "cannot read the working directory",
+                };
+                (class, self.to_string())
+            }
         }
     }
 }
@@ -47,96 +64,14 @@ pub(crate) enum ErrorKind {
     #[error("{}", .0.to_string().trim_end())]
     Arguments(clap::Error),
 
-    /// MCP transport failed to initialize.
-    #[error("transport error: {0}")]
-    Transport(Box<rmcp::service::ServerInitializeError>),
-
-    /// The HTTP listener could not bind.
-    #[error(transparent)]
-    Bind(std::io::Error),
-
-    /// Network I/O error.
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-
     /// The process environment could not be read before loading.
     #[error(transparent)]
     Environment(#[from] EnvironmentError),
-
-    /// The configuration could not be loaded or failed validation.
-    #[error(transparent)]
-    Config(#[from] LoadError),
-
-    /// The stdio server task panicked or was cancelled.
-    #[error("stdio server task terminated abnormally: {0}")]
-    Task(tokio::task::JoinError),
-
-    /// The SSH tunnel failed to start.
-    #[error("server initialisation failed: {0}")]
-    Ssh(dbmcp_ssh::SshError),
-
-    /// The redactor failed to initialise (e.g. fail-closed NER model load).
-    #[error("server initialisation failed: {0}")]
-    Privacy(dbmcp_policy::RedactorInitError),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_config::LoadOptions;
-
-    fn load_error() -> LoadError {
-        let options = LoadOptions {
-            config_files: vec!["/nonexistent/dbmcp.yaml".into()],
-            ..LoadOptions::default()
-        };
-        dbmcp_config::load(&options).expect_err("missing config file")
-    }
-
-    /// Asserts that no cause in `error`'s source chain repeats in its message.
-    #[track_caller]
-    fn assert_cause_shown_once(kind: ErrorKind) {
-        use std::error::Error as _;
-
-        let error = Error::from(kind);
-        let shown = error.to_string();
-        let mut cause = error.source();
-        while let Some(source) = cause {
-            assert!(
-                !shown.contains(source.to_string().trim()),
-                "{shown:?} repeats its source {source:?}"
-            );
-            cause = source.source();
-        }
-    }
-
-    #[test]
-    fn each_failure_shows_its_cause_once() {
-        let io = || std::io::Error::other("disk on fire");
-        let unknown = crate::cli::command("dbmcp", "0.0.0")
-            .try_get_matches_from(["dbmcp", "--bogus"])
-            .expect_err("unknown flag");
-        let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
-        let panicked = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("runtime builds")
-            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
-            .expect_err("the task panics");
-        for kind in [
-            ErrorKind::Arguments(unknown),
-            ErrorKind::Transport(Box::new(closed)),
-            ErrorKind::Bind(io()),
-            ErrorKind::Io(io()),
-            ErrorKind::Environment(EnvironmentError::NotUtf8("DBMCP_DB_NAME".into())),
-            ErrorKind::Environment(EnvironmentError::WorkingDir(io())),
-            ErrorKind::Config(load_error()),
-            ErrorKind::Task(panicked),
-            ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
-            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
-        ] {
-            assert_cause_shown_once(kind);
-        }
-    }
 
     #[test]
     fn argument_error_keeps_clap_exit_code() {
@@ -146,13 +81,32 @@ mod tests {
     }
 
     #[test]
-    fn config_errors_exit_with_failure_and_render_verbatim() {
-        let error = Error::from(ErrorKind::from(load_error()));
-        assert_eq!(error.exit_code(), ExitCode::FAILURE);
-        assert!(
-            error
-                .to_string()
-                .starts_with("failed to read config file /nonexistent/dbmcp.yaml")
+    fn client_report_classes_each_failure() {
+        let class = |kind: ErrorKind| Error::from(kind).client_report().0;
+        let unknown = crate::cli::command("dbmcp", "0.0.0")
+            .try_get_matches_from(["dbmcp", "--bogus"])
+            .expect_err("unknown flag");
+        assert_eq!(class(ErrorKind::Arguments(unknown)), "invalid arguments");
+        assert_eq!(
+            class(ErrorKind::Environment(EnvironmentError::WorkingDir(
+                std::io::Error::other("x")
+            ))),
+            "cannot read the working directory"
         );
+        assert_eq!(
+            class(ErrorKind::Environment(EnvironmentError::NotUtf8(
+                "DBMCP_DB_NAME".into()
+            ))),
+            "invalid environment"
+        );
+    }
+
+    #[test]
+    fn environment_errors_exit_with_failure() {
+        let error = Error::from(ErrorKind::Environment(EnvironmentError::NotUtf8(
+            "DBMCP_DB_NAME".into(),
+        )));
+        assert_eq!(error.exit_code(), ExitCode::FAILURE);
+        assert_eq!(error.to_string(), "DBMCP_DB_NAME is not valid UTF-8");
     }
 }

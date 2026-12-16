@@ -1,8 +1,10 @@
 //! dbmcp entry point: the privacy first MCP server for SQL databases.
 //!
-//! Installs mimalloc as the global allocator, starts the Tokio runtime, and
-//! delegates to [`dbmcp_cli::run`].
+//! Installs mimalloc as the global allocator and runs the [`App`] under
+//! this binary's own Cargo name and version: the app parses the command
+//! line, starts the Tokio runtime and reports a failed start.
 
+use dbmcp_app::App;
 use mimalloc::MiMalloc;
 use std::process::ExitCode;
 
@@ -10,19 +12,7 @@ use std::process::ExitCode;
 static GLOBAL: MiMalloc = MiMalloc;
 
 fn main() -> ExitCode {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
+    App::new(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
         .build()
-        .expect("failed to build the Tokio runtime");
-    let result = runtime.block_on(dbmcp_cli::run(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION")));
-    // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
-    // session would otherwise hang here until stdin closes.
-    runtime.shutdown_background();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            dbmcp_cli::report(&error);
-            error.exit_code()
-        }
-    }
+        .run()
 }

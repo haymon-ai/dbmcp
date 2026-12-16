@@ -24,6 +24,7 @@ repository = "https://github.com/haymon-ai/dbmcp"
 
 [workspace.dependencies]
 # Internal workspace crates
+dbmcp-app = { path = "crates/app", version = "0.24.0" }
 dbmcp-cli = { path = "crates/cli", version = "0.24.0" }
 dbmcp-config = { path = "crates/config", version = "0.24.0" }
 dbmcp-env = { path = "crates/env", version = "0.24.0" }
@@ -53,6 +54,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 base64 = "0.23"
 bech32 = "0.12"
 bigdecimal = "0.4"
+bon = "3.10"
 boon = "0.6"
 bs58 = "0.5"
 bytes = "1"
@@ -171,9 +173,8 @@ unused_async_trait_impl = "allow"
 workspace = true
 
 [dependencies]
-dbmcp-cli = { workspace = true }
+dbmcp-app = { workspace = true }
 mimalloc = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 dbmcp-config = { workspace = true }

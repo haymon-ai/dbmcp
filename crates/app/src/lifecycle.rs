@@ -1,4 +1,4 @@
-//! Server construction and process lifecycle helpers.
+//! Source construction and process lifecycle.
 //!
 //! [`serve`] builds the [`Privacy`] state and the server [`Mode`], starts the SSH tunnel when
 //! configured, maps the configured [`database::Backend`] onto its
@@ -198,13 +198,7 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(
-            ErrorKind::Io(_)
-            | ErrorKind::Environment(_)
-            | ErrorKind::Task(_)
-            | ErrorKind::Arguments(_)
-            | ErrorKind::Config(_),
-        ) => ExitReason::Other,
+        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_)) => ExitReason::Other,
     }
 }
 

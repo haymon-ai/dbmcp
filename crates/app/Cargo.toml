@@ -1,0 +1,44 @@
+[package]
+name = "dbmcp-app"
+description = "Application builder and lifecycle for dbmcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+bon = { workspace = true }
+dbmcp-cli = { workspace = true }
+dbmcp-config = { workspace = true }
+dbmcp-mcp = { workspace = true }
+dbmcp-mysql = { workspace = true }
+dbmcp-policy = { workspace = true }
+dbmcp-postgres = { workspace = true }
+dbmcp-shutdown = { workspace = true }
+dbmcp-source = { workspace = true }
+dbmcp-sql = { workspace = true }
+dbmcp-sqlite = { workspace = true }
+dbmcp-ssh = { workspace = true }
+dbmcp-telemetry = { workspace = true }
+dbmcp-types = { workspace = true }
+rmcp = { workspace = true }
+secrecy = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "rt-multi-thread"] }
+tokio-util = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }
+
+[lints]
+workspace = true

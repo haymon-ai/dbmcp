@@ -24,8 +24,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
 
 use crate::error::ErrorKind;
+use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
-use crate::server::DRAIN_TIMEOUT;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///

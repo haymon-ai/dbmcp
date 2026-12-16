@@ -11,5 +11,4 @@ mod report;
 mod respond;
 mod send;
 
-pub(crate) use send::Answer;
-pub use send::report;
+pub(crate) use send::{Answer, report, report_early};
