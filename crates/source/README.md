@@ -11,7 +11,7 @@ A source is a configured, live database. This crate holds what every source shar
 
 ## What you get
 
-- `Source` trait: a source's mode, error redaction, health check and shutdown
+- `Source` trait: a source's error redaction, health check and shutdown
 - `Mode`: what a source offers, fixed for the life of the process
 - Request types every source shares, and the response types of the four tools
 - `listing` module (`Cursor`, `Page`) for paging result sets

@@ -100,10 +100,6 @@ impl PostgresSource {
 }
 
 impl Source for PostgresSource {
-    fn mode(&self) -> Mode {
-        self.mode
-    }
-
     async fn redact(&self, message: &str) -> String {
         self.privacy.redact_message(message).await
     }

@@ -415,10 +415,6 @@ mod tests {
     }
 
     impl Source for TestSource {
-        fn mode(&self) -> Mode {
-            mode(true, true)
-        }
-
         async fn redact(&self, message: &str) -> String {
             if self.redact {
                 message.replace("jane@doe.com", "<EMAIL_ADDRESS>")
@@ -914,10 +910,6 @@ mod tests {
     }
 
     impl Source for StallingSource {
-        fn mode(&self) -> Mode {
-            mode(true, true)
-        }
-
         async fn redact(&self, _: &str) -> String {
             self.cancel.cancel();
             std::future::pending().await

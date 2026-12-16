@@ -1,12 +1,7 @@
 //! The [`Source`] trait.
 
-use crate::Mode;
-
-/// A configured database: its mode, redaction, and lifecycle.
+/// A configured database: its redaction and lifecycle.
 pub trait Source: Send + Sync + 'static {
-    /// This source's [`Mode`].
-    fn mode(&self) -> Mode;
-
     /// Rewrites an error message before it is returned to the client.
     ///
     /// Sources use this to apply PII redaction to error text. The returned
