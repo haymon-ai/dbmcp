@@ -21,6 +21,7 @@ use dbmcp_telemetry::{ExitReason, Outcome, Telemetry};
 use dbmcp_types::{Config, Transport, database};
 use tracing::{info, warn};
 
+use crate::App;
 use crate::answer::Answer;
 use crate::error::ErrorKind;
 use crate::{http, stdio};
@@ -48,7 +49,7 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
-/// Serves `config`'s source over its transport, then closes the pools.
+/// Serves `config`'s source over its transport as `app`, then closes the pools.
 ///
 /// Does **not** establish a database connection up front. Each adapter
 /// defers pool creation until the first tool invocation, allowing the MCP
@@ -77,7 +78,7 @@ const _: () =
 ///
 /// Never in practice: the HTTP config is always built alongside the
 /// `http` transport.
-pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
+pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     if config.database.readonly {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
@@ -112,16 +113,17 @@ pub(crate) async fn serve(config: &Config) -> Result<(), ErrorKind> {
         },
     };
     match config.database.backend {
-        database::Backend::Sqlite => run(config, telemetry, privacy, mode, tunnel, SqliteSource::new).await,
-        database::Backend::Postgres => run(config, telemetry, privacy, mode, tunnel, PostgresSource::new).await,
+        database::Backend::Sqlite => run(app, config, telemetry, privacy, mode, tunnel, SqliteSource::new).await,
+        database::Backend::Postgres => run(app, config, telemetry, privacy, mode, tunnel, PostgresSource::new).await,
         database::Backend::Mysql | database::Backend::Mariadb => {
-            run(config, telemetry, privacy, mode, tunnel, MysqlSource::new).await
+            run(app, config, telemetry, privacy, mode, tunnel, MysqlSource::new).await
         }
     }
 }
 
 /// Builds one source with `factory`, serves its transport, then closes its pools.
 async fn run<S: Features>(
+    app: &App,
     config: &Config,
     telemetry: Telemetry,
     privacy: Privacy,
@@ -138,7 +140,7 @@ async fn run<S: Features>(
         }
         factory(&database, privacy, mode)
     };
-    let mut server = Server::new(source);
+    let mut server = Server::new(app.name, app.version, app.description, app.homepage, source);
     if let Some(tunnel) = &tunnel {
         let last_error = tunnel.last_error().clone();
         server = server.with_error_context(ErrorContext::new(move |outcome| {

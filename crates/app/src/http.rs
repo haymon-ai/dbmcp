@@ -237,7 +237,13 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(new_source(&sqlite_memory_db_config(), Privacy::default()));
+        let server = Server::new(
+            "test",
+            "0",
+            "test server",
+            "https://example.com",
+            new_source(&sqlite_memory_db_config(), Privacy::default()),
+        );
         let cancel = CancellationToken::new();
         build_http_router(&http_config, server, &cancel)
     }

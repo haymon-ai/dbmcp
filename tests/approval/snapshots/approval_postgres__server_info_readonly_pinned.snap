@@ -9,7 +9,6 @@ expression: info
   },
   "serverInfo": {
     "name": "dbmcp",
-    "title": "dbmcp",
     "version": "[version]",
     "description": "The privacy first MCP server for SQL databases.",
     "websiteUrl": "https://dbmcp.haymon.ai"

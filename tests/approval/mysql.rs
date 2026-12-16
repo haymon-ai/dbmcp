@@ -37,7 +37,7 @@ fn server(readonly: bool, pinned: bool) -> Server<MysqlSource> {
         readonly,
         ..database::Config::default()
     };
-    Server::new(new_source(&database, Privacy::default()))
+    common::new_server(new_source(&database, Privacy::default()))
 }
 
 #[tokio::test]

@@ -13,14 +13,19 @@ use crate::{lifecycle, logging};
 
 /// One dbmcp process, composed in code.
 ///
-/// A binary names itself and calls [`App::run`] from `main`, passing its
-/// own `env!("CARGO_BIN_NAME")` and `env!("CARGO_PKG_VERSION")`:
+/// A binary names and describes itself, then calls [`App::run`] from
+/// `main`, passing its own `env!("CARGO_BIN_NAME")`, `env!("CARGO_PKG_VERSION")`,
+/// `env!("CARGO_PKG_DESCRIPTION")` and `env!("CARGO_PKG_HOMEPAGE")`:
 ///
 /// ```no_run
 /// use dbmcp_app::App;
 ///
 /// fn main() -> std::process::ExitCode {
-///     App::new("dbmcp", "1.0.0").build().run()
+///     App::new("dbmcp", "1.0.0")
+///         .description("The privacy first MCP server for SQL databases.")
+///         .homepage("https://dbmcp.haymon.ai")
+///         .build()
+///         .run()
 /// }
 /// ```
 ///
@@ -31,11 +36,17 @@ use crate::{lifecycle, logging};
 pub struct App {
     /// The binary's name, for `--help` and `--version`: the caller's `env!("CARGO_BIN_NAME")`.
     #[builder(start_fn)]
-    name: &'static str,
+    pub(crate) name: &'static str,
 
     /// The binary's version, for `--version`: the caller's `env!("CARGO_PKG_VERSION")`.
     #[builder(start_fn)]
-    version: &'static str,
+    pub(crate) version: &'static str,
+
+    /// The server's description in the MCP handshake: the caller's `env!("CARGO_PKG_DESCRIPTION")`.
+    pub(crate) description: &'static str,
+
+    /// The server's website in the MCP handshake: the caller's `env!("CARGO_PKG_HOMEPAGE")`.
+    pub(crate) homepage: &'static str,
 }
 
 impl App {
@@ -96,6 +107,6 @@ impl App {
             warn!("{warning}");
         }
         let config = loaded.map_err(ErrorKind::from)?.config;
-        Ok(lifecycle::serve(&config).await?)
+        Ok(lifecycle::serve(&self, &config).await?)
     }
 }

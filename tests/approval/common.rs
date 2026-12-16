@@ -6,6 +6,17 @@
 use dbmcp_mcp::{Features, Server};
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 
+/// Wraps `source` in a [`Server`] advertising this package's Cargo metadata, as the `dbmcp` binary does.
+pub fn new_server<S: Features>(source: S) -> Server<S> {
+    Server::new(
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_DESCRIPTION"),
+        env!("CARGO_PKG_HOMEPAGE"),
+        source,
+    )
+}
+
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.
 ///
 /// Handles the full client lifecycle: duplex creation, server spawn, closure
