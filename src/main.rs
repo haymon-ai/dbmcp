@@ -12,7 +12,7 @@ use std::process::ExitCode;
 static GLOBAL: MiMalloc = MiMalloc;
 
 fn main() -> ExitCode {
-    App::new(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
+    App::builder(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
         .description(env!("CARGO_PKG_DESCRIPTION"))
         .homepage(env!("CARGO_PKG_HOMEPAGE"))
         .build()

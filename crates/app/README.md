@@ -11,7 +11,7 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 
 ## What you get
 
-- `App::new(name, version).build().run()`: the whole process from a synchronous `main`, including the Tokio runtime
+- `App::builder(name, version).description(..).homepage(..).build().run()`: the whole process from a synchronous `main`, including the Tokio runtime
 - The `transport` setting picks `stdio` or `http` (Streamable HTTP)
 - `GET /healthz` and `GET /readyz` probes under the HTTP transport
 - A failed start is reported on stderr and answered on the stdio handshake, so the client shows why

@@ -21,7 +21,7 @@ use crate::{lifecycle, logging};
 /// use dbmcp_app::App;
 ///
 /// fn main() -> std::process::ExitCode {
-///     App::new("dbmcp", "1.0.0")
+///     App::builder("dbmcp", "1.0.0")
 ///         .description("The privacy first MCP server for SQL databases.")
 ///         .homepage("https://dbmcp.haymon.ai")
 ///         .build()
@@ -32,7 +32,6 @@ use crate::{lifecycle, logging};
 /// Protection settings (read-only, privacy, TLS, SSH host keys) come only
 /// from the config. No member here changes them.
 #[derive(Builder, Debug)]
-#[builder(start_fn = new, finish_fn = build)]
 pub struct App {
     /// The binary's name, for `--help` and `--version`: the caller's `env!("CARGO_BIN_NAME")`.
     #[builder(start_fn)]
