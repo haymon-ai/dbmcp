@@ -89,13 +89,20 @@ mod tests {
                 mode.masking,
                 "{mode:?}"
             );
+            let tools = source.tools().list_all();
+            let mut registered: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+            registered.sort_unstable();
+            let expected: &[&str] = if mode.readonly {
+                &["explain", "objects", "read"]
+            } else {
+                &["explain", "objects", "read", "write"]
+            };
+            assert_eq!(registered, expected, "{mode:?}");
             let mut texts = vec![instructions];
             texts.extend(
-                source
-                    .tools()
-                    .list_all()
-                    .into_iter()
-                    .filter_map(|tool| tool.description.map(std::borrow::Cow::into_owned)),
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.description.as_deref().map(str::to_owned)),
             );
             let named = |word: &str| texts.iter().any(|text| text.contains(word));
             assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");

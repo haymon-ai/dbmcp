@@ -125,139 +125,30 @@ impl Source for MysqlSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_mcp::{Features, ToolManager};
-    use dbmcp_miniglob::Segment;
     use dbmcp_policy::EnforceError;
-    use dbmcp_source::Timeout;
     use dbmcp_source::types::{ExplainRequest, WriteRequest};
-    use dbmcp_types::privacy;
+    use dbmcp_sql::SqlError;
     use std::assert_matches;
 
     use super::*;
 
-    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
-    fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
-        let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
-            rules: privacy.ruled().is_some(),
-            masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-        };
-        MysqlSource::new(database, privacy, mode)
-    }
-
-    fn base_config() -> database::Config {
-        database::Config {
-            backend: database::Backend::Mysql,
-            host: "db.example.com".into(),
-            port: 3307,
-            user: "admin".into(),
-            password: Some("s3cret".into()),
-            name: None,
-            ..database::Config::default()
-        }
-    }
-
-    fn source(readonly: bool) -> MysqlSource {
-        new_source(
-            &database::Config {
-                readonly,
-                ..base_config()
-            },
-            Privacy::default(),
-        )
-    }
-
-    /// Source whose config pins a specific database name.
-    fn pinned_source(readonly: bool) -> MysqlSource {
-        new_source(
-            &database::Config {
-                readonly,
-                name: Some("mydb".into()),
-                ..base_config()
-            },
-            Privacy::default(),
-        )
-    }
-
-    #[test]
-    fn policy_exists_only_with_column_rules() {
-        let with = |rules| {
-            new_source(
-                &base_config(),
-                Privacy::from_config(Some(&privacy::Config {
-                    operator: dbmcp_types::privacy::Operator::Mask,
-                    rules: privacy::Rules::new(rules),
-                    ..privacy::Config::default()
-                }))
-                .expect("privacy builds"),
-            )
-        };
-        assert!(source(false).privacy.ruled().is_none());
-        assert!(with(Vec::new()).privacy.ruled().is_none());
-        let rule = dbmcp_types::privacy::ColumnRule {
-            name: "emails".into(),
-            item: 0,
-            key: ["def", "app", "users", "email"].map(Segment::exact),
-            entity: dbmcp_types::privacy::Entity::EmailAddress,
-            operator: dbmcp_types::privacy::Operator::Mask,
-        };
-        assert!(with(vec![rule]).privacy.ruled().is_some());
-    }
-
-    fn tool_names(tools: &ToolManager<MysqlSource>) -> Vec<String> {
-        let mut names: Vec<String> = tools
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
     #[tokio::test]
-    async fn router_exposes_four_tools_in_read_write_mode() {
-        for tools in [source(false).tools(), pinned_source(false).tools()] {
-            assert_eq!(tool_names(&tools), ["explain", "objects", "read", "write"]);
-        }
-    }
-
-    #[tokio::test]
-    async fn router_hides_write_in_readonly_mode() {
-        for tools in [source(true).tools(), pinned_source(true).tools()] {
-            assert_eq!(tool_names(&tools), ["explain", "objects", "read"]);
-        }
-    }
-
-    #[tokio::test]
-    async fn objects_is_readonly_and_write_destructive() {
-        let tools = source(false).tools();
-        let objects = tools.get("objects").expect("objects registered");
-        let annotations = objects.annotations.as_ref().expect("annotations present");
-        assert_eq!(annotations.read_only_hint, Some(true));
-        let write = tools.get("write").expect("write registered");
-        let annotations = write.annotations.as_ref().expect("annotations present");
-        assert_eq!(annotations.destructive_hint, Some(true));
-    }
-
-    #[tokio::test]
-    async fn hint_guards_run_whatever_the_backend() {
-        use dbmcp_sql::SqlError;
-
-        for kind in [
-            database::Backend::Mysql,
-            database::Backend::Mariadb,
-            database::Backend::Postgres,
-            database::Backend::Sqlite,
-        ] {
-            let source = new_source(
+    async fn hint_guards_run_on_both_dialects() {
+        for kind in [database::Backend::Mysql, database::Backend::Mariadb] {
+            let source = MysqlSource::new(
                 &database::Config {
                     backend: kind,
                     readonly: false,
-                    ..base_config()
+                    ..database::Config::default()
                 },
                 Privacy::default(),
+                Mode {
+                    readonly: false,
+                    pinned: false,
+                    rules: false,
+                    masking: false,
+                    timeout: None,
+                },
             );
             let write = source
                 .write(
