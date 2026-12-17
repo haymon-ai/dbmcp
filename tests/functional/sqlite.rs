@@ -27,7 +27,7 @@ use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use std::path::Path;
 
-/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
     let mode = Mode {
         readonly: source.readonly,

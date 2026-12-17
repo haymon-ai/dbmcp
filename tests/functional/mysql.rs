@@ -24,7 +24,7 @@ use rmcp::model::ErrorData;
 use serde_json::Value;
 use std::assert_matches;
 
-/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
     let mode = Mode {
         readonly: source.readonly,

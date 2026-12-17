@@ -18,7 +18,7 @@ use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
 use std::assert_matches;
 
-/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
     let mode = Mode {
         readonly: source.readonly,
@@ -37,14 +37,14 @@ fn server(readonly: bool) -> Server<SqliteSource> {
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
 fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server<SqliteSource> {
-    let database = source::Config {
+    let config = source::Config {
         backend: source::Backend::Sqlite,
         database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         readonly,
         ..source::Config::default()
     };
     common::new_server(new_source(
-        &database,
+        &config,
         Privacy::from_config(privacy).expect("privacy builds"),
     ))
 }

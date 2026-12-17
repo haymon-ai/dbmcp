@@ -96,7 +96,7 @@ The **Type** column in the settings tables determines how a value is written:
 
 Earlier releases accepted one CLI flag per setting. Those flags are gone: passing one now fails with clap's `error: unexpected argument '--db-backend' found` (exit code 2). The only flags left are `--config-file`, `--env-file`, `-h`/`--help`, and `-V`/`--version`. `--transport` and `--log-level` moved too: use `DBMCP_TRANSPORT` / `transport` and `DBMCP_LOG_LEVEL` / `log_level`.
 
-Each removed flag maps to the variable that replaced it; the `--db-*` flags map to `DBMCP_SOURCE_*` names, which replaced the older `DBMCP_DB_*` names:
+Each removed flag maps to the variable that replaced it (`--db-*` → `DBMCP_SOURCE_*`):
 
 | Removed flag | Env var | YAML key |
 |--------------|---------|----------|

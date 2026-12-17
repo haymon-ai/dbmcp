@@ -1,13 +1,10 @@
-//! Source connection and behavior settings.
+//! The `source` section's [`Config`].
 
 use secrecy::SecretString;
 
 use super::Backend;
 
-/// Source connection and behavior settings.
-///
-/// All fields are fully resolved — no `Option` indirection for connection
-/// fields. Defaults are applied by the loader.
+/// Source connection and behavior settings, resolved by the loader.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Database backend type.

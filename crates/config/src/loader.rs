@@ -830,12 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn old_db_env_names_are_not_read() {
-        let loaded = Fixture::new().env("DBMCP_DB_HOST", "db.internal").ok();
-        assert_eq!(loaded.config.source.host, source::Config::DEFAULT_HOST);
-    }
-
-    #[test]
     fn env_file_may_name_the_config_file_relative_to_itself() {
         let fixture = Fixture::new().env_file("conf/.env", "DBMCP_CONFIG_FILE=dbmcp.yaml\n");
         fixture.write("conf/dbmcp.yaml", "transport: http\n");

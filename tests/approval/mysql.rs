@@ -10,7 +10,7 @@ use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_types::source;
 
-/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
     let mode = Mode {
         readonly: source.readonly,
@@ -24,9 +24,9 @@ fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
 
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.
 ///
-/// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
+/// `pinned` sets `database` to `"app"`; otherwise it stays `None`.
 fn server(readonly: bool, pinned: bool) -> Server<MysqlSource> {
-    let database = source::Config {
+    let config = source::Config {
         backend: source::Backend::Mysql,
         host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
         port: std::env::var("DBMCP_SOURCE_PORT")
@@ -37,7 +37,7 @@ fn server(readonly: bool, pinned: bool) -> Server<MysqlSource> {
         readonly,
         ..source::Config::default()
     };
-    common::new_server(new_source(&database, Privacy::default()))
+    common::new_server(new_source(&config, Privacy::default()))
 }
 
 #[tokio::test]

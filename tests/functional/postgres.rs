@@ -21,7 +21,7 @@ use dbmcp_types::{privacy, source};
 use indexmap::IndexMap;
 use serde_json::Value;
 
-/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
     let mode = Mode {
         readonly: source.readonly,

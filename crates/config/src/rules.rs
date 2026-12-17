@@ -164,7 +164,7 @@ pub(crate) fn resolve(
                     items: list(&foreign),
                     // PostgreSQL's catalog comes from config; name the setting, not its value.
                     expected: match backend {
-                        source::Backend::Postgres => "source.database".to_owned(),
+                        source::Backend::Postgres => registry::SOURCE_DATABASE.path.to_owned(),
                         _ => catalog.clone().unwrap_or_default(),
                     },
                     backend,
@@ -422,11 +422,11 @@ mod tests {
                 operator: None,
             })
             .collect();
-        let database = source::Config {
+        let config = source::Config {
             database: name.map(str::to_owned),
             ..source_config(backend)
         };
-        resolve(&rules, &database, privacy::Operator::Hash)
+        resolve(&rules, &config, privacy::Operator::Hash)
             .map(|columns| columns.iter().map(|column| column.key.to_vec()).collect())
             .map_err(|errors| errors.iter().map(|error| error.error.to_string()).collect())
     }
@@ -763,11 +763,11 @@ mod tests {
             entity: Entity::Url,
             operator: None,
         }];
-        let database = source::Config {
+        let config = source::Config {
             database: Some("shop".into()),
             ..source_config(source::Backend::Postgres)
         };
-        let wildcard: Vec<bool> = resolve(&rules, &database, privacy::Operator::Hash)
+        let wildcard: Vec<bool> = resolve(&rules, &config, privacy::Operator::Hash)
             .expect("valid rules")
             .iter()
             .map(privacy::ColumnRule::is_wildcard)
