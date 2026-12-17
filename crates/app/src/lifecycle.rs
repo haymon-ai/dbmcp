@@ -3,24 +3,17 @@
 use std::io::Write as _;
 use std::time::Duration;
 
-use dbmcp_mcp::{ErrorContext, Features, Outcome, Server};
-use dbmcp_mysql::MysqlSource;
-use dbmcp_policy::Privacy;
-use dbmcp_postgres::PostgresSource;
-use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support;
-use dbmcp_sqlite::SqliteSource;
-use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_telemetry::{ExitReason, Telemetry};
-use dbmcp_types::{Config, Transport, database};
+use dbmcp_types::{Config, Transport};
 use rmcp::model::Implementation;
 use tracing::{info, warn};
 
 use crate::App;
 use crate::answer::Answer;
 use crate::error::ErrorKind;
-use crate::metrics::Metrics;
-use crate::{http, stdio};
+use crate::http;
+use crate::sources::Sources;
 
 /// The time a stop request allows before a hard kill (Docker's default).
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,13 +41,7 @@ const _: () =
 /// Serves `config`'s source over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-/// Privacy is built before the SSH tunnel: a failed model load stops startup first.
-/// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
-    if config.database.readonly {
-        info!("Server running in READ-ONLY mode. Write operations are disabled.");
-    }
-
     let telemetry = dbmcp_telemetry::start(config, || {
         support::observed().map(|observed| dbmcp_telemetry::Server {
             line: observed.line.as_deref(),
@@ -66,91 +53,41 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let privacy = match Privacy::from_config(config.privacy.as_ref()) {
-        Ok(privacy) => privacy,
-        Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
+    let sources = Sources::new(
+        Implementation::new(app.name, app.version)
+            .with_description(app.description)
+            .with_website_url(app.homepage),
+    );
+    let server = match sources
+        .build(&config.database, config.privacy.as_ref(), config.ssh.as_ref())
+        .await
+    {
+        Ok(server) => server,
+        Err(error) => return fail(config, telemetry, error).await,
     };
-    let mode = Mode {
-        readonly: config.database.readonly,
-        pinned: config.database.name.is_some(),
-        rules: privacy.ruled().is_some(),
-        masking: privacy.masks(),
-        timeout: Timeout::offered(config.database.query_timeout, config.database.max_query_timeout),
-    };
-    let tunnel = match &config.ssh {
-        None => None,
-        Some(ssh) => match Tunnel::start(ssh, &config.database.host, config.database.port).await {
-            Ok(tunnel) => Some(tunnel),
-            Err(error) => return fail(config, telemetry, ErrorKind::Ssh(error)).await,
-        },
-    };
-    match config.database.backend {
-        database::Backend::Sqlite => run(app, config, telemetry, privacy, mode, tunnel, SqliteSource::new).await,
-        database::Backend::Postgres => run(app, config, telemetry, privacy, mode, tunnel, PostgresSource::new).await,
-        database::Backend::Mysql | database::Backend::Mariadb => {
-            run(app, config, telemetry, privacy, mode, tunnel, MysqlSource::new).await
-        }
-    }
-}
-
-/// Builds one source with `factory`, serves its transport, then closes its pools.
-async fn run<S: Features>(
-    app: &App,
-    config: &Config,
-    telemetry: Telemetry,
-    privacy: Privacy,
-    mode: Mode,
-    tunnel: Option<TunnelHandle>,
-    factory: fn(&database::Config, Privacy, Mode) -> S,
-) -> Result<(), ErrorKind> {
-    let source = {
-        let mut database = config.database.clone();
-        if let Some(tunnel) = &tunnel {
-            let local_addr = tunnel.local_addr();
-            database.host = local_addr.ip().to_string();
-            database.port = local_addr.port();
-        }
-        factory(&database, privacy, mode)
-    };
-    let info = Implementation::new(app.name, app.version)
-        .with_description(app.description)
-        .with_website_url(app.homepage);
-    let mut server = Server::new(info, source).with_observer(Metrics);
-    if let Some(tunnel) = &tunnel {
-        let last_error = tunnel.last_error().clone();
-        server = server.with_error_context(ErrorContext::new(move |outcome| {
-            (outcome == Outcome::Connection)
-                .then(|| last_error.get())
-                .flatten()
-                .map(|cause| format!("SSH tunnel: {cause}"))
-        }));
-    }
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
     let signal = dbmcp_shutdown::signal();
     let result = match config.transport {
-        Transport::Stdio => stdio::serve(server.clone(), signal).await,
+        Transport::Stdio => server.stdio(Box::pin(signal)).await,
         Transport::Http => {
             let http_config = config
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(server.clone(), http_config, signal).await
+            http::serve(&server, &sources, http_config, signal).await
         }
     };
 
     let close = async {
-        if tokio::time::timeout(CLOSE_TIMEOUT, server.shutdown()).await.is_ok() {
+        if tokio::time::timeout(CLOSE_TIMEOUT, sources.shutdown()).await.is_ok() {
             info!("All connection pools closed.");
         } else {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
         }
     };
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
-    // Pools close through the tunnel, so the server goes first.
-    drop(server);
-    drop(tunnel);
     result
 }
 

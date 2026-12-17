@@ -2,15 +2,14 @@
 //!
 //! Runs the MCP server over Streamable HTTP with CORS support and
 //! optional bearer-token authentication, beside the unauthenticated
-//! [`probe`](crate::probe) routes. Each HTTP session clones the server,
-//! sharing the underlying connection pools.
+//! [`probe`] routes. Requests share the source's connection pools.
 
 use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use dbmcp_mcp::{Features, Server};
 use dbmcp_types::http;
+use rmcp::ServerHandler;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
 };
@@ -26,26 +25,27 @@ use tracing::{info, warn};
 use crate::error::ErrorKind;
 use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
+use crate::sources::{AnyServer, Sources};
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
-/// Each session clones `server`, sharing the underlying database
-/// connection pools. Once `signal` resolves it stops accepting, cancels
-/// running tool calls, and returns once open connections close or
-/// [`DRAIN_TIMEOUT`] later; connections still open then die with the
-/// runtime.
+/// Requests share `server`'s connection pools. Once `signal` resolves it
+/// stops accepting, cancels running tool calls, and returns once open
+/// connections close or [`DRAIN_TIMEOUT`] later; connections still open
+/// then die with the runtime.
 ///
 /// # Errors
 ///
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
-pub(crate) async fn serve<S: Features>(
-    server: Server<S>,
+pub(crate) async fn serve(
+    server: &AnyServer,
+    sources: &Sources,
     config: &http::Config,
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, &cancel_token);
+    let router = build_http_router(config, server, sources, &cancel_token);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -95,21 +95,38 @@ pub(crate) async fn serve<S: Features>(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router<S: Features>(
+fn build_http_router(
     http_config: &http::Config,
-    server: Server<S>,
+    server: &AnyServer,
+    sources: &Sources,
     cancel_token: &CancellationToken,
 ) -> axum::Router {
-    let pinged = server.clone();
+    let pinged = sources.clone();
     let probes = probe::router(
         move || -> probe::PingFuture {
-            let server = pinged.clone();
-            Box::pin(async move { server.ping().await })
+            let sources = pinged.clone();
+            Box::pin(async move { sources.ping().await })
         },
         cancel_token.clone(),
     );
+    let mut mcp = server.http(http_config, cancel_token);
+    if let Some(token) = &http_config.auth_token {
+        mcp = mcp.layer(axum::middleware::from_fn_with_state(
+            BearerAuth::new(token.expose_secret()),
+            require_bearer,
+        ));
+    }
+    probes.merge(mcp).layer(build_cors_layer(http_config))
+}
+
+/// The stateless `/mcp` route; rmcp checks Origin and Host.
+pub(crate) fn router<H: ServerHandler>(
+    server: impl Fn() -> H + Send + Sync + 'static,
+    http_config: &http::Config,
+    cancel_token: &CancellationToken,
+) -> axum::Router {
     let service = StreamableHttpService::new(
-        move || Ok(server.clone()),
+        move || Ok(server()),
         Arc::new(NeverSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
@@ -118,15 +135,7 @@ fn build_http_router<S: Features>(
             .with_allowed_hosts(http_config.allowed_hosts.clone())
             .with_allowed_origins(http_config.allowed_origins.clone()),
     );
-
-    let mut mcp = axum::Router::new().nest_service("/mcp", service);
-    if let Some(token) = &http_config.auth_token {
-        mcp = mcp.layer(axum::middleware::from_fn_with_state(
-            BearerAuth::new(token.expose_secret()),
-            require_bearer,
-        ));
-    }
-    probes.merge(mcp).layer(build_cors_layer(http_config))
+    axum::Router::new().nest_service("/mcp", service)
 }
 
 /// SHA-256 digest of the expected bearer token.
@@ -188,28 +197,13 @@ fn build_cors_layer(http_config: &http::Config) -> CorsLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dbmcp_source::{Mode, Timeout};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
-    use dbmcp_policy::Privacy;
-    use dbmcp_sqlite::SqliteSource;
     use dbmcp_types::database;
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
-
-    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
-    fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
-        let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
-            rules: privacy.ruled().is_some(),
-            masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-        };
-        SqliteSource::new(database, privacy, mode)
-    }
 
     fn sqlite_memory_db_config() -> database::Config {
         database::Config {
@@ -221,15 +215,15 @@ mod tests {
 
     const TEST_TOKEN: &str = "test-token-123";
 
-    fn router_with_origins(origins: Vec<String>) -> axum::Router {
-        router_with(origins, None)
+    async fn router_with_origins(origins: Vec<String>) -> axum::Router {
+        router_with(origins, None).await
     }
 
-    fn router_with_token() -> axum::Router {
-        router_with(http::Config::default_allowed_origins(), Some(TEST_TOKEN.into()))
+    async fn router_with_token() -> axum::Router {
+        router_with(http::Config::default_allowed_origins(), Some(TEST_TOKEN.into())).await
     }
 
-    fn router_with(origins: Vec<String>, auth_token: Option<String>) -> axum::Router {
+    async fn router_with(origins: Vec<String>, auth_token: Option<String>) -> axum::Router {
         let http_config = http::Config {
             host: http::Config::DEFAULT_HOST.into(),
             port: http::Config::DEFAULT_PORT,
@@ -238,12 +232,13 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let server = Server::new(
-            Implementation::new("test", "0"),
-            new_source(&sqlite_memory_db_config(), Privacy::default()),
-        );
+        let sources = Sources::new(Implementation::new("test", "0"));
+        let server = sources
+            .build(&sqlite_memory_db_config(), None, None)
+            .await
+            .expect("source builds");
         let cancel = CancellationToken::new();
-        build_http_router(&http_config, server, &cancel)
+        build_http_router(&http_config, &server, &sources, &cancel)
     }
 
     async fn send(router: axum::Router, request: Request<Body>) -> (StatusCode, String) {
@@ -264,7 +259,7 @@ mod tests {
 
     #[tokio::test]
     async fn disallowed_origin_returns_403() {
-        let router = router_with_origins(http::Config::default_allowed_origins());
+        let router = router_with_origins(http::Config::default_allowed_origins()).await;
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "https://evil.example")
             .body(Body::from(INITIALIZE))
@@ -276,7 +271,7 @@ mod tests {
 
     #[tokio::test]
     async fn disallowed_host_returns_403() {
-        let router = router_with_origins(http::Config::default_allowed_origins());
+        let router = router_with_origins(http::Config::default_allowed_origins()).await;
         let request = Request::builder()
             .method(Method::POST)
             .uri("/mcp/")
@@ -292,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_origin_non_utf8_returns_403() {
-        let router = router_with_origins(http::Config::default_allowed_origins());
+        let router = router_with_origins(http::Config::default_allowed_origins()).await;
         let mut request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         request.headers_mut().insert(
             header::ORIGIN,
@@ -305,7 +300,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_origin_unparseable_returns_403() {
-        let router = router_with_origins(http::Config::default_allowed_origins());
+        let router = router_with_origins(http::Config::default_allowed_origins()).await;
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "not a url")
             .body(Body::from(INITIALIZE))
@@ -333,7 +328,7 @@ mod tests {
     async fn assert_origin(origins: &[impl AsRef<str>], origin: &str, allowed: bool) {
         let origins: Vec<String> = origins.iter().map(|o| o.as_ref().to_owned()).collect();
         let context = format!("origins={origins:?} origin={origin}");
-        let router = router_with_origins(origins);
+        let router = router_with_origins(origins).await;
 
         let response = router.clone().oneshot(preflight(origin)).await.expect("oneshot");
         let allow_origin = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN);
@@ -405,7 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_origin_passes_validator() {
-        let router = router_with_origins(http::Config::default_allowed_origins());
+        let router = router_with_origins(http::Config::default_allowed_origins()).await;
         let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let (status, body) = send(router, request).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
@@ -413,7 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_allowlist_skips_origin_check() {
-        let router = router_with_origins(vec![]);
+        let router = router_with_origins(vec![]).await;
         let request = mcp_post("/mcp/")
             .header(header::ORIGIN, "https://evil.example")
             .body(Body::from(INITIALIZE))
@@ -427,7 +422,7 @@ mod tests {
     }
 
     async fn assert_unauthorized(request: Request<Body>) {
-        let response = router_with_token().oneshot(request).await.expect("oneshot");
+        let response = router_with_token().await.oneshot(request).await.expect("oneshot");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
@@ -474,7 +469,7 @@ mod tests {
                 .header(header::AUTHORIZATION, format!("{scheme} {TEST_TOKEN}"))
                 .body(Body::from(INITIALIZE))
                 .expect("build request");
-            let (status, body) = send(router_with_token(), request).await;
+            let (status, body) = send(router_with_token().await, request).await;
             assert_eq!(status, StatusCode::OK, "scheme={scheme} body={body}");
         }
     }
@@ -490,7 +485,7 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream")
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let (status, body) = send(router_with_token(), request).await;
+        let (status, body) = send(router_with_token().await, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
         assert_eq!(body, "Forbidden: Host header is not allowed");
     }
@@ -498,6 +493,7 @@ mod tests {
     #[tokio::test]
     async fn token_cors_preflight_skips_auth() {
         let response = router_with_token()
+            .await
             .oneshot(preflight("http://localhost"))
             .await
             .expect("oneshot");
@@ -515,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_200_without_token() {
-        let (status, body) = send(router_with_token(), probe("/healthz", "localhost")).await;
+        let (status, body) = send(router_with_token().await, probe("/healthz", "localhost")).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
         assert_eq!(body, "ok");
     }
@@ -523,7 +519,7 @@ mod tests {
     #[tokio::test]
     async fn probes_skip_host_validation() {
         for uri in ["/healthz", "/readyz"] {
-            let (status, body) = send(router_with_token(), probe(uri, "evil.example")).await;
+            let (status, body) = send(router_with_token().await, probe(uri, "evil.example")).await;
             assert_eq!(status, StatusCode::OK, "uri={uri} body={body}");
         }
     }

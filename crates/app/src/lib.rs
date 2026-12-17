@@ -8,6 +8,7 @@ mod lifecycle;
 mod logging;
 mod metrics;
 mod probe;
+mod sources;
 mod stdio;
 
 pub use app::{App, AppBuilder};
