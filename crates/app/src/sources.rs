@@ -10,7 +10,7 @@ use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_types::{database, http, privacy, ssh};
+use dbmcp_types::{http, privacy, source, ssh};
 use rmcp::model::Implementation;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -48,39 +48,39 @@ impl Sources {
     /// [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
     pub(crate) async fn build(
         &self,
-        database: &database::Config,
+        source: &source::Config,
         privacy: Option<&privacy::Config>,
         ssh: Option<&ssh::Config>,
     ) -> Result<AnyServer, ErrorKind> {
-        if database.readonly {
+        if source.readonly {
             info!("Server running in READ-ONLY mode. Write operations are disabled.");
         }
         let privacy = Privacy::from_config(privacy).map_err(ErrorKind::Privacy)?;
         let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
+            readonly: source.readonly,
+            pinned: source.database.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+            timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
         };
-        let mut database = database.clone();
+        let mut source = source.clone();
         let tunnel = match ssh {
             None => None,
             Some(ssh) => {
-                let tunnel = Tunnel::start(ssh, &database.host, database.port)
+                let tunnel = Tunnel::start(ssh, &source.host, source.port)
                     .await
                     .map_err(ErrorKind::Ssh)?;
                 let local_addr = tunnel.local_addr();
-                database.host = local_addr.ip().to_string();
-                database.port = local_addr.port();
+                source.host = local_addr.ip().to_string();
+                source.port = local_addr.port();
                 Some(tunnel)
             }
         };
-        let server = match database.backend {
-            database::Backend::Sqlite => self.serve(SqliteSource::new(&database, privacy, mode), tunnel),
-            database::Backend::Postgres => self.serve(PostgresSource::new(&database, privacy, mode), tunnel),
-            database::Backend::Mysql | database::Backend::Mariadb => {
-                self.serve(MysqlSource::new(&database, privacy, mode), tunnel)
+        let server = match source.backend {
+            source::Backend::Sqlite => self.serve(SqliteSource::new(&source, privacy, mode), tunnel),
+            source::Backend::Postgres => self.serve(PostgresSource::new(&source, privacy, mode), tunnel),
+            source::Backend::Mysql | source::Backend::Mariadb => {
+                self.serve(MysqlSource::new(&source, privacy, mode), tunnel)
             }
         };
         self.built
@@ -190,7 +190,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
-    use dbmcp_types::{database, http, privacy, ssh};
+    use dbmcp_types::{http, privacy, source, ssh};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio_util::sync::CancellationToken;
@@ -199,24 +199,24 @@ mod tests {
     use super::Sources;
     use crate::error::ErrorKind;
 
-    fn sqlite_memory() -> database::Config {
-        database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
+    fn sqlite_memory() -> source::Config {
+        source::Config {
+            backend: source::Backend::Sqlite,
+            database: Some(":memory:".into()),
             readonly: true,
-            ..database::Config::default()
+            ..source::Config::default()
         }
     }
 
     /// Nothing listens on port 1, so this source cannot answer.
-    fn postgres_down() -> database::Config {
-        database::Config {
-            backend: database::Backend::Postgres,
+    fn postgres_down() -> source::Config {
+        source::Config {
+            backend: source::Backend::Postgres,
             host: "127.0.0.1".into(),
             port: 1,
-            name: Some("app".into()),
+            database: Some("app".into()),
             connection_timeout: Some(1),
-            ..database::Config::default()
+            ..source::Config::default()
         }
     }
 

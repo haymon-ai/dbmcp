@@ -288,51 +288,60 @@ mod tests {
     #[test]
     fn winner_is_process_env_then_env_file_then_yaml() {
         let inputs = Inputs::default()
-            .yaml("database:\n  host: yaml\n  user: yaml\n  port: 1111\n")
-            .env_file("DBMCP_DB_HOST=file\nDBMCP_DB_USER=file\nDBMCP_DB_PORT=\n")
-            .env("DBMCP_DB_HOST", "process")
-            .env("DBMCP_DB_USER", "");
+            .yaml("source:\n  host: yaml\n  user: yaml\n  port: 1111\n")
+            .env_file("DBMCP_SOURCE_HOST=file\nDBMCP_SOURCE_USER=file\nDBMCP_SOURCE_PORT=\n")
+            .env("DBMCP_SOURCE_HOST", "process")
+            .env("DBMCP_SOURCE_USER", "");
         let settings = inputs.check().expect("valid");
-        assert_eq!(settings.get(registry::DB_HOST), Some(&Value::Text("process".into())));
-        assert_eq!(settings.source(registry::DB_HOST), Some(&Source::Env("DBMCP_DB_HOST")));
-        assert_eq!(settings.get(registry::DB_USER), Some(&Value::Text("file".into())));
+        assert_eq!(
+            settings.get(registry::SOURCE_HOST),
+            Some(&Value::Text("process".into()))
+        );
+        assert_eq!(
+            settings.source(registry::SOURCE_HOST),
+            Some(&Source::Env("DBMCP_SOURCE_HOST"))
+        );
+        assert_eq!(settings.get(registry::SOURCE_USER), Some(&Value::Text("file".into())));
         assert_matches!(
-            settings.source(registry::DB_USER),
+            settings.source(registry::SOURCE_USER),
             Some(Source::EnvFile { line: 2, .. })
         );
-        assert_eq!(settings.get(registry::DB_PORT), Some(&Value::Int(1111)));
-        assert_eq!(settings.source(registry::DB_PORT), Some(&inputs.file(4, 9)));
-        assert_eq!(settings.get(registry::DB_NAME), None);
+        assert_eq!(settings.get(registry::SOURCE_PORT), Some(&Value::Int(1111)));
+        assert_eq!(settings.source(registry::SOURCE_PORT), Some(&inputs.file(4, 9)));
+        assert_eq!(settings.get(registry::SOURCE_DATABASE), None);
     }
 
     #[test]
     fn unset_yaml_values_let_lower_sources_through() {
         let settings = Inputs::default()
-            .yaml("database:\n  port: \"\"\n  charset: \"\"\nssh:\n")
+            .yaml("source:\n  port: \"\"\n  charset: \"\"\nssh:\n")
             .check()
             .expect("valid");
         assert_eq!(
-            settings.get(registry::DB_PORT),
+            settings.get(registry::SOURCE_PORT),
             None,
             "empty text at an integer is unset"
         );
-        assert_eq!(settings.get(registry::DB_CHARSET), Some(&Value::Text(String::new())));
-        assert!(settings.sources().keys().all(|path| *path == "database.charset"));
+        assert_eq!(
+            settings.get(registry::SOURCE_CHARSET),
+            Some(&Value::Text(String::new()))
+        );
+        assert!(settings.sources().keys().all(|path| *path == "source.charset"));
     }
 
     #[test]
     fn losing_values_are_still_checked() {
         let inputs = Inputs::default()
-            .yaml("database:\n  port: abc\n")
-            .env_file("DBMCP_DB_PORT=70000\n")
-            .env("DBMCP_DB_PORT", "5432");
+            .yaml("source:\n  port: abc\n")
+            .env_file("DBMCP_SOURCE_PORT=70000\n")
+            .env("DBMCP_SOURCE_PORT", "5432");
         let env_file = inputs.env_path().display().to_string();
         let yaml = inputs.yaml_path();
         assert_eq!(
             inputs.errors(),
             [
-                format!("{yaml}:2:9: database.port: expected non-negative integer, found string"),
-                format!("DBMCP_DB_PORT in {env_file}:1: database.port: must be at most 65535"),
+                format!("{yaml}:2:9: source.port: expected non-negative integer, found string"),
+                format!("DBMCP_SOURCE_PORT in {env_file}:1: source.port: must be at most 65535"),
             ]
         );
     }
@@ -355,10 +364,10 @@ mod tests {
     #[test]
     fn errors_are_sorted_file_then_env_file_then_env() {
         let inputs = Inputs::default()
-            .yaml("ssh:\n  port: 0\ndatabase:\n  pasword: x\n  backend: oracle\n")
-            .env_file("# c\nDBMCP_DB_SSL=on\nDBMCP_DB_PAGE_SIZE=0\n")
+            .yaml("ssh:\n  port: 0\nsource:\n  pasword: x\n  backend: oracle\n")
+            .env_file("# c\nDBMCP_SOURCE_SSL=on\nDBMCP_SOURCE_PAGE_SIZE=0\n")
             .env("DBMCP_TRANSPORT", "sse")
-            .env("DBMCP_DB_READONLY", "on");
+            .env("DBMCP_SOURCE_READONLY", "on");
         let env_file = inputs.env_path().display().to_string();
         let yaml = inputs.yaml_path();
         assert_eq!(
@@ -366,17 +375,18 @@ mod tests {
             [
                 format!("{yaml}:2:9: ssh.port: must be at least 1"),
                 format!(
-                    "{yaml}:4:3: database.pasword: unknown field; expected one of backend, host, port, user, \
-                     password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, \
+                    "{yaml}:4:3: source.pasword: unknown field; expected one of backend, host, port, user, \
+                     password, database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, \
                      max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, \
                      max_cell_chars, max_response_chars"
                 ),
-                format!("{yaml}:5:12: database.backend: expected one of mysql, mariadb, postgres, sqlite"),
+                format!("{yaml}:5:12: source.backend: expected one of mysql, mariadb, postgres, sqlite"),
                 format!(
-                    "DBMCP_DB_SSL in {env_file}:2: database.ssl: expected boolean (true/false/1/0/t/f), found string"
+                    "DBMCP_SOURCE_SSL in {env_file}:2: source.ssl: expected boolean (true/false/1/0/t/f), found string"
                 ),
-                format!("DBMCP_DB_PAGE_SIZE in {env_file}:3: database.page_size: must be at least 1"),
-                "DBMCP_DB_READONLY: database.readonly: expected boolean (true/false/1/0/t/f), found string".to_owned(),
+                format!("DBMCP_SOURCE_PAGE_SIZE in {env_file}:3: source.page_size: must be at least 1"),
+                "DBMCP_SOURCE_READONLY: source.readonly: expected boolean (true/false/1/0/t/f), found string"
+                    .to_owned(),
                 "DBMCP_TRANSPORT: transport: expected one of stdio, http".to_owned(),
             ]
         );
@@ -385,8 +395,8 @@ mod tests {
     #[test]
     fn errors_never_echo_values() {
         let errors = Inputs::default()
-            .yaml("database:\n  password: 12345\n  backend: s3cret\n")
-            .env("DBMCP_DB_PORT", "s3cret")
+            .yaml("source:\n  password: 12345\n  backend: s3cret\n")
+            .env("DBMCP_SOURCE_PORT", "s3cret")
             .errors();
         assert_eq!(errors.len(), 3, "{errors:?}");
         assert!(!errors.concat().contains("s3cret") && !errors.concat().contains("12345"));
@@ -404,13 +414,13 @@ mod tests {
 
     #[test]
     fn error_source_is_where_the_value_is() {
-        let inputs = Inputs::default().yaml("database:\n  ssl: 1\n");
+        let inputs = Inputs::default().yaml("source:\n  ssl: 1\n");
         let error = inputs.check().expect_err("invalid");
         assert_eq!(
             error,
             [InputError {
                 from: inputs.file(2, 8),
-                path: "database.ssl".into(),
+                path: "source.ssl".into(),
                 reason: "expected boolean (true/false/1/0/t/f), found integer".into(),
             }]
         );

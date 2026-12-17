@@ -1,4 +1,4 @@
-//! Database connection settings and the backend enum.
+//! Source connection settings and the backend enum.
 
 mod backend;
 mod config;

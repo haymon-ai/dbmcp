@@ -7,7 +7,7 @@ description: Add dbmcp to LM Studio with the one-click install button or in mcp.
 
 The button installs placeholder values; edit them in `mcp.json` afterwards.
 
-<a href="lmstudio://add_mcp?name=dbmcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBoYXltb24tYWkvZGJtY3AiXSwiZW52Ijp7IkRCTUNQX0RCX0JBQ0tFTkQiOiJteXNxbCIsIkRCTUNQX0RCX0hPU1QiOiIxMjcuMC4wLjEiLCJEQk1DUF9EQl9VU0VSIjoicm9vdCIsIkRCTUNQX0RCX1BBU1NXT1JEIjoiY2hhbmdlLW1lIiwiREJNQ1BfREJfTkFNRSI6Im15ZGIifX0%3D"><img src="https://img.shields.io/badge/LM_Studio-Install_Server-4338CA?style=flat-square&logo=lmstudio&logoColor=white" alt="Add to LM Studio" /></a>
+<a href="lmstudio://add_mcp?name=dbmcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBoYXltb24tYWkvZGJtY3AiXSwiZW52Ijp7IkRCTUNQX1NPVVJDRV9CQUNLRU5EIjoibXlzcWwiLCJEQk1DUF9TT1VSQ0VfSE9TVCI6IjEyNy4wLjAuMSIsIkRCTUNQX1NPVVJDRV9VU0VSIjoicm9vdCIsIkRCTUNQX1NPVVJDRV9QQVNTV09SRCI6ImNoYW5nZS1tZSIsIkRCTUNQX1NPVVJDRV9EQVRBQkFTRSI6Im15ZGIifX0%3D"><img src="https://img.shields.io/badge/LM_Studio-Install_Server-4338CA?style=flat-square&logo=lmstudio&logoColor=white" alt="Add to LM Studio" /></a>
 
 It adds this server:
 
@@ -16,11 +16,11 @@ It adds this server:
   "command": "npx",
   "args": ["-y", "@haymon-ai/dbmcp"],
   "env": {
-    "DBMCP_DB_BACKEND": "mysql",
-    "DBMCP_DB_HOST": "127.0.0.1",
-    "DBMCP_DB_USER": "root",
-    "DBMCP_DB_PASSWORD": "change-me",
-    "DBMCP_DB_NAME": "mydb"
+    "DBMCP_SOURCE_BACKEND": "mysql",
+    "DBMCP_SOURCE_HOST": "127.0.0.1",
+    "DBMCP_SOURCE_USER": "root",
+    "DBMCP_SOURCE_PASSWORD": "change-me",
+    "DBMCP_SOURCE_DATABASE": "mydb"
   }
 }
 ```
@@ -36,11 +36,11 @@ Open the **Program** tab, choose **Install → Edit mcp.json**, and add:
       "command": "dbmcp",
       "args": [],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "secret",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "secret",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -54,11 +54,11 @@ Open the **Program** tab, choose **Install → Edit mcp.json**, and add:
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "secret",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "secret",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }

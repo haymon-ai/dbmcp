@@ -4,8 +4,8 @@
 //! user typed; across many processes the shares estimate every setting's.
 
 use dbmcp_types::Config;
-use dbmcp_types::database::Backend;
 use dbmcp_types::privacy::{Category, Mode, Operator};
+use dbmcp_types::source::Backend;
 use opentelemetry::KeyValue;
 
 /// A sampled setting; its spelling is the `dbmcp.config.key` value.
@@ -20,7 +20,7 @@ enum Key {
     PrivacyOperator,
     PrivacyKeySource,
     PrivacyCategories,
-    DatabaseName,
+    SourceDatabase,
     HttpAuth,
 }
 
@@ -36,7 +36,7 @@ impl Key {
         Self::PrivacyOperator,
         Self::PrivacyKeySource,
         Self::PrivacyCategories,
-        Self::DatabaseName,
+        Self::SourceDatabase,
         Self::HttpAuth,
     ];
 
@@ -45,13 +45,13 @@ impl Key {
             Self::PrivacyMode => "privacy.mode",
             Self::PrivacyRules => "privacy.rules",
             Self::PrivacyModel => "privacy.model",
-            Self::Readonly => "database.readonly",
+            Self::Readonly => "source.readonly",
             Self::Ssh => "ssh",
-            Self::Ssl => "database.ssl",
+            Self::Ssl => "source.ssl",
             Self::PrivacyOperator => "privacy.operator",
             Self::PrivacyKeySource => "privacy.key",
             Self::PrivacyCategories => "privacy.categories",
-            Self::DatabaseName => "database.name",
+            Self::SourceDatabase => "source.database",
             Self::HttpAuth => "http.auth",
         }
     }
@@ -66,10 +66,10 @@ impl Key {
             Self::PrivacyModel => {
                 on(privacy.is_some_and(|privacy| privacy.mode == Mode::Full && privacy.model.is_some()))
             }
-            Self::Readonly => on(config.database.readonly),
+            Self::Readonly => on(config.source.readonly),
             Self::Ssh => on(config.ssh.is_some()),
             // SQLite has no TLS; the flag is ignored there.
-            Self::Ssl => on(config.database.ssl && config.database.backend != Backend::Sqlite),
+            Self::Ssl => on(config.source.ssl && config.source.backend != Backend::Sqlite),
             Self::PrivacyOperator => privacy.map_or("none", |privacy| privacy.operator.as_str()),
             Self::PrivacyKeySource => match privacy.filter(|privacy| privacy.operator == Operator::Hash) {
                 None => "none",
@@ -84,8 +84,8 @@ impl Key {
                 Some(Some(set)) if !Category::ALL.iter().all(|category| set.contains(category)) => "subset",
                 Some(_) => "all",
             },
-            Self::DatabaseName => {
-                if config.database.name.is_some() {
+            Self::SourceDatabase => {
+                if config.source.database.is_some() {
                     "pinned"
                 } else {
                     "unpinned"
@@ -120,7 +120,7 @@ mod tests {
 
     use dbmcp_miniglob::Segment;
     use dbmcp_types::privacy::{self, ColumnRule, Entity};
-    use dbmcp_types::{Transport, database, http, ssh, telemetry};
+    use dbmcp_types::{Transport, http, source, ssh, telemetry};
     use secrecy::SecretString;
 
     use super::*;
@@ -128,10 +128,10 @@ mod tests {
     fn config(privacy: Option<privacy::Config>, ssh: bool, ssl: bool, readonly: bool) -> Config {
         Config {
             transport: Transport::Stdio,
-            database: database::Config {
+            source: source::Config {
                 ssl,
                 readonly,
-                ..database::Config::default()
+                ..source::Config::default()
             },
             http: None,
             privacy,
@@ -192,15 +192,15 @@ mod tests {
     #[test]
     fn each_key_reports_its_effective_state() {
         let mut sqlite = config(None, false, true, true);
-        sqlite.database.backend = Backend::Sqlite;
-        sqlite.database.name = Some("/data/app.db".to_owned());
+        sqlite.source.backend = Backend::Sqlite;
+        sqlite.source.database = Some("/data/app.db".to_owned());
         let keyed = privacy::Config {
             key: Some(SecretString::from("k".repeat(32))),
             categories: Some(Category::ALL.to_vec()),
             ..privacy(Mode::Full, true, true)
         };
         let mut pinned = config(Some(keyed), false, false, true);
-        pinned.database.name = Some("shop".to_owned());
+        pinned.source.database = Some("shop".to_owned());
         let masked = privacy::Config {
             operator: Operator::Mask,
             ..privacy(Mode::Rules, true, true)

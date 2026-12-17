@@ -9,9 +9,9 @@ By default, <Dbmcp /> runs in **read-only mode**. This controls which tools the 
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `database.readonly` | `DBMCP_DB_READONLY` | boolean | `true` | Enable read-only mode |
+| `source.readonly` | `DBMCP_SOURCE_READONLY` | boolean | `true` | Enable read-only mode |
 
-> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_DB_READONLY=false` (or `readonly: false` under `database` in the config file) to enable write tools.
+> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_SOURCE_READONLY=false` (or `readonly: false` under `source` in the config file) to enable write tools.
 
 ## Tool-Level Access Control
 
@@ -75,8 +75,8 @@ On MySQL and MariaDB, `read` and `explain` reject executable comments (`/*! ... 
 
 On SQLite and PostgreSQL, `read`, `explain`, and `write` refuse SQL that holds a NUL byte, even inside a comment or a string literal. SQLite stops reading the SQL at a NUL, and the rest of the text would keep the connection busy until a restart; PostgreSQL refuses the whole query. To get a NUL in a value on SQLite, use `char(0)` or `X'00'`. PostgreSQL text cannot hold a NUL; use `bytea` (`'\x00'::bytea`).
 
-`read` and `explain` also refuse every query while a session setting makes the server read quotes and escapes differently from the validator: on MySQL and MariaDB, `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` in `sql_mode` (MariaDB's `sql_mode=ORACLE` includes `ANSI_QUOTES`), or a client charset of `big5`, `cp932`, `gb18030`, `gbk`, or `sjis` (`database.charset`); on PostgreSQL before 19, `standard_conforming_strings = off`. Under such a setting a query the validator reads as one statement can be several to the server, and the later ones could end the read-only transaction. <Dbmcp /> checks the setting on the connection each query runs on, just before the query. To fix the refusal, remove the setting for the database user <Dbmcp /> connects as (for example with `ALTER ROLE … RESET standard_conforming_strings` on PostgreSQL, or a different global `sql_mode` on MySQL), or connect with a charset such as `utf8mb4`.
+`read` and `explain` also refuse every query while a session setting makes the server read quotes and escapes differently from the validator: on MySQL and MariaDB, `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` in `sql_mode` (MariaDB's `sql_mode=ORACLE` includes `ANSI_QUOTES`), or a client charset of `big5`, `cp932`, `gb18030`, `gbk`, or `sjis` (`source.charset`); on PostgreSQL before 19, `standard_conforming_strings = off`. Under such a setting a query the validator reads as one statement can be several to the server, and the later ones could end the read-only transaction. <Dbmcp /> checks the setting on the connection each query runs on, just before the query. To fix the refusal, remove the setting for the database user <Dbmcp /> connects as (for example with `ALTER ROLE … RESET standard_conforming_strings` on PostgreSQL, or a different global `sql_mode` on MySQL), or connect with a charset such as `utf8mb4`.
 
 ## Disabling Read-Only Mode
 
-Read-only mode can be explicitly disabled if you need write access. Set the `DBMCP_DB_READONLY` environment variable to `false`, or `database.readonly: false` in the config file. This makes `write` available to the AI assistant. Only disable read-only mode in environments where you trust the AI assistant to make changes to your data.
+Read-only mode can be explicitly disabled if you need write access. Set the `DBMCP_SOURCE_READONLY` environment variable to `false`, or `source.readonly: false` in the config file. This makes `write` available to the AI assistant. Only disable read-only mode in environments where you trust the AI assistant to make changes to your data.

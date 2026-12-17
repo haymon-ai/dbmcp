@@ -18,7 +18,7 @@ use serde_saphyr::{Location, Spanned};
 use crate::choices;
 use crate::node::Node;
 use crate::rules::{self, Rule};
-use dbmcp_types::database;
+use dbmcp_types::source;
 
 /// Env var naming the YAML config files; a loader input, not a setting.
 pub const CONFIG_FILE_VAR: &str = "DBMCP_CONFIG_FILE";
@@ -35,9 +35,9 @@ pub(crate) const DO_NOT_TRACK_VAR: &str = "DO_NOT_TRACK";
 /// One setting: its dotted YAML key path, env var name, and value kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
-    /// Dotted YAML key path, e.g. `database.host`.
+    /// Dotted YAML key path, e.g. `source.host`.
     pub path: &'static str,
-    /// Env var name, e.g. `DBMCP_DB_HOST`; `None` for a YAML-only setting.
+    /// Env var name, e.g. `DBMCP_SOURCE_HOST`; `None` for a YAML-only setting.
     pub env: Option<&'static str>,
     /// How the value is cast and checked.
     pub kind: Kind,
@@ -379,7 +379,7 @@ const fn choice(choices: &'static [&'static str]) -> Kind {
 
 const TRANSPORT_NAMES: [&str; choices::TRANSPORT.len()] = names(choices::TRANSPORT);
 const LOG_LEVEL_NAMES: [&str; choices::LOG_LEVEL.len()] = names(choices::LOG_LEVEL);
-const DB_BACKEND_NAMES: [&str; choices::DB_BACKEND.len()] = names(choices::DB_BACKEND);
+const SOURCE_BACKEND_NAMES: [&str; choices::SOURCE_BACKEND.len()] = names(choices::SOURCE_BACKEND);
 pub(crate) const PRIVACY_OPERATOR_NAMES: [&str; choices::PRIVACY_OPERATOR.len()] = names(choices::PRIVACY_OPERATOR);
 const PRIVACY_MODE_NAMES: [&str; choices::PRIVACY_MODE.len()] = names(choices::PRIVACY_MODE);
 const PRIVACY_CATEGORY_NAMES: [&str; choices::PRIVACY_CATEGORY.len()] = names(choices::PRIVACY_CATEGORY);
@@ -413,68 +413,70 @@ const fn yaml_only(path: &'static str, kind: Kind) -> Setting {
 pub const TRANSPORT: Setting = setting("transport", "DBMCP_TRANSPORT", choice(&TRANSPORT_NAMES));
 /// `log_level` / `DBMCP_LOG_LEVEL`.
 pub const LOG_LEVEL: Setting = setting("log_level", "DBMCP_LOG_LEVEL", choice(&LOG_LEVEL_NAMES));
-/// `database.backend` / `DBMCP_DB_BACKEND`.
-pub const DB_BACKEND: Setting = setting("database.backend", "DBMCP_DB_BACKEND", choice(&DB_BACKEND_NAMES));
-/// `database.host` / `DBMCP_DB_HOST`.
-pub const DB_HOST: Setting = setting("database.host", "DBMCP_DB_HOST", Kind::Text);
-/// `database.port` / `DBMCP_DB_PORT`.
-pub const DB_PORT: Setting = setting("database.port", "DBMCP_DB_PORT", int(0, u16::MAX as u64));
-/// `database.user` / `DBMCP_DB_USER`.
-pub const DB_USER: Setting = setting("database.user", "DBMCP_DB_USER", Kind::Text);
-/// `database.password` / `DBMCP_DB_PASSWORD`.
-pub const DB_PASSWORD: Setting = setting("database.password", "DBMCP_DB_PASSWORD", Kind::Text);
-/// `database.name` / `DBMCP_DB_NAME`.
-pub const DB_NAME: Setting = setting("database.name", "DBMCP_DB_NAME", Kind::Text);
-/// `database.charset` / `DBMCP_DB_CHARSET`.
-pub const DB_CHARSET: Setting = setting("database.charset", "DBMCP_DB_CHARSET", Kind::Text);
-/// `database.ssl` / `DBMCP_DB_SSL`.
-pub const DB_SSL: Setting = setting("database.ssl", "DBMCP_DB_SSL", Kind::Bool);
-/// `database.ssl_ca` / `DBMCP_DB_SSL_CA`.
-pub const DB_SSL_CA: Setting = setting("database.ssl_ca", "DBMCP_DB_SSL_CA", FILE_PATH);
-/// `database.ssl_cert` / `DBMCP_DB_SSL_CERT`.
-pub const DB_SSL_CERT: Setting = setting("database.ssl_cert", "DBMCP_DB_SSL_CERT", FILE_PATH);
-/// `database.ssl_key` / `DBMCP_DB_SSL_KEY`.
-pub const DB_SSL_KEY: Setting = setting("database.ssl_key", "DBMCP_DB_SSL_KEY", FILE_PATH);
-/// `database.ssl_verify_cert` / `DBMCP_DB_SSL_VERIFY_CERT`.
-pub const DB_SSL_VERIFY_CERT: Setting = setting("database.ssl_verify_cert", "DBMCP_DB_SSL_VERIFY_CERT", Kind::Bool);
-/// `database.readonly` / `DBMCP_DB_READONLY`.
-pub const DB_READONLY: Setting = setting("database.readonly", "DBMCP_DB_READONLY", Kind::Bool);
-/// `database.max_pool_size` / `DBMCP_DB_MAX_POOL_SIZE`.
-pub const DB_MAX_POOL_SIZE: Setting = setting(
-    "database.max_pool_size",
-    "DBMCP_DB_MAX_POOL_SIZE",
+/// `source.backend` / `DBMCP_SOURCE_BACKEND`.
+pub const SOURCE_BACKEND: Setting = setting("source.backend", "DBMCP_SOURCE_BACKEND", choice(&SOURCE_BACKEND_NAMES));
+/// `source.host` / `DBMCP_SOURCE_HOST`.
+pub const SOURCE_HOST: Setting = setting("source.host", "DBMCP_SOURCE_HOST", Kind::Text);
+/// `source.port` / `DBMCP_SOURCE_PORT`.
+pub const SOURCE_PORT: Setting = setting("source.port", "DBMCP_SOURCE_PORT", int(0, u16::MAX as u64));
+/// `source.user` / `DBMCP_SOURCE_USER`.
+pub const SOURCE_USER: Setting = setting("source.user", "DBMCP_SOURCE_USER", Kind::Text);
+/// `source.password` / `DBMCP_SOURCE_PASSWORD`.
+pub const SOURCE_PASSWORD: Setting = setting("source.password", "DBMCP_SOURCE_PASSWORD", Kind::Text);
+/// `source.database` / `DBMCP_SOURCE_DATABASE`.
+pub const SOURCE_DATABASE: Setting = setting("source.database", "DBMCP_SOURCE_DATABASE", Kind::Text);
+/// `source.charset` / `DBMCP_SOURCE_CHARSET`.
+pub const SOURCE_CHARSET: Setting = setting("source.charset", "DBMCP_SOURCE_CHARSET", Kind::Text);
+/// `source.ssl` / `DBMCP_SOURCE_SSL`.
+pub const SOURCE_SSL: Setting = setting("source.ssl", "DBMCP_SOURCE_SSL", Kind::Bool);
+/// `source.ssl_ca` / `DBMCP_SOURCE_SSL_CA`.
+pub const SOURCE_SSL_CA: Setting = setting("source.ssl_ca", "DBMCP_SOURCE_SSL_CA", FILE_PATH);
+/// `source.ssl_cert` / `DBMCP_SOURCE_SSL_CERT`.
+pub const SOURCE_SSL_CERT: Setting = setting("source.ssl_cert", "DBMCP_SOURCE_SSL_CERT", FILE_PATH);
+/// `source.ssl_key` / `DBMCP_SOURCE_SSL_KEY`.
+pub const SOURCE_SSL_KEY: Setting = setting("source.ssl_key", "DBMCP_SOURCE_SSL_KEY", FILE_PATH);
+/// `source.ssl_verify_cert` / `DBMCP_SOURCE_SSL_VERIFY_CERT`.
+pub const SOURCE_SSL_VERIFY_CERT: Setting =
+    setting("source.ssl_verify_cert", "DBMCP_SOURCE_SSL_VERIFY_CERT", Kind::Bool);
+/// `source.readonly` / `DBMCP_SOURCE_READONLY`.
+pub const SOURCE_READONLY: Setting = setting("source.readonly", "DBMCP_SOURCE_READONLY", Kind::Bool);
+/// `source.max_pool_size` / `DBMCP_SOURCE_MAX_POOL_SIZE`.
+pub const SOURCE_MAX_POOL_SIZE: Setting = setting(
+    "source.max_pool_size",
+    "DBMCP_SOURCE_MAX_POOL_SIZE",
     int(1, u32::MAX as u64),
 );
-/// `database.connection_timeout` / `DBMCP_DB_CONNECTION_TIMEOUT`.
-pub const DB_CONNECTION_TIMEOUT: Setting = setting(
-    "database.connection_timeout",
-    "DBMCP_DB_CONNECTION_TIMEOUT",
+/// `source.connection_timeout` / `DBMCP_SOURCE_CONNECTION_TIMEOUT`.
+pub const SOURCE_CONNECTION_TIMEOUT: Setting = setting(
+    "source.connection_timeout",
+    "DBMCP_SOURCE_CONNECTION_TIMEOUT",
     int(1, u64::MAX),
 );
-/// `database.query_timeout` / `DBMCP_DB_QUERY_TIMEOUT`.
-pub const DB_QUERY_TIMEOUT: Setting = setting("database.query_timeout", "DBMCP_DB_QUERY_TIMEOUT", int(0, u64::MAX));
-/// `database.max_query_timeout` / `DBMCP_DB_MAX_QUERY_TIMEOUT`.
-pub const DB_MAX_QUERY_TIMEOUT: Setting = setting(
-    "database.max_query_timeout",
-    "DBMCP_DB_MAX_QUERY_TIMEOUT",
+/// `source.query_timeout` / `DBMCP_SOURCE_QUERY_TIMEOUT`.
+pub const SOURCE_QUERY_TIMEOUT: Setting =
+    setting("source.query_timeout", "DBMCP_SOURCE_QUERY_TIMEOUT", int(0, u64::MAX));
+/// `source.max_query_timeout` / `DBMCP_SOURCE_MAX_QUERY_TIMEOUT`.
+pub const SOURCE_MAX_QUERY_TIMEOUT: Setting = setting(
+    "source.max_query_timeout",
+    "DBMCP_SOURCE_MAX_QUERY_TIMEOUT",
     int(0, u64::MAX),
 );
-/// `database.page_size` / `DBMCP_DB_PAGE_SIZE`.
-pub const DB_PAGE_SIZE: Setting = setting(
-    "database.page_size",
-    "DBMCP_DB_PAGE_SIZE",
-    int(1, database::Config::MAX_PAGE_SIZE as u64),
+/// `source.page_size` / `DBMCP_SOURCE_PAGE_SIZE`.
+pub const SOURCE_PAGE_SIZE: Setting = setting(
+    "source.page_size",
+    "DBMCP_SOURCE_PAGE_SIZE",
+    int(1, source::Config::MAX_PAGE_SIZE as u64),
 );
-/// `database.max_cell_chars` / `DBMCP_DB_MAX_CELL_CHARS`.
-pub const DB_MAX_CELL_CHARS: Setting = setting(
-    "database.max_cell_chars",
-    "DBMCP_DB_MAX_CELL_CHARS",
+/// `source.max_cell_chars` / `DBMCP_SOURCE_MAX_CELL_CHARS`.
+pub const SOURCE_MAX_CELL_CHARS: Setting = setting(
+    "source.max_cell_chars",
+    "DBMCP_SOURCE_MAX_CELL_CHARS",
     int(0, usize::MAX as u64),
 );
-/// `database.max_response_chars` / `DBMCP_DB_MAX_RESPONSE_CHARS`.
-pub const DB_MAX_RESPONSE_CHARS: Setting = setting(
-    "database.max_response_chars",
-    "DBMCP_DB_MAX_RESPONSE_CHARS",
+/// `source.max_response_chars` / `DBMCP_SOURCE_MAX_RESPONSE_CHARS`.
+pub const SOURCE_MAX_RESPONSE_CHARS: Setting = setting(
+    "source.max_response_chars",
+    "DBMCP_SOURCE_MAX_RESPONSE_CHARS",
     int(0, usize::MAX as u64),
 );
 /// `http.host` / `DBMCP_HTTP_HOST`.
@@ -562,26 +564,26 @@ pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
 pub const SETTINGS: &[Setting] = &[
     TRANSPORT,
     LOG_LEVEL,
-    DB_BACKEND,
-    DB_HOST,
-    DB_PORT,
-    DB_USER,
-    DB_PASSWORD,
-    DB_NAME,
-    DB_CHARSET,
-    DB_SSL,
-    DB_SSL_CA,
-    DB_SSL_CERT,
-    DB_SSL_KEY,
-    DB_SSL_VERIFY_CERT,
-    DB_READONLY,
-    DB_MAX_POOL_SIZE,
-    DB_CONNECTION_TIMEOUT,
-    DB_QUERY_TIMEOUT,
-    DB_MAX_QUERY_TIMEOUT,
-    DB_PAGE_SIZE,
-    DB_MAX_CELL_CHARS,
-    DB_MAX_RESPONSE_CHARS,
+    SOURCE_BACKEND,
+    SOURCE_HOST,
+    SOURCE_PORT,
+    SOURCE_USER,
+    SOURCE_PASSWORD,
+    SOURCE_DATABASE,
+    SOURCE_CHARSET,
+    SOURCE_SSL,
+    SOURCE_SSL_CA,
+    SOURCE_SSL_CERT,
+    SOURCE_SSL_KEY,
+    SOURCE_SSL_VERIFY_CERT,
+    SOURCE_READONLY,
+    SOURCE_MAX_POOL_SIZE,
+    SOURCE_CONNECTION_TIMEOUT,
+    SOURCE_QUERY_TIMEOUT,
+    SOURCE_MAX_QUERY_TIMEOUT,
+    SOURCE_PAGE_SIZE,
+    SOURCE_MAX_CELL_CHARS,
+    SOURCE_MAX_RESPONSE_CHARS,
     HTTP_HOST,
     HTTP_PORT,
     HTTP_ALLOWED_ORIGINS,

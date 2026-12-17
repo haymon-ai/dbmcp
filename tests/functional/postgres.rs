@@ -17,25 +17,25 @@ use dbmcp_postgres::{PostgresSource, ToolError};
 use dbmcp_source::types::{Detail, ExplainRequest, ReadRequest, WriteRequest};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use indexmap::IndexMap;
 use serde_json::Value;
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
-fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
+fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
     let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
+        readonly: source.readonly,
+        pinned: source.database.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    PostgresSource::new(database, privacy, mode)
+    PostgresSource::new(source, privacy, mode)
 }
 
 /// Reads the server's `server_version_num`, for example `180001`.
 async fn server_version_num() -> i64 {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
+    let response = source(true, true, source::Config::DEFAULT_PAGE_SIZE)
         .read(
             ReadRequest {
                 query: "SELECT current_setting('server_version_num')::int AS v".into(),
@@ -48,33 +48,33 @@ async fn server_version_num() -> i64 {
     response.rows[0]["v"].as_i64().expect("server_version_num is a number")
 }
 
-fn base_db_config(readonly: bool) -> database::Config {
-    database::Config {
-        backend: database::Backend::Postgres,
-        host: std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-        port: std::env::var("DBMCP_DB_PORT")
+fn base_db_config(readonly: bool) -> source::Config {
+    source::Config {
+        backend: source::Backend::Postgres,
+        host: std::env::var("DBMCP_SOURCE_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+        port: std::env::var("DBMCP_SOURCE_PORT")
             .ok()
             .and_then(|p| p.parse().ok())
             .unwrap_or(5432),
-        user: std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| "postgres".into()),
-        password: std::env::var("DBMCP_DB_PASSWORD").ok().map(Into::into),
-        name: Some("app".into()),
+        user: std::env::var("DBMCP_SOURCE_USER").unwrap_or_else(|_| "postgres".into()),
+        password: std::env::var("DBMCP_SOURCE_PASSWORD").ok().map(Into::into),
+        database: Some("app".into()),
         readonly,
-        ..database::Config::default()
+        ..source::Config::default()
     }
 }
 
 /// Builds a source; a pinned one serves `app` and refuses any other database.
 fn source(readonly: bool, pinned: bool, page_size: u16) -> PostgresSource {
-    source_with(&database::Config {
+    source_with(&source::Config {
         page_size,
-        name: pinned.then(|| "app".into()),
+        database: pinned.then(|| "app".into()),
         ..base_db_config(readonly)
     })
 }
 
-fn source_with(database: &database::Config) -> PostgresSource {
-    new_source(database, Privacy::default())
+fn source_with(source: &source::Config) -> PostgresSource {
+    new_source(source, Privacy::default())
 }
 
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
@@ -84,7 +84,7 @@ fn slow_sql(marker: &str) -> String {
 
 /// Polls a second connection until no statement tagged `marker` runs.
 async fn assert_statement_gone(marker: &str) {
-    let observer = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let observer = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let sql = format!(
         "SELECT count(*) AS n FROM pg_stat_activity \
          WHERE query LIKE '%{marker}%' AND state = 'active' AND pid <> pg_backend_pid()"
@@ -131,8 +131,8 @@ async fn session_timeout(source: &PostgresSource) -> u64 {
 }
 
 /// Returns a size-1 pool config with the given query timeout.
-fn single_connection_config(query_timeout: u64) -> database::Config {
-    database::Config {
+fn single_connection_config(query_timeout: u64) -> source::Config {
+    source::Config {
         query_timeout,
         max_pool_size: 1,
         connection_timeout: Some(5),
@@ -167,7 +167,7 @@ async fn assert_timed_out<T>(source: &PostgresSource, result: Result<T, ToolErro
 
 #[tokio::test]
 async fn test_write_query_insert_and_verify() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     source
         .write(
@@ -208,7 +208,7 @@ async fn test_write_query_insert_and_verify() {
 
 #[tokio::test]
 async fn test_write_query_update() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     source
         .write(
@@ -257,7 +257,7 @@ async fn test_write_query_update() {
 
 #[tokio::test]
 async fn test_write_query_delete() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     source
         .write(
@@ -295,7 +295,7 @@ async fn test_write_query_delete() {
 
 #[tokio::test]
 async fn test_lists_databases() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(
@@ -314,7 +314,7 @@ async fn test_lists_databases() {
 
 #[tokio::test]
 async fn test_lists_tables() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(ObjectsRequest::default(), Some("app".into()))
@@ -332,7 +332,7 @@ async fn test_lists_tables() {
 
 #[tokio::test]
 async fn test_executes_sql() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -381,7 +381,7 @@ async fn assert_nul_refused(source: &PostgresSource, query: &str) {
 
 #[tokio::test]
 async fn nul_byte_is_refused_and_connection_stays_usable() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 1,
         ..base_db_config(false)
     });
@@ -433,7 +433,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         user: role.into(),
         password: Some(password.into()),
         ..base_db_config(true)
@@ -480,7 +480,7 @@ async fn read_and_explain_refuse_while_standard_conforming_strings_is_off() {
 
 #[tokio::test]
 async fn read_refuses_unsafe_sql() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     for (sql, db, expected) in [
         (
             "INSERT INTO users (name, email) VALUES ('Hacker', 'hack@evil.com')",
@@ -517,7 +517,7 @@ async fn read_refuses_unsafe_sql() {
 
 #[tokio::test]
 async fn test_lists_tables_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(ObjectsRequest::default(), Some("analytics".into()))
@@ -537,7 +537,7 @@ async fn test_lists_tables_cross_database() {
 
 #[tokio::test]
 async fn test_executes_sql_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -554,7 +554,7 @@ async fn test_executes_sql_cross_database() {
 
 #[tokio::test]
 async fn test_lists_databases_includes_cross_db() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(
@@ -576,7 +576,7 @@ async fn test_lists_databases_includes_cross_db() {
 
 #[tokio::test]
 async fn test_returns_error_for_nonexistent_database() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(ObjectsRequest::default(), Some("nonexistent_db_xyz".into()))
@@ -587,7 +587,7 @@ async fn test_returns_error_for_nonexistent_database() {
 
 #[tokio::test]
 async fn test_uses_default_pool_for_matching_database() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(ObjectsRequest::default(), Some("app".into()))
@@ -634,7 +634,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
         )
         .await
         .expect("set role timeout");
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         user: role.into(),
         password: Some(password.into()),
         ..single_connection_config(0)
@@ -664,7 +664,7 @@ async fn test_server_timeout_mapped_under_zero() {
 
 #[tokio::test]
 async fn test_session_timeout_set_from_query_timeout() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 3,
         ..base_db_config(true)
     });
@@ -675,7 +675,7 @@ async fn test_session_timeout_set_from_query_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_sets_session_timeout() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -701,7 +701,7 @@ async fn test_read_query_timeout_sets_session_timeout() {
 
 #[tokio::test]
 async fn test_read_query_timeout_above_cap_is_rejected() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -722,7 +722,7 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_explain_query_timeout_raises_the_limit() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 1,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -755,7 +755,7 @@ async fn test_explain_query_timeout_raises_the_limit() {
 
 #[tokio::test]
 async fn test_explain_query_timeout_above_cap_is_rejected() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 3,
         max_query_timeout: 10,
         ..base_db_config(true)
@@ -776,7 +776,7 @@ async fn test_explain_query_timeout_above_cap_is_rejected() {
 
 #[tokio::test]
 async fn test_query_timeout_zero_leaves_server_defaults() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 0,
         ..base_db_config(true)
     });
@@ -828,7 +828,7 @@ async fn test_server_timeout_stops_slow_write() {
 
 #[tokio::test]
 async fn test_explain_query_select() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -846,7 +846,7 @@ async fn test_explain_query_select() {
 
 #[tokio::test]
 async fn test_explain_query_analyze() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -866,7 +866,7 @@ async fn test_explain_query_analyze() {
 #[tokio::test]
 async fn test_explain_query_analyze_write_blocked() {
     for readonly in [true, false] {
-        let response = source(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
+        let response = source(readonly, true, source::Config::DEFAULT_PAGE_SIZE)
             .explain(
                 ExplainRequest {
                     query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
@@ -885,7 +885,7 @@ async fn test_explain_query_analyze_write_blocked() {
 
 #[tokio::test]
 async fn test_explain_query_plain_write_allowed() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -906,7 +906,7 @@ async fn test_explain_query_plain_write_allowed() {
 
 #[tokio::test]
 async fn test_explain_query_multi_statement_blocked_readonly() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -941,7 +941,7 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
 
 #[tokio::test]
 async fn test_explain_query_invalid_query() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -957,7 +957,7 @@ async fn test_explain_query_invalid_query() {
 
 #[tokio::test]
 async fn test_list_tables_omitted_database_falls_back_to_default() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .objects(ObjectsRequest::default(), None)
@@ -972,7 +972,7 @@ async fn test_list_tables_omitted_database_falls_back_to_default() {
 
 #[tokio::test]
 async fn test_read_query_explain_analyze_write_blocked() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     for sql in [
         "EXPLAIN ANALYZE DELETE FROM users WHERE id < 0",
         "EXPLAIN (ANALYZE) UPDATE users SET name = name WHERE id < 0",
@@ -1001,7 +1001,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
 
 #[tokio::test]
 async fn test_read_query_explain_select_allowed() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -1018,7 +1018,7 @@ async fn test_read_query_explain_select_allowed() {
 
 #[tokio::test]
 async fn test_read_query_dangerous_functions_blocked() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     for sql in [
         "SELECT pg_read_file('/etc/passwd')",
         "SELECT * FROM pg_ls_dir('/')",
@@ -1044,7 +1044,7 @@ async fn test_read_query_dangerous_functions_blocked() {
 
 #[tokio::test]
 async fn test_write_query_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     source
         .write(
@@ -1083,7 +1083,7 @@ async fn test_write_query_cross_database() {
 
 #[tokio::test]
 async fn test_explain_query_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -1101,7 +1101,7 @@ async fn test_explain_query_cross_database() {
 
 #[tokio::test]
 async fn test_read_query_with_comments() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -1119,7 +1119,7 @@ async fn test_read_query_with_comments() {
 
 #[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_readonly() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .explain(
@@ -1141,7 +1141,7 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
 
 #[tokio::test]
 async fn test_write_query_invalid_sql() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .write(
@@ -1156,7 +1156,7 @@ async fn test_write_query_invalid_sql() {
 
 #[tokio::test]
 async fn test_read_query_with_line_comment() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -1174,7 +1174,7 @@ async fn test_read_query_with_line_comment() {
 
 #[tokio::test]
 async fn test_read_query_control_char_database_name_rejected() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let result = source
         .read(
             ReadRequest {
@@ -1189,7 +1189,7 @@ async fn test_read_query_control_char_database_name_rejected() {
 
 #[tokio::test]
 async fn test_list_tables_control_char_database_rejected() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let result = source
         .objects(ObjectsRequest::default(), Some("test\x00db".into()))
         .await;
@@ -1224,7 +1224,7 @@ async fn collect_all_paged(source: &PostgresSource) -> Vec<String> {
 #[tokio::test]
 async fn test_list_tables_pagination_traverses_pages() {
     let source_paged = source(false, true, 2);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source_full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let collected = collect_all_paged(&source_paged).await;
 
@@ -1278,7 +1278,7 @@ async fn collect_all_paged_databases(source: &PostgresSource) -> Vec<String> {
 #[tokio::test]
 async fn test_list_databases_pagination_traverses_pages() {
     let source_paged = source(false, false, 1);
-    let source_full = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source_full = source(false, false, source::Config::DEFAULT_PAGE_SIZE);
 
     let collected = collect_all_paged_databases(&source_paged).await;
 
@@ -1349,7 +1349,7 @@ async fn collect_all_paged_read_query(source: &PostgresSource, query: &str) -> V
 #[tokio::test]
 async fn test_read_query_pagination_traverses_pages() {
     let source_paged = source(false, true, 2);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source_full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let query = "SELECT id FROM users ORDER BY id";
 
     let collected = collect_all_paged_read_query(&source_paged, query).await;
@@ -1476,7 +1476,7 @@ async fn test_read_query_non_select_explain_single_page() {
 async fn test_read_query_returns_non_null_temporal_columns() {
     // Feature 038: PG temporal columns must round-trip as RFC 3339 strings,
     // with TIMESTAMPTZ normalized to UTC and emitted with a trailing Z.
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
         .read(
@@ -1505,7 +1505,7 @@ async fn test_read_query_returns_non_null_temporal_columns() {
 
 #[tokio::test]
 async fn test_list_views_returns_seeded_views() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -1530,7 +1530,7 @@ async fn test_list_views_returns_seeded_views() {
 
 #[tokio::test]
 async fn test_list_views_excludes_base_tables() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -1553,7 +1553,7 @@ async fn test_list_views_excludes_base_tables() {
 
 #[tokio::test]
 async fn test_list_views_empty_for_view_less_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, false, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -1575,7 +1575,7 @@ async fn test_list_views_empty_for_view_less_database() {
 #[tokio::test]
 async fn test_list_views_pagination_traverses_pages() {
     let source_paged = source(false, true, 1);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source_full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
@@ -1649,7 +1649,7 @@ async fn list_views_detailed(source: &PostgresSource, search: Option<&str>) -> I
 
 #[tokio::test]
 async fn test_list_views_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_views_brief(&source, Some("active")).await;
     assert_eq!(
         names,
@@ -1660,7 +1660,7 @@ async fn test_list_views_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_views_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let lower = list_views_brief(&source, Some("active")).await;
     let upper = list_views_brief(&source, Some("ACTIVE")).await;
     assert_eq!(lower, upper, "ILIKE must be case-insensitive");
@@ -1668,14 +1668,14 @@ async fn test_list_views_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_views_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_views_brief(&source, Some("nonexistent_view_xyz")).await;
     assert!(names.is_empty(), "no match must return empty array, got {names:?}");
 }
 
 #[tokio::test]
 async fn test_list_views_search_supports_wildcard_semantics() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // `%` matches any sequence — `active%users` matches `active_users` only.
     let percent = list_views_brief(&source, Some("active%users")).await;
     assert_eq!(
@@ -1693,7 +1693,7 @@ async fn test_list_views_search_supports_wildcard_semantics() {
 
 #[tokio::test]
 async fn test_list_views_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
@@ -1716,7 +1716,7 @@ async fn test_list_views_search_sql_meta_payloads_are_safe() {
 #[tokio::test]
 async fn test_list_views_search_paginates_filtered_results() {
     let paged = source(false, true, 1);
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
@@ -1758,7 +1758,7 @@ async fn test_list_views_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_views_excludes_materialized_views_and_system_schemas() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let all = list_views_brief(&source, None).await;
     // Materialized views must not appear.
     assert!(
@@ -1779,7 +1779,7 @@ async fn test_list_views_excludes_materialized_views_and_system_schemas() {
 
 #[tokio::test]
 async fn test_list_views_detailed_returns_full_metadata_for_active_users() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("active_users")).await;
     let entry = map
         .get("active_users")
@@ -1808,7 +1808,7 @@ async fn test_list_views_detailed_returns_full_metadata_for_active_users() {
 
 #[tokio::test]
 async fn test_list_views_detailed_no_comment_yields_null_description() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("active_orders")).await;
     let entry = map.get("active_orders").expect("active_orders entry");
     assert_eq!(
@@ -1820,7 +1820,7 @@ async fn test_list_views_detailed_no_comment_yields_null_description() {
 
 #[tokio::test]
 async fn test_list_views_detailed_owner_reflects_alter_view_owner() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("archived_orders")).await;
     let entry = map.get("archived_orders").expect("archived_orders entry");
     assert_eq!(
@@ -1832,7 +1832,7 @@ async fn test_list_views_detailed_owner_reflects_alter_view_owner() {
 
 #[tokio::test]
 async fn test_list_views_detailed_definition_round_trip_multiline() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("user_order_summary")).await;
     let entry = map.get("user_order_summary").expect("user_order_summary entry");
     let definition = entry["definition"].as_str().expect("definition string");
@@ -1849,7 +1849,7 @@ async fn test_list_views_detailed_definition_round_trip_multiline() {
 
 #[tokio::test]
 async fn test_list_views_detailed_definition_round_trip_quote() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("audit_log")).await;
     let entry = map.get("audit_log").expect("audit_log entry");
     let definition = entry["definition"].as_str().expect("definition string");
@@ -1861,7 +1861,7 @@ async fn test_list_views_detailed_definition_round_trip_quote() {
 
 #[tokio::test]
 async fn test_list_views_detailed_with_search_only_includes_filtered() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("active")).await;
     let keys: Vec<&str> = map.keys().map(String::as_str).collect();
     assert_eq!(
@@ -1904,14 +1904,14 @@ async fn test_list_views_detailed_paginates() {
         }
     }
     // Brief and detailed pagination must traverse the same row sequence.
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let brief = list_views_brief(&full, None).await;
     assert_eq!(all, brief, "detailed pagination must match brief order/keys");
 }
 
 #[tokio::test]
 async fn test_list_views_detailed_omits_value_fields() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, Some("active_users")).await;
     let entry = map.get("active_users").expect("active_users entry");
     let object = entry.as_object().expect("entry must be object");
@@ -1938,7 +1938,7 @@ async fn test_list_views_detailed_omits_value_fields() {
 
 #[tokio::test]
 async fn test_list_views_detailed_excludes_materialized_views() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_views_detailed(&source, None).await;
     assert!(
         !map.contains_key("mv_recent_orders"),
@@ -1954,7 +1954,7 @@ async fn test_list_views_detailed_excludes_materialized_views() {
 
 #[tokio::test]
 async fn test_list_triggers_returns_seeded_triggers() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -1979,7 +1979,7 @@ async fn test_list_triggers_returns_seeded_triggers() {
 
 #[tokio::test]
 async fn test_list_triggers_excludes_internal_triggers() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2003,7 +2003,7 @@ async fn test_list_triggers_excludes_internal_triggers() {
 
 #[tokio::test]
 async fn test_list_triggers_empty_for_trigger_less_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, false, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2021,7 +2021,7 @@ async fn test_list_triggers_empty_for_trigger_less_database() {
 
 #[tokio::test]
 async fn test_list_triggers_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2040,7 +2040,7 @@ async fn test_list_triggers_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_triggers_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let upper = source
         .objects(
             ObjectsRequest {
@@ -2068,7 +2068,7 @@ async fn test_list_triggers_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_triggers_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2090,7 +2090,7 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
     // Mirrors the `listTables` contract: ILIKE wildcards (`%`, `_`) are exposed
     // as pattern semantics. `%audit%` and the implicit `%term%` produce the
     // same match set.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let plain = source
         .objects(
             ObjectsRequest {
@@ -2118,7 +2118,7 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
 
 #[tokio::test]
 async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let response = source
             .objects(
@@ -2165,7 +2165,7 @@ async fn test_list_triggers_search_paginates_filtered_results() {
         }
     }
 
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
+    let single = source(true, true, source::Config::DEFAULT_PAGE_SIZE)
         .objects(
             ObjectsRequest {
                 kind: ObjectKind::Trigger,
@@ -2185,7 +2185,7 @@ async fn test_list_triggers_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_returns_full_metadata_for_orders_audit() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2220,7 +2220,7 @@ async fn test_list_triggers_detailed_returns_full_metadata_for_orders_audit() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_disabled_status() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2243,7 +2243,7 @@ async fn test_list_triggers_detailed_disabled_status() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_partitioned_parent() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2266,7 +2266,7 @@ async fn test_list_triggers_detailed_partitioned_parent() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_with_search_only_includes_filtered() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2314,7 +2314,7 @@ async fn test_list_triggers_detailed_paginates() {
         }
     }
 
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
+    let single = source(true, true, source::Config::DEFAULT_PAGE_SIZE)
         .objects(
             ObjectsRequest {
                 kind: ObjectKind::Trigger,
@@ -2333,7 +2333,7 @@ async fn test_list_triggers_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_internal_triggers_excluded() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2356,7 +2356,7 @@ async fn test_list_triggers_detailed_internal_triggers_excluded() {
 
 #[tokio::test]
 async fn test_list_functions_returns_seeded_functions() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2419,7 +2419,7 @@ async fn list_functions_detailed(
 
 #[tokio::test]
 async fn test_list_functions_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_functions_brief(&source, Some("calc_order")).await;
     assert_eq!(
         names,
@@ -2434,7 +2434,7 @@ async fn test_list_functions_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_functions_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let lower = list_functions_brief(&source, Some("calc_order")).await;
     let upper = list_functions_brief(&source, Some("CALC_ORDER")).await;
     assert_eq!(lower, upper);
@@ -2442,7 +2442,7 @@ async fn test_list_functions_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_functions_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2464,7 +2464,7 @@ async fn test_list_functions_search_supports_wildcard_semantics() {
     // starting with `c` then any char then `lc` — i.e. matches `calc` in every
     // calc_* seeded function. A literal-substring contract would match nothing
     // (no function contains the four characters `c`, `_`, `l`, `c` in order).
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_functions_brief(&source, Some("c_lc")).await;
     assert!(
         !names.is_empty(),
@@ -2478,7 +2478,7 @@ async fn test_list_functions_search_supports_wildcard_semantics() {
 
 #[tokio::test]
 async fn test_list_functions_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let response = source
             .objects(
@@ -2523,7 +2523,7 @@ async fn test_list_functions_search_paginates_filtered_results() {
         }
     }
     let single = list_functions_brief(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        &source(true, true, source::Config::DEFAULT_PAGE_SIZE),
         Some("calc_order"),
     )
     .await;
@@ -2532,7 +2532,7 @@ async fn test_list_functions_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // Aggregate sum_demo (prokind='a') and the procedures (prokind='p') must not appear.
     for name in ["sum_demo", "noop_proc", "archive_user", "touch_post"] {
         let hits = list_functions_brief(&source, Some(name)).await;
@@ -2542,7 +2542,7 @@ async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_returns_full_metadata_for_calc_order_subtotal() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "calc_order_subtotal").await;
     let key = "calc_order_subtotal(order_id integer)";
     let entry = detailed
@@ -2568,7 +2568,7 @@ async fn test_list_functions_detailed_returns_full_metadata_for_calc_order_subto
 
 #[tokio::test]
 async fn test_list_functions_detailed_volatile_plpgsql() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "audit_user_login").await;
     let entry = detailed.values().next().expect("audit_user_login entry");
     assert_eq!(entry["language"], "plpgsql");
@@ -2578,7 +2578,7 @@ async fn test_list_functions_detailed_volatile_plpgsql() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_security_definer() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "elevate_user").await;
     let entry = detailed.values().next().expect("elevate_user entry");
     assert_eq!(entry["security"], "DEFINER");
@@ -2587,7 +2587,7 @@ async fn test_list_functions_detailed_security_definer() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_parallel_safety_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "ratelimit_check").await;
     let entry = detailed.values().next().expect("ratelimit_check entry");
     assert_eq!(entry["parallelSafety"], "SAFE");
@@ -2596,7 +2596,7 @@ async fn test_list_functions_detailed_parallel_safety_safe() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_no_comment_yields_null_description() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "tmp_helper").await;
     let entry = detailed.get("tmp_helper()").expect("no-arg key");
     assert_eq!(entry["arguments"], "");
@@ -2609,7 +2609,7 @@ async fn test_list_functions_detailed_no_comment_yields_null_description() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_multi_arg_signature() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "multi_arg_demo").await;
     let entry = detailed.values().next().expect("multi_arg_demo entry");
     let args = entry["arguments"].as_str().expect("arguments string");
@@ -2620,7 +2620,7 @@ async fn test_list_functions_detailed_multi_arg_signature() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_overload_disambiguation() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "calc_order_total").await;
     let keys: Vec<&str> = detailed.keys().map(String::as_str).collect();
     assert!(
@@ -2636,7 +2636,7 @@ async fn test_list_functions_detailed_overload_disambiguation() {
 
 #[tokio::test]
 async fn test_list_functions_detailed_with_search_only_includes_filtered() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_functions_detailed(&source, "calc_order").await;
     let keys: Vec<&str> = detailed.keys().map(String::as_str).collect();
     for excluded in [
@@ -2688,7 +2688,7 @@ async fn test_list_functions_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_procedures_returns_seeded_procedures() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2751,7 +2751,7 @@ async fn list_procedures_detailed(
 
 #[tokio::test]
 async fn test_list_procedures_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_procedures_brief(&source, Some("archive_order")).await;
     assert_eq!(
         names,
@@ -2766,7 +2766,7 @@ async fn test_list_procedures_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_procedures_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let lower = list_procedures_brief(&source, Some("archive_order")).await;
     let upper = list_procedures_brief(&source, Some("ARCHIVE_ORDER")).await;
     assert_eq!(lower, upper);
@@ -2774,7 +2774,7 @@ async fn test_list_procedures_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_procedures_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -2794,7 +2794,7 @@ async fn test_list_procedures_search_no_match_returns_empty() {
 async fn test_list_procedures_search_supports_wildcard_semantics() {
     // `_` is the ILIKE single-char wildcard. `a_chive` matches `archive` —
     // a literal-substring contract would not.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_procedures_brief(&source, Some("a_chive")).await;
     assert!(
         !names.is_empty(),
@@ -2808,7 +2808,7 @@ async fn test_list_procedures_search_supports_wildcard_semantics() {
 
 #[tokio::test]
 async fn test_list_procedures_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
@@ -2853,7 +2853,7 @@ async fn test_list_procedures_search_paginates_filtered_results() {
         }
     }
     let single = list_procedures_brief(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        &source(true, true, source::Config::DEFAULT_PAGE_SIZE),
         Some("archive_order"),
     )
     .await;
@@ -2862,7 +2862,7 @@ async fn test_list_procedures_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_procedures_excludes_functions_aggregates_and_window() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // The functions (prokind='f') and aggregate sum_demo (prokind='a') must not appear.
     for name in ["calc_total", "double_it", "sum_demo"] {
         let hits = list_procedures_brief(&source, Some(name)).await;
@@ -2872,7 +2872,7 @@ async fn test_list_procedures_excludes_functions_aggregates_and_window() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_returns_full_metadata_for_archive_order() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "archive_order").await;
     // `archive_order` (single-arg) should be present; the overload pair
     // `archive_order_history` also matches and shares the search prefix, so the
@@ -2905,7 +2905,7 @@ async fn test_list_procedures_detailed_returns_full_metadata_for_archive_order()
 
 #[tokio::test]
 async fn test_list_procedures_detailed_security_definer() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "elevate_user_proc").await;
     let entry = detailed.values().next().expect("elevate_user_proc entry");
     assert_eq!(entry["security"], "DEFINER");
@@ -2914,7 +2914,7 @@ async fn test_list_procedures_detailed_security_definer() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_no_comment_yields_null_description() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "tmp_cleanup").await;
     let entry = detailed.get("tmp_cleanup()").expect("zero-arg key with empty parens");
     assert_eq!(entry["arguments"], "");
@@ -2927,7 +2927,7 @@ async fn test_list_procedures_detailed_no_comment_yields_null_description() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_zero_arg_key_uniformity() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "tmp_cleanup").await;
     let keys: Vec<&str> = detailed.keys().map(String::as_str).collect();
     assert!(
@@ -2942,7 +2942,7 @@ async fn test_list_procedures_detailed_zero_arg_key_uniformity() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_multi_arg_signature() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "summarise_orders").await;
     let entry = detailed.values().next().expect("summarise_orders entry");
     let args = entry["arguments"].as_str().expect("arguments string");
@@ -2958,7 +2958,7 @@ async fn test_list_procedures_detailed_multi_arg_signature() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_overload_disambiguation() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "archive_order_history").await;
     let keys: Vec<&str> = detailed.keys().map(String::as_str).collect();
     assert!(
@@ -2976,7 +2976,7 @@ async fn test_list_procedures_detailed_overload_disambiguation() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_with_search_only_includes_filtered() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "archive_order_history").await;
     let keys: Vec<&str> = detailed.keys().map(String::as_str).collect();
     for excluded in [
@@ -3030,7 +3030,7 @@ async fn test_list_procedures_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_procedures_detailed_omits_function_only_fields() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "archive_order").await;
     let entry = detailed.values().next().expect("at least one entry");
     let obj = entry.as_object().expect("entry is object");
@@ -3055,7 +3055,7 @@ async fn test_list_procedures_detailed_omits_function_only_fields() {
 
 #[tokio::test]
 async fn test_list_materialized_views_returns_seeded_matviews() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -3080,7 +3080,7 @@ async fn test_list_materialized_views_returns_seeded_matviews() {
 
 #[tokio::test]
 async fn test_list_materialized_views_empty_for_empty_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, false, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
             ObjectsRequest {
@@ -3134,7 +3134,7 @@ async fn list_matviews_detailed(source: &PostgresSource, search: Option<&str>) -
 
 #[tokio::test]
 async fn test_list_materialized_views_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_matviews_brief(&source, Some("orders")).await;
     assert_eq!(
         names,
@@ -3149,7 +3149,7 @@ async fn test_list_materialized_views_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_materialized_views_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let lower = list_matviews_brief(&source, Some("orders")).await;
     let upper = list_matviews_brief(&source, Some("ORDERS")).await;
     assert_eq!(lower, upper, "ILIKE must be case-insensitive");
@@ -3157,14 +3157,14 @@ async fn test_list_materialized_views_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_materialized_views_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = list_matviews_brief(&source, Some("zzznomatchxyz")).await;
     assert!(names.is_empty(), "no match must return empty array, got {names:?}");
 }
 
 #[tokio::test]
 async fn test_list_materialized_views_search_supports_wildcard_semantics() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // `%` wildcard — `mv_orders%region` matches only `mv_orders_by_region`.
     let percent = list_matviews_brief(&source, Some("mv_orders%region")).await;
     assert_eq!(
@@ -3182,7 +3182,7 @@ async fn test_list_materialized_views_search_supports_wildcard_semantics() {
 
 #[tokio::test]
 async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
@@ -3205,7 +3205,7 @@ async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
 #[tokio::test]
 async fn test_list_materialized_views_search_paginates_filtered_results() {
     let paged = source(false, true, 1);
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let mut all = Vec::new();
     let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
@@ -3247,7 +3247,7 @@ async fn test_list_materialized_views_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_materialized_views_excludes_regular_views_and_system_schemas() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let all = list_matviews_brief(&source, None).await;
     for view in [
         "active_users",
@@ -3270,7 +3270,7 @@ async fn test_list_materialized_views_excludes_regular_views_and_system_schemas(
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_returns_full_metadata_for_orders_by_region() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("mv_orders_by_region")).await;
     let entry = map
         .get("mv_orders_by_region")
@@ -3309,7 +3309,7 @@ async fn test_list_materialized_views_detailed_returns_full_metadata_for_orders_
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_no_comment_yields_null_description() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("mv_archived_orders")).await;
     let entry = map.get("mv_archived_orders").expect("mv_archived_orders entry");
     assert_eq!(
@@ -3321,7 +3321,7 @@ async fn test_list_materialized_views_detailed_no_comment_yields_null_descriptio
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_owner_reflects_alter_owner() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("mv_archived_orders")).await;
     let entry = map.get("mv_archived_orders").expect("mv_archived_orders entry");
     assert_eq!(
@@ -3333,7 +3333,7 @@ async fn test_list_materialized_views_detailed_owner_reflects_alter_owner() {
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_definition_round_trip_multiline() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("mv_orders_by_region")).await;
     let entry = map.get("mv_orders_by_region").expect("entry");
     let definition = entry["definition"].as_str().expect("definition string");
@@ -3350,7 +3350,7 @@ async fn test_list_materialized_views_detailed_definition_round_trip_multiline()
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_reports_populated_false_for_with_no_data() {
-    let reader = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let reader = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
 
     let map = list_matviews_detailed(&reader, Some("mv_pending_data")).await;
     let entry = map.get("mv_pending_data").expect("mv_pending_data entry");
@@ -3384,7 +3384,7 @@ async fn test_list_materialized_views_detailed_reports_populated_false_for_with_
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_reports_indexed_per_index_existence() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, None).await;
 
     let with_idx = map.get("mv_orders_by_region").expect("mv_orders_by_region entry");
@@ -3404,7 +3404,7 @@ async fn test_list_materialized_views_detailed_reports_indexed_per_index_existen
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_with_search_only_includes_filtered() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("orders")).await;
     let keys: Vec<&str> = map.keys().map(String::as_str).collect();
     assert_eq!(
@@ -3446,14 +3446,14 @@ async fn test_list_materialized_views_detailed_paginates() {
             None => break,
         }
     }
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let full = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let brief = list_matviews_brief(&full, None).await;
     assert_eq!(all, brief, "detailed pagination must match brief order/keys");
 }
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_value_has_exactly_six_fields() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, Some("mv_orders_by_region")).await;
     let entry = map.get("mv_orders_by_region").expect("entry");
     let object = entry.as_object().expect("entry must be object");
@@ -3484,7 +3484,7 @@ async fn test_list_materialized_views_detailed_value_has_exactly_six_fields() {
 
 #[tokio::test]
 async fn test_list_materialized_views_detailed_excludes_regular_views() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let map = list_matviews_detailed(&source, None).await;
     for view in ["active_users", "active_orders", "archived_orders", "audit_log"] {
         assert!(
@@ -3512,7 +3512,7 @@ async fn search_names(source: &PostgresSource, search: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn test_list_tables_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = search_names(&source, "order").await;
     assert_eq!(
         names,
@@ -3523,7 +3523,7 @@ async fn test_list_tables_search_filter_returns_only_matches() {
 
 #[tokio::test]
 async fn test_list_tables_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     assert_eq!(
         search_names(&source, "order").await,
         search_names(&source, "ORDER").await,
@@ -3533,7 +3533,7 @@ async fn test_list_tables_search_is_case_insensitive() {
 
 #[tokio::test]
 async fn test_list_tables_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = search_names(&source, "nonexistent_concept_xyz").await;
     assert!(names.is_empty(), "no match must return empty, got {names:?}");
 }
@@ -3542,14 +3542,14 @@ async fn test_list_tables_search_no_match_returns_empty() {
 async fn test_list_tables_search_supports_like_wildcards() {
     // `_` is the LIKE single-char wildcard — `_rder` must match any name
     // with one char + `rder` (e.g. `orders`, `order_items`, `erp_orders`).
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let names = search_names(&source, "_rder").await;
     assert_eq!(names, vec!["erp_orders", "order_items", "orders"]);
 }
 
 #[tokio::test]
 async fn test_list_tables_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\", "%", "_"] {
         let result = source
             .objects(
@@ -3616,7 +3616,7 @@ async fn detailed_objects(source: &PostgresSource, search: &str) -> IndexMap<Str
 
 #[tokio::test]
 async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_objects(&source, "orders").await;
     let orders = objects.get("orders").expect("orders entry present");
     assert_eq!(orders["kind"], "TABLE");
@@ -3673,7 +3673,7 @@ async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_distinguishes_partitioned_tables() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_objects(&source, "logs").await;
     let logs = objects.get("logs").expect("logs entry present");
     assert_eq!(logs["kind"], "PARTITIONED_TABLE");
@@ -3681,7 +3681,7 @@ async fn test_list_tables_detailed_distinguishes_partitioned_tables() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // `erp_orders` has a PK and an external_ref column but no trigger, no non-PK constraints,
     // and no secondary indexes — exercises the empty-array `COALESCE` paths in the CTE.
     let objects = detailed_objects(&source, "erp_orders").await;
@@ -3699,7 +3699,7 @@ async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     // "order" matches three tables: erp_orders, order_items, orders.
     let objects = detailed_objects(&source, "order").await;
     let names: Vec<_> = objects.keys().cloned().collect();
@@ -3712,7 +3712,7 @@ async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_values_have_no_redundant_name_field() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_objects(&source, "order").await;
     assert!(!objects.is_empty(), "fixture must yield at least one match for 'order'");
     for (key, value) in &objects {
@@ -3759,7 +3759,7 @@ async fn test_list_tables_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_key_order_matches_brief_order() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let brief = source
         .objects(
             ObjectsRequest {
@@ -3959,7 +3959,7 @@ async fn read_query_applies_each_operator() {
 
 #[tokio::test]
 async fn test_read_types_without_rust_decode_keep_text() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -3999,7 +3999,7 @@ async fn test_read_types_without_rust_decode_keep_text() {
 // the value-driven JSON shape rule from data-model.md.
 #[tokio::test]
 async fn test_read_numeric_columns_round_trip() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(ReadRequest { query: "SELECT label, n_small, n_int, n_overflow, f4, f8, m_small, m_overflow FROM numeric_samples ORDER BY id"
                 .into(), ..Default::default() }, Some("app".into()))
@@ -4066,7 +4066,7 @@ async fn test_read_numeric_columns_round_trip() {
 // Spec 092 US2 — NUMERIC aggregation preserves precision end-to-end (SC-003).
 #[tokio::test]
 async fn test_read_numeric_aggregation_exact_precision() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(ReadRequest { query: "SELECT SUM(n_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
                 .into(), ..Default::default() }, Some("app".into()))
@@ -4082,7 +4082,7 @@ async fn test_read_numeric_aggregation_exact_precision() {
 // canonical decimal still fits in 15 significant digits → JSON number.
 #[tokio::test]
 async fn test_read_numeric_avg_preserves_precision() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4102,7 +4102,7 @@ async fn test_read_numeric_avg_preserves_precision() {
 // NUMERIC 'NaN' and ±Infinity don't fit BigDecimal.
 #[tokio::test]
 async fn test_read_numeric_special_values_keep_text() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4128,7 +4128,7 @@ async fn test_read_numeric_special_values_keep_text() {
 // wire shape.
 #[tokio::test]
 async fn test_read_float_nan_inf_emit_null() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4158,7 +4158,7 @@ async fn test_read_float_nan_inf_emit_null() {
 // thresholds), so we assert shape, not literal text.
 #[tokio::test]
 async fn test_read_numeric_huge_magnitude_emits_string() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4191,7 +4191,7 @@ async fn test_read_numeric_huge_magnitude_emits_string() {
 // the wire form preserves magnitude for tiny non-zero NUMERICs.
 #[tokio::test]
 async fn test_read_numeric_f64_underflow_emits_string() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4222,7 +4222,7 @@ async fn test_read_numeric_f64_underflow_emits_string() {
 // pinned here so the wire shape stays consistent if upstream changes).
 #[tokio::test]
 async fn test_read_float8_extreme_magnitude() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let rows = source
         .read(
             ReadRequest {
@@ -4285,7 +4285,7 @@ async fn test_pii_redaction_applies_to_numeric_overflow_string() {
 
 #[tokio::test]
 async fn test_readonly_rejects_side_effecting_functions() {
-    let writer = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let writer = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "DROP TABLE IF EXISTS ro_probe",
         "CREATE TABLE ro_probe (id int)",
@@ -4305,7 +4305,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
 
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     for query in [
         "SELECT ro_probe_writer()",
         "SELECT ro_probe_unlock(), ro_probe_writer()",
@@ -4387,7 +4387,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
 #[tokio::test]
 async fn test_readonly_discards_session_settings() {
     // A wrapper hides `set_config` from validation, so the rollback must undo it.
-    let writer = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let writer = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     writer
         .write(
             WriteRequest {
@@ -4400,7 +4400,7 @@ async fn test_readonly_discards_session_settings() {
         .await
         .expect("create ro_probe_set_path");
 
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     source
         .read(
             ReadRequest {
@@ -4440,7 +4440,7 @@ async fn test_readonly_discards_session_settings() {
 #[tokio::test]
 async fn test_readonly_session_per_connection() {
     for (readonly, expected) in [(true, "on"), (false, "off")] {
-        let source = source(readonly, false, database::Config::DEFAULT_PAGE_SIZE);
+        let source = source(readonly, false, source::Config::DEFAULT_PAGE_SIZE);
         for database in ["app", "analytics"] {
             let rows = source
                 .read(
@@ -4472,7 +4472,7 @@ async fn http_readyz_fails_when_database_unreachable() {
 
 #[tokio::test]
 async fn test_write_query_reports_rows_affected() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(false, true, source::Config::DEFAULT_PAGE_SIZE);
     let db = Some("app".to_string());
 
     let insert = source
@@ -4533,7 +4533,7 @@ async fn test_write_query_reports_rows_affected() {
 
 fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> PostgresSource {
     new_source(
-        &database::Config {
+        &source::Config {
             max_cell_chars,
             max_response_chars,
             ..base_db_config(false)
@@ -4642,7 +4642,7 @@ async fn read_query_redacts_before_cutting() {
 
 #[tokio::test]
 async fn read_query_default_caps_leave_small_results_unchanged() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let source = source(true, true, source::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .read(
             ReadRequest {
@@ -4872,7 +4872,7 @@ fn standard_rules() -> Vec<privacy::ColumnRule> {
 fn ruled_source(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRule>) -> PostgresSource {
     let base = base_db_config(false);
     new_source(
-        &database::Config {
+        &source::Config {
             page_size,
             user: user.map_or(base.user.clone(), Into::into),
             ..base
@@ -5866,7 +5866,7 @@ async fn column_rules_bind_bare_names_through_the_search_path() {
 #[tokio::test]
 async fn column_rules_refuse_every_statement_when_strings_lex_differently() {
     if server_version_num().await >= 190_000 {
-        let error = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
+        let error = source(false, true, source::Config::DEFAULT_PAGE_SIZE)
             .write(
                 WriteRequest {
                     query: "SET standard_conforming_strings = off".into(),
@@ -5932,8 +5932,8 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
         let mut rule = column_rule("public", "events", "name", "PERSON", privacy::Operator::Replace);
         rule.key[0] = Segment::exact(catalog);
         new_source(
-            &database::Config {
-                name: None,
+            &source::Config {
+                database: None,
                 ..base_db_config(false)
             },
             Privacy::from_config(Some(&privacy::Config {
@@ -5992,7 +5992,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
 async fn column_rules_withhold_errors_raised_at_commit() {
     let query = "INSERT INTO policy_deferred (email) VALUES ('alice@example.com')";
     // The trigger must stay deferred: only then does the error arise at COMMIT.
-    let unruled = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
+    let unruled = source(false, true, source::Config::DEFAULT_PAGE_SIZE)
         .write(WriteRequest { query: query.into() }, None)
         .await
         .expect_err("unruled commit");
@@ -6027,7 +6027,7 @@ fn keys(row: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn read_query_keys_follow_select_order() {
     let rows = ruled_read(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        &source(true, true, source::Config::DEFAULT_PAGE_SIZE),
         "SELECT 3 AS c, 1 AS a, 2 AS b",
     )
     .await
@@ -6037,7 +6037,7 @@ async fn read_query_keys_follow_select_order() {
 
 #[tokio::test]
 async fn write_query_returning_keys_follow_returning_order() {
-    let response = source(false, true, database::Config::DEFAULT_PAGE_SIZE)
+    let response = source(false, true, source::Config::DEFAULT_PAGE_SIZE)
         .write(
             WriteRequest {
                 query: "UPDATE users SET name = name WHERE id = 1 RETURNING name, id, email".into(),
@@ -6052,7 +6052,7 @@ async fn write_query_returning_keys_follow_returning_order() {
 #[tokio::test]
 async fn json_keeps_written_order_and_jsonb_canonical_order() {
     let rows = ruled_read(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        &source(true, true, source::Config::DEFAULT_PAGE_SIZE),
         r#"SELECT '{"b":1,"a":2}'::json AS j, '{"bb":1,"a":2}'::jsonb AS jb"#,
     )
     .await
@@ -6063,7 +6063,7 @@ async fn json_keeps_written_order_and_jsonb_canonical_order() {
 
 #[tokio::test]
 async fn list_tables_detailed_values_have_sorted_keys() {
-    let users = &detailed_objects(&source(true, true, database::Config::DEFAULT_PAGE_SIZE), "users").await["users"];
+    let users = &detailed_objects(&source(true, true, source::Config::DEFAULT_PAGE_SIZE), "users").await["users"];
     let mut sorted = users.clone();
     sorted.sort_all_objects();
     assert_eq!(
@@ -6282,7 +6282,7 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
 
 #[tokio::test]
 async fn test_objects_kind_database_lists_only_the_pinned_database() {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
+    let response = source(true, true, source::Config::DEFAULT_PAGE_SIZE)
         .objects(
             ObjectsRequest {
                 kind: ObjectKind::Database,
@@ -6298,8 +6298,8 @@ async fn test_objects_kind_database_lists_only_the_pinned_database() {
 
 #[tokio::test]
 async fn test_objects_kind_database_lists_a_pinned_template_database() {
-    let response = source_with(&database::Config {
-        name: Some("template1".into()),
+    let response = source_with(&source::Config {
+        database: Some("template1".into()),
         ..base_db_config(true)
     })
     .objects(
@@ -6316,7 +6316,7 @@ async fn test_objects_kind_database_lists_a_pinned_template_database() {
 
 #[tokio::test]
 async fn test_objects_kind_database_rejects_database_parameter() {
-    let error = source(false, false, database::Config::DEFAULT_PAGE_SIZE)
+    let error = source(false, false, source::Config::DEFAULT_PAGE_SIZE)
         .objects(
             ObjectsRequest {
                 kind: ObjectKind::Database,
@@ -6474,7 +6474,7 @@ async fn session_reset_restores_the_role() {
 
 #[tokio::test]
 async fn session_reset_keeps_readonly_mode() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         readonly: true,
         ..single_connection_config(0)
     });

@@ -5,8 +5,8 @@ description: Limit how long each tool call may run, per server and per call
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `database.query_timeout` | `DBMCP_DB_QUERY_TIMEOUT` | seconds | `30` | Query timeout (`0` disables it) |
-| `database.max_query_timeout` | `DBMCP_DB_MAX_QUERY_TIMEOUT` | seconds | `query_timeout` | Largest `timeout` a `read` or `explain` call may request (`0` = no cap; see [Per-Call Timeout](#per-call-timeout)) |
+| `source.query_timeout` | `DBMCP_SOURCE_QUERY_TIMEOUT` | seconds | `30` | Query timeout (`0` disables it) |
+| `source.max_query_timeout` | `DBMCP_SOURCE_MAX_QUERY_TIMEOUT` | seconds | `query_timeout` | Largest `timeout` a `read` or `explain` call may request (`0` = no cap; see [Per-Call Timeout](#per-call-timeout)) |
 
 Each tool call is limited to `query_timeout` seconds, enforced in two layers on MySQL, MariaDB, and PostgreSQL:
 
@@ -34,7 +34,7 @@ With `readonly: false`, writes and DDL are also subject to the timeout. A long m
 `max_query_timeout` defaults to `query_timeout`, so an agent can only shorten the limit until you raise the cap:
 
 ```yaml
-database:
+source:
   query_timeout: 30       # every call
   max_query_timeout: 300  # read and explain may ask for up to 5 minutes
 ```

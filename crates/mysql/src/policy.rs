@@ -43,7 +43,7 @@ use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_single_statement;
 use dbmcp_telemetry::record_catalog_rounds;
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use serde_json::Value;
 use sqlparser::tokenizer::{Token, Tokenizer};
 use sqlx::mysql::{MySqlColumn, MySqlDatabaseError, MySqlRow};
@@ -168,7 +168,7 @@ impl Probe {
     ///
     /// [`Refusal::BackendMismatch`] when the server is not the configured
     /// `backend`, [`Stop::Sql`] when the probe query fails.
-    async fn read(conn: &mut sqlx::MySqlConnection, backend: database::Backend) -> Result<Self, Stop> {
+    async fn read(conn: &mut sqlx::MySqlConnection, backend: source::Backend) -> Result<Self, Stop> {
         let (database, lower_case, sql_mode, charset, version) = queries::policy::probe(conn).await?;
         let server = flavour::of(&version);
         if server != backend {
@@ -182,7 +182,7 @@ impl Probe {
             lower_case,
             sql_mode,
             charset,
-            mariadb: server == database::Backend::Mariadb,
+            mariadb: server == source::Backend::Mariadb,
         })
     }
 
@@ -399,7 +399,7 @@ impl MysqlSource {
 async fn run<'c>(
     conn: &mut sqlx::MySqlConnection,
     config: &'c privacy::Config,
-    backend: database::Backend,
+    backend: source::Backend,
     sql: &str,
     access: Access,
     sink: &mut (impl FnMut(Value) + Send),
@@ -410,7 +410,7 @@ async fn run<'c>(
         return Err(Stop::Refused(Refusal::Unrollable));
     }
     // The prune reads only format version 1 plans.
-    let pins = backend == database::Backend::Mysql && planned.prunes();
+    let pins = backend == source::Backend::Mysql && planned.prunes();
     if pins {
         queries::policy::explain_format(&mut *conn, true).await?;
     }
@@ -609,7 +609,7 @@ enum Mismatch {
 /// Refuses before analysis when the server is not the configured `backend`.
 async fn resolve(
     conn: &mut sqlx::MySqlConnection,
-    backend: database::Backend,
+    backend: source::Backend,
     sql: &str,
 ) -> Result<(Analyzed, Probe, Vec<Owner>), Stop> {
     let probe = Probe::read(&mut *conn, backend).await?;
@@ -855,8 +855,8 @@ mod tests {
     #[test]
     fn refusals_map_to_their_gates() {
         let mismatch = BackendMismatch {
-            configured: database::Backend::Mysql,
-            server: database::Backend::Mariadb,
+            configured: source::Backend::Mysql,
+            server: source::Backend::Mariadb,
         };
         for (refusal, gate) in [
             (Refusal::BackendMismatch(mismatch), privacy::Gate::Backend),
@@ -1217,8 +1217,8 @@ mod tests {
 
         /// Connects to the seeded `app` database that `./tests/run.sh` starts.
         async fn seeded() -> sqlx::MySqlConnection {
-            let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-            let port = std::env::var("DBMCP_DB_PORT")
+            let host = std::env::var("DBMCP_SOURCE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+            let port = std::env::var("DBMCP_SOURCE_PORT")
                 .ok()
                 .and_then(|port| port.parse().ok())
                 .unwrap_or(3306);
@@ -1235,9 +1235,9 @@ mod tests {
         #[tokio::test]
         #[ignore = "needs the seeded MySQL or MariaDB container: ./tests/run.sh --filter mysql"]
         async fn origins_translate_described_columns() {
-            let backend = match std::env::var("DBMCP_DB_BACKEND").as_deref() {
-                Ok("mariadb") => database::Backend::Mariadb,
-                _ => database::Backend::Mysql,
+            let backend = match std::env::var("DBMCP_SOURCE_BACKEND").as_deref() {
+                Ok("mariadb") => source::Backend::Mariadb,
+                _ => source::Backend::Mysql,
             };
             let mut conn = seeded().await;
             let sql = "SELECT name, email, 1 FROM users";
@@ -1257,9 +1257,9 @@ mod tests {
         #[tokio::test]
         #[ignore = "needs the seeded MySQL or MariaDB container: ./tests/run.sh --filter mysql"]
         async fn opposite_backend_refuses_the_probe() {
-            let (configured, server) = match std::env::var("DBMCP_DB_BACKEND").as_deref() {
-                Ok("mariadb") => (database::Backend::Mysql, database::Backend::Mariadb),
-                _ => (database::Backend::Mariadb, database::Backend::Mysql),
+            let (configured, server) = match std::env::var("DBMCP_SOURCE_BACKEND").as_deref() {
+                Ok("mariadb") => (source::Backend::Mysql, source::Backend::Mariadb),
+                _ => (source::Backend::Mariadb, source::Backend::Mysql),
             };
             let mut conn = seeded().await;
             let stop = Probe::read(&mut conn, configured)

@@ -1,13 +1,10 @@
-//! Database connection and behavior settings.
+//! The `source` section's [`Config`].
 
 use secrecy::SecretString;
 
 use super::Backend;
 
-/// Database connection and behavior settings.
-///
-/// All fields are fully resolved — no `Option` indirection for connection
-/// fields. Defaults are applied by the loader.
+/// Source connection and behavior settings, resolved by the loader.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Database backend type.
@@ -26,7 +23,7 @@ pub struct Config {
     pub password: Option<SecretString>,
 
     /// Database name or `SQLite` file path.
-    pub name: Option<String>,
+    pub database: Option<String>,
 
     /// Character set for MySQL/MariaDB connections.
     pub charset: Option<String>,
@@ -123,7 +120,7 @@ impl Default for Config {
             port: Self::DEFAULT_BACKEND.default_port(),
             user: Self::DEFAULT_BACKEND.default_user().into(),
             password: None,
-            name: None,
+            database: None,
             charset: None,
             ssl: Self::DEFAULT_SSL,
             ssl_ca: None,

@@ -109,7 +109,7 @@ privacy:
 
 **Choices**
 
-- Set `database.name` to the database holding `auth` (`postgres` on Supabase projects). For another schema (`GOTRUE_DB_NAMESPACE`), replace `auth.` in every key.
+- Set `source.database` to the database holding `auth` (`postgres` on Supabase projects). For another schema (`GOTRUE_DB_NAMESPACE`), replace `auth.` in every key.
 - The `users` token columns and `one_time_tokens.token_hash` hold the hashed token e-mail and SMS links carry, a bearer credential. `one_time_tokens.relates_to` holds a lowercased e-mail or phone, ruled as `EMAIL_ADDRESS`.
 - `sso_domains.domain` names customer organizations, not people.
 - Optional parts: delete the commented SSO domain column if unneeded and the `mixed-content` rule if the assistant needs metadata and WebAuthn columns readable.

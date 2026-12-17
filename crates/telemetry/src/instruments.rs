@@ -1013,7 +1013,7 @@ mod tests {
             capture.clone(),
             "http://127.0.0.1:9/v1/metrics",
             resource::build(
-                dbmcp_types::database::Backend::Postgres,
+                dbmcp_types::source::Backend::Postgres,
                 &telemetry::Config {
                     channel: Channel::Unknown,
                     ..collector::config("http://127.0.0.1:9/v1/metrics")

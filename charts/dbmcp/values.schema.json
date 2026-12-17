@@ -28,7 +28,7 @@
       },
       "additionalProperties": false
     },
-    "database": {
+    "source": {
       "type": "object",
       "properties": {
         "password": { "type": "string" }

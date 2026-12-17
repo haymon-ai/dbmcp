@@ -3,7 +3,7 @@ title: YAML format
 description: Structure of the dbmcp YAML config file, with an annotated example
 ---
 
-The config file is a YAML mapping. Top-level keys are `transport` and `log_level`, plus the sections `database`, `http`, `privacy`, `ssh`, and `telemetry`. Every key is the YAML key listed in [Configuration](/configuration).
+The config file is a YAML mapping. Top-level keys are `transport` and `log_level`, plus the sections `source`, `http`, `privacy`, `ssh`, and `telemetry`. Every key is the YAML key listed in [Configuration](/configuration).
 
 - **Keys** are snake_case and strict: an unknown key is an error that names the file, line, and column, plus the keys accepted at that level.
 - **Enum values** are kebab-case and case-sensitive (`backend: postgres`, `strict_host_key_checking: accept-new`).
@@ -23,13 +23,13 @@ A full annotated example:
 transport: http          # stdio | http (default: stdio)
 log_level: info          # error | warn | info | debug | trace
 
-database:
+source:
   backend: postgres      # mysql | mariadb | postgres | sqlite
   host: db.internal      # resolved by the SSH server when tunnelling
   port: 5432             # default depends on backend
   user: app
   password: ${DB_PASSWORD:?DB_PASSWORD must be set}
-  name: myapp            # for sqlite: a file path, relative to this file
+  database: myapp        # for sqlite: a file path, relative to this file
   # charset: utf8mb4     # MySQL/MariaDB only
   ssl: true
   ssl_ca: certs/ca.pem   # relative to this file's directory

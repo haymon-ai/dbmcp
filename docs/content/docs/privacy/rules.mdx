@@ -19,14 +19,14 @@ The guarantees on this page hold only on [Supported versions](/supported-version
 |----------|---------|------|---------|-------------|
 | `privacy.rules` | — (YAML only) | map | *unset* | Named column rules |
 
-`privacy.rules` exists only in config files. Rules apply under the `rules` and `full` [modes](/privacy#modes). Under `none` they are ignored but still validated: keys, repeats, and `database.name` problems stop startup in every mode. The last config file that sets `privacy.rules` wins it whole: rules from different files never merge, `null` leaves an earlier file's rules in place, and `{}` clears them.
+`privacy.rules` exists only in config files. Rules apply under the `rules` and `full` [modes](/privacy#modes). Under `none` they are ignored but still validated: keys, repeats, and `source.database` problems stop startup in every mode. The last config file that sets `privacy.rules` wins it whole: rules from different files never merge, `null` leaves an earlier file's rules in place, and `{}` clears them.
 
 Under `rules`, nothing else is detected: other cells and error messages come back as the database returned them, apart from withheld errors. Refusals and withheld errors work as under `full`.
 
 ```yaml
-database:
+source:
   backend: postgres
-  name: shop
+  database: shop
 privacy:
   mode: rules
   rules:
@@ -71,19 +71,19 @@ The entity only labels the values: a ruled column is rewritten whether or not it
 
 A column key has two to four dot-separated segments, compared case-insensitively. Write each name as the catalog stores it; a name holding a dot, a space, a quote, or a pattern character is written with a one-character class such as `[.]` ([Patterns](#patterns)). A backslash is a plain character, not an escape.
 
-A key names the column the way the engine's SQL qualifies it, and leading segments may be left out: <Dbmcp /> fills them from the backend and `database.name`. Every key becomes the full `catalog.schema.table.column` form:
+A key names the column the way the engine's SQL qualifies it, and leading segments may be left out: <Dbmcp /> fills them from the backend and `source.database`. Every key becomes the full `catalog.schema.table.column` form:
 
 | Engine | `table.column` | `schema.table.column` | Full form |
 |--------|----------------|-----------------------|-----------|
-| PostgreSQL | `<database.name>.public.users.email` | `<database.name>.<schema>.users.email` | `<database>.<schema>.<table>.<column>` |
-| MySQL / MariaDB | `def.<database.name>.users.email` | `def.<database>.users.email` | `def.<database>.<table>.<column>` |
+| PostgreSQL | `<source.database>.public.users.email` | `<source.database>.<schema>.users.email` | `<database>.<schema>.<table>.<column>` |
+| MySQL / MariaDB | `def.<source.database>.users.email` | `def.<database>.users.email` | `def.<database>.<table>.<column>` |
 | SQLite | `main.main.users.email` | `main.<schema>.users.email`, where `<schema>` is `main` or an attached database's alias | `main.<schema>.<table>.<column>` |
 
-On MySQL and MariaDB a database is a schema, so three segments are `database.table.column` and work with or without `database.name`. On PostgreSQL three segments are `schema.table.column`, as in a SQL column reference; the default schema is always `public`, not the session's `search_path`. A key that leaves out the database (`table.column` on MySQL and MariaDB, any short key on PostgreSQL) needs `database.name`; without it startup stops with `a key without its database requires database.name`.
+On MySQL and MariaDB a database is a schema, so three segments are `database.table.column` and work with or without `source.database`. On PostgreSQL three segments are `schema.table.column`, as in a SQL column reference; the default schema is always `public`, not the session's `search_path`. A key that leaves out the database (`table.column` on MySQL and MariaDB, any short key on PostgreSQL) needs `source.database`; without it startup stops with `a key without its database requires source.database`.
 
-Startup checks the first segment of a full key: it must be `def` on MySQL and MariaDB, `main` on SQLite, and on PostgreSQL the database in `database.name` when that is set. Without a pinned database, PostgreSQL accepts any first segment, and a rule applies when a statement runs in that database (including one chosen with a tool's `database` parameter).
+Startup checks the first segment of a full key: it must be `def` on MySQL and MariaDB, `main` on SQLite, and on PostgreSQL the database in `source.database` when that is set. Without a pinned database, PostgreSQL accepts any first segment, and a rule applies when a statement runs in that database (including one chosen with a tool's `database` parameter).
 
-Repeats are found after the segments are filled in: with `database.name: shop` on PostgreSQL, `users.email` and `shop.public.users.email` name the same column.
+Repeats are found after the segments are filled in: with `source.database: shop` on PostgreSQL, `users.email` and `shop.public.users.email` name the same column.
 
 > **Check the names.** A rule for a column that does not exist (a typo, a renamed table, the database name in the wrong segment) never matches, and nothing warns you. Compare every key with `objects` output (`detail: "full"` lists the columns).
 
@@ -112,7 +112,7 @@ Braces and one-character escapes such as `[.]` keep a key exact. Any `*`, `?`, o
 
 Rules match in file order and the first match wins, so an exact rule can narrow a later wildcard one: put the narrower key first. A key that earlier keys already match is not checked and never applies: `users.ssn` after `*.*.*.ssn` is masked by the `*.*.*.ssn` rule's operator. Only a column listed twice stops startup; when only some of an item's alternatives repeat, the error names `an alternative of item N`.
 
-A wildcard catalog counts as the catalog the backend always uses (`def` on MySQL and MariaDB, `main` on SQLite, `database.name` on PostgreSQL when set), so on MySQL `*.*.users.ssn` repeats `*.users.ssn`.
+A wildcard catalog counts as the catalog the backend always uses (`def` on MySQL and MariaDB, `main` on SQLite, `source.database` on PostgreSQL when set), so on MySQL `*.*.users.ssn` repeats `*.users.ssn`.
 
 A rule rules every table its catalog, schema, and table segments match, whether or not the table has a matching column, so a column added while a statement runs is never read raw. Such a table's `EXPLAIN` is pruned or refused, its database errors are withheld, and whole-row references to it are refused. A column-only wildcard such as `*.*.*.*_ssn` therefore rules every table; write the table segments out (`users.*_ssn`) to keep the others unruled.
 
@@ -224,7 +224,7 @@ This goes further than PostgreSQL itself: grants and row-level security check on
 
 While any rule exists, <Dbmcp /> refuses every statement it cannot fully check, not only statements that touch a ruled table. Nothing runs. Every refusal starts with `column policy:` and names only clauses and identifiers, never a rule body or a value.
 
-- **A server that is not the configured backend**: on MySQL and MariaDB every statement is refused while `database.backend` disagrees with the server's `VERSION()` (a MariaDB server with `mysql`, or the reverse); set `database.backend` / `DBMCP_DB_BACKEND` to match.
+- **A server that is not the configured backend**: on MySQL and MariaDB every statement is refused while `source.backend` disagrees with the server's `VERSION()` (a MariaDB server with `mysql`, or the reverse); set `source.backend` / `DBMCP_SOURCE_BACKEND` to match.
 - **Statements it cannot analyze**: parse errors, unknown or ambiguous columns, nesting that is too deep, and SQL it does not model, including `WITH RECURSIVE`, `LATERAL`, table functions (`unnest`, `generate_series`, `JSON_TABLE`), and temporary tables. PostgreSQL `pg_toast` tables and SQLite's `sqlite_schema` (`sqlite_master`) are never resolved, so statements reading them are refused here too, and SQLite's implicit `rowid` is not a known column.
 - **SQL the server reads differently from the parser**: MySQL and MariaDB with `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` in `sql_mode`, or a client charset such as `gbk` or `sjis`; PostgreSQL with `standard_conforming_strings = off`.
 - **Variables**: MySQL and MariaDB user variables (`@x`, refused as `user variable "@x"`), which carry values between statements, and system variables that the server holds only per session, which report state outside the statement (`@@warning_count`, `@@last_insert_id`, `@@identity`, `@@timestamp`, refused as `system variable "…"`), wherever they appear. A system variable name with characters other than letters, digits, `_`, and `$` is refused too. Other system variables pass, such as `@@version` or `@@GLOBAL.sql_mode`.
@@ -283,7 +283,7 @@ On MySQL, a pruned plan runs with `explain_json_format_version` set to `1` for i
 
 ## Writes
 
-With `DBMCP_DB_READONLY=false`, `write` is checked like a read, and the rows of `RETURNING` are rewritten like query rows. A write must also not copy ruled values into a column that is not ruled the same way, which would launder them:
+With `DBMCP_SOURCE_READONLY=false`, `write` is checked like a read, and the rows of `RETURNING` are rewritten like query rows. A write must also not copy ruled values into a column that is not ruled the same way, which would launder them:
 
 - A target column fed by a ruled column needs a rule with the same operator and entity, and the ruled column must pass through unchanged. An unruled target, or one ruled differently, is refused.
 - A computed value over a ruled column (see [Derived columns](#derived-columns)) is laundering into any target, whatever its rule: stored, it would later read back as a plain column, not as the placeholder. `UPDATE users SET note = IF(email LIKE '%.de', NULL, 'x')` is refused even when `note` carries `email`'s rule; `INSERT INTO copy (email) SELECT email FROM users` passes when `copy.email` does. A column written by several clauses (an upsert's conflict clause, `MERGE` branches) counts as computed when one clause writes a constant or `DEFAULT` beside a plain copy, so `INSERT INTO copy (id, email) SELECT id, email FROM users ON CONFLICT (id) DO UPDATE SET email = DEFAULT` is refused too, as is `UPDATE users SET phone = trim(phone)`.

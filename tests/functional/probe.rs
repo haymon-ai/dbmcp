@@ -35,12 +35,12 @@ pub fn dbmcp() -> Command {
 pub fn backend_command(backend: &str, default_user: &str) -> Command {
     let mut command = dbmcp();
     command
-        .env("DBMCP_DB_BACKEND", backend)
+        .env("DBMCP_SOURCE_BACKEND", backend)
         .env(
-            "DBMCP_DB_USER",
-            std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| default_user.into()),
+            "DBMCP_SOURCE_USER",
+            std::env::var("DBMCP_SOURCE_USER").unwrap_or_else(|_| default_user.into()),
         )
-        .env("DBMCP_DB_NAME", "app");
+        .env("DBMCP_SOURCE_DATABASE", "app");
     command
 }
 
@@ -48,9 +48,9 @@ pub fn backend_command(backend: &str, default_user: &str) -> Command {
 #[allow(dead_code, reason = "used by the networked backends only")]
 pub fn unreachable(mut command: Command) -> Command {
     command
-        .env("DBMCP_DB_HOST", "127.0.0.1")
-        .env("DBMCP_DB_PORT", free_port().to_string())
-        .env("DBMCP_DB_CONNECTION_TIMEOUT", "2");
+        .env("DBMCP_SOURCE_HOST", "127.0.0.1")
+        .env("DBMCP_SOURCE_PORT", free_port().to_string())
+        .env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "2");
     command
 }
 

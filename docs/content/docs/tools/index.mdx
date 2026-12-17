@@ -16,4 +16,4 @@ description: The MCP tools dbmcp exposes and where each is available
 
 All four tools exist on every backend. Which [object kinds](/tools/objects#kinds) `objects` offers depends on the backend: SQLite has no functions, procedures, or databases, and only PostgreSQL has materialized views.
 
-Pinning a database with `database.name` / `DBMCP_DB_NAME` removes the `database` parameter from every tool on MySQL, MariaDB, and PostgreSQL: the server then works with that one database only.
+Pinning a database with `source.database` / `DBMCP_SOURCE_DATABASE` removes the `database` parameter from every tool on MySQL, MariaDB, and PostgreSQL: the server then works with that one database only.

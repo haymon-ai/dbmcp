@@ -52,7 +52,7 @@ impl Features for MysqlSource {
 mod tests {
     use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
-    use dbmcp_types::database;
+    use dbmcp_types::source;
 
     use super::*;
 
@@ -71,9 +71,9 @@ mod tests {
     async fn texts_name_only_present_tools_and_parameters() {
         for mode in modes() {
             let source = MysqlSource::new(
-                &database::Config {
-                    backend: database::Backend::Mysql,
-                    ..database::Config::default()
+                &source::Config {
+                    backend: source::Backend::Mysql,
+                    ..source::Config::default()
                 },
                 Privacy::default(),
                 mode,

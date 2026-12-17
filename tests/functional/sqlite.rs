@@ -20,31 +20,31 @@ use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{ExplainRequest, ObjectKind, ObjectsRequest};
 use dbmcp_sqlite::{SqliteSource, ToolError};
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use std::path::Path;
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
-fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
+/// Builds the source with the mode `serve` derives from its config and `privacy`.
+fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
     let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
+        readonly: source.readonly,
+        pinned: source.database.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    SqliteSource::new(database, privacy, mode)
+    SqliteSource::new(source, privacy, mode)
 }
 
-fn base_db_config(readonly: bool) -> database::Config {
-    database::Config {
-        backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+fn base_db_config(readonly: bool) -> source::Config {
+    source::Config {
+        backend: source::Backend::Sqlite,
+        database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         readonly,
-        ..database::Config::default()
+        ..source::Config::default()
     }
 }
 
@@ -52,12 +52,12 @@ fn source(readonly: bool) -> SqliteSource {
     source_with(&base_db_config(readonly))
 }
 
-fn source_with(database: &database::Config) -> SqliteSource {
-    new_source(database, Privacy::default())
+fn source_with(source: &source::Config) -> SqliteSource {
+    new_source(source, Privacy::default())
 }
 
 fn source_with_page_size(page_size: u16) -> SqliteSource {
-    source_with(&database::Config {
+    source_with(&source::Config {
         page_size,
         ..base_db_config(false)
     })
@@ -225,7 +225,7 @@ async fn read_runs_pragma_reads() {
 
 #[tokio::test]
 async fn test_read_query_timeout_argument() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 5,
         max_query_timeout: 10,
         ..base_db_config(false)
@@ -244,7 +244,7 @@ async fn test_read_query_timeout_argument() {
 
 #[tokio::test]
 async fn test_query_timeout_disabled_with_zero() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 0,
         ..base_db_config(false)
     });
@@ -260,7 +260,7 @@ async fn test_query_timeout_disabled_with_zero() {
 
 #[tokio::test]
 async fn test_query_timeout_stops_long_statement() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 1,
         ..base_db_config(true)
     });
@@ -290,7 +290,7 @@ async fn test_query_timeout_stops_long_statement() {
 
 #[tokio::test]
 async fn nul_byte_is_refused_and_connection_stays_usable() {
-    let source = source_with(&database::Config {
+    let source = source_with(&source::Config {
         query_timeout: 1,
         ..base_db_config(false)
     });
@@ -1775,9 +1775,10 @@ async fn hash_operator_error_token_matches_row_token() {
 /// Returns a `dbmcp` command pointed at the `SQLite` fixture through env vars.
 fn sqlite_command() -> tokio::process::Command {
     let mut command = probe::dbmcp();
-    command
-        .env("DBMCP_DB_BACKEND", "sqlite")
-        .env("DBMCP_DB_NAME", std::env::var("DB_PATH").expect("DB_PATH must be set"));
+    command.env("DBMCP_SOURCE_BACKEND", "sqlite").env(
+        "DBMCP_SOURCE_DATABASE",
+        std::env::var("DB_PATH").expect("DB_PATH must be set"),
+    );
     command
 }
 
@@ -1790,10 +1791,10 @@ async fn exposes_write_query_with(command: tokio::process::Command) -> bool {
     tools.iter().any(|tool| tool.name == "write")
 }
 
-/// Returns whether a server started with `DBMCP_DB_READONLY=value` exposes `write`.
+/// Returns whether a server started with `DBMCP_SOURCE_READONLY=value` exposes `write`.
 async fn exposes_write_query(value: &str) -> bool {
     let mut command = sqlite_command();
-    command.env("DBMCP_DB_READONLY", value);
+    command.env("DBMCP_SOURCE_READONLY", value);
     exposes_write_query_with(command).await
 }
 
@@ -1812,15 +1813,15 @@ async fn test_db_readonly_env_accepts_explicit_values() {
     // proves the env var reaches the same parser.
     assert!(
         exposes_write_query("0").await,
-        "DBMCP_DB_READONLY=0 must disable read-only"
+        "DBMCP_SOURCE_READONLY=0 must disable read-only"
     );
     assert!(
         !exposes_write_query("1").await,
-        "DBMCP_DB_READONLY=1 must keep read-only"
+        "DBMCP_SOURCE_READONLY=1 must keep read-only"
     );
     assert!(
         !exposes_write_query("").await,
-        "an empty DBMCP_DB_READONLY is unset and keeps the read-only default"
+        "an empty DBMCP_SOURCE_READONLY is unset and keeps the read-only default"
     );
 }
 
@@ -1828,16 +1829,16 @@ async fn test_db_readonly_env_accepts_explicit_values() {
 async fn test_db_readonly_env_rejects_unknown_values() {
     for value in ["disabled", "no"] {
         let mut command = sqlite_command();
-        command.env("DBMCP_DB_READONLY", value);
+        command.env("DBMCP_SOURCE_READONLY", value);
         let output = run_to_exit(command).await;
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.code(),
             Some(1),
-            "DBMCP_DB_READONLY={value:?} must fail startup"
+            "DBMCP_SOURCE_READONLY={value:?} must fail startup"
         );
         assert!(
-            stderr.contains("DBMCP_DB_READONLY: database.readonly: expected boolean"),
+            stderr.contains("DBMCP_SOURCE_READONLY: source.readonly: expected boolean"),
             "{stderr}"
         );
     }
@@ -1850,7 +1851,7 @@ async fn test_config_file_and_env_file_set_settings() {
     let config = dir.path().join("dbmcp.yaml");
     std::fs::write(
         &config,
-        "database:\n  backend: sqlite\n  name: ${FIXTURE_DB}\n  readonly: ${READONLY}\n",
+        "source:\n  backend: sqlite\n  database: ${FIXTURE_DB}\n  readonly: ${READONLY}\n",
     )
     .expect("write config");
     let env_file = dir.path().join("dbmcp.env");
@@ -1874,7 +1875,7 @@ async fn test_config_file_and_env_file_set_settings() {
     command
         .arg("--env-file")
         .arg(&env_file)
-        .env("DBMCP_DB_READONLY", "true");
+        .env("DBMCP_SOURCE_READONLY", "true");
     assert!(
         !exposes_write_query_with(command).await,
         "the process env must override the config file"
@@ -1893,11 +1894,11 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let base = dir.path().join("base.yaml");
     std::fs::write(
         &base,
-        "database:\n  backend: sqlite\n  name: missing.db\n  readonly: false\n",
+        "source:\n  backend: sqlite\n  database: missing.db\n  readonly: false\n",
     )
     .expect("write base config");
     let local = local_dir.join("local.yaml");
-    std::fs::write(&local, "database:\n  name: copy.db\n").expect("write local config");
+    std::fs::write(&local, "source:\n  database: copy.db\n").expect("write local config");
 
     let mut command = probe::dbmcp();
     // Inherited DBMCP_* values would beat the config files under test.
@@ -1920,7 +1921,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let tables = serde_json::to_string(&tables).expect("serialize result");
     assert!(
         tables.contains("users"),
-        "the later file's database.name must resolve against its own directory: {tables}"
+        "the later file's source.database must resolve against its own directory: {tables}"
     );
 }
 
@@ -2059,7 +2060,7 @@ async fn log_mode_records_durations_and_rounded_output_sizes() {
     let mut command = sqlite_command();
     command
         .env("DBMCP_TELEMETRY_MODE", "log")
-        .env("DBMCP_DB_MAX_CELL_CHARS", "2");
+        .env("DBMCP_SOURCE_MAX_CELL_CHARS", "2");
     let (transport, stderr) = TokioChildProcess::builder(command)
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -2288,7 +2289,7 @@ async fn http_probes_answer_without_token() {
 #[tokio::test]
 async fn http_readyz_fails_when_database_missing() {
     let mut command = sqlite_command();
-    command.env("DBMCP_DB_NAME", "/nonexistent-dbmcp-dir/missing.db");
+    command.env("DBMCP_SOURCE_DATABASE", "/nonexistent-dbmcp-dir/missing.db");
     probe::assert_unready(command).await;
 }
 
@@ -2526,7 +2527,7 @@ async fn ignored_signal_keeps_running_until_sigterm(signal: libc::c_int) {
 #[tokio::test]
 async fn signal_during_an_endless_query_still_shuts_down_in_time() {
     let mut command = sqlite_command();
-    command.env("DBMCP_DB_QUERY_TIMEOUT", "0");
+    command.env("DBMCP_SOURCE_QUERY_TIMEOUT", "0");
     let mut session = StdioSession::start(command).await;
     session
         .send(&serde_json::json!({
@@ -2674,7 +2675,7 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 
 fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> SqliteSource {
     new_source(
-        &database::Config {
+        &source::Config {
             max_cell_chars,
             max_response_chars,
             ..base_db_config(false)
@@ -2892,7 +2893,7 @@ fn glob_key(text: &str) -> [Segment; 4] {
 /// the `policy_ruled_id*` ids, and replace card numbers.
 fn source_with_rules(page_size: u16) -> SqliteSource {
     new_source(
-        &database::Config {
+        &source::Config {
             page_size,
             ..base_db_config(false)
         },
@@ -3715,8 +3716,8 @@ async fn column_rules_replace_and_drop_views() {
     let copy = dir.path().join("copy.db");
     std::fs::copy(std::env::var("DB_PATH").expect("DB_PATH must be set"), &copy).expect("copy fixture database");
     let source = new_source(
-        &database::Config {
-            name: Some(copy.display().to_string()),
+        &source::Config {
+            database: Some(copy.display().to_string()),
             ..base_db_config(false)
         },
         Privacy::from_config(Some(&privacy::Config {

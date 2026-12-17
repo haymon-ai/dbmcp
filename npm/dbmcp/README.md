@@ -15,8 +15,8 @@ Supported platforms: Linux x64 and arm64 (glibc 2.34+ and libstdc++ from GCC 12+
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_USER": "root"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_USER": "root"
       }
     }
   }

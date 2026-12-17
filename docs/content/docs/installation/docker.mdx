@@ -13,9 +13,9 @@ docker pull ghcr.io/haymon-ai/dbmcp:latest
 
 ```bash
 docker run -i --rm \
-  -e DBMCP_DB_BACKEND=postgres \
-  -e DBMCP_DB_HOST=host.docker.internal \
-  -e DBMCP_DB_USER=postgres \
+  -e DBMCP_SOURCE_BACKEND=postgres \
+  -e DBMCP_SOURCE_HOST=host.docker.internal \
+  -e DBMCP_SOURCE_USER=postgres \
   ghcr.io/haymon-ai/dbmcp
 ```
 
@@ -23,9 +23,9 @@ docker run -i --rm \
 
 ```bash
 docker run --rm \
-  -e DBMCP_DB_BACKEND=postgres \
-  -e DBMCP_DB_HOST=host.docker.internal \
-  -e DBMCP_DB_USER=postgres \
+  -e DBMCP_SOURCE_BACKEND=postgres \
+  -e DBMCP_SOURCE_HOST=host.docker.internal \
+  -e DBMCP_SOURCE_USER=postgres \
   -e DBMCP_TRANSPORT=http \
   -e DBMCP_HTTP_HOST=0.0.0.0 \
   -e DBMCP_HTTP_AUTH_TOKEN=change-me \
@@ -39,8 +39,8 @@ Binding `0.0.0.0` requires `DBMCP_HTTP_AUTH_TOKEN`; clients must send `Authoriza
 
 ```bash
 docker run -i --rm \
-  -e DBMCP_DB_BACKEND=sqlite \
-  -e DBMCP_DB_NAME=/data/my.db \
+  -e DBMCP_SOURCE_BACKEND=sqlite \
+  -e DBMCP_SOURCE_DATABASE=/data/my.db \
   -v /path/to/local/db:/data \
   ghcr.io/haymon-ai/dbmcp
 ```
@@ -59,8 +59,8 @@ The image has no built-in config file and sets no `DBMCP_CONFIG_FILE`. Choose on
 
 ```bash
 docker run -i --rm \
-  -e DBMCP_DB_BACKEND=postgres -e DBMCP_DB_HOST=host.docker.internal \
-  -e DBMCP_DB_USER=postgres -e DBMCP_DB_PASSWORD -e DBMCP_DB_NAME=myapp \
+  -e DBMCP_SOURCE_BACKEND=postgres -e DBMCP_SOURCE_HOST=host.docker.internal \
+  -e DBMCP_SOURCE_USER=postgres -e DBMCP_SOURCE_PASSWORD -e DBMCP_SOURCE_DATABASE=myapp \
   ghcr.io/haymon-ai/dbmcp
 ```
 

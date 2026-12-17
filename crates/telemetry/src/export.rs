@@ -96,7 +96,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use dbmcp_types::database::Backend;
+    use dbmcp_types::source::Backend;
     use opentelemetry::metrics::MeterProvider as _;
 
     use super::*;

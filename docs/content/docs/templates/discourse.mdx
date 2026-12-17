@@ -206,7 +206,7 @@ Without `mixed-content-secrets`, `site_settings.value` returns OAuth client secr
 - **Indexed ruled columns:** `users.username`, `username_lower`, `ip_address`; `user_emails.email`, `normalized_email`; `screened_emails.email`; `screened_ip_addresses.ip_address`; `invites.email`; most token columns; `user_search_data.search_data`, `notifications.data` (mixed-content); plugin share keys.
 - **Lookups that stop working:** a user by username or e-mail, accounts sharing an IP, matching `screened_ip_addresses`, a session by token, user search.
 - **Join keys that stay unruled:** `id` and `user_id` columns, plus `user_histories.acting_user_id` and `target_user_id`.
-- **Multisite:** each site has its own database; run one <Dbmcp /> config per site with that site's `database.name`.
+- **Multisite:** each site has its own database; run one <Dbmcp /> config per site with that site's `source.database`.
 
 ## Not covered
 

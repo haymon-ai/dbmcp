@@ -2,7 +2,7 @@
 
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
-use dbmcp_types::{Config, database};
+use dbmcp_types::{Config, source};
 
 /// Validates every section and the rules spanning sections.
 ///
@@ -13,15 +13,15 @@ use dbmcp_types::{Config, database};
 /// Returns one [`Diagnostic`] per failing rule.
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    errors.extend(super::database(&config.database).err().into_iter().flatten());
+    errors.extend(super::source(&config.source).err().into_iter().flatten());
     if let Some(section) = &config.http {
         errors.extend(super::http(section).err().into_iter().flatten());
     }
     if let Some(section) = &config.ssh {
-        if config.database.backend == database::Backend::Sqlite {
+        if config.source.backend == source::Backend::Sqlite {
             errors.push(
                 Diagnostic::new(ConfigError::SshSqliteUnsupported)
-                    .involving(&[registry::SSH_HOST, registry::DB_BACKEND]),
+                    .involving(&[registry::SSH_HOST, registry::SOURCE_BACKEND]),
             );
         }
         errors.extend(super::ssh(section).err().into_iter().flatten());
@@ -35,18 +35,18 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::validate::database::tests::db_config;
     use crate::validate::http::tests::config_with_host;
+    use crate::validate::source::tests::source_config;
     use crate::validate::ssh::tests::ssh_config;
     use dbmcp_types::{Transport, http, ssh, telemetry};
 
     fn mysql_config() -> Config {
         Config {
-            database: database::Config {
+            source: source::Config {
                 port: 3306,
                 user: "root".into(),
                 password: Some("secret".into()),
-                ..database::Config::default()
+                ..source::Config::default()
             },
             transport: Transport::Stdio,
             http: None,
@@ -56,10 +56,10 @@ mod tests {
         }
     }
 
-    fn sqlite() -> database::Config {
-        database::Config {
-            name: Some("x.db".into()),
-            ..db_config(database::Backend::Sqlite)
+    fn sqlite() -> source::Config {
+        source::Config {
+            database: Some("x.db".into()),
+            ..source_config(source::Backend::Sqlite)
         }
     }
 
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn ssh_on_sqlite_is_rejected() {
         let config = Config {
-            database: sqlite(),
+            source: sqlite(),
             ssh: Some(ssh_config()),
             ..mysql_config()
         };
@@ -85,26 +85,29 @@ mod tests {
         };
         assert_matches!(diagnostic.error, ConfigError::SshSqliteUnsupported);
         let involved: Vec<&str> = diagnostic.involved.iter().map(|(setting, _)| setting.path).collect();
-        assert_eq!(involved, ["ssh.host", "database.backend"]);
+        assert_eq!(involved, ["ssh.host", "source.backend"]);
     }
 
     #[test]
     fn sqlite_without_ssh_passes() {
         let config = Config {
-            database: sqlite(),
+            source: sqlite(),
             ..mysql_config()
         };
         super::config(&config).expect("sqlite without ssh");
     }
 
     #[test]
-    fn database_rules_run() {
+    fn source_rules_run() {
         let config = Config {
-            database: database::Config { name: None, ..sqlite() },
+            source: source::Config {
+                database: None,
+                ..sqlite()
+            },
             ..mysql_config()
         };
         let errors = super::config(&config).expect_err("sqlite without name must fail");
-        assert_matches!(errors[0].error, ConfigError::MissingSqliteDbName, "{errors:?}");
+        assert_matches!(errors[0].error, ConfigError::MissingSqliteDatabase, "{errors:?}");
     }
 
     #[test]
@@ -135,9 +138,9 @@ mod tests {
     fn config_debug_redacts_every_secret() {
         let config = Config {
             transport: Transport::Http,
-            database: database::Config {
+            source: source::Config {
                 password: Some("hunter2-db-password".into()),
-                ..database::Config::default()
+                ..source::Config::default()
             },
             http: Some(http::Config {
                 host: http::Config::DEFAULT_HOST.into(),

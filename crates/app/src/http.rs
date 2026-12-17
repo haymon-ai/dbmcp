@@ -200,16 +200,16 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
-    use dbmcp_types::database;
+    use dbmcp_types::source;
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
-    fn sqlite_memory_db_config() -> database::Config {
-        database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
-            ..database::Config::default()
+    fn sqlite_memory_db_config() -> source::Config {
+        source::Config {
+            backend: source::Backend::Sqlite,
+            database: Some(":memory:".into()),
+            ..source::Config::default()
         }
     }
 

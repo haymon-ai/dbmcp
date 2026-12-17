@@ -38,7 +38,7 @@ use dbmcp_policy::{
 use dbmcp_sql::Connection as _;
 use dbmcp_telemetry::record_catalog_rounds;
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use serde_json::Value;
 use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
@@ -310,7 +310,7 @@ async fn resolve(conn: &mut sqlx::PgConnection, sql: &str) -> Result<(Analyzed, 
         database,
         creation: first.filter(|first| !temp_first(&search_path, first, &user)),
     };
-    let mut analysis = Analysis::new(sql, database::Backend::Postgres);
+    let mut analysis = Analysis::new(sql, source::Backend::Postgres);
     analysis.connected_to(Some(probe.database.clone()));
     analysis.creates_in(probe.creation.clone());
     if conforming != "on" {
@@ -1018,8 +1018,8 @@ mod tests {
 
         /// Connects to the seeded `app` database that `./tests/run.sh` starts.
         async fn seeded() -> sqlx::PgConnection {
-            let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-            let port = std::env::var("DBMCP_DB_PORT")
+            let host = std::env::var("DBMCP_SOURCE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+            let port = std::env::var("DBMCP_SOURCE_PORT")
                 .ok()
                 .and_then(|port| port.parse().ok())
                 .unwrap_or(5432);

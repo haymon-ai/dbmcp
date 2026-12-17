@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_types::database::Backend;
+use dbmcp_types::source::Backend;
 use dbmcp_types::telemetry::{self, Sink};
 use dbmcp_types::{Config, Transport};
 use http::Uri;
@@ -110,7 +110,7 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         Err(telemetry::Off::Mode) => return Telemetry::default(),
         Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
-    match provider(config.database.backend, telemetry, Proxy::try_from_env()) {
+    match provider(config.source.backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {
             // No random number: the start goes without a sample rather than a biased one.
             let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
@@ -270,7 +270,7 @@ mod tests {
 
     use std::sync::mpsc::Receiver;
 
-    use dbmcp_types::database;
+    use dbmcp_types::source;
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
@@ -585,7 +585,7 @@ mod tests {
         let collector = Collector::start(Answer::status(200));
         let config = Config {
             transport: Transport::Stdio,
-            database: database::Config::default(),
+            source: source::Config::default(),
             http: None,
             privacy: None,
             ssh: None,
@@ -685,7 +685,7 @@ mod tests {
         ] {
             let config = Config {
                 transport: Transport::Stdio,
-                database: database::Config::default(),
+                source: source::Config::default(),
                 http: None,
                 privacy: None,
                 ssh: None,

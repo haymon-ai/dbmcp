@@ -1,11 +1,11 @@
-//! Top-level [`Config`] composing the transport and the database, http, privacy, ssh, and telemetry sections.
+//! Top-level [`Config`] composing the transport and the source, http, privacy, ssh, and telemetry sections.
 
 use crate::transport::Transport;
-use crate::{database, http, privacy, ssh, telemetry};
+use crate::{http, privacy, source, ssh, telemetry};
 
 /// Runtime configuration for the MCP server.
 ///
-/// Composes the selected [`Transport`] with [`database::Config`] and the
+/// Composes the selected [`Transport`] with [`source::Config`] and the
 /// optional [`http::Config`], [`privacy::Config`], [`ssh::Config`], and
 /// [`telemetry::Config`] sections.
 /// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
@@ -17,8 +17,8 @@ pub struct Config {
     /// MCP transport the server runs on.
     pub transport: Transport,
 
-    /// Database connection and behavior settings.
-    pub database: database::Config,
+    /// Source connection and behavior settings.
+    pub source: source::Config,
 
     /// HTTP transport settings (present only when the HTTP transport is selected).
     pub http: Option<http::Config>,
