@@ -27,6 +27,10 @@ pub(crate) enum ErrorKind {
     /// The redactor failed to initialise (e.g. fail-closed NER model load).
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_policy::RedactorInitError),
+
+    /// The config holds other than one source.
+    #[error("exactly one source can be served, the config has {0}")]
+    Sources(usize),
 }
 
 #[cfg(test)]
@@ -75,6 +79,7 @@ mod tests {
             ErrorKind::Task(panicked),
             ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
             ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
+            ErrorKind::Sources(2),
         ] {
             assert_cause_shown_once(&kind);
         }

@@ -57,9 +57,10 @@ impl Report {
         }
     }
 
-    /// Builds the report for an SSH or privacy init failure; `None` otherwise.
+    /// Builds the report for a source count, SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
+            ErrorKind::Sources(_) => ("sources", kind.to_string()),
             ErrorKind::Ssh(error) => ("SSH tunnel", ssh(error)),
             ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
             _ => return None,
@@ -124,8 +125,13 @@ fn ssh(error: &SshError) -> String {
 
 /// Replaces a redactor init failure's third-party text with a fixed reason.
 fn privacy(error: &RedactorInitError, config: &Config) -> String {
+    let model = config
+        .sources
+        .first()
+        .and_then(|source| source.privacy.as_ref())
+        .and_then(|privacy| privacy.model.as_ref());
     match error {
-        RedactorInitError::Ner(_) => match config.privacy.as_ref().and_then(|privacy| privacy.model.as_ref()) {
+        RedactorInitError::Ner(_) => match model {
             Some(model) => format!("NER model load failed ({}); {SEE_LOG}", model.display()),
             None => format!("NER model load failed; {SEE_LOG}"),
         },
@@ -259,17 +265,20 @@ mod tests {
 
     #[test]
     fn privacy_failures_get_a_fixed_reason() {
-        use dbmcp_types::{Transport, privacy, source, telemetry};
+        use dbmcp_types::{Source, Transport, privacy, source, telemetry};
 
         let config = |model: Option<&str>| Config {
             transport: Transport::Stdio,
-            source: source::Config::default(),
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                source: source::Config::default(),
+                privacy: Some(privacy::Config {
+                    model: model.map(Into::into),
+                    ..privacy::Config::default()
+                }),
+                ssh: None,
+            }],
             http: None,
-            privacy: Some(privacy::Config {
-                model: model.map(Into::into),
-                ..privacy::Config::default()
-            }),
-            ssh: None,
             telemetry: Err(telemetry::Off::Mode),
         };
         let problem = |config: &Config| {
