@@ -11,7 +11,7 @@ By default, <Dbmcp /> runs in **read-only mode**. This controls which tools the 
 |----------|---------|------|---------|-------------|
 | `source.readonly` | `DBMCP_SOURCE_READONLY` | boolean | `true` | Enable read-only mode |
 
-> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_SOURCE_READONLY=false` (or `readonly: false` under `database` in the config file) to enable write tools.
+> **Security note**: Read-only mode is **enabled by default**. In this mode, the `write` tool is hidden from the AI assistant. Only read tools are available, and `read` enforces SQL validation (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` only). Set `DBMCP_SOURCE_READONLY=false` (or `readonly: false` under `source` in the config file) to enable write tools.
 
 ## Tool-Level Access Control
 

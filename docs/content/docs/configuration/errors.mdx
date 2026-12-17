@@ -22,7 +22,7 @@ Sample output:
 ```text
 $ DBMCP_SOURCE_PORT=abc DBMCP_SOURCE_CONNECTION_TIMEOUT=0 dbmcp --config-file /srv/dbmcp/dbmcp.yaml --env-file /srv/dbmcp/.env
 invalid settings:
-  - /srv/dbmcp/dbmcp.yaml:3:3: database.pasword: unknown field; expected one of backend, host, port, user, password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars
+  - /srv/dbmcp/dbmcp.yaml:3:3: source.pasword: unknown field; expected one of backend, host, port, user, password, database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars
   - /srv/dbmcp/dbmcp.yaml:4:14: source.page_size: must be at least 1
   - DBMCP_SOURCE_MAX_POOL_SIZE in /srv/dbmcp/.env:2: source.max_pool_size: must be at least 1
   - DBMCP_SOURCE_CONNECTION_TIMEOUT: source.connection_timeout: must be at least 1
