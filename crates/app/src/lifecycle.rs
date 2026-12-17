@@ -41,6 +41,7 @@ const _: () =
 /// Serves `config`'s source over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
+/// A config holding any source count but one fails as [`ErrorKind::Sources`].
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     let telemetry = dbmcp_telemetry::start(config, || {
         support::observed().map(|observed| dbmcp_telemetry::Server {
@@ -58,8 +59,11 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
             .with_description(app.description)
             .with_website_url(app.homepage),
     );
+    let [source] = config.sources.as_slice() else {
+        return fail(config, telemetry, ErrorKind::Sources(config.sources.len())).await;
+    };
     let server = match sources
-        .build(&config.source, config.privacy.as_ref(), config.ssh.as_ref())
+        .build(&source.source, source.privacy.as_ref(), source.ssh.as_ref())
         .await
     {
         Ok(server) => server,
@@ -112,7 +116,7 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_)) => ExitReason::Other,
+        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_) | ErrorKind::Sources(_)) => ExitReason::Other,
     }
 }
 
@@ -166,9 +170,59 @@ mod tests {
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
             (Err(ErrorKind::Transport(Box::new(transport))), ExitReason::Transport),
             (Err(ErrorKind::Config(config)), ExitReason::Other),
+            (Err(ErrorKind::Sources(2)), ExitReason::Other),
         ];
         for (ended, reason) in cases {
             assert_eq!(exit_reason(&ended), reason, "{ended:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn serve_refuses_any_source_count_but_one() {
+        use std::time::Duration;
+
+        use dbmcp_types::{Config, Source, Transport, http, source, telemetry};
+
+        use super::serve;
+        use crate::App;
+        use crate::error::ErrorKind;
+
+        let sqlite = |id: &str| Source {
+            id: id.to_owned(),
+            source: source::Config {
+                backend: source::Backend::Sqlite,
+                database: Some(":memory:".into()),
+                ..source::Config::default()
+            },
+            privacy: None,
+            ssh: None,
+        };
+        let app = App::builder("dbmcp", "0.0.0")
+            .description("test")
+            .homepage("https://example.invalid")
+            .build();
+        for sources in [Vec::new(), vec![sqlite("a"), sqlite("b")]] {
+            let count = sources.len();
+            let config = Config {
+                transport: Transport::Http,
+                sources,
+                http: Some(http::Config {
+                    host: http::Config::DEFAULT_HOST.into(),
+                    port: 0,
+                    allowed_origins: http::Config::default_allowed_origins(),
+                    allowed_hosts: http::Config::default_allowed_hosts(),
+                    auth_token: None,
+                    allow_unauthenticated: true,
+                }),
+                telemetry: Err(telemetry::Off::Mode),
+            };
+            let ended = tokio::time::timeout(Duration::from_secs(5), serve(&app, &config))
+                .await
+                .expect("refused before serving");
+            assert!(
+                matches!(ended, Err(ErrorKind::Sources(n)) if n == count),
+                "{count} sources: {ended:?}"
+            );
         }
     }
 

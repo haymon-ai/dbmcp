@@ -99,8 +99,10 @@ impl Telemetry {
 /// Every point carries the transport as `network.transport`; the start also
 /// carries one randomly picked feature setting's state. `server` reports
 /// the connected server's line and tier, read on the first `Ok` tool call.
-/// Telemetry is off when `config.telemetry` is `Err` or the client or
-/// exporter fails to build; [`Telemetry::notice`] then names the reason.
+/// The first source supplies `db.system.name` and the sampled source,
+/// privacy and SSH settings. Telemetry is off when `config` has no source,
+/// when `config.telemetry` is `Err`, or when the client or exporter fails to
+/// build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.
@@ -110,10 +112,13 @@ pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Teleme
         Err(telemetry::Off::Mode) => return Telemetry::default(),
         Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
-    match provider(config.source.backend, telemetry, Proxy::try_from_env()) {
+    let Some(first) = config.sources.first() else {
+        return Telemetry::default();
+    };
+    match provider(first.source.backend, telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {
             // No random number: the start goes without a sample rather than a biased one.
-            let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
+            let sample = getrandom::u64().ok().map(|draw| sample::pick(config, first, draw));
             let (telemetry, instruments) = running(provider, notice, interval, config.transport, server);
             instruments.install(sample);
             telemetry
@@ -270,7 +275,7 @@ mod tests {
 
     use std::sync::mpsc::Receiver;
 
-    use dbmcp_types::source;
+    use dbmcp_types::{Source, source};
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
@@ -585,10 +590,13 @@ mod tests {
         let collector = Collector::start(Answer::status(200));
         let config = Config {
             transport: Transport::Stdio,
-            source: source::Config::default(),
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                source: source::Config::default(),
+                privacy: None,
+                ssh: None,
+            }],
             http: None,
-            privacy: None,
-            ssh: None,
             telemetry: Ok(collector::config(&collector.url())),
         };
 
@@ -685,10 +693,13 @@ mod tests {
         ] {
             let config = Config {
                 transport: Transport::Stdio,
-                source: source::Config::default(),
+                sources: vec![Source {
+                    id: Source::DEFAULT_ID.to_owned(),
+                    source: source::Config::default(),
+                    privacy: None,
+                    ssh: None,
+                }],
                 http: None,
-                privacy: None,
-                ssh: None,
                 telemetry: Err(off),
             };
             assert_eq!(start(&config, || None).notice(), expected);

@@ -20,10 +20,10 @@ pub(crate) struct Answer {
 impl Answer {
     /// Builds the answer to `kind`; `config` is `Some` once loaded.
     ///
-    /// An init failure without a config gets nothing: `serve` already answered it.
+    /// A source count or init failure without a config gets nothing: `serve` already answered it.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
-            None if matches!(kind, ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) => {
+            None if matches!(kind, ErrorKind::Sources(_) | ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) => {
                 return Self {
                     line: None,
                     report: None,
@@ -94,17 +94,20 @@ mod tests {
     use dbmcp_config::LoadOptions;
     use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
-    use dbmcp_types::{privacy, source, telemetry};
+    use dbmcp_types::{Source, privacy, source, telemetry};
 
     use super::*;
 
     fn config(transport: Transport) -> Config {
         Config {
             transport,
-            source: source::Config::default(),
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                source: source::Config::default(),
+                privacy: Some(privacy::Config::default()),
+                ssh: None,
+            }],
             http: None,
-            privacy: Some(privacy::Config::default()),
-            ssh: None,
             telemetry: Err(telemetry::Off::Mode),
         }
     }
@@ -142,10 +145,12 @@ mod tests {
         let cases = [
             ("load, stdio", load_error(Transport::Stdio), None, true, true),
             ("load, http", load_error(Transport::Http), None, true, false),
+            ("sources, answered by serve", ErrorKind::Sources(2), None, false, false),
             ("ssh, answered by serve", ssh(), None, false, false),
             ("privacy, answered by serve", privacy(), None, false, false),
             ("ssh, stdio", ssh(), Some(&stdio), true, true),
             ("privacy, stdio", privacy(), Some(&stdio), true, true),
+            ("sources, stdio", ErrorKind::Sources(2), Some(&stdio), true, true),
             ("ssh, http", ssh(), Some(&http), true, false),
             ("runtime, no config", io(), None, true, false),
             ("runtime, stdio", io(), Some(&stdio), true, false),

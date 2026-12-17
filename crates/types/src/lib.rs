@@ -1,6 +1,6 @@
 //! Plain dbmcp configuration types and privacy vocabulary.
 //!
-//! The root holds [`Config`], [`Transport`], and [`LogLevel`]; each config
+//! The root holds [`Config`], [`Source`], [`Transport`], and [`LogLevel`]; each config
 //! section is a module ([`source`], [`http`], [`privacy`], [`ssh`],
 //! [`telemetry`]).
 //!
@@ -19,6 +19,6 @@ pub mod ssh;
 pub mod telemetry;
 mod transport;
 
-pub use config::Config;
+pub use config::{Config, Source};
 pub use logging::LogLevel;
 pub use transport::Transport;

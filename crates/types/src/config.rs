@@ -1,34 +1,49 @@
-//! Top-level [`Config`] composing the transport and the source, http, privacy, ssh, and telemetry sections.
+//! Top-level [`Config`] composing the transport, the [`Source`] list, and the http and telemetry sections.
 
 use crate::transport::Transport;
 use crate::{http, privacy, source, ssh, telemetry};
 
 /// Runtime configuration for the MCP server.
 ///
-/// Composes the selected [`Transport`] with [`source::Config`] and the
-/// optional [`http::Config`], [`privacy::Config`], [`ssh::Config`], and
-/// [`telemetry::Config`] sections.
+/// Composes the selected [`Transport`] with the [`Source`] list and the
+/// optional [`http::Config`] and [`telemetry::Config`] sections.
 /// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
-/// privacy config only when `privacy.mode` / `DBMCP_PRIVACY_MODE` is not `none`; SSH
-/// config only when `ssh.host` / `DBMCP_SSH_HOST` is set; telemetry config only
-/// when telemetry resolves on.
+/// telemetry config only when telemetry resolves on.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// MCP transport the server runs on.
     pub transport: Transport,
 
-    /// Source connection and behavior settings.
-    pub source: source::Config,
+    /// The sources to serve; the loader fills exactly one, [`Source::DEFAULT_ID`].
+    pub sources: Vec<Source>,
 
     /// HTTP transport settings (present only when the HTTP transport is selected).
     pub http: Option<http::Config>,
+
+    /// Telemetry settings, or why telemetry resolved off.
+    pub telemetry: Result<telemetry::Config, telemetry::Off>,
+}
+
+/// One source to serve: its connection, privacy, and SSH settings.
+///
+/// Privacy config is present only when `privacy.mode` / `DBMCP_PRIVACY_MODE`
+/// is not `none`; SSH config only when `ssh.host` / `DBMCP_SSH_HOST` is set.
+#[derive(Clone, Debug)]
+pub struct Source {
+    /// The source's id.
+    pub id: String,
+
+    /// Source connection and behavior settings.
+    pub source: source::Config,
 
     /// Privacy settings (`None` = privacy mode `none`).
     pub privacy: Option<privacy::Config>,
 
     /// SSH tunnel settings (`None` = connect to the database directly).
     pub ssh: Option<ssh::Config>,
+}
 
-    /// Telemetry settings, or why telemetry resolved off.
-    pub telemetry: Result<telemetry::Config, telemetry::Off>,
+impl Source {
+    /// The id of the single source the loader builds.
+    pub const DEFAULT_ID: &str = "default";
 }

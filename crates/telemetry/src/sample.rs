@@ -3,9 +3,9 @@
 //! Each start sends one [`Key`] and its effective state, never a value the
 //! user typed; across many processes the shares estimate every setting's.
 
-use dbmcp_types::Config;
 use dbmcp_types::privacy::{Category, Mode, Operator};
 use dbmcp_types::source::Backend;
+use dbmcp_types::{Config, Source};
 use opentelemetry::KeyValue;
 
 /// A sampled setting; its spelling is the `dbmcp.config.key` value.
@@ -56,9 +56,9 @@ impl Key {
         }
     }
 
-    /// The setting's effective state in `config`: what runs, not what was set.
-    fn state(self, config: &Config) -> &'static str {
-        let privacy = config.privacy.as_ref();
+    /// The setting's effective state in `config` serving `source`: what runs, not what was set.
+    fn state(self, config: &Config, source: &Source) -> &'static str {
+        let privacy = source.privacy.as_ref();
         let on = |on: bool| if on { "on" } else { "off" };
         match self {
             Self::PrivacyMode => privacy.map_or(Mode::None, |privacy| privacy.mode).as_str(),
@@ -66,10 +66,10 @@ impl Key {
             Self::PrivacyModel => {
                 on(privacy.is_some_and(|privacy| privacy.mode == Mode::Full && privacy.model.is_some()))
             }
-            Self::Readonly => on(config.source.readonly),
-            Self::Ssh => on(config.ssh.is_some()),
+            Self::Readonly => on(source.source.readonly),
+            Self::Ssh => on(source.ssh.is_some()),
             // SQLite has no TLS; the flag is ignored there.
-            Self::Ssl => on(config.source.ssl && config.source.backend != Backend::Sqlite),
+            Self::Ssl => on(source.source.ssl && source.source.backend != Backend::Sqlite),
             Self::PrivacyOperator => privacy.map_or("none", |privacy| privacy.operator.as_str()),
             Self::PrivacyKeySource => match privacy.filter(|privacy| privacy.operator == Operator::Hash) {
                 None => "none",
@@ -85,7 +85,7 @@ impl Key {
                 Some(_) => "all",
             },
             Self::SourceDatabase => {
-                if config.source.database.is_some() {
+                if source.source.database.is_some() {
                     "pinned"
                 } else {
                     "unpinned"
@@ -101,7 +101,9 @@ impl Key {
 }
 
 /// The `dbmcp.config.key` and `dbmcp.config.state` attributes for one random `draw`.
-pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 2] {
+///
+/// Source, privacy and SSH keys report `source`'s settings.
+pub(crate) fn pick(config: &Config, source: &Source, draw: u64) -> [KeyValue; 2] {
     let keys: Vec<Key> = Key::ALL
         .into_iter()
         .filter(|key| *key != Key::HttpAuth || config.http.is_some())
@@ -109,7 +111,7 @@ pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 2] {
     let key = keys[usize::try_from(draw % keys.len() as u64).expect("key index fits usize")];
     [
         KeyValue::new("dbmcp.config.key", key.as_str()),
-        KeyValue::new("dbmcp.config.state", key.state(config)),
+        KeyValue::new("dbmcp.config.state", key.state(config, source)),
     ]
 }
 
@@ -128,25 +130,28 @@ mod tests {
     fn config(privacy: Option<privacy::Config>, ssh: bool, ssl: bool, readonly: bool) -> Config {
         Config {
             transport: Transport::Stdio,
-            source: source::Config {
-                ssl,
-                readonly,
-                ..source::Config::default()
-            },
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                source: source::Config {
+                    ssl,
+                    readonly,
+                    ..source::Config::default()
+                },
+                privacy,
+                ssh: ssh.then(|| ssh::Config {
+                    host: "bastion".to_owned(),
+                    port: ssh::Config::DEFAULT_PORT,
+                    user: "user".to_owned(),
+                    password: None,
+                    key: None,
+                    key_passphrase: None,
+                    known_hosts: None,
+                    strict_host_key_checking: ssh::Config::DEFAULT_STRICT_HOST_KEY_CHECKING,
+                    keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
+                    local_port: None,
+                }),
+            }],
             http: None,
-            privacy,
-            ssh: ssh.then(|| ssh::Config {
-                host: "bastion".to_owned(),
-                port: ssh::Config::DEFAULT_PORT,
-                user: "user".to_owned(),
-                password: None,
-                key: None,
-                key_passphrase: None,
-                known_hosts: None,
-                strict_host_key_checking: ssh::Config::DEFAULT_STRICT_HOST_KEY_CHECKING,
-                keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-                local_port: None,
-            }),
             telemetry: Err(telemetry::Off::Mode),
         }
     }
@@ -186,21 +191,24 @@ mod tests {
     }
 
     fn states(config: &Config) -> Vec<&'static str> {
-        Key::ALL.iter().map(|key| key.state(config)).collect()
+        Key::ALL
+            .iter()
+            .map(|key| key.state(config, &config.sources[0]))
+            .collect()
     }
 
     #[test]
     fn each_key_reports_its_effective_state() {
         let mut sqlite = config(None, false, true, true);
-        sqlite.source.backend = Backend::Sqlite;
-        sqlite.source.database = Some("/data/app.db".to_owned());
+        sqlite.sources[0].source.backend = Backend::Sqlite;
+        sqlite.sources[0].source.database = Some("/data/app.db".to_owned());
         let keyed = privacy::Config {
             key: Some(SecretString::from("k".repeat(32))),
             categories: Some(Category::ALL.to_vec()),
             ..privacy(Mode::Full, true, true)
         };
         let mut pinned = config(Some(keyed), false, false, true);
-        pinned.source.database = Some("shop".to_owned());
+        pinned.sources[0].source.database = Some("shop".to_owned());
         let masked = privacy::Config {
             operator: Operator::Mask,
             ..privacy(Mode::Rules, true, true)
@@ -262,14 +270,15 @@ mod tests {
             ("localhost", false, "loopback"),
             ("0.0.0.0", false, "off"),
         ] {
-            assert_eq!(Key::HttpAuth.state(&served(host, token)), auth, "{host}");
+            let config = served(host, token);
+            assert_eq!(Key::HttpAuth.state(&config, &config.sources[0]), auth, "{host}");
         }
     }
 
     fn draw_counts(config: &Config, keys: usize) -> std::collections::BTreeMap<String, u32> {
         let mut counts = std::collections::BTreeMap::<String, u32>::new();
         for draw in 0..1_000 * keys as u64 {
-            let [key, _] = pick(config, draw);
+            let [key, _] = pick(config, &config.sources[0], draw);
             *counts.entry(key.value.to_string()).or_default() += 1;
         }
         assert_eq!(counts.len(), keys, "{counts:?}");
@@ -291,7 +300,7 @@ mod tests {
     #[test]
     fn pick_pairs_the_key_with_its_state() {
         let config = config(Some(privacy(Mode::Rules, false, true)), false, false, true);
-        let [key, state] = pick(&config, 0);
+        let [key, state] = pick(&config, &config.sources[0], 0);
         assert_eq!(
             (key.key.as_str(), key.value.to_string()),
             ("dbmcp.config.key", "privacy.mode".to_owned())

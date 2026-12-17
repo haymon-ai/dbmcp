@@ -233,10 +233,13 @@ impl Resolver<'_> {
 
         let config = Config {
             transport,
-            source,
+            sources: vec![dbmcp_types::Source {
+                id: dbmcp_types::Source::DEFAULT_ID.to_owned(),
+                source,
+                privacy,
+                ssh,
+            }],
             http,
-            privacy,
-            ssh,
             telemetry,
         };
         let mut diagnostics = validate::config(&config).err().unwrap_or_default();
@@ -577,15 +580,35 @@ mod tests {
         let loaded = Fixture::new().ok();
         assert_eq!(loaded.config.transport, Transport::Stdio);
         assert_eq!(loaded.log_level, LogLevel::Info);
-        assert_eq!(loaded.config.source.backend, source::Backend::Mysql);
-        assert_eq!(loaded.config.source.port, 3306);
-        assert!(loaded.config.source.readonly);
-        assert!(loaded.config.http.is_none() && loaded.config.ssh.is_none());
+        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Mysql);
+        assert_eq!(loaded.config.sources[0].source.port, 3306);
+        assert!(loaded.config.sources[0].source.readonly);
+        assert!(loaded.config.http.is_none() && loaded.config.sources[0].ssh.is_none());
         assert_eq!(
-            loaded.config.privacy.map(|privacy| privacy.mode),
+            loaded.config.sources[0].privacy.clone().map(|privacy| privacy.mode),
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn the_config_holds_one_source_named_default() {
+        let loaded = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "source:\n  host: db.internal\nprivacy:\n  mode: rules\nssh:\n  host: bastion\n  user: ops\n  password: pw\n",
+            )
+            .ok();
+        let [only] = loaded.config.sources.as_slice() else {
+            panic!("one source, got {}", loaded.config.sources.len());
+        };
+        assert_eq!(only.id, "default");
+        assert_eq!(only.source.host, "db.internal");
+        assert_eq!(
+            only.privacy.as_ref().map(|privacy| privacy.mode),
+            Some(privacy::Mode::Rules)
+        );
+        assert_eq!(only.ssh.as_ref().map(|ssh| ssh.host.as_str()), Some("bastion"));
     }
 
     #[test]
@@ -723,10 +746,10 @@ mod tests {
             .env("DBMCP_SSH_PASSWORD", "p")
             .env("DBMCP_TELEMETRY_ENDPOINT", "http://localhost:4318")
             .ok();
-        let db = &plain.config.source;
+        let db = &plain.config.sources[0].source;
         let http = active.config.http.as_ref().expect("http");
-        let privacy = active.config.privacy.as_ref().expect("privacy");
-        let ssh = active.config.ssh.as_ref().expect("ssh");
+        let privacy = active.config.sources[0].privacy.as_ref().expect("privacy");
+        let ssh = active.config.sources[0].ssh.as_ref().expect("ssh");
         let telemetry = otlp().ok().config.telemetry.expect("telemetry");
         let document = crate::schema::tests::document();
         let mut compared = 0;
@@ -755,8 +778,7 @@ mod tests {
                 "http.allow_unauthenticated" => http.allow_unauthenticated.into(),
                 "privacy.mode" => choice(
                     choices::PRIVACY_MODE,
-                    &plain
-                        .config
+                    &plain.config.sources[0]
                         .privacy
                         .as_ref()
                         .map_or(privacy::Mode::None, |privacy| privacy.mode),
@@ -786,12 +808,12 @@ mod tests {
     #[test]
     fn max_query_timeout_defaults_to_query_timeout() {
         let loaded = Fixture::new().env("DBMCP_SOURCE_QUERY_TIMEOUT", "45").ok();
-        assert_eq!(loaded.config.source.max_query_timeout, 45);
+        assert_eq!(loaded.config.sources[0].source.max_query_timeout, 45);
         let loaded = Fixture::new()
             .env("DBMCP_SOURCE_QUERY_TIMEOUT", "45")
             .env("DBMCP_SOURCE_MAX_QUERY_TIMEOUT", "300")
             .ok();
-        assert_eq!(loaded.config.source.max_query_timeout, 300);
+        assert_eq!(loaded.config.sources[0].source.max_query_timeout, 300);
     }
 
     #[test]
@@ -801,9 +823,9 @@ mod tests {
             .env("DBMCP_SOURCE_HOST", "")
             .env("DBMCP_LOG_LEVEL", "debug")
             .ok();
-        assert_eq!(loaded.config.source.backend, source::Backend::Postgres);
-        assert_eq!(loaded.config.source.port, 5432);
-        assert_eq!(loaded.config.source.host, source::Config::DEFAULT_HOST);
+        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Postgres);
+        assert_eq!(loaded.config.sources[0].source.port, 5432);
+        assert_eq!(loaded.config.sources[0].source.host, source::Config::DEFAULT_HOST);
         assert_eq!(loaded.log_level, LogLevel::Debug);
     }
 
@@ -813,9 +835,9 @@ mod tests {
             .config("dbmcp.yaml", "source:\n  backend: postgres\n  database: shop\n")
             .env("DBMCP_SOURCE_HOST", "db.internal")
             .ok();
-        assert_eq!(loaded.config.source.backend, source::Backend::Postgres);
-        assert_eq!(loaded.config.source.database.as_deref(), Some("shop"));
-        assert_eq!(loaded.config.source.host, "db.internal");
+        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Postgres);
+        assert_eq!(loaded.config.sources[0].source.database.as_deref(), Some("shop"));
+        assert_eq!(loaded.config.sources[0].source.host, "db.internal");
     }
 
     #[test]
@@ -850,7 +872,7 @@ mod tests {
         let mut fixture = Fixture::new().env("DBMCP_ENV_FILE", "~/x.env");
         fixture.options.home = Some(fixture.dir.path().to_path_buf());
         fixture.write("x.env", "DBMCP_SOURCE_HOST=tilde\n");
-        assert_eq!(fixture.ok().config.source.host, "tilde");
+        assert_eq!(fixture.ok().config.sources[0].source.host, "tilde");
     }
 
     #[test]
@@ -876,7 +898,7 @@ mod tests {
             .env_file("a.env", "X=a\nDBMCP_SOURCE_HOST=a\nDBMCP_SOURCE_USER=a\n")
             .env_file("b.env", "DBMCP_SOURCE_HOST=${X}-b\nX=b\nDBMCP_SOURCE_CHARSET=${X}\n")
             .ok();
-        let db = &loaded.config.source;
+        let db = &loaded.config.sources[0].source;
         assert_eq!(db.host, "a-b", "b's ${{X}} sees a's X");
         assert_eq!(db.user, "a");
         assert_eq!(db.charset.as_deref(), Some("b"), "b's own earlier line beats a");
@@ -888,7 +910,7 @@ mod tests {
             .env("DBMCP_ENV_FILE", "x.env")
             .env_file("a.env", "DBMCP_SOURCE_USER=a\n");
         fixture.write("x.env", "DBMCP_SOURCE_HOST=x\n");
-        let db = fixture.ok().config.source;
+        let db = fixture.ok().config.sources[0].source.clone();
         assert_eq!(
             (db.host.as_str(), db.user.as_str()),
             (source::Config::DEFAULT_HOST, "a")
@@ -901,7 +923,7 @@ mod tests {
         fixture.options.home = Some(fixture.dir.path().join("home"));
         fixture.write("a.env", "DBMCP_SOURCE_HOST=a\nDBMCP_SOURCE_USER=a\n");
         fixture.write("home/b.env", "DBMCP_SOURCE_HOST=b\n");
-        let db = fixture.ok().config.source;
+        let db = fixture.ok().config.sources[0].source.clone();
         assert_eq!((db.host.as_str(), db.user.as_str()), ("b", "a"));
     }
 
@@ -920,9 +942,9 @@ mod tests {
         let fixture = Fixture::new()
             .env_file("a.env", "DBMCP_SOURCE_HOST=a\n")
             .env_file("b.env", "DBMCP_SOURCE_HOST=\n");
-        assert_eq!(fixture.ok().config.source.host, source::Config::DEFAULT_HOST);
+        assert_eq!(fixture.ok().config.sources[0].source.host, source::Config::DEFAULT_HOST);
         let loaded = fixture.config("dbmcp.yaml", "source:\n  host: yaml\n").ok();
-        assert_eq!(loaded.config.source.host, "yaml");
+        assert_eq!(loaded.config.sources[0].source.host, "yaml");
     }
 
     #[test]
@@ -996,7 +1018,7 @@ mod tests {
             .config("b.yaml", "source:\n  host: b\n")
             .ok();
         assert_eq!(loaded.log_level, LogLevel::Warn);
-        let db = &loaded.config.source;
+        let db = &loaded.config.sources[0].source;
         assert_eq!((db.host.as_str(), db.user.as_str()), ("b", "a"));
     }
 
@@ -1009,7 +1031,7 @@ mod tests {
             )
             .config("b.yaml", "source:\n  port:\nhttp:\n  allowed_hosts: [c]\n  allowed_origins: []\n")
             .ok();
-        assert_eq!(http.config.source.port, 1111, "a later null is a no-op");
+        assert_eq!(http.config.sources[0].source.port, 1111, "a later null is a no-op");
         let http = http.config.http.expect("http");
         assert_eq!(http.allowed_hosts, ["c"], "lists replace, not append");
         assert!(http.allowed_origins.is_empty(), "a later [] wins");
@@ -1023,7 +1045,7 @@ mod tests {
                 "source:\n  backend: sqlite\n  database: a.db\n  ssl_cert: cert.pem\n",
             )
             .config("sub/b.yaml", "source:\n  database: b.db\n  ssl_ca: ca.pem\n");
-        let db = fixture.ok().config.source;
+        let db = fixture.ok().config.sources[0].source.clone();
         let root = fixture.dir.path();
         assert_eq!(db.database, Some(root.join("sub").join("b.db").display().to_string()));
         assert_eq!(db.ssl_ca, Some(root.join("sub").join("ca.pem").display().to_string()));
@@ -1148,7 +1170,7 @@ mod tests {
             )
             .env_file(".env", "DB_PASS=s3cret\nPORT=6000\n")
             .ok();
-        let db = &loaded.config.source;
+        let db = &loaded.config.sources[0].source;
         assert_eq!(db.password.as_ref().map(ExposeSecret::expose_secret), Some("s3cret"));
         assert_eq!(db.port, 6000);
         assert_eq!(db.user, "${literal}");
@@ -1198,7 +1220,7 @@ mod tests {
                 "source:\n  port: ${PORT}\n  readonly: \"\"\n  charset: ${NOPE}\n",
             )
             .ok();
-        let db = &loaded.config.source;
+        let db = &loaded.config.sources[0].source;
         assert_eq!(db.port, 3306, "an unset variable falls back to the default");
         assert!(db.readonly);
         assert_eq!(db.charset.as_deref(), Some(""), "strings keep the empty value");
@@ -1208,7 +1230,7 @@ mod tests {
             .config("dbmcp.yaml", "source:\n  port: ${PORT}\n")
             .env_file(".env", "DBMCP_SOURCE_PORT=6000\n")
             .ok();
-        assert_eq!(loaded.config.source.port, 6000);
+        assert_eq!(loaded.config.sources[0].source.port, 6000);
     }
 
     #[test]
@@ -1258,15 +1280,15 @@ mod tests {
         let loaded = fixture.ok();
         let conf = fixture.dir.path().join("conf");
         assert_eq!(
-            loaded.config.source.database,
+            loaded.config.sources[0].source.database,
             Some(conf.join("data/app.db").display().to_string())
         );
         assert_eq!(
-            loaded.config.source.ssl_ca,
+            loaded.config.sources[0].source.ssl_ca,
             Some(conf.join("certs/ca.pem").display().to_string())
         );
         assert_eq!(
-            loaded.config.privacy.expect("privacy").model,
+            loaded.config.sources[0].privacy.clone().expect("privacy").model,
             Some(fixture.dir.path().join("home").join("models"))
         );
     }
@@ -1282,11 +1304,11 @@ mod tests {
         let loaded = fixture.ok();
         let envs = fixture.dir.path().join("envs");
         assert_eq!(
-            loaded.config.source.database,
+            loaded.config.sources[0].source.database,
             Some(envs.join("data/app.db").display().to_string())
         );
         assert_eq!(
-            loaded.config.source.ssl_ca,
+            loaded.config.sources[0].source.ssl_ca,
             Some(envs.join("certs/ca.pem").display().to_string())
         );
     }
@@ -1296,7 +1318,7 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.write("home/dbmcp.yaml", "source:\n  host: from-home\n");
         fixture.options.config_files.push(Path::new("~").join("dbmcp.yaml"));
-        assert_eq!(fixture.ok().config.source.host, "from-home");
+        assert_eq!(fixture.ok().config.sources[0].source.host, "from-home");
     }
 
     #[test]
@@ -1308,8 +1330,8 @@ mod tests {
             )
             .env("DBMCP_SOURCE_SSL_CA", "rel/ca.pem")
             .ok();
-        assert_eq!(loaded.config.source.database.as_deref(), Some(":memory:"));
-        assert_eq!(loaded.config.source.ssl_ca.as_deref(), Some("rel/ca.pem"));
+        assert_eq!(loaded.config.sources[0].source.database.as_deref(), Some(":memory:"));
+        assert_eq!(loaded.config.sources[0].source.ssl_ca.as_deref(), Some("rel/ca.pem"));
     }
 
     #[test]
@@ -1326,7 +1348,7 @@ mod tests {
         assert_eq!(http.allowed_hosts, ["a", "b"]);
         assert!(http.allowed_origins.is_empty(), "[] disables Origin validation");
         assert_eq!(
-            loaded.config.privacy.expect("privacy").categories,
+            loaded.config.sources[0].privacy.clone().expect("privacy").categories,
             Some(vec![privacy::Category::Crypto, privacy::Category::Network])
         );
     }
@@ -1389,7 +1411,9 @@ mod tests {
             .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
             .ok()
             .config
+            .sources[0]
             .privacy
+            .clone()
             .expect("privacy");
         assert_eq!(
             privacy.key.as_ref().map(ExposeSecret::expose_secret),
@@ -1400,7 +1424,9 @@ mod tests {
             .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
             .ok()
             .config
+            .sources[0]
             .privacy
+            .clone()
             .expect("privacy");
         assert!(privacy.key.is_none());
     }
@@ -1424,7 +1450,7 @@ mod tests {
     #[test]
     fn privacy_defaults_to_hash_and_keeps_an_unset_key_unset() {
         let loaded = Fixture::new().config("dbmcp.yaml", "privacy:\n  mode: full\n").ok();
-        let privacy = loaded.config.privacy.expect("privacy");
+        let privacy = loaded.config.sources[0].privacy.clone().expect("privacy");
         assert_eq!(privacy.operator, privacy::Operator::Hash);
         assert!(privacy.key.is_none());
 
@@ -1434,7 +1460,7 @@ mod tests {
                 &format!("privacy:\n  mode: full\n  key: {PRIVACY_KEY_32}\n"),
             )
             .ok();
-        assert!(loaded.config.privacy.expect("privacy").key.is_some());
+        assert!(loaded.config.sources[0].privacy.clone().expect("privacy").key.is_some());
     }
 
     #[test]
@@ -1458,7 +1484,7 @@ mod tests {
             .config("dbmcp.yaml", &format!("privacy:\n  key: {}\n", "y".repeat(32)))
             .env("DBMCP_PRIVACY_KEY", &env_key)
             .ok();
-        let privacy = loaded.config.privacy.expect("privacy");
+        let privacy = loaded.config.sources[0].privacy.clone().expect("privacy");
         assert_eq!(
             privacy.key.as_ref().map(ExposeSecret::expose_secret),
             Some(env_key.as_str())
@@ -1473,7 +1499,7 @@ mod tests {
             .env("DBMCP_SSH_HOST", "bastion")
             .env("DBMCP_SSH_USER", "deploy")
             .env("DBMCP_SSH_PASSWORD", "pw");
-        let ssh = fixture.ok().config.ssh.expect("ssh");
+        let ssh = fixture.ok().config.sources[0].ssh.clone().expect("ssh");
         assert_eq!(ssh.host, "bastion");
         assert_eq!(
             ssh.known_hosts,
@@ -1612,13 +1638,13 @@ mod tests {
         let loaded = Fixture::new()
             .config("dbmcp.yaml", "source:\n  host: !!str 10\n  port: !!int 6000\n")
             .ok();
-        assert_eq!(loaded.config.source.host, "10");
-        assert_eq!(loaded.config.source.port, 6000);
+        assert_eq!(loaded.config.sources[0].source.host, "10");
+        assert_eq!(loaded.config.sources[0].source.port, 6000);
     }
 
     /// Loads the fixture and returns its privacy section.
     fn privacy_section(fixture: &Fixture) -> privacy::Config {
-        fixture.ok().config.privacy.expect("privacy on")
+        fixture.ok().config.sources[0].privacy.clone().expect("privacy on")
     }
 
     /// Two rules on `MySQL` keys; `cards` sets its own operator.
@@ -1866,7 +1892,14 @@ mod tests {
             .config("a.yaml", RULES)
             .config("b.yaml", "privacy:\n  rules: {}\n");
         assert!(privacy_section(&fixture).rules.is_empty());
-        assert!(fixture.ok().config.privacy.expect("privacy").rules.is_empty());
+        assert!(
+            fixture.ok().config.sources[0]
+                .privacy
+                .clone()
+                .expect("privacy")
+                .rules
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1890,12 +1923,21 @@ mod tests {
     #[test]
     fn privacy_rules_has_no_env_var() {
         let loaded = Fixture::new().env("DBMCP_PRIVACY_RULES", "garbage").ok();
-        assert!(loaded.config.privacy.expect("privacy").rules.is_empty());
+        assert!(
+            loaded.config.sources[0]
+                .privacy
+                .clone()
+                .expect("privacy")
+                .rules
+                .is_empty()
+        );
         let privacy = Fixture::new()
             .env_file(".env", "DBMCP_PRIVACY_RULES=garbage\n")
             .ok()
             .config
+            .sources[0]
             .privacy
+            .clone()
             .expect("privacy");
         assert!(privacy.rules.is_empty());
     }
@@ -1904,7 +1946,7 @@ mod tests {
     fn rules_are_ignored_under_none() {
         let yaml = RULES.replace("  mode: full\n", "  mode: none\n");
         let loaded = Fixture::new().config("dbmcp.yaml", &yaml).ok();
-        assert!(loaded.config.privacy.is_none());
+        assert!(loaded.config.sources[0].privacy.is_none());
     }
 
     #[test]
@@ -1955,7 +1997,7 @@ mod tests {
         let none = Fixture::new()
             .config("dbmcp.yaml", model)
             .env("DBMCP_PRIVACY_MODE", "none");
-        assert!(none.ok().config.privacy.is_none());
+        assert!(none.ok().config.sources[0].privacy.is_none());
         let empty = Fixture::new().config("dbmcp.yaml", model).env("DBMCP_PRIVACY_MODE", "");
         assert_eq!(
             privacy_section(&empty).mode,
