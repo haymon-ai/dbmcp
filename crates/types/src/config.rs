@@ -30,7 +30,7 @@ pub struct Config {
 /// is not `none`; SSH config only when `ssh.host` / `DBMCP_SSH_HOST` is set.
 #[derive(Clone, Debug)]
 pub struct Source {
-    /// The source's id.
+    /// Names the source; unique within [`Config::sources`].
     pub id: String,
 
     /// Source connection and behavior settings.
@@ -44,6 +44,6 @@ pub struct Source {
 }
 
 impl Source {
-    /// The id of the single source the loader builds.
+    /// Id of the loader's one source.
     pub const DEFAULT_ID: &str = "default";
 }

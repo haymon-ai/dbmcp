@@ -41,7 +41,6 @@ const _: () =
 /// Serves `config`'s source over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-/// A config holding any source count but one fails as [`ErrorKind::Sources`].
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     let telemetry = dbmcp_telemetry::start(config, || {
         support::observed().map(|observed| dbmcp_telemetry::Server {
@@ -187,13 +186,9 @@ mod tests {
         use crate::App;
         use crate::error::ErrorKind;
 
-        let sqlite = |id: &str| Source {
-            id: id.to_owned(),
-            source: source::Config {
-                backend: source::Backend::Sqlite,
-                database: Some(":memory:".into()),
-                ..source::Config::default()
-            },
+        let source = Source {
+            id: Source::DEFAULT_ID.to_owned(),
+            source: source::Config::default(),
             privacy: None,
             ssh: None,
         };
@@ -201,7 +196,7 @@ mod tests {
             .description("test")
             .homepage("https://example.invalid")
             .build();
-        for sources in [Vec::new(), vec![sqlite("a"), sqlite("b")]] {
+        for sources in [Vec::new(), vec![source.clone(), source]] {
             let count = sources.len();
             let config = Config {
                 transport: Transport::Http,

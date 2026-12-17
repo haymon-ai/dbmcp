@@ -28,7 +28,7 @@ pub(crate) enum ErrorKind {
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_policy::RedactorInitError),
 
-    /// The config holds a source count other than the one source served.
+    /// The config holds other than one source.
     #[error("exactly one source can be served, the config has {0}")]
     Sources(usize),
 }

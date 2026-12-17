@@ -56,7 +56,7 @@ impl Key {
         }
     }
 
-    /// The setting's effective state in `config` serving `source`: what runs, not what was set.
+    /// The setting's effective state: what runs, not what was set.
     fn state(self, config: &Config, source: &Source) -> &'static str {
         let privacy = source.privacy.as_ref();
         let on = |on: bool| if on { "on" } else { "off" };
@@ -101,8 +101,6 @@ impl Key {
 }
 
 /// The `dbmcp.config.key` and `dbmcp.config.state` attributes for one random `draw`.
-///
-/// Source, privacy and SSH keys report `source`'s settings.
 pub(crate) fn pick(config: &Config, source: &Source, draw: u64) -> [KeyValue; 2] {
     let keys: Vec<Key> = Key::ALL
         .into_iter()

@@ -99,10 +99,10 @@ impl Telemetry {
 /// Every point carries the transport as `network.transport`; the start also
 /// carries one randomly picked feature setting's state. `server` reports
 /// the connected server's line and tier, read on the first `Ok` tool call.
-/// The first source supplies `db.system.name` and the sampled source,
-/// privacy and SSH settings. Telemetry is off when `config` has no source,
-/// when `config.telemetry` is `Err`, or when the client or exporter fails to
-/// build; [`Telemetry::notice`] then names the reason.
+/// The first source supplies `db.system.name` and the sampled settings.
+/// Telemetry is off when `config` has no source, `config.telemetry` is `Err`,
+/// or the client or exporter fails to build; [`Telemetry::notice`] then
+/// names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.

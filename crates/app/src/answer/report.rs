@@ -124,8 +124,6 @@ fn ssh(error: &SshError) -> String {
 }
 
 /// Replaces a redactor init failure's third-party text with a fixed reason.
-///
-/// The model path is the first source's, the one source served.
 fn privacy(error: &RedactorInitError, config: &Config) -> String {
     let model = config
         .sources

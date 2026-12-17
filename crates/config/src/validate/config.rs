@@ -6,8 +6,7 @@ use dbmcp_types::{Config, source};
 
 /// Validates every section and the rules spanning sections.
 ///
-/// Each source is checked on its own; an SSH tunnel with the `SQLite`
-/// backend is rejected.
+/// Also rejects an SSH tunnel with the `SQLite` backend.
 ///
 /// # Errors
 ///
@@ -67,10 +66,6 @@ mod tests {
         }
     }
 
-    fn mysql_config() -> Config {
-        serving(mysql(), None)
-    }
-
     fn sqlite() -> source::Config {
         source::Config {
             database: Some("x.db".into()),
@@ -120,7 +115,7 @@ mod tests {
         let config = Config {
             transport: Transport::Http,
             http: Some(config_with_host(" ")),
-            ..mysql_config()
+            ..serving(mysql(), None)
         };
         let errors = super::config(&config).expect_err("empty http host must fail");
         assert_matches!(errors[0].error, ConfigError::EmptyHttpHost, "{errors:?}");

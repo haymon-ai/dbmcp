@@ -585,7 +585,7 @@ mod tests {
         assert!(loaded.config.sources[0].source.readonly);
         assert!(loaded.config.http.is_none() && loaded.config.sources[0].ssh.is_none());
         assert_eq!(
-            loaded.config.sources[0].privacy.clone().map(|privacy| privacy.mode),
+            loaded.config.sources[0].privacy.as_ref().map(|privacy| privacy.mode),
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
@@ -1288,7 +1288,7 @@ mod tests {
             Some(conf.join("certs/ca.pem").display().to_string())
         );
         assert_eq!(
-            loaded.config.sources[0].privacy.clone().expect("privacy").model,
+            loaded.config.sources[0].privacy.as_ref().expect("privacy").model,
             Some(fixture.dir.path().join("home").join("models"))
         );
     }
@@ -1348,7 +1348,7 @@ mod tests {
         assert_eq!(http.allowed_hosts, ["a", "b"]);
         assert!(http.allowed_origins.is_empty(), "[] disables Origin validation");
         assert_eq!(
-            loaded.config.sources[0].privacy.clone().expect("privacy").categories,
+            loaded.config.sources[0].privacy.as_ref().expect("privacy").categories,
             Some(vec![privacy::Category::Crypto, privacy::Category::Network])
         );
     }
@@ -1407,27 +1407,13 @@ mod tests {
 
     #[test]
     fn privacy_key_is_kept_only_for_the_hash_operator() {
-        let privacy = privacy_fixture("hash")
-            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
-            .ok()
-            .config
-            .sources[0]
-            .privacy
-            .clone()
-            .expect("privacy");
+        let privacy = privacy_section(&privacy_fixture("hash").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32));
         assert_eq!(
             privacy.key.as_ref().map(ExposeSecret::expose_secret),
             Some(PRIVACY_KEY_32)
         );
 
-        let privacy = privacy_fixture("replace")
-            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
-            .ok()
-            .config
-            .sources[0]
-            .privacy
-            .clone()
-            .expect("privacy");
+        let privacy = privacy_section(&privacy_fixture("replace").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32));
         assert!(privacy.key.is_none());
     }
 
@@ -1450,7 +1436,7 @@ mod tests {
     #[test]
     fn privacy_defaults_to_hash_and_keeps_an_unset_key_unset() {
         let loaded = Fixture::new().config("dbmcp.yaml", "privacy:\n  mode: full\n").ok();
-        let privacy = loaded.config.sources[0].privacy.clone().expect("privacy");
+        let privacy = loaded.config.sources[0].privacy.as_ref().expect("privacy");
         assert_eq!(privacy.operator, privacy::Operator::Hash);
         assert!(privacy.key.is_none());
 
@@ -1460,7 +1446,14 @@ mod tests {
                 &format!("privacy:\n  mode: full\n  key: {PRIVACY_KEY_32}\n"),
             )
             .ok();
-        assert!(loaded.config.sources[0].privacy.clone().expect("privacy").key.is_some());
+        assert!(
+            loaded.config.sources[0]
+                .privacy
+                .as_ref()
+                .expect("privacy")
+                .key
+                .is_some()
+        );
     }
 
     #[test]
@@ -1484,7 +1477,7 @@ mod tests {
             .config("dbmcp.yaml", &format!("privacy:\n  key: {}\n", "y".repeat(32)))
             .env("DBMCP_PRIVACY_KEY", &env_key)
             .ok();
-        let privacy = loaded.config.sources[0].privacy.clone().expect("privacy");
+        let privacy = loaded.config.sources[0].privacy.as_ref().expect("privacy");
         assert_eq!(
             privacy.key.as_ref().map(ExposeSecret::expose_secret),
             Some(env_key.as_str())
@@ -1892,14 +1885,6 @@ mod tests {
             .config("a.yaml", RULES)
             .config("b.yaml", "privacy:\n  rules: {}\n");
         assert!(privacy_section(&fixture).rules.is_empty());
-        assert!(
-            fixture.ok().config.sources[0]
-                .privacy
-                .clone()
-                .expect("privacy")
-                .rules
-                .is_empty()
-        );
     }
 
     #[test]
@@ -1922,24 +1907,10 @@ mod tests {
 
     #[test]
     fn privacy_rules_has_no_env_var() {
-        let loaded = Fixture::new().env("DBMCP_PRIVACY_RULES", "garbage").ok();
-        assert!(
-            loaded.config.sources[0]
-                .privacy
-                .clone()
-                .expect("privacy")
-                .rules
-                .is_empty()
-        );
-        let privacy = Fixture::new()
-            .env_file(".env", "DBMCP_PRIVACY_RULES=garbage\n")
-            .ok()
-            .config
-            .sources[0]
-            .privacy
-            .clone()
-            .expect("privacy");
-        assert!(privacy.rules.is_empty());
+        let env = Fixture::new().env("DBMCP_PRIVACY_RULES", "garbage");
+        assert!(privacy_section(&env).rules.is_empty());
+        let file = Fixture::new().env_file(".env", "DBMCP_PRIVACY_RULES=garbage\n");
+        assert!(privacy_section(&file).rules.is_empty());
     }
 
     #[test]
