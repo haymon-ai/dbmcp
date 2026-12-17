@@ -3,8 +3,7 @@
 //! Runs the MCP server over stdin/stdout for use with Claude Desktop,
 //! Cursor, and other MCP clients that communicate via stdio.
 
-use dbmcp_mcp::{Features, Server};
-use rmcp::ServiceExt;
+use rmcp::{ServerHandler, ServiceExt};
 use tracing::info;
 
 use crate::error::ErrorKind;
@@ -17,7 +16,7 @@ use crate::error::ErrorKind;
 ///
 /// Returns an error if the stdio transport fails to initialize, or
 /// [`ErrorKind::Task`] if the server task panics.
-pub(crate) async fn serve<S: Features>(server: Server<S>, signal: impl Future<Output = ()>) -> Result<(), ErrorKind> {
+pub(crate) async fn serve<H: ServerHandler>(server: H, signal: impl Future<Output = ()>) -> Result<(), ErrorKind> {
     info!("Starting MCP server via stdio transport...");
     let mut signal = std::pin::pin!(signal);
     let transport = rmcp::transport::io::stdio();
