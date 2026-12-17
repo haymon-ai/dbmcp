@@ -7,7 +7,7 @@ use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::{Mode, Source};
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
-use dbmcp_types::database;
+use dbmcp_types::source;
 
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
@@ -18,7 +18,7 @@ use crate::error::ToolError;
 /// the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct MysqlSource {
-    pub(crate) config: database::Config,
+    pub(crate) config: source::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) privacy: Privacy,
@@ -41,15 +41,15 @@ impl MysqlSource {
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool). No network I/O happens here.
     #[must_use]
-    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode) -> Self {
-        let dialect = match database.backend {
-            database::Backend::Mariadb => Dialect::Mariadb,
+    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode) -> Self {
+        let dialect = match source.backend {
+            source::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         };
         Self {
-            config: database.clone(),
+            config: source.clone(),
             dialect,
-            connection: MysqlConnection::new(database),
+            connection: MysqlConnection::new(source),
             privacy,
             mode,
         }
@@ -130,12 +130,12 @@ mod tests {
 
     #[tokio::test]
     async fn hint_guards_run_on_both_dialects() {
-        for kind in [database::Backend::Mysql, database::Backend::Mariadb] {
+        for kind in [source::Backend::Mysql, source::Backend::Mariadb] {
             let source = MysqlSource::new(
-                &database::Config {
+                &source::Config {
                     backend: kind,
                     readonly: false,
-                    ..database::Config::default()
+                    ..source::Config::default()
                 },
                 Privacy::default(),
                 Mode {

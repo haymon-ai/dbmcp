@@ -20,15 +20,15 @@ replicaCount: 1
 # The chart sets transport, http.host, http.port, and http.allowed_hosts through
 # environment variables, which win over this file; entries in http.allowed_hosts
 # are added to the Service DNS names, localhost, and the Ingress hosts.
-# Keep secrets out of it: use `auth`, `database.password`, or `existingSecret` below.
+# Keep secrets out of it: use `auth`, `source.password`, or `existingSecret` below.
 # Set DBMCP_PRIVACY_KEY from a Secret through `extraEnv` (`secretKeyRef`), so
 # hash tokens stay stable across replicas and rollouts.
 config: {}
-#  database:
+#  source:
 #    backend: postgres
 #    host: postgres.default.svc.cluster.local
 #    user: dbmcp
-#    name: app
+#    database: app
 #  http:
 #    allowed_hosts:
 #      - mcp.example.com
@@ -44,13 +44,13 @@ auth:
   # -- Serve /mcp without a token. Anyone who reaches the Service can query the database.
   dangerouslyAllowUnauthenticated: false
 
-database:
+source:
   # -- Database password. Stored in a Secret the chart creates.
   password: ""
 
 # Use a Secret you manage instead of the one the chart creates.
 existingSecret:
-  # -- Name of the existing Secret. When set, `auth.token` and `database.password` are ignored.
+  # -- Name of the existing Secret. When set, `auth.token` and `source.password` are ignored.
   name: ""
   # -- Key holding the bearer token (required unless unauthenticated).
   authTokenKey: auth-token

@@ -52,7 +52,7 @@ impl Features for PostgresSource {
 mod tests {
     use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
-    use dbmcp_types::database;
+    use dbmcp_types::source;
 
     use super::*;
 
@@ -71,9 +71,9 @@ mod tests {
     async fn texts_name_only_present_tools_and_parameters() {
         for mode in modes() {
             let source = PostgresSource::new(
-                &database::Config {
-                    backend: database::Backend::Postgres,
-                    ..database::Config::default()
+                &source::Config {
+                    backend: source::Backend::Postgres,
+                    ..source::Config::default()
                 },
                 Privacy::default(),
                 mode,

@@ -59,7 +59,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
             .with_website_url(app.homepage),
     );
     let server = match sources
-        .build(&config.database, config.privacy.as_ref(), config.ssh.as_ref())
+        .build(&config.source, config.privacy.as_ref(), config.ssh.as_ref())
         .await
     {
         Ok(server) => server,

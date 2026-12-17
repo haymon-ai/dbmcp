@@ -19,13 +19,13 @@ A minimal `values.yaml`:
 
 ```yaml title="values.yaml"
 config:
-  database:
+  source:
     backend: postgres
     host: postgres.db.svc.cluster.local
     user: dbmcp
-    name: app
+    database: app
 
-database:
+source:
   password: change-me
 
 auth:
@@ -59,7 +59,7 @@ Pods roll automatically when `config` changes.
 
 ## Secrets
 
-`auth.token` and `database.password` go into a Secret the chart creates. They reach dbmcp as `DBMCP_HTTP_AUTH_TOKEN` and `DBMCP_DB_PASSWORD`. To manage the Secret yourself, for example with External Secrets or Sealed Secrets, reference it instead:
+`auth.token` and `source.password` go into a Secret the chart creates. They reach dbmcp as `DBMCP_HTTP_AUTH_TOKEN` and `DBMCP_SOURCE_PASSWORD`. To manage the Secret yourself, for example with External Secrets or Sealed Secrets, reference it instead:
 
 ```yaml title="values.yaml"
 existingSecret:

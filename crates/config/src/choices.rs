@@ -2,7 +2,7 @@
 //!
 //! Spellings come from each type's `as_str`.
 
-use dbmcp_types::{LogLevel, Transport, database, privacy, ssh, telemetry};
+use dbmcp_types::{LogLevel, Transport, privacy, source, ssh, telemetry};
 
 pub(crate) const TRANSPORT: &[(&str, Transport)] = &[
     (Transport::Stdio.as_str(), Transport::Stdio),
@@ -17,12 +17,12 @@ pub(crate) const LOG_LEVEL: &[(&str, LogLevel)] = &[
     (LogLevel::Trace.as_str(), LogLevel::Trace),
 ];
 
-/// Accepted `database::Backend` setting values, in the order error messages list them.
-pub(crate) const DB_BACKEND: &[(&str, database::Backend)] = &[
-    (database::Backend::Mysql.as_str(), database::Backend::Mysql),
-    (database::Backend::Mariadb.as_str(), database::Backend::Mariadb),
-    (database::Backend::Postgres.as_str(), database::Backend::Postgres),
-    (database::Backend::Sqlite.as_str(), database::Backend::Sqlite),
+/// Accepted `source::Backend` setting values, in the order error messages list them.
+pub(crate) const SOURCE_BACKEND: &[(&str, source::Backend)] = &[
+    (source::Backend::Mysql.as_str(), source::Backend::Mysql),
+    (source::Backend::Mariadb.as_str(), source::Backend::Mariadb),
+    (source::Backend::Postgres.as_str(), source::Backend::Postgres),
+    (source::Backend::Sqlite.as_str(), source::Backend::Sqlite),
 ];
 
 /// Accepted `privacy::Mode` setting values, in the order error messages list them.

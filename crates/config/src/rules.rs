@@ -20,7 +20,7 @@ use crate::node::{self, Node};
 use crate::registry;
 use dbmcp_miniglob::{Segment, fold, parse};
 use dbmcp_types::privacy::Entity;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 
 /// One named rule as a config file wrote it, with folded keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,26 +73,26 @@ pub(crate) fn cast(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Res
 /// Alternatives of one item share its rule name and item index.
 ///
 /// Segments drop from the left, as in the engine's own qualified names:
-/// `MySQL`/`MariaDB` fill catalog `def` and schema `database.name`;
-/// `PostgreSQL` fills catalog `database.name` and schema `public`; `SQLite`
+/// `MySQL`/`MariaDB` fill catalog `def` and schema `source.database`;
+/// `PostgreSQL` fills catalog `source.database` and schema `public`; `SQLite`
 /// fills `main.main`. A rule's own operator wins over `operator`.
 ///
 /// # Errors
 ///
 /// Returns every value-free problem: per rule, the items whose missing
-/// segment needs an unset `database.name`, and the full keys whose catalog
+/// segment needs an unset `source.database`, and the full keys whose catalog
 /// does not fit the backend; then each column listed again.
 pub(crate) fn resolve(
     rules: &[Rule],
-    database: &database::Config,
+    source: &source::Config,
     operator: privacy::Operator,
 ) -> Result<Vec<privacy::ColumnRule>, Vec<Diagnostic>> {
-    let backend = database.backend;
-    let pinned = database.name.as_deref().map(fold);
+    let backend = source.backend;
+    let pinned = source.database.as_deref().map(fold);
     let (catalog, schema) = match backend {
-        database::Backend::Mysql | database::Backend::Mariadb => (Some("def".to_owned()), pinned),
-        database::Backend::Sqlite => (Some("main".to_owned()), Some("main".to_owned())),
-        database::Backend::Postgres => (pinned, Some("public".to_owned())),
+        source::Backend::Mysql | source::Backend::Mariadb => (Some("def".to_owned()), pinned),
+        source::Backend::Sqlite => (Some("main".to_owned()), Some("main".to_owned())),
+        source::Backend::Postgres => (pinned, Some("public".to_owned())),
     };
     let list = |items: &[usize]| {
         items
@@ -118,7 +118,7 @@ pub(crate) fn resolve(
                         }
                         Some(key.clone())
                     }
-                    // Filled segments are names, never patterns: `database.name` may hold `*`.
+                    // Filled segments are names, never patterns: `source.database` may hold `*`.
                     Key::Schema([schema, table, column]) => catalog
                         .clone()
                         .map(|catalog| [Segment::exact(&catalog), schema.clone(), table.clone(), column.clone()]),
@@ -153,8 +153,8 @@ pub(crate) fn resolve(
                     items: list(&incomplete),
                     backend,
                 })
-                .involving(&[registry::PRIVACY_RULES, registry::DB_BACKEND])
-                .missing(&[registry::DB_NAME]),
+                .involving(&[registry::PRIVACY_RULES, registry::SOURCE_BACKEND])
+                .missing(&[registry::SOURCE_DATABASE]),
             );
         }
         if !foreign.is_empty() {
@@ -164,14 +164,18 @@ pub(crate) fn resolve(
                     items: list(&foreign),
                     // PostgreSQL's catalog comes from config; name the setting, not its value.
                     expected: match backend {
-                        database::Backend::Postgres => "database.name".to_owned(),
+                        source::Backend::Postgres => "source.database".to_owned(),
                         _ => catalog.clone().unwrap_or_default(),
                     },
                     backend,
                 })
                 .involving(match backend {
-                    database::Backend::Postgres => &[registry::PRIVACY_RULES, registry::DB_BACKEND, registry::DB_NAME],
-                    _ => &[registry::PRIVACY_RULES, registry::DB_BACKEND],
+                    source::Backend::Postgres => &[
+                        registry::PRIVACY_RULES,
+                        registry::SOURCE_BACKEND,
+                        registry::SOURCE_DATABASE,
+                    ],
+                    _ => &[registry::PRIVACY_RULES, registry::SOURCE_BACKEND],
                 }),
             );
         }
@@ -381,7 +385,7 @@ fn unexpected(expected: &str, found: &Node) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::validate::database::tests::db_config;
+    use crate::validate::source::tests::source_config;
 
     /// Parses one-alternative full keys as the resolver's expected output.
     fn keys(texts: &[&str]) -> Vec<Vec<Segment>> {
@@ -402,7 +406,7 @@ mod tests {
 
     /// Resolves `rules` of `(name, keys)` on `backend`; returns full keys or error messages.
     fn resolved(
-        backend: database::Backend,
+        backend: source::Backend,
         name: Option<&str>,
         rules: &[(&str, &[&str])],
     ) -> Result<Vec<Vec<Segment>>, Vec<String>> {
@@ -418,9 +422,9 @@ mod tests {
                 operator: None,
             })
             .collect();
-        let database = database::Config {
-            name: name.map(str::to_owned),
-            ..db_config(backend)
+        let database = source::Config {
+            database: name.map(str::to_owned),
+            ..source_config(backend)
         };
         resolve(&rules, &database, privacy::Operator::Hash)
             .map(|columns| columns.iter().map(|column| column.key.to_vec()).collect())
@@ -428,13 +432,13 @@ mod tests {
     }
 
     /// Resolves one `emails` rule over `keys`.
-    fn emails(backend: database::Backend, name: Option<&str>, keys: &[&str]) -> Result<Vec<Vec<Segment>>, Vec<String>> {
+    fn emails(backend: source::Backend, name: Option<&str>, keys: &[&str]) -> Result<Vec<Vec<Segment>>, Vec<String>> {
         resolved(backend, name, &[("emails", keys)])
     }
 
     #[test]
     fn short_keys_fill_leading_segments_per_backend() {
-        use database::Backend::{Mariadb, Mysql, Postgres, Sqlite};
+        use source::Backend::{Mariadb, Mysql, Postgres, Sqlite};
         let cases = [
             (Mysql, None, "Shop.Users.Email", "def.shop.users.email"),
             (Mysql, Some("Shop"), "users.email", "def.shop.users.email"),
@@ -455,13 +459,13 @@ mod tests {
     fn short_keys_without_their_database_need_database_name() {
         for (backend, keys, items) in [
             (
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 &["users.email", "shop.users.email"][..],
                 "item 0",
             ),
-            (database::Backend::Mariadb, &["users.email"][..], "item 0"),
+            (source::Backend::Mariadb, &["users.email"][..], "item 0"),
             (
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 &["users.email", "public.users.email", "shop.public.users.email"][..],
                 "item 0, item 1",
             ),
@@ -469,7 +473,7 @@ mod tests {
             assert_eq!(
                 emails(backend, None, keys),
                 Err(vec![format!(
-                    "privacy.rules: emails: columns: {items}: a key without its database requires database.name on {backend}"
+                    "privacy.rules: emails: columns: {items}: a key without its database requires source.database on {backend}"
                 )]),
                 "{backend}"
             );
@@ -478,7 +482,7 @@ mod tests {
 
     #[test]
     fn full_key_catalogs_must_fit_the_backend() {
-        use database::Backend::{Mariadb, Mysql, Postgres, Sqlite};
+        use source::Backend::{Mariadb, Mysql, Postgres, Sqlite};
         assert!(emails(Mysql, None, &["DEF.s.t.c"]).is_ok());
         assert_eq!(
             emails(Mariadb, None, &["def.s.t.a", "main.s.t.b", "x.s.t.c"]),
@@ -497,7 +501,8 @@ mod tests {
         assert_eq!(
             emails(Postgres, Some("shop"), &["other.public.t.c"]),
             Err(vec![
-                "privacy.rules: emails: columns: item 0: catalog segment must be database.name on postgres".to_owned()
+                "privacy.rules: emails: columns: item 0: catalog segment must be source.database on postgres"
+                    .to_owned()
             ])
         );
         assert!(emails(Postgres, None, &["anything.public.t.c"]).is_ok());
@@ -508,7 +513,7 @@ mod tests {
         // `*` fills like a name: short keys expand, a matching catalog passes the check.
         assert_eq!(
             emails(
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 Some("shop"),
                 &["*.users.email", "*.*.orders.email"]
             ),
@@ -516,7 +521,7 @@ mod tests {
         );
         assert_eq!(
             emails(
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 None,
                 &["*ef.shop.users.email", "def.tenant_*.users.email"]
             ),
@@ -527,20 +532,20 @@ mod tests {
     #[test]
     fn a_mismatched_wildcard_catalog_is_still_foreign() {
         assert_eq!(
-            emails(database::Backend::Mysql, None, &["ma*s.shop.users.email"]),
+            emails(source::Backend::Mysql, None, &["ma*s.shop.users.email"]),
             Err(vec![
                 "privacy.rules: emails: columns: item 0: catalog segment must be def on mysql".to_owned()
             ])
         );
         assert_eq!(
-            emails(database::Backend::Postgres, Some("shop"), &["*hop.public.users.email"]),
+            emails(source::Backend::Postgres, Some("shop"), &["*hop.public.users.email"]),
             Ok(keys(&["*hop.public.users.email"]))
         );
     }
 
     #[test]
     fn a_pinned_database_name_with_a_star_fills_a_name_not_a_pattern() {
-        use database::Backend::{Mysql, Postgres};
+        use source::Backend::{Mysql, Postgres};
         let cases = [
             (Mysql, ["def", "tenant_*", "users", "email"]),
             (Postgres, ["tenant_*", "public", "users", "email"]),
@@ -669,11 +674,7 @@ mod tests {
     #[test]
     fn brace_alternatives_take_their_keys_place_in_bash_order() {
         assert_eq!(
-            emails(
-                database::Backend::Postgres,
-                Some("shop"),
-                &["a.b", "{u,v}.{x,y}", "c.d"]
-            ),
+            emails(source::Backend::Postgres, Some("shop"), &["a.b", "{u,v}.{x,y}", "c.d"]),
             Ok(keys(&[
                 "shop.public.a.b",
                 "shop.public.u.x",
@@ -689,10 +690,10 @@ mod tests {
     fn an_alternative_its_own_item_repeats_is_dropped_silently() {
         // A wildcard catalog stays beside the filled one, in either order.
         for key in ["{def,*}.s.t.c", "{*,def}.s.t.c"] {
-            let resolved = emails(database::Backend::Mysql, None, &[key]).expect("valid rule");
+            let resolved = emails(source::Backend::Mysql, None, &[key]).expect("valid rule");
             assert_eq!(resolved.len(), 2, "{key}");
         }
-        let backend = database::Backend::Postgres;
+        let backend = source::Backend::Postgres;
         assert_eq!(
             emails(backend, Some("shop"), &["t.{a,A}"]),
             Ok(keys(&["shop.public.t.a"]))
@@ -706,7 +707,7 @@ mod tests {
 
     #[test]
     fn each_repeated_alternative_names_the_first_item_holding_its_key() {
-        let backend = database::Backend::Postgres;
+        let backend = source::Backend::Postgres;
         assert_eq!(
             emails(backend, Some("shop"), &["t.a", "t.{b,a}", "t.{a,b}"]),
             Err(vec![
@@ -744,7 +745,7 @@ mod tests {
     #[test]
     fn each_alternative_catalog_must_fit_the_backend() {
         assert_eq!(
-            emails(database::Backend::Mysql, None, &["{def,main}.s.t.c", "def.s.t.{a,b}"]),
+            emails(source::Backend::Mysql, None, &["{def,main}.s.t.c", "def.s.t.{a,b}"]),
             Err(vec![
                 "privacy.rules: emails: columns: item 0: catalog segment must be def on mysql".to_owned()
             ])
@@ -762,9 +763,9 @@ mod tests {
             entity: Entity::Url,
             operator: None,
         }];
-        let database = database::Config {
-            name: Some("shop".into()),
-            ..db_config(database::Backend::Postgres)
+        let database = source::Config {
+            database: Some("shop".into()),
+            ..source_config(source::Backend::Postgres)
         };
         let wildcard: Vec<bool> = resolve(&rules, &database, privacy::Operator::Hash)
             .expect("valid rules")
@@ -776,7 +777,7 @@ mod tests {
 
     #[test]
     fn keys_earlier_keys_cover_are_kept() {
-        let backend = database::Backend::Postgres;
+        let backend = source::Backend::Postgres;
         assert_eq!(
             resolved(
                 backend,
@@ -802,10 +803,10 @@ mod tests {
 
     #[test]
     fn a_key_that_matches_no_column_is_kept() {
-        // An empty database.name fills an empty catalog; the rule stays.
+        // An empty source.database fills an empty catalog; the rule stays.
         assert_eq!(
             resolved(
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 Some(""),
                 &[("all", &["*.*.*.*"]), ("emails", &["users.email"])]
             ),
@@ -822,7 +823,7 @@ mod tests {
         // Nor does a wildcard catalog read as the empty one.
         assert_eq!(
             resolved(
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 Some(""),
                 &[("a", &["public.users.ssn"]), ("b", &["*.public.users.ssn"])]
             ),
@@ -842,7 +843,7 @@ mod tests {
     fn a_wildcard_catalog_reads_as_the_catalog_the_backend_fills() {
         assert_eq!(
             resolved(
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 None,
                 &[("a", &["*.users.ssn"]), ("b", &["*.*.users.ssn"])]
             ),
@@ -854,7 +855,7 @@ mod tests {
     fn a_column_listed_twice_is_found_after_expansion() {
         assert_eq!(
             emails(
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 Some("shop"),
                 &["users.email", "def.shop.users.email", "SHOP.Users.Email"]
             ),
@@ -865,7 +866,7 @@ mod tests {
         );
         assert_eq!(
             resolved(
-                database::Backend::Sqlite,
+                source::Backend::Sqlite,
                 Some("app.db"),
                 &[("emails", &["users.email"]), ("cards", &["main.main.users.email"])]
             ),

@@ -96,7 +96,7 @@ pub enum SqlError {
     /// Holds the setting, such as `sql_mode NO_BACKSLASH_ESCAPES is set`.
     #[error(
         "Query blocked: {0}, so the server reads quotes and escapes differently from the validator; \
-         turn the setting off for dbmcp's connections (server, database, or user default, or database.charset)"
+         turn the setting off for dbmcp's connections (server, database, or user default, or source.charset)"
     )]
     ModeDependent(String),
 

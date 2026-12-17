@@ -14,16 +14,16 @@ codex plugin add dbmcp@haymon-ai
 
 Requires Codex 0.122.0 or later; the post-install **Set up** button needs 0.156.0. The plugin runs `npx -y @haymon-ai/dbmcp` at the plugin's own version, which needs [Node.js](https://nodejs.org/) 18 or later.
 
-After install, pick **Set up**: the `setup` skill walks you through the connection. You can also do it by hand. `config.toml` cannot set environment variables for a plugin's server, so the plugin forwards these names from the environment Codex starts in: `DBMCP_CONFIG_FILE`, `DBMCP_ENV_FILE`, `DBMCP_DB_BACKEND`, `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, `DBMCP_DB_USER`, `DBMCP_DB_PASSWORD`, `DBMCP_DB_NAME`, and `DBMCP_TELEMETRY_MODE`.
+After install, pick **Set up**: the `setup` skill walks you through the connection. You can also do it by hand. `config.toml` cannot set environment variables for a plugin's server, so the plugin forwards these names from the environment Codex starts in: `DBMCP_CONFIG_FILE`, `DBMCP_ENV_FILE`, `DBMCP_SOURCE_BACKEND`, `DBMCP_SOURCE_HOST`, `DBMCP_SOURCE_PORT`, `DBMCP_SOURCE_USER`, `DBMCP_SOURCE_PASSWORD`, `DBMCP_SOURCE_DATABASE`, and `DBMCP_TELEMETRY_MODE`.
 
 1. Write the connection settings to an [env file](/configuration/env-files) in the plugin's data folder, `~/.codex/plugins/data/dbmcp-haymon-ai/.env` (create the folder first; it sits under `$CODEX_HOME` if you set that). For more settings, write a [`dbmcp.yaml`](/configuration/config-files) and name it in the env file with `DBMCP_CONFIG_FILE`; keep the password in the env file. The `setup` skill writes both files there.
 
    ```bash title="~/.codex/plugins/data/dbmcp-haymon-ai/.env"
-   DBMCP_DB_BACKEND=mysql
-   DBMCP_DB_HOST=127.0.0.1
-   DBMCP_DB_USER=root
-   DBMCP_DB_PASSWORD=secret
-   DBMCP_DB_NAME=mydb
+   DBMCP_SOURCE_BACKEND=mysql
+   DBMCP_SOURCE_HOST=127.0.0.1
+   DBMCP_SOURCE_USER=root
+   DBMCP_SOURCE_PASSWORD=secret
+   DBMCP_SOURCE_DATABASE=mydb
    ```
 
 2. Point `DBMCP_ENV_FILE` at the file from your shell's startup file. dbmcp reads the env file itself, so the password never enters Codex's environment. Use absolute paths.
@@ -46,7 +46,7 @@ After install, pick **Set up**: the `setup` skill walks you through the connecti
 
 3. Quit Codex fully and start it again. The Codex desktop app reads `~/.zshenv`, not `~/.zprofile`; if it does not see the variable, start Codex from a terminal.
 
-As a shortcut, you can export non-secret `DBMCP_DB_*` names in the startup file directly. Never put `DBMCP_DB_PASSWORD` in a shell startup file: keep it in the env file.
+As a shortcut, you can export non-secret `DBMCP_SOURCE_*` names in the startup file directly. Never put `DBMCP_SOURCE_PASSWORD` in a shell startup file: keep it in the env file.
 
 The plugin sets no safety option: the server stays [read-only](/security/read-only) and redacts [sensitive data](/privacy) unless your own config says otherwise.
 
@@ -68,28 +68,28 @@ Add the server to `~/.codex/config.toml`, or to `.codex/config.toml` in a truste
 [mcp_servers.dbmcp]
 command = "dbmcp"
 args = []
-env = { DBMCP_DB_BACKEND = "mysql", DBMCP_DB_HOST = "127.0.0.1", DBMCP_DB_USER = "root", DBMCP_DB_NAME = "mydb" }
-env_vars = ["DBMCP_DB_PASSWORD"]
+env = { DBMCP_SOURCE_BACKEND = "mysql", DBMCP_SOURCE_HOST = "127.0.0.1", DBMCP_SOURCE_USER = "root", DBMCP_SOURCE_DATABASE = "mydb" }
+env_vars = ["DBMCP_SOURCE_PASSWORD"]
 ```
 
 ```toml tab="npx" title="~/.codex/config.toml"
 [mcp_servers.dbmcp]
 command = "npx"
 args = ["-y", "@haymon-ai/dbmcp"]
-env = { DBMCP_DB_BACKEND = "mysql", DBMCP_DB_HOST = "127.0.0.1", DBMCP_DB_USER = "root", DBMCP_DB_NAME = "mydb" }
-env_vars = ["DBMCP_DB_PASSWORD"]
+env = { DBMCP_SOURCE_BACKEND = "mysql", DBMCP_SOURCE_HOST = "127.0.0.1", DBMCP_SOURCE_USER = "root", DBMCP_SOURCE_DATABASE = "mydb" }
+env_vars = ["DBMCP_SOURCE_PASSWORD"]
 ```
 
-`env_vars` forwards `DBMCP_DB_PASSWORD` from the environment Codex runs in, so the password stays out of the file. Or add the server from the command line:
+`env_vars` forwards `DBMCP_SOURCE_PASSWORD` from the environment Codex runs in, so the password stays out of the file. Or add the server from the command line:
 
 ```bash tab="bin"
-codex mcp add dbmcp --env DBMCP_DB_BACKEND=mysql --env DBMCP_DB_USER=root \
-  --env DBMCP_DB_PASSWORD=secret --env DBMCP_DB_NAME=mydb -- dbmcp
+codex mcp add dbmcp --env DBMCP_SOURCE_BACKEND=mysql --env DBMCP_SOURCE_USER=root \
+  --env DBMCP_SOURCE_PASSWORD=secret --env DBMCP_SOURCE_DATABASE=mydb -- dbmcp
 ```
 
 ```bash tab="npx"
-codex mcp add dbmcp --env DBMCP_DB_BACKEND=mysql --env DBMCP_DB_USER=root \
-  --env DBMCP_DB_PASSWORD=secret --env DBMCP_DB_NAME=mydb -- npx -y @haymon-ai/dbmcp
+codex mcp add dbmcp --env DBMCP_SOURCE_BACKEND=mysql --env DBMCP_SOURCE_USER=root \
+  --env DBMCP_SOURCE_PASSWORD=secret --env DBMCP_SOURCE_DATABASE=mydb -- npx -y @haymon-ai/dbmcp
 ```
 
 For a server you started with `DBMCP_TRANSPORT=http`, Codex reads the bearer token from the named environment variable:

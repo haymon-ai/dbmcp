@@ -16,11 +16,11 @@ It adds this server:
   "command": "npx",
   "args": ["-y", "@haymon-ai/dbmcp"],
   "env": {
-    "DBMCP_DB_BACKEND": "mysql",
-    "DBMCP_DB_HOST": "127.0.0.1",
-    "DBMCP_DB_USER": "root",
-    "DBMCP_DB_PASSWORD": "change-me",
-    "DBMCP_DB_NAME": "mydb"
+    "DBMCP_SOURCE_BACKEND": "mysql",
+    "DBMCP_SOURCE_HOST": "127.0.0.1",
+    "DBMCP_SOURCE_USER": "root",
+    "DBMCP_SOURCE_PASSWORD": "change-me",
+    "DBMCP_SOURCE_DATABASE": "mydb"
   }
 }
 ```
@@ -36,11 +36,11 @@ Add the server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (thi
       "command": "dbmcp",
       "args": [],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "${env:DBMCP_DB_PASSWORD}",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "${env:DBMCP_SOURCE_PASSWORD}",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -54,11 +54,11 @@ Add the server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (thi
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "${env:DBMCP_DB_PASSWORD}",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "${env:DBMCP_SOURCE_PASSWORD}",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -78,4 +78,4 @@ For a server you started with `DBMCP_TRANSPORT=http`:
 }
 ```
 
-Cursor also supports `envFile` to load variables from a `.env` file, so sensitive values like `DBMCP_DB_PASSWORD` can stay out of the JSON config.
+Cursor also supports `envFile` to load variables from a `.env` file, so sensitive values like `DBMCP_SOURCE_PASSWORD` can stay out of the JSON config.

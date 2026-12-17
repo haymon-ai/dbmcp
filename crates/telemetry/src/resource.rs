@@ -1,6 +1,6 @@
 //! The OTLP resource every export carries: what is running, never who.
 
-use dbmcp_types::database::Backend;
+use dbmcp_types::source::Backend;
 use dbmcp_types::telemetry::{self, Destination};
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::Resource;

@@ -9,7 +9,7 @@ use dbmcp_mcp::Server;
 use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use rmcp::RoleClient;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, JsonObject, ProtocolVersion,
@@ -18,16 +18,16 @@ use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
 use std::assert_matches;
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
-fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
+/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
     let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
+        readonly: source.readonly,
+        pinned: source.database.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    SqliteSource::new(database, privacy, mode)
+    SqliteSource::new(source, privacy, mode)
 }
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
@@ -37,11 +37,11 @@ fn server(readonly: bool) -> Server<SqliteSource> {
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
 fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server<SqliteSource> {
-    let database = database::Config {
-        backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+    let database = source::Config {
+        backend: source::Backend::Sqlite,
+        database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         readonly,
-        ..database::Config::default()
+        ..source::Config::default()
     };
     common::new_server(new_source(
         &database,

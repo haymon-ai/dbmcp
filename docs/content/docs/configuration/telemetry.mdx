@@ -31,7 +31,7 @@ Want to look first? Set `telemetry.mode: log`: <Dbmcp /> prints each request to 
 | `service.version` | The <Dbmcp /> version, for example `0.21.0` |
 | `os.type` | `linux`, `darwin`, or `windows` for release builds. Source builds for other systems send `freebsd`, `netbsd`, `openbsd`, `dragonflybsd`, or `solaris` (illumos too); any other system omits the key |
 | `host.arch` | `amd64` or `arm64` for release builds. Source builds send `x86`, `arm32`, `ppc64`, or `s390x`; any other architecture omits the key. This is the architecture the binary was built for, so an `amd64` build running under emulation (Rosetta, QEMU) sends `amd64` |
-| `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the configured `database.backend` |
+| `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the configured `source.backend` |
 | `dbmcp.install.channel` | `plugin`, `npm`, `docker`, `helm`, `direct`, or `unknown`: how <Dbmcp /> was installed |
 
 ### Instruments
@@ -57,14 +57,14 @@ Every instrument has delta temporality: each export carries what changed since t
 | `gen_ai.tool.name` | `objects`, `read`, `write`, or `explain` |
 | `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure) |
 | `dbmcp.db.line` | The version line of the connected server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
-| `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `database.backend` |
+| `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `source.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
 | `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
 | `dbmcp.policy.gate` | The column-rule check that refused the statement, as listed under **Refusals** below |
-| `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
+| `dbmcp.tool.output.truncated` | `true` when `source.max_cell_chars` or `source.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty, missing, or `rmcp` (the placeholder the MCP SDK fills in when a client sends none), `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names besides `unknown` and `other` (`local-agent-mode` counts as one); any further name is sent as `other`.
@@ -79,9 +79,9 @@ Every instrument has delta temporality: each export carries what changed since t
 | `privacy.operator` | `hash`, `mask`, `redact`, or `replace`; `none` under `privacy.mode: none` |
 | `privacy.key` | `set`, or `random` (a random key per process), under `privacy.operator: hash`; else `none` |
 | `privacy.categories` | `all`, or `subset` when the listed categories leave any out; `none` outside `privacy.mode: full` |
-| `database.readonly` | `on` or `off` |
-| `database.name` | `pinned` when set, else `unpinned` |
-| `database.ssl` | `on` when set on a backend other than SQLite, else `off` |
+| `source.readonly` | `on` or `off` |
+| `source.database` | `pinned` when set, else `unpinned` |
+| `source.ssl` | `on` when set on a backend other than SQLite, else `off` |
 | `ssh` | `on` when the SSH tunnel is configured, else `off` |
 | `http.auth` | `token` when `http.auth_token` is set, else `loopback` on a loopback bind, else `off`; HTTP transport only |
 
@@ -119,7 +119,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `wildcard` | it is a write while a wildcard rule exists |
 | `result` | the rows the database returned did not match the checked plan |
 | `changed` | a view body or inheritance tree changed while the statement ran |
-| `backend` | on MySQL or MariaDB, the server is not the configured `database.backend` |
+| `backend` | on MySQL or MariaDB, the server is not the configured `source.backend` |
 | `rollback` | on MySQL or MariaDB, a write reading a view could not be rolled back |
 
 ### Differences for your own collector

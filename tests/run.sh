@@ -36,7 +36,7 @@ JOBS="${TESTS_JOBS:-3}"
 
 # Matrix: service_name:db_type:container_port:newest
 #   service_name    — matches compose.yml service; its prefix before `_` is the
-#                     DBMCP_DB_BACKEND passed to the functional tests
+#                     DBMCP_SOURCE_BACKEND passed to the functional tests
 #   db_type         — mysql, postgres, sqlite, or telemetry
 #   container_port  — internal port to resolve via `docker compose port`
 #   newest          — `newest` marks the default-run entry per backend
@@ -410,9 +410,9 @@ run_entry() {
                     cat /var/lib/mysql/ca.pem > "$tls_ca" 2>/dev/null && [ -s "$tls_ca" ]; then
                     tls_env=("TLS_TEST_CA=$tls_ca")
                 fi
-                # DBMCP_DB_HOST is the compose service name: only sshd can resolve it.
+                # DBMCP_SOURCE_HOST is the compose service name: only sshd can resolve it.
                 test_output=$(
-                    env DBMCP_DB_BACKEND="$db_type" DBMCP_DB_HOST="$service" DBMCP_DB_PORT="$container_port" \
+                    env DBMCP_SOURCE_BACKEND="$db_type" DBMCP_SOURCE_HOST="$service" DBMCP_SOURCE_PORT="$container_port" \
                     DBMCP_SSH_HOST=127.0.0.1 DBMCP_SSH_PORT="$SSHD_PORT" \
                     DBMCP_SSH_USER=dbmcp DBMCP_SSH_PASSWORD=dbmcp \
                     DBMCP_SSH_STRICT_HOST_KEY_CHECKING=no \
@@ -424,12 +424,12 @@ run_entry() {
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then
                 test_output=$(
-                    DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
+                    DBMCP_SOURCE_BACKEND="$backend" DBMCP_SOURCE_HOST=127.0.0.1 DBMCP_SOURCE_PORT="$host_port" \
                     cargo nextest run --workspace --no-fail-fast -E "package(dbmcp-${db_type}) & kind(lib)" --run-ignored only 2>&1
                 ) || test_exit=$?
             else
                 test_output=$(
-                    DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
+                    DBMCP_SOURCE_BACKEND="$backend" DBMCP_SOURCE_HOST=127.0.0.1 DBMCP_SOURCE_PORT="$host_port" \
                     ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?

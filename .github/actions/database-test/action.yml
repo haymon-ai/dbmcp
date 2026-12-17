@@ -28,9 +28,9 @@ runs:
         port=$([ "$BACKEND" = postgres ] && echo 5432 || echo 3306)
         {
           echo "DB_FAMILY=$family"
-          echo "DBMCP_DB_BACKEND=$BACKEND"
-          echo "DBMCP_DB_HOST=127.0.0.1"
-          echo "DBMCP_DB_PORT=$port"
+          echo "DBMCP_SOURCE_BACKEND=$BACKEND"
+          echo "DBMCP_SOURCE_HOST=127.0.0.1"
+          echo "DBMCP_SOURCE_PORT=$port"
         } >> "$GITHUB_ENV"
     - name: Approval tests
       shell: bash
@@ -60,5 +60,5 @@ runs:
           export TLS_TEST_CA="$RUNNER_TEMP/mysql_ca.pem"
         fi
         # sshd reaches the database by its service name.
-        DBMCP_DB_BACKEND="$DB_FAMILY" DBMCP_DB_HOST="$BACKEND" DBMCP_DB_PORT="$DBMCP_DB_PORT" \
+        DBMCP_SOURCE_BACKEND="$DB_FAMILY" DBMCP_SOURCE_HOST="$BACKEND" DBMCP_SOURCE_PORT="$DBMCP_SOURCE_PORT" \
           cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'

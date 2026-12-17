@@ -5,7 +5,7 @@ use dbmcp_sql_lineage::{
     Catalog, Dialect, ExplainForm, Lexical, Lineage, LineageError, Origin, RelationId, StatementKind, WrittenName,
     analyze,
 };
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 
 use crate::catalog::Entry;
 use crate::deny;
@@ -70,7 +70,7 @@ pub struct Analyzed {
 impl<'a> Analysis<'a> {
     /// Starts analyzing `sql` as `backend` parses it.
     #[must_use]
-    pub fn new(sql: &'a str, backend: database::Backend) -> Self {
+    pub fn new(sql: &'a str, backend: source::Backend) -> Self {
         Self {
             sql,
             dialect: dialect(backend),
@@ -281,7 +281,7 @@ mod tests {
 
     /// Analyzes `sql`, creating in `creation` and resolving names with `entry`.
     fn analyzed_with(
-        backend: database::Backend,
+        backend: source::Backend,
         sql: &str,
         creation: Option<&str>,
         entry: impl Fn(&WrittenName) -> Entry,
@@ -312,13 +312,13 @@ mod tests {
     }
 
     /// Analyzes `sql` on `backend`, resolving every missing name with [`table`].
-    fn analyzed_on(backend: database::Backend, sql: &str) -> Analyzed {
+    fn analyzed_on(backend: source::Backend, sql: &str) -> Analyzed {
         analyzed_with(backend, sql, Some("public"), table)
     }
 
     /// Analyzes `sql` on `PostgreSQL`.
     fn analyzed(sql: &str) -> Analyzed {
-        analyzed_on(database::Backend::Postgres, sql)
+        analyzed_on(source::Backend::Postgres, sql)
     }
 
     /// A rule on `shop.public.t.a` with `mask` as `US_SSN`.
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn missing_names_reject_after_the_pass_cap() {
-        let mut analysis = Analysis::new("SELECT a FROM t", database::Backend::Sqlite);
+        let mut analysis = Analysis::new("SELECT a FROM t", source::Backend::Sqlite);
         for _ in 0..CATALOG_PASSES {
             assert_matches!(analysis.step(Vec::new()), Ok(Step::Missing(_)));
         }
@@ -358,8 +358,8 @@ mod tests {
     #[test]
     fn names_that_name_no_relation_are_absent_without_a_fetch() {
         for (backend, sql) in [
-            (database::Backend::Mysql, "SELECT a FROM t"),
-            (database::Backend::Sqlite, "SELECT a FROM a.b.t"),
+            (source::Backend::Mysql, "SELECT a FROM t"),
+            (source::Backend::Sqlite, "SELECT a FROM a.b.t"),
         ] {
             let mut analysis = Analysis::new(sql, backend);
             assert_eq!(
@@ -394,7 +394,7 @@ mod tests {
             ("SELECT z FROM t", Some(Rejection::Lineage(LineageClass::Column)), 1),
         ];
         for (sql, rejection, rounds) in cases {
-            let mut analysis = Analysis::new(sql, database::Backend::Postgres);
+            let mut analysis = Analysis::new(sql, source::Backend::Postgres);
             analysis.connected_to(Some("app".into()));
             assert_eq!(drive(&mut analysis, entry).err(), rejection, "{sql}");
             assert_eq!(analysis.rounds(), rounds, "{sql}");
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_lexical_mismatch_rejects() {
-        let mut analysis = Analysis::new("SELECT 1", database::Backend::Mysql);
+        let mut analysis = Analysis::new("SELECT 1", source::Backend::Mysql);
         analysis.mismatch("NO_BACKSLASH_ESCAPES differs");
         assert_eq!(
             analysis.step(Vec::new()).expect_err("mismatch"),
@@ -433,7 +433,7 @@ mod tests {
             ),
         ];
         for (kind, name, message) in cases {
-            let mut analysis = Analysis::new("SELECT 1", database::Backend::Mysql);
+            let mut analysis = Analysis::new("SELECT 1", source::Backend::Mysql);
             analysis.variable(kind, name);
             let rejection = analysis.step(Vec::new()).expect_err(name);
             assert_eq!(rejection.to_string(), message);
@@ -460,7 +460,7 @@ mod tests {
         let config = ruled();
         let names = ["x", "y", "z"].map(String::from);
         for sql in ["EXPLAIN SELECT b FROM u", "SHOW TABLES", "DESCRIBE u"] {
-            let mut planned = analyzed_on(database::Backend::Mysql, sql).plan(&config).expect("plan");
+            let mut planned = analyzed_on(source::Backend::Mysql, sql).plan(&config).expect("plan");
             assert_eq!(planned.check_first(&names, [ruled_origin(0)]), Ok(()), "{sql}");
         }
     }
@@ -513,7 +513,7 @@ mod tests {
 
     /// The insert id the plan of `sql` on `MySQL` keeps when the database reported 7.
     fn reported_insert_id(sql: &str, config: &privacy::Config) -> Option<u64> {
-        let planned = analyzed_on(database::Backend::Mysql, sql).plan(config).expect("plan");
+        let planned = analyzed_on(source::Backend::Mysql, sql).plan(config).expect("plan");
         planned.insert_id(Some(7))
     }
 
@@ -543,7 +543,7 @@ mod tests {
         let index = "CREATE INDEX i ON u (a)";
         let postgres = analyzed(index).plan(&config).expect("plan");
         assert_eq!(postgres.withheld(Some("23505")), Some("23505"));
-        let other = analyzed_on(database::Backend::Sqlite, index);
+        let other = analyzed_on(source::Backend::Sqlite, index);
         assert_eq!(other.plan(&config).expect("plan").withheld(Some("23505")), None);
     }
 
@@ -551,7 +551,7 @@ mod tests {
     fn bare_query_names_feed_the_create_target_gate() {
         let config = privacy::Config::default();
         let plans = |sql, creation, entry: fn(&WrittenName) -> Entry| {
-            analyzed_with(database::Backend::Postgres, sql, creation, entry)
+            analyzed_with(source::Backend::Postgres, sql, creation, entry)
                 .plan(&config)
                 .is_ok()
         };
@@ -566,7 +566,7 @@ mod tests {
     }
 
     /// The relation the first step of `sql` on `backend` denies, if any.
-    fn denied_first(backend: database::Backend, sql: &str) -> Option<String> {
+    fn denied_first(backend: source::Backend, sql: &str) -> Option<String> {
         let mut analysis = Analysis::new(sql, backend);
         analysis.connected_to(Some("app".into()));
         match analysis.step(Vec::new()) {
@@ -580,38 +580,38 @@ mod tests {
     fn denied_written_names_reject_before_the_fetch() {
         let cases = [
             (
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 "SELECT * FROM mysql.help_topic",
                 "mysql.help_topic",
             ),
             (
-                database::Backend::Mariadb,
+                source::Backend::Mariadb,
                 "SELECT * FROM MySQL.Help_Topic",
                 "MySQL.Help_Topic",
             ),
             (
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 "SELECT * FROM `mysql`.`help_topic`",
                 "mysql.help_topic",
             ),
             (
-                database::Backend::Mysql,
+                source::Backend::Mysql,
                 "SELECT * FROM information_schema.innodb_locks",
                 "information_schema.innodb_locks",
             ),
-            (database::Backend::Postgres, "SELECT * FROM pg_stats", "pg_stats"),
+            (source::Backend::Postgres, "SELECT * FROM pg_stats", "pg_stats"),
             (
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 "SELECT * FROM pg_catalog.pg_stats",
                 "pg_catalog.pg_stats",
             ),
             (
-                database::Backend::Postgres,
+                source::Backend::Postgres,
                 "SELECT * FROM \"x\ny\".pg_stats",
                 "x\ny.pg_stats",
             ),
             (
-                database::Backend::Sqlite,
+                source::Backend::Sqlite,
                 "SELECT * FROM main.sqlite_stat1",
                 "main.sqlite_stat1",
             ),
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn bare_mysql_names_reject_in_the_default_database() {
-        for backend in [database::Backend::Mysql, database::Backend::Mariadb] {
+        for backend in [source::Backend::Mysql, source::Backend::Mariadb] {
             let mut analysis = Analysis::new("SELECT * FROM help_topic", backend);
             analysis.connected_to(Some("mysql".into()));
             assert_eq!(
@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn bare_names_in_a_view_body_reject_in_the_view_schema() {
-        let mut analysis = Analysis::new("SELECT name FROM v", database::Backend::Mysql);
+        let mut analysis = Analysis::new("SELECT name FROM v", source::Backend::Mysql);
         analysis.connected_to(Some("app".into()));
         let Ok(Step::Missing(names)) = analysis.step(Vec::new()) else {
             panic!("the view is missing first");
@@ -661,13 +661,13 @@ mod tests {
     #[test]
     fn names_the_deny_tables_cannot_match_unresolved_are_fetched() {
         for sql in ["SELECT * FROM help_topic", "SELECT * FROM app.mysql_notes"] {
-            assert_eq!(denied_first(database::Backend::Mysql, sql), None, "{sql}");
+            assert_eq!(denied_first(source::Backend::Mysql, sql), None, "{sql}");
         }
     }
 
     #[test]
     fn denied_names_in_a_view_body_reject_in_the_next_round() {
-        let mut analysis = Analysis::new("SELECT host FROM v", database::Backend::Mysql);
+        let mut analysis = Analysis::new("SELECT host FROM v", source::Backend::Mysql);
         analysis.connected_to(Some("app".into()));
         let Ok(Step::Missing(names)) = analysis.step(Vec::new()) else {
             panic!("the view is missing first");
@@ -719,12 +719,7 @@ mod tests {
     #[test]
     fn resolved_families_reach_the_plan() {
         let config = child_ruled();
-        let analyzed = analyzed_with(
-            database::Backend::Postgres,
-            "SELECT a, b FROM t",
-            Some("public"),
-            parent,
-        );
+        let analyzed = analyzed_with(source::Backend::Postgres, "SELECT a, b FROM t", Some("public"), parent);
         let mut planned = analyzed.plan(&config).expect("plan");
         let names = ["a", "b"].map(String::from);
         let parent = RelationId::new("shop", "public", "t");
@@ -765,7 +760,7 @@ mod tests {
         let config = hashed("t");
         let sql = "UPDATE t SET b = 1";
         let plan = |relation: fn(Relation) -> Relation| {
-            analyzed_with(database::Backend::Postgres, sql, Some("public"), |name| {
+            analyzed_with(source::Backend::Postgres, sql, Some("public"), |name| {
                 described(name, relation)
             })
             .plan(&config)
@@ -790,7 +785,7 @@ mod tests {
     fn resolved_cascades_reach_the_plan() {
         let config = hashed("c");
         let plan = |sql| {
-            analyzed_with(database::Backend::Postgres, sql, Some("public"), |name| {
+            analyzed_with(source::Backend::Postgres, sql, Some("public"), |name| {
                 described(name, |relation| {
                     let cascade = Cascade {
                         parent: SourceRef::new(relation.id.clone(), "b"),

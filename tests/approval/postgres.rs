@@ -8,35 +8,35 @@ use dbmcp_mcp::Server;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
-use dbmcp_types::database;
+use dbmcp_types::source;
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
-fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
+/// Builds the source with the mode `serve` derives from `source` and `privacy`.
+fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
     let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
+        readonly: source.readonly,
+        pinned: source.database.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    PostgresSource::new(database, privacy, mode)
+    PostgresSource::new(source, privacy, mode)
 }
 
-/// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
+/// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.
 ///
 /// `pinned == true` sets the config `name` to `"app"`; `false` leaves it `None`.
 fn server(readonly: bool, pinned: bool) -> Server<PostgresSource> {
-    let database = database::Config {
-        backend: database::Backend::Postgres,
-        host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
-        port: std::env::var("DBMCP_DB_PORT")
-            .expect("DBMCP_DB_PORT must be set")
+    let database = source::Config {
+        backend: source::Backend::Postgres,
+        host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
+        port: std::env::var("DBMCP_SOURCE_PORT")
+            .expect("DBMCP_SOURCE_PORT must be set")
             .parse()
-            .expect("DBMCP_DB_PORT must be a valid port number"),
+            .expect("DBMCP_SOURCE_PORT must be a valid port number"),
         user: "postgres".into(),
-        name: pinned.then(|| "app".into()),
+        database: pinned.then(|| "app".into()),
         readonly,
-        ..database::Config::default()
+        ..source::Config::default()
     };
     common::new_server(new_source(&database, Privacy::default()))
 }

@@ -30,7 +30,7 @@ use dbmcp_sql::Connection as _;
 use dbmcp_sql::Dialect;
 use dbmcp_telemetry::record_catalog_rounds;
 use dbmcp_truncate::Window;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{privacy, source};
 use serde_json::Value;
 use sqlparser::ast::Statement;
 use sqlparser::parser::Parser;
@@ -169,7 +169,7 @@ fn readings(table: &str) -> impl Iterator<Item = (&str, &str)> {
 /// Analyzes `sql`, fetching missing relations for at most [`CATALOG_PASSES`](dbmcp_policy::CATALOG_PASSES) analysis passes.
 async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyzed, Stop> {
     let schemas = queries::policy::schemas(&mut *conn).await?;
-    let mut analysis = Analysis::new(sql, database::Backend::Sqlite);
+    let mut analysis = Analysis::new(sql, source::Backend::Sqlite);
     analysis.creates_in(Some("main".into()));
     let resolved = async {
         let mut entries = Vec::new();
@@ -397,16 +397,16 @@ mod tests {
     use super::*;
     use dbmcp_source::types::{ReadRequest, WriteRequest};
 
-    /// Builds the source with the mode `serve` derives from `database` and `privacy`.
-    fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
+    /// Builds the source with the mode `serve` derives from `source` and `privacy`.
+    fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
         let mode = Mode {
-            readonly: database.readonly,
-            pinned: database.name.is_some(),
+            readonly: source.readonly,
+            pinned: source.database.is_some(),
             rules: privacy.ruled().is_some(),
             masking: privacy.masks(),
-            timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+            timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
         };
-        SqliteSource::new(database, privacy, mode)
+        SqliteSource::new(source, privacy, mode)
     }
 
     const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -473,11 +473,11 @@ mod tests {
     /// Builds a source on a fresh in-memory database holding [`SETUP`] when writable.
     async fn source(readonly: bool, privacy: privacy::Config) -> SqliteSource {
         let source = new_source(
-            &database::Config {
-                backend: database::Backend::Sqlite,
-                name: Some(":memory:".into()),
+            &source::Config {
+                backend: source::Backend::Sqlite,
+                database: Some(":memory:".into()),
                 readonly,
-                ..database::Config::default()
+                ..source::Config::default()
             },
             Privacy::from_config(Some(&privacy)).expect("privacy builds"),
         );

@@ -19,7 +19,7 @@ privacy:
 ```
 
 - Keys are `table.column`, `schema.table.column`, or `catalog.schema.table.column`; a segment may hold `*` (any run: `tenant_*`), `?` (one character), a class (`[a-z]`, one character) and `{a,b}` alternatives (`users.{email,phone}`). Names with a dot, space or quote take a class (`my[.]table`, `first[ ]name`); `**` and nested braces are rejected. Quote pattern keys in YAML (`- '[a-z]*.email'`). While any key with `*`, `?` or a class of several characters exists, every `write` is refused; braces and one-character escapes such as `[.]` do not. Check each key with `objects` (`detail: "full"`); unmatched keys are silently ignored.
-- Short keys need `database.name` (PostgreSQL: any; MySQL/MariaDB: `table.column`; SQLite: never, it fills `main.main`); PostgreSQL fills `public`, not `search_path`.
+- Short keys need `source.database` (PostgreSQL: any; MySQL/MariaDB: `table.column`; SQLite: never, it fills `main.main`); PostgreSQL fills `public`, not `search_path`.
 - One rule per column. The entity only labels; every value is rewritten. Use a rule-only entity (`FREE_TEXT`, `MIXED_CONTENT`, `PASSWORD`, `AUTH_TOKEN`, `USER_ID`, `NATIONAL_ID`, …) where no detected type fits; never a stand-in.
 - YAML only; the last config file setting `privacy.rules` wins whole. Applies under `rules` and `full`, not `none`.
 - Tell the user: while rules exist, uncheckable SQL is refused, ruled columns work only in the select list, and migrations run outside dbmcp.

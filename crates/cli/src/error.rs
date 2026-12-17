@@ -92,7 +92,7 @@ mod tests {
         );
         assert_eq!(
             class(ErrorKind::Environment(EnvironmentError::NotUtf8(
-                "DBMCP_DB_NAME".into()
+                "DBMCP_SOURCE_DATABASE".into()
             ))),
             "invalid environment"
         );
@@ -101,9 +101,9 @@ mod tests {
     #[test]
     fn environment_errors_exit_with_failure() {
         let error = Error::from(ErrorKind::Environment(EnvironmentError::NotUtf8(
-            "DBMCP_DB_NAME".into(),
+            "DBMCP_SOURCE_DATABASE".into(),
         )));
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
-        assert_eq!(error.to_string(), "DBMCP_DB_NAME is not valid UTF-8");
+        assert_eq!(error.to_string(), "DBMCP_SOURCE_DATABASE is not valid UTF-8");
     }
 }

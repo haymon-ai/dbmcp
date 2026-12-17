@@ -12,11 +12,11 @@ Add the server to `~/.gemini/settings.json` (all projects) or `.gemini/settings.
       "command": "dbmcp",
       "args": [],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "$DBMCP_DB_PASSWORD",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "$DBMCP_SOURCE_PASSWORD",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -30,11 +30,11 @@ Add the server to `~/.gemini/settings.json` (all projects) or `.gemini/settings.
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_HOST": "127.0.0.1",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "$DBMCP_DB_PASSWORD",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_HOST": "127.0.0.1",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "$DBMCP_SOURCE_PASSWORD",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -42,19 +42,19 @@ Add the server to `~/.gemini/settings.json` (all projects) or `.gemini/settings.
 ```
 
 <Callout type="warn">
-Gemini CLI removes inherited environment variables whose names contain `PASSWORD`, `TOKEN`, `SECRET`, `KEY`, `AUTH`, or `CREDENTIAL` before it starts a server. Set `DBMCP_DB_PASSWORD` in the server's `env`, as above: an exported `DBMCP_DB_PASSWORD` alone never reaches dbmcp.
+Gemini CLI removes inherited environment variables whose names contain `PASSWORD`, `TOKEN`, `SECRET`, `KEY`, `AUTH`, or `CREDENTIAL` before it starts a server. Set `DBMCP_SOURCE_PASSWORD` in the server's `env`, as above: an exported `DBMCP_SOURCE_PASSWORD` alone never reaches dbmcp.
 </Callout>
 
 Or add the server from the command line (`-s user` for all projects):
 
 ```bash tab="bin"
-gemini mcp add -s user -e DBMCP_DB_BACKEND=mysql -e DBMCP_DB_USER=root \
-  -e DBMCP_DB_PASSWORD=secret -e DBMCP_DB_NAME=mydb dbmcp dbmcp
+gemini mcp add -s user -e DBMCP_SOURCE_BACKEND=mysql -e DBMCP_SOURCE_USER=root \
+  -e DBMCP_SOURCE_PASSWORD=secret -e DBMCP_SOURCE_DATABASE=mydb dbmcp dbmcp
 ```
 
 ```bash tab="npx"
-gemini mcp add -s user -e DBMCP_DB_BACKEND=mysql -e DBMCP_DB_USER=root \
-  -e DBMCP_DB_PASSWORD=secret -e DBMCP_DB_NAME=mydb dbmcp npx -y @haymon-ai/dbmcp
+gemini mcp add -s user -e DBMCP_SOURCE_BACKEND=mysql -e DBMCP_SOURCE_USER=root \
+  -e DBMCP_SOURCE_PASSWORD=secret -e DBMCP_SOURCE_DATABASE=mydb dbmcp npx -y @haymon-ai/dbmcp
 ```
 
 For a server you started with `DBMCP_TRANSPORT=http`, use `httpUrl` (`url` means SSE in Gemini CLI):

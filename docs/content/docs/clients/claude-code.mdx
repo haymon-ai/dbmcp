@@ -48,14 +48,14 @@ MCP_TIMEOUT=120000 claude
 Add the server with `claude mcp add`. Options go before the server name, and the launch command follows `--`:
 
 ```bash tab="bin"
-claude mcp add --env DBMCP_DB_BACKEND=mysql --env DBMCP_DB_HOST=127.0.0.1 \
-  --env DBMCP_DB_USER=root --env DBMCP_DB_PASSWORD=secret --env DBMCP_DB_NAME=mydb \
+claude mcp add --env DBMCP_SOURCE_BACKEND=mysql --env DBMCP_SOURCE_HOST=127.0.0.1 \
+  --env DBMCP_SOURCE_USER=root --env DBMCP_SOURCE_PASSWORD=secret --env DBMCP_SOURCE_DATABASE=mydb \
   --transport stdio --scope user dbmcp -- dbmcp
 ```
 
 ```bash tab="npx"
-claude mcp add --env DBMCP_DB_BACKEND=mysql --env DBMCP_DB_HOST=127.0.0.1 \
-  --env DBMCP_DB_USER=root --env DBMCP_DB_PASSWORD=secret --env DBMCP_DB_NAME=mydb \
+claude mcp add --env DBMCP_SOURCE_BACKEND=mysql --env DBMCP_SOURCE_HOST=127.0.0.1 \
+  --env DBMCP_SOURCE_USER=root --env DBMCP_SOURCE_PASSWORD=secret --env DBMCP_SOURCE_DATABASE=mydb \
   --transport stdio --scope user dbmcp -- npx -y @haymon-ai/dbmcp
 ```
 
@@ -70,10 +70,10 @@ To share the server with your team, commit a `.mcp.json` and let each developer 
       "command": "dbmcp",
       "args": [],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "${DBMCP_DB_PASSWORD}",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "${DBMCP_SOURCE_PASSWORD}",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
@@ -87,10 +87,10 @@ To share the server with your team, commit a `.mcp.json` and let each developer 
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_DB_BACKEND": "mysql",
-        "DBMCP_DB_USER": "root",
-        "DBMCP_DB_PASSWORD": "${DBMCP_DB_PASSWORD}",
-        "DBMCP_DB_NAME": "mydb"
+        "DBMCP_SOURCE_BACKEND": "mysql",
+        "DBMCP_SOURCE_USER": "root",
+        "DBMCP_SOURCE_PASSWORD": "${DBMCP_SOURCE_PASSWORD}",
+        "DBMCP_SOURCE_DATABASE": "mydb"
       }
     }
   }
