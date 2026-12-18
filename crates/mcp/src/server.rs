@@ -15,7 +15,6 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use crate::observer::CallObserver;
 use crate::tool::{ErrorContext, Features, Routed, ToolManager};
 
-/// Boxed future of a [`Mounted`] method.
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Cloneable MCP server over its mounted sources.
@@ -66,7 +65,7 @@ impl Server {
         }
     }
 
-    /// The mount routing the tool `name`.
+    /// The mount offering tool `name`.
     fn route(&self, name: &str) -> Option<&Mount> {
         self.mounts.iter().find(|mount| mount.source.get(name).is_some())
     }
@@ -75,11 +74,9 @@ impl Server {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
-        let config = ServerConfig::new(capabilities).with_server_info(Implementation::clone(&self.info));
-        match self.mounts.first() {
-            Some(mount) => config.with_instructions(mount.source.instructions()),
-            None => config,
-        }
+        ServerConfig::new(capabilities)
+            .with_server_info(Implementation::clone(&self.info))
+            .with_instructions(self.mounts[0].source.instructions())
     }
 
     async fn call_tool(
@@ -114,7 +111,7 @@ impl ServerHandler for Server {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.route(name)?.source.get(name).cloned()
+        self.mounts.iter().find_map(|mount| mount.source.get(name)).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
@@ -125,7 +122,6 @@ impl ServerHandler for Server {
 }
 
 /// One source's routed tools and instructions, served by a [`Server`].
-#[derive(Clone)]
 pub struct Mount {
     id: Arc<str>,
     source: Arc<dyn Mounted>,
@@ -139,7 +135,7 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Builds `source`'s tools and instructions once, under the source id `id`.
+    /// Builds `source`'s tools and instructions once, under `id`.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
         Self {
             id: id.into(),
@@ -213,7 +209,8 @@ impl<S: Features> Mounted for Erased<S> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use dbmcp_source::{Mode, Source};
     use rmcp::model::{ContentBlock, NumberOrString, ToolAnnotations};
@@ -322,18 +319,11 @@ mod tests {
         CallToolRequestParams::new("echo").with_arguments(arguments.as_object().expect("object").clone())
     }
 
-    /// Records nothing.
-    struct Ignore;
-
-    impl CallObserver for Ignore {
-        fn on_call(&self, _: &crate::CallRecord<'_>) {}
-    }
-
     /// Observer keeping each call's source and tool, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
-        calls: Arc<std::sync::Mutex<Vec<(String, &'static str)>>>,
-        handshakes: Arc<std::sync::atomic::AtomicUsize>,
+        calls: Arc<Mutex<Vec<(String, &'static str)>>>,
+        handshakes: Arc<AtomicUsize>,
     }
 
     impl CallObserver for Recorder {
@@ -353,7 +343,7 @@ mod tests {
 
     #[test]
     fn one_mount_advertises_its_instructions_and_the_server_info() {
-        let server = Server::new(info(), Ignore, vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
 
         let config = server.get_info();
 
@@ -364,7 +354,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_mount_lists_and_routes_its_tools_under_bare_names() {
-        let server = Server::new(info(), Ignore, vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
         let (context, _running) = request();
 
         let listed = server.list_tools(None, context.clone()).await.expect("lists");
@@ -388,7 +378,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_tool_is_not_found() {
-        let server = Server::new(info(), Ignore, vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
         let (context, _running) = request();
 
         let mut params = echo("hi");
@@ -402,18 +392,18 @@ mod tests {
     #[test]
     #[should_panic(expected = "a server fronts exactly one source")]
     fn new_refuses_any_mount_count_but_one() {
-        let _ = Server::new(info(), Ignore, Vec::new());
+        let _ = Server::new(info(), (), Vec::new());
     }
 
     #[tokio::test]
     async fn ping_and_shutdown_reach_the_mounted_source() {
         let closed = Arc::new(AtomicBool::new(false));
-        let up = Server::new(info(), Ignore, vec![Mount::new("default", Fixture::default())]);
+        let up = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
         let down = Fixture {
             down: true,
             closed: Arc::clone(&closed),
         };
-        let down = Server::new(info(), Ignore, vec![Mount::new("default", down)]);
+        let down = Server::new(info(), (), vec![Mount::new("default", down)]);
 
         assert!(up.ping().await, "an answering source");
         assert!(!down.ping().await, "a source that does not answer");

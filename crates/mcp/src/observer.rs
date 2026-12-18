@@ -15,6 +15,11 @@ pub trait CallObserver: Send + Sync + 'static {
     fn on_initialized(&self) {}
 }
 
+/// Ignores every call.
+impl CallObserver for () {
+    fn on_call(&self, _: &CallRecord<'_>) {}
+}
+
 /// The facts of one tool call, with no result value or error message.
 #[derive(Debug)]
 #[non_exhaustive]

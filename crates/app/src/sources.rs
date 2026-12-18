@@ -83,7 +83,7 @@ mod tests {
     use crate::error::ErrorKind;
     use crate::metrics::Metrics;
 
-    /// The `default` source.
+    /// `source`, `privacy` and `ssh` under the default id.
     fn configured(source: source::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
