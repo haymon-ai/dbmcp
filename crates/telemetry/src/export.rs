@@ -96,7 +96,6 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use dbmcp_types::source::Backend;
     use opentelemetry::metrics::MeterProvider as _;
 
     use super::*;
@@ -105,7 +104,7 @@ mod tests {
 
     /// A provider sending to `url` as `start` builds it.
     fn otlp(url: &str) -> SdkMeterProvider {
-        crate::telemetry::provider(Backend::Sqlite, &collector::config(url), None)
+        crate::telemetry::provider(&collector::config(url), None)
             .expect("provider builds")
             .0
     }

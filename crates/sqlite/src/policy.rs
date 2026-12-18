@@ -181,7 +181,7 @@ async fn resolve(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<Analyze
         }
     }
     .await;
-    record_catalog_rounds(analysis.rounds());
+    record_catalog_rounds(source::Backend::Sqlite, analysis.rounds());
     resolved
 }
 

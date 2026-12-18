@@ -4,7 +4,7 @@ title: Telemetry
 
 Telemetry is **off by default**: <Dbmcp /> sends nothing unless you turn it on.
 
-If you turn it on, <Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database type, version line, and support tier, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, which column-rule check refused a statement, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. While telemetry is on, every start prints one `telemetry:` line on stderr that says what is sent and where.
+If you turn it on, <Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database types, version line, and support tier, number of sources, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, which column-rule check refused a statement, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. While telemetry is on, every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 ## Turn it on
 
@@ -31,7 +31,6 @@ Want to look first? Set `telemetry.mode: log`: <Dbmcp /> prints each request to 
 | `service.version` | The <Dbmcp /> version, for example `0.21.0` |
 | `os.type` | `linux`, `darwin`, or `windows` for release builds. Source builds for other systems send `freebsd`, `netbsd`, `openbsd`, `dragonflybsd`, or `solaris` (illumos too); any other system omits the key |
 | `host.arch` | `amd64` or `arm64` for release builds. Source builds send `x86`, `arm32`, `ppc64`, or `s390x`; any other architecture omits the key. This is the architecture the binary was built for, so an `amd64` build running under emulation (Rosetta, QEMU) sends `amd64` |
-| `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the configured `source.backend` |
 | `dbmcp.install.channel` | `plugin`, `npm`, `docker`, `helm`, `direct`, or `unknown`: how <Dbmcp /> was installed |
 
 ### Instruments
@@ -40,14 +39,14 @@ Every instrument has delta temporality: each export carries what changed since t
 
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
-| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `dbmcp.config.key`, `dbmcp.config.state`, `network.transport` |
+| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `dbmcp.source.count`, `dbmcp.config.key`, `dbmcp.config.state`, `db.system.name`, `network.transport` |
 | `dbmcp.process.exits` | Counter | `{exit}` | +1 just before the exit export | `dbmcp.exit.reason`, `network.transport` |
-| `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
-| `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
-| `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `error.type`, `network.transport` |
-| `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `dbmcp.tool.output.truncated`, `network.transport` |
-| `dbmcp.policy.catalog.rounds` | Histogram | `{round}` | Catalog reads per statement checked against column rules | `network.transport` |
-| `dbmcp.policy.refusals` | Counter | `{refusal}` | +1 per statement refused by a column-rule check | `dbmcp.policy.gate`, `gen_ai.tool.name`, `network.transport` |
+| `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `db.system.name`, `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
+| `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `db.system.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport` |
+| `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `db.system.name`, `error.type`, `network.transport` |
+| `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `db.system.name`, `dbmcp.tool.output.truncated`, `network.transport` |
+| `dbmcp.policy.catalog.rounds` | Histogram | `{round}` | Catalog reads per statement checked against column rules | `db.system.name`, `network.transport` |
+| `dbmcp.policy.refusals` | Counter | `{refusal}` | +1 per statement refused by a column-rule check | `dbmcp.policy.gate`, `gen_ai.tool.name`, `db.system.name`, `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
 ### Attribute values
@@ -55,9 +54,11 @@ Every instrument has delta temporality: each export carries what changed since t
 | Attribute | Values |
 |-----------|--------|
 | `gen_ai.tool.name` | `objects`, `read`, `write`, or `explain` |
+| `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the `source.backend` of the point's source (on `dbmcp.process.starts`, the sampled source) |
+| `dbmcp.source.count` | How many sources are configured: `1`, `2`, `3-5`, or `6+` |
 | `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure) |
-| `dbmcp.db.line` | The version line of the connected server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
-| `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match `source.backend` |
+| `dbmcp.db.line` | The version line of the call's source server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
+| `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match its `source.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
@@ -65,11 +66,11 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
 | `dbmcp.policy.gate` | The column-rule check that refused the statement, as listed under **Refusals** below |
 | `dbmcp.tool.output.truncated` | `true` when `source.max_cell_chars` or `source.max_response_chars` cut a value or dropped rows from the result, else `false` |
-| `mcp.protocol.version` | The MCP protocol revision the call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
+| `mcp.protocol.version` | The MCP protocol revision the first successful tool call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty, missing, or `rmcp` (the placeholder the MCP SDK fills in when a client sends none), `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names besides `unknown` and `other` (`local-agent-mode` counts as one); any further name is sent as `other`.
 
-**Config sample.** Each start picks one `dbmcp.config.key` at random, each equally likely, and sends its effective state, never a configured value. Across many starts, each state's share estimates how common the setting is. A start sends neither key when the system offers no random number.
+**Config sample.** Each start picks one `dbmcp.config.key` and one source at random, each equally likely, and sends that source's effective state (never a configured value) with its `db.system.name`; `http.auth` is process-wide. Across many starts, each state's share estimates how common the setting is. With no random number available, a start sends none of the three.
 
 | Key | States |
 |-----|--------|
@@ -126,7 +127,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 Your own collector differs only in that:
 
-- your `telemetry.resource_attributes` are added to the resource, and can replace the `service.*`, `os.type`, `host.arch`, and `db.system.name` values (never a `dbmcp.*` key);
+- your `telemetry.resource_attributes` are added to the resource, and can replace the `service.*`, `os.type`, and `host.arch` values (never a `dbmcp.*` key);
 - your `telemetry.headers` and `telemetry.ssl_ca` apply to its requests.
 
 ### Schema changes
@@ -210,7 +211,7 @@ telemetry:
 
 **Headers.** Sent with every request to your collector. `content-type`, `content-length`, `host`, `user-agent`, and `content-encoding` (any case) are set by <Dbmcp /> and rejected, as are names or values that are not valid HTTP and a name repeated in another case. `transfer-encoding`, `connection`, `te`, `expect`, and `upgrade` are dropped. Header values are never shown in error messages, but they are secrets: keep them in an [env file](/configuration/env-files) or `${}`-interpolate them rather than writing them into a shared config file.
 
-**Resource attributes.** Added to every request's resource; they win over <Dbmcp />'s `service.*`, `os.type`, `host.arch`, and `db.system.name`. Keys starting with `dbmcp.` (lowercase) are rejected.
+**Resource attributes.** Added to every request's resource; they win over <Dbmcp />'s `service.*`, `os.type`, and `host.arch`. Keys starting with `dbmcp.` (lowercase) are rejected.
 
 **Map values.** In YAML, `headers` and `resource_attributes` are a mapping of strings. In an env var, an env file, or a YAML string, they are `key=value` pairs separated by commas, each key and value trimmed and percent-decoded: `DBMCP_TELEMETRY_HEADERS=authorization=Bearer%20abc,x-tenant=a`. The source that wins supplies the whole map; maps from different sources are never merged. A malformed value fails startup with an error that names the setting, never the text.
 

@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|check| !check.settled()));
 
-        let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
+        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         assert!(server.ping().await);
         assert!(checks.iter().all(|check| check.observed().is_some()));
     }
@@ -186,7 +186,7 @@ mod tests {
         let (mounts, _, _) = build(&[configured(sqlite_memory(), None, None)])
             .await
             .expect("source builds");
-        let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
+        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 
         let initialized = call(

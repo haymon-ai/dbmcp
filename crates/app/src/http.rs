@@ -236,7 +236,7 @@ mod tests {
             ssh: None,
         };
         let (mounts, _, _) = crate::sources::build(&[source]).await.expect("source builds");
-        let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
+        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, &cancel)
     }

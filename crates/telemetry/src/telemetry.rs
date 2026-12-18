@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_types::source::Backend;
 use dbmcp_types::telemetry::{self, Sink};
 use dbmcp_types::{Config, Transport};
 use http::Uri;
@@ -18,7 +17,7 @@ use ureq::Proxy;
 
 use crate::client::Client;
 use crate::export::{Lane, SHUTDOWN_TIMEOUT};
-use crate::instruments::{ExitReason, Exits, Instruments, SCOPE, Server};
+use crate::instruments::{ExitReason, Exits, Instruments, SCOPE};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -48,9 +47,9 @@ const EXPORT_PERIOD: Duration = Duration::from_hours(1);
 
 const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as_secs() < 60);
 
-const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database type, version \
-                    line, and support tier, MCP client name and protocol version, transport, the state of one \
-                    randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads \
+const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database types, version \
+                    line, and support tier, number of sources, MCP client name and protocol version, transport, \
+                    the state of one randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads \
                     per column-rule check, which column-rule check refused a statement, why the process exited; no \
                     SQL, no data, no identifiers)";
 
@@ -96,31 +95,29 @@ impl Telemetry {
 
 /// Starts telemetry for `config`'s server and counts `dbmcp.process.starts`.
 ///
-/// Every point carries the transport as `network.transport`; the start also
-/// carries one randomly picked feature setting's state. `server` reports
-/// the connected server's line and tier, read on the first `Ok` tool call.
-/// The first source supplies `db.system.name` and the sampled settings.
+/// Every point carries `network.transport`; the start also carries the
+/// source count and one sampled setting.
 /// Telemetry is off when `config` has no source, `config.telemetry` is `Err`,
 /// or the client or exporter fails to build; [`Telemetry::notice`] then
 /// names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.
-pub fn start(config: &Config, server: fn() -> Option<Server<'static>>) -> Telemetry {
+pub fn start(config: &Config) -> Telemetry {
     let telemetry = match &config.telemetry {
         Ok(telemetry) => telemetry,
         Err(telemetry::Off::Mode) => return Telemetry::default(),
         Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
-    let Some(first) = config.sources.first() else {
+    if config.sources.is_empty() {
         return Telemetry::default();
-    };
-    match provider(first.source.backend, telemetry, Proxy::try_from_env()) {
+    }
+    match provider(telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {
             // No random number: the start goes without a sample rather than a biased one.
-            let sample = getrandom::u64().ok().map(|draw| sample::pick(config, first, draw));
-            let (telemetry, instruments) = running(provider, notice, interval, config.transport, server);
-            instruments.install(sample);
+            let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
+            let (telemetry, instruments) = running(provider, notice, interval, config.transport);
+            instruments.install(config.sources.len(), sample);
             telemetry
         }
         Err(reason) => off(&reason),
@@ -136,11 +133,10 @@ fn running(
     notice: String,
     interval: Duration,
     transport: Transport,
-    server: fn() -> Option<Server<'static>>,
 ) -> (Telemetry, Instruments) {
     let wake = Arc::new(Wake::default());
     let meter = provider.meter(SCOPE);
-    let instruments = Instruments::new(&meter, transport, server, Arc::clone(&wake));
+    let instruments = Instruments::new(&meter, transport, Arc::clone(&wake));
     let exits = Exits::new(&meter, transport);
     let lane = Lane::new(provider);
     let driver = tokio::runtime::Handle::try_current()
@@ -173,11 +169,10 @@ fn jittered(draw: u64) -> Duration {
 /// `proxy` routes `otlp` requests. The error is a value-free reason for the
 /// notice line.
 pub(crate) fn provider(
-    backend: Backend,
     telemetry: &telemetry::Config,
     proxy: Option<Proxy>,
 ) -> Result<(SdkMeterProvider, String, Duration), String> {
-    let resource = resource::build(backend, telemetry);
+    let resource = resource::build(telemetry);
     let endpoint = telemetry.destination.endpoint();
     let retry = RetryPolicy::recommended().with_max_retries(1);
     let interval = getrandom::u64().map_or(EXPORT_PERIOD, jittered);
@@ -275,6 +270,7 @@ mod tests {
 
     use std::sync::mpsc::Receiver;
 
+    use dbmcp_types::source::Backend;
     use dbmcp_types::{Source, source};
 
     use super::*;
@@ -302,7 +298,7 @@ mod tests {
     }
 
     fn built(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
-        provider(Backend::Sqlite, telemetry, proxy).expect("provider builds").0
+        provider(telemetry, proxy).expect("provider builds").0
     }
 
     fn export(telemetry: &telemetry::Config, proxy: Option<Proxy>) -> SdkMeterProvider {
@@ -484,13 +480,7 @@ mod tests {
 
     /// `provider` running over stdio with an hourly interval and no server.
     fn hourly(provider: SdkMeterProvider) -> (Telemetry, Instruments) {
-        running(
-            provider,
-            String::new(),
-            Duration::from_hours(1),
-            Transport::Stdio,
-            || None,
-        )
+        running(provider, String::new(), Duration::from_hours(1), Transport::Stdio)
     }
 
     /// A running pipeline exporting through `gate` only, with its own instruments.
@@ -499,7 +489,7 @@ mod tests {
     /// process do not wake each other's pipelines.
     fn gated(gate: Gate) -> (Telemetry, Instruments) {
         let (telemetry, instruments) = hourly(collector::provider(gate));
-        instruments.count_start(None);
+        instruments.count_start(1, None);
         (telemetry, instruments)
     }
 
@@ -509,7 +499,7 @@ mod tests {
     }
 
     fn call(instruments: &Instruments) {
-        instruments.tool_call("read".into(), None, None, None, Duration::ZERO);
+        instruments.tool_call("read".into(), Backend::Sqlite, None, None, None, None, Duration::ZERO);
     }
 
     #[test]
@@ -577,7 +567,7 @@ mod tests {
         let provider = built(&otlp(&collector.url(), &[]), None);
 
         let (telemetry, instruments) = hourly(provider);
-        instruments.count_start(None);
+        instruments.count_start(1, None);
         instruments.connected();
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
@@ -601,7 +591,7 @@ mod tests {
         };
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
-        runtime.block_on(async { start(&config, || None).shutdown(ExitReason::Stopped).await });
+        runtime.block_on(async { start(&config).shutdown(ExitReason::Stopped).await });
 
         let seen = collector.seen();
         assert_eq!(seen.len(), 1, "one exit export");
@@ -662,8 +652,9 @@ mod tests {
     fn notice_names_the_host_alone_and_the_off_switch() {
         assert_eq!(
             otlp_notice(telemetry::Config::DEFAULT_METRICS),
-            "telemetry: sending usage metrics (dbmcp version, OS and architecture, install channel, database type, \
-             version line, and support tier, MCP client name and protocol version, transport, the state of one \
+            "telemetry: sending usage metrics (dbmcp version, OS and architecture, install channel, database types, \
+             version line, and support tier, number of sources, MCP client name and protocol version, transport, \
+             the state of one \
              randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads per \
              column-rule check, which column-rule check refused a statement, why the process exited; no SQL, no \
              data, no identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
@@ -677,8 +668,8 @@ mod tests {
     #[test]
     fn log_notice_says_nothing_leaves_the_machine() {
         let expected = "telemetry: log mode, printing usage metrics (dbmcp version, OS and architecture, install \
-                        channel, database type, version line, and support tier, MCP client name and protocol \
-                        version, transport, the state of one randomly picked feature setting, tool-call counts, \
+                        channel, database types, version line, and support tier, number of sources, MCP client \
+                        name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, \
                         durations, and output sizes, catalog reads per column-rule check, which column-rule check \
                         refused a statement, why the process exited; no SQL, no data, no identifiers) to stderr \
                         instead of sending; nothing leaves this machine";
@@ -702,7 +693,7 @@ mod tests {
                 http: None,
                 telemetry: Err(off),
             };
-            assert_eq!(start(&config, || None).notice(), expected);
+            assert_eq!(start(&config).notice(), expected);
         }
     }
 
@@ -716,7 +707,7 @@ mod tests {
             ..collector::config(endpoint)
         };
 
-        let reason = provider(Backend::Sqlite, &telemetry, None).expect_err("client fails");
+        let reason = provider(&telemetry, None).expect_err("client fails");
 
         assert_eq!(
             off(&reason).notice(),

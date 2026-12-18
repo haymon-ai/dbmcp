@@ -327,7 +327,7 @@ async fn resolve(conn: &mut sqlx::PgConnection, sql: &str) -> Result<(Analyzed, 
         }
     }
     .await;
-    record_catalog_rounds(analysis.rounds());
+    record_catalog_rounds(source::Backend::Postgres, analysis.rounds());
     resolved.map(|analyzed| (analyzed, owners))
 }
 
