@@ -2,4 +2,4 @@
 
 mod vat_number;
 
-pub use vat_number::vat_number_eur;
+pub(super) use vat_number::vat_number_eur;

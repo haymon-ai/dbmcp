@@ -7,7 +7,7 @@ use super::{
 };
 use crate::ValidationOutcome;
 
-/// Validator dispatched by [`crate::recognizers::Recognizer`] against every regex match.
+/// Validator dispatched by [`crate::Recognizer`] against every regex match.
 #[derive(Debug)]
 pub enum Validator {
     /// Default: abstain on every candidate.

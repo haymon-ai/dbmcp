@@ -38,12 +38,8 @@ pub struct Recognizer {
 }
 
 impl Recognizer {
-    /// Build a recognizer for `entity_type`. Defaults: name `"<Entity>Recognizer"`, no validator.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RecognizerError::EmptyPatternList`] when `regexes` is empty.
-    pub fn new(entity_type: Entity, regexes: Vec<Pattern>) -> Result<Self, RecognizerError> {
+    /// Build a recognizer for `entity_type` (name `"<Entity>Recognizer"`, no validator); errs on empty `regexes`.
+    pub(crate) fn new(entity_type: Entity, regexes: Vec<Pattern>) -> Result<Self, RecognizerError> {
         if regexes.is_empty() {
             return Err(RecognizerError::EmptyPatternList);
         }
@@ -64,21 +60,21 @@ impl Recognizer {
 
     /// Override the recognizer's display name (used in [`AnalysisExplanation::recognizer_name`]).
     #[must_use]
-    pub fn with_name(mut self, name: impl Into<Cow<'static, str>>) -> Self {
+    pub(crate) fn with_name(mut self, name: impl Into<Cow<'static, str>>) -> Self {
         self.name = name.into();
         self
     }
 
     /// Attach a validator hook that runs against every regex match.
     #[must_use]
-    pub fn with_validator(mut self, validator: Validator) -> Self {
+    pub(crate) fn with_validator(mut self, validator: Validator) -> Self {
         self.validator = validator;
         self
     }
 
     /// Tag this recognizer with the given category.
     #[must_use]
-    pub fn with_category(mut self, category: Category) -> Self {
+    pub(crate) fn with_category(mut self, category: Category) -> Self {
         self.category = category;
         self
     }
@@ -92,7 +88,7 @@ impl Recognizer {
     ///
     /// Debug-asserts every keyword is non-empty and folded.
     #[must_use]
-    pub fn with_context(mut self, words: &'static [&'static str]) -> Self {
+    pub(crate) fn with_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_context");
         self.context = words;
         self
@@ -110,7 +106,7 @@ impl Recognizer {
     ///
     /// Debug-asserts every cue is non-empty and folded.
     #[must_use]
-    pub fn with_cues(mut self, words: &'static [&'static str]) -> Self {
+    pub(crate) fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");
         self.cues = words;
         self
@@ -125,7 +121,7 @@ impl Recognizer {
     ///
     /// Debug-asserts every word is non-empty and folded.
     #[must_use]
-    pub fn with_weak_context(mut self, words: &'static [&'static str]) -> Self {
+    pub(crate) fn with_weak_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_weak_context");
         self.weak_context = words;
         self
@@ -136,7 +132,7 @@ impl Recognizer {
     /// Overrides [`ContextSettings::prefix_words`](crate::context::ContextSettings::prefix_words)
     /// for this recognizer only, so a keyword reaches only the values right after it.
     #[must_use]
-    pub fn with_prefix_words(mut self, prefix: u16) -> Self {
+    pub(crate) fn with_prefix_words(mut self, prefix: u16) -> Self {
         self.prefix_words = Some(prefix);
         self
     }
@@ -144,7 +140,7 @@ impl Recognizer {
     /// Words that cut the keyword window: a keyword before the last of them
     /// in the window does not reach the match.
     #[must_use]
-    pub fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
+    pub(crate) fn with_window_stops(mut self, stops: &'static [&'static str]) -> Self {
         debug_assert_keywords(stops, "Recognizer::with_window_stops");
         debug_assert!(
             stops.iter().all(|s| s.chars().all(is_word_char)),

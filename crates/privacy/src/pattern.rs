@@ -31,11 +31,7 @@ impl fmt::Debug for Pattern {
 }
 
 impl Pattern {
-    /// Build a pattern.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PatternError::InvalidRegex`] when the source fails to compile.
+    /// Build a pattern; errs with [`PatternError::InvalidRegex`] when the source fails to compile.
     pub fn new(
         name: impl Into<Cow<'static, str>>,
         regex_src: impl AsRef<str>,
@@ -73,12 +69,6 @@ impl Pattern {
     /// Pattern name as a cheap-to-clone [`Cow`]; static literals stay borrowed.
     pub(crate) fn name_cow(&self) -> Cow<'static, str> {
         self.name.clone()
-    }
-
-    /// Regex source (the string the pattern was constructed with).
-    #[must_use]
-    pub fn regex(&self) -> &str {
-        self.compiled.as_str()
     }
 
     /// Base confidence score, before any validator promotion.
