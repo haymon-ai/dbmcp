@@ -14,13 +14,10 @@ use crate::error::ErrorKind;
 
 /// Builds every source's mount, in config order, and the SSH tunnels they need.
 ///
-/// Two passes: the shared privacy state and every source's privacy, then
-/// every tunnel. The first failure stops the build, and tunnels already up
-/// are dropped. Beside other sources, a source's own failure and start lines
-/// carry its id.
-/// While a tunnel fails, its source's connection errors gain a
-/// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts: their
-/// pools connect through them.
+/// Every privacy is built before any tunnel starts; the first failure stops
+/// the build. Beside other sources, a source's errors and start lines carry
+/// its id. While a tunnel fails, its connection errors gain a
+/// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts.
 ///
 /// # Errors
 ///
@@ -45,8 +42,9 @@ pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<Tunn
             .map_err(|error| ErrorKind::Privacy { id: id(source), error })?;
         privacies.push(privacy);
     }
-    let mut tunnels = Vec::with_capacity(configured.len());
-    for source in configured {
+    let mut mounts = Vec::with_capacity(configured.len());
+    let mut tunnels = Vec::new();
+    for (source, privacy) in configured.iter().zip(privacies) {
         let tunnel = match &source.ssh {
             None => None,
             Some(ssh) => Some(
@@ -58,15 +56,10 @@ pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<Tunn
                     })?,
             ),
         };
-        tunnels.push(tunnel);
+        mounts.push(mount(source, privacy, tunnel.as_ref()));
+        tunnels.extend(tunnel);
     }
-    let mounts = configured
-        .iter()
-        .zip(privacies)
-        .zip(&tunnels)
-        .map(|((source, privacy), tunnel)| mount(source, privacy, tunnel.as_ref()))
-        .collect();
-    Ok((mounts, tunnels.into_iter().flatten().collect()))
+    Ok((mounts, tunnels))
 }
 
 /// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
@@ -85,23 +78,21 @@ fn mount(configured: &Source, privacy: Privacy, tunnel: Option<&TunnelHandle>) -
         source.host = local_addr.ip().to_string();
         source.port = local_addr.port();
     }
-    let mount = match source.backend {
+    let mut mount = match source.backend {
         source::Backend::Sqlite => Mount::new(id, SqliteSource::new(&source, privacy, mode)),
         source::Backend::Postgres => Mount::new(id, PostgresSource::new(&source, privacy, mode)),
         source::Backend::Mysql | source::Backend::Mariadb => Mount::new(id, MysqlSource::new(&source, privacy, mode)),
     };
-    match tunnel {
-        None => mount,
-        Some(tunnel) => {
-            let last_error = tunnel.last_error().clone();
-            mount.with_error_context(ErrorContext::new(move |outcome| {
-                (outcome == Outcome::Connection)
-                    .then(|| last_error.get())
-                    .flatten()
-                    .map(|cause| format!("SSH tunnel: {cause}"))
-            }))
-        }
+    if let Some(tunnel) = tunnel {
+        let last_error = tunnel.last_error().clone();
+        mount = mount.with_error_context(ErrorContext::new(move |outcome| {
+            (outcome == Outcome::Connection)
+                .then(|| last_error.get())
+                .flatten()
+                .map(|cause| format!("SSH tunnel: {cause}"))
+        }));
     }
+    mount
 }
 
 #[cfg(test)]

@@ -58,8 +58,6 @@ impl Report {
     }
 
     /// Builds the report for an SSH or privacy init failure; `None` otherwise.
-    ///
-    /// A named source's problem starts with `` source `id`: ``.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, id, problem) = match kind {
             ErrorKind::Ssh { id, error } => ("SSH tunnel", id, ssh(error)),

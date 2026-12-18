@@ -21,16 +21,14 @@ pub(crate) enum ErrorKind {
     #[error("stdio server task terminated abnormally: {0}")]
     Task(tokio::task::JoinError),
 
-    /// A source's SSH tunnel could not start; `id` names it beside other sources.
+    /// A source's SSH tunnel failed to start; `id` is set beside other sources.
     #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
     Ssh {
         id: Option<Box<str>>,
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// The privacy state failed to initialise (e.g. fail-closed NER model load).
-    ///
-    /// `id` names a source's own failure beside other sources; a shared key or model failure has none.
+    /// Privacy failed to initialise (e.g. fail-closed NER model load); `id` is `None` for the shared key or model.
     #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
     Privacy {
         id: Option<Box<str>>,
