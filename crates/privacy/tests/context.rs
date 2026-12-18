@@ -59,6 +59,11 @@ const KEPT: &[(&str, &str)] = &[
     // Letter and nine digits with a passing ICAO check digit, without a keyword.
     ("sku", "G123456786"),
     ("reference", "L123456781"),
+    // National phone shapes without a phone keyword, and a date under one.
+    ("reference", "555-123-4567"),
+    ("order_id", "(415) 555-2671"),
+    ("notes", "Invoice 030 12345678"),
+    ("last_call_date", "01.02.2024"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -129,6 +134,9 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("phone", "0049301234567", "PHONE_NUMBER"),
     ("notes", "+49 30 1234567", "PHONE_NUMBER"),
     ("notes", "0049 30 1234567", "PHONE_NUMBER"),
+    ("phone", "(415) 555-2671", "PHONE_NUMBER"),
+    ("fax", "030 12345678", "PHONE_NUMBER"),
+    ("notes", "Handy: 0171 1234567", "PHONE_NUMBER"),
     ("bic", "DEUTDEFF500", "BIC_CODE"),
     ("swift_code", "COBADEFFXXX", "BIC_CODE"),
     ("notes", "SWIFT code: BNPAFRPPXXX", "BIC_CODE"),
@@ -194,6 +202,23 @@ async fn identifiers_with_context_are_redacted() {
     for (column, value, entity) in REDACTED {
         let out = redact(column, value).await;
         assert!(out.contains(&format!("<{entity}>")), "{column}: {value} became {out}");
+    }
+}
+
+#[tokio::test]
+async fn national_phone_number_in_a_longer_digit_run_is_redacted_whole() {
+    let cases = [
+        (
+            "You can reach us by phone at 087 123-456-7890 during office hours.",
+            "You can reach us by phone at <PHONE_NUMBER> during office hours.",
+        ),
+        (
+            "Please call 017-123 045-6789 for support.",
+            "Please call <PHONE_NUMBER> for support.",
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(redact("notes", value).await, expected, "{value}");
     }
 }
 
