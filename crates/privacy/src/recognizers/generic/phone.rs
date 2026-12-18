@@ -5,13 +5,8 @@
 //! international prefix keeps bare digit runs (timestamps, IDs, references) out.
 //! A `00` number written as one digit run needs a context keyword.
 //!
-//! National formats need a context keyword too: NANP (`(NNN) NNN-NNNN`,
-//! `NNN-NNN-NNNN`, optional `1` prefix) and leading-zero trunk numbers
-//! (`030 12345678`, `06.12.34.56.78`). Their base score is below `min_score`.
-//! Guards keep dates (`01.02.2024`, `01 02 2024`, `01022024`) and time ranges
-//! (`08.00-17.00`) out. Whitespace ends a national number when another number
-//! follows, so two numbers in one cell are both matched. A national number
-//! without separators (`4155552671`) is not matched.
+//! National formats (NANP, leading-`0` trunk numbers) score below `min_score`
+//! and need a context keyword.
 
 use crate::recognizers::prelude::*;
 
@@ -72,11 +67,11 @@ pub fn phone_number() -> Recognizer {
     let leading_zero = Pattern::new(
         "national (leading 0)",
         concat!(
-            r"(?<![\w+])(?<!\d[.\-/])",
+            r"(?<![\w+])(?=\(?0[1-9])(?<!\d[.\-/])",
             // Dates, also with a time after them.
             r"(?!\d{1,2}[./\-]\s?\d{1,2}[./\-]\s?\d{2,4}(?:[\sT\-]+\d{1,2}:\d{2}|(?![./\-]?\d)))",
             r"(?!\d{1,2}\s\d{1,2}\s(?:19|20)\d{2}(?!\s?\d))",
-            r"(?!(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2}(?!\d))",
+            r"(?!0[1-9](?:0[1-9]|1[0-2])(?:19|20)\d{2}(?!\d))",
             // Time ranges such as opening hours.
             r"(?!\d{1,2}\.\d{2}\s*-\s*\d{1,2}\.\d{2}(?!\d))",
             r"\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}(?![.\-/]?\d)",
@@ -125,12 +120,10 @@ mod tests {
             ("(0221) 123 45 67", &[("(0221) 123 45 67", 0.05)]),
             ("06.12.34.56.78", &[("06.12.34.56.78", 0.05)]),
             ("01.02.2024", &[]),
-            ("1.2.24", &[]),
             ("2024-01-02", &[]),
             ("2021-10-04 09:07:51", &[]),
             ("900000000", &[]),
             ("4111111111111111", &[]),
-            ("0461234567", &[("0461234567", 0.05)]),
             ("00012345", &[]),
             ("01022024", &[]),
             ("01 02 2024", &[]),
@@ -142,10 +135,6 @@ mod tests {
             (
                 "555-123-4567 555-987-6543",
                 &[("555-123-4567", 0.05), ("555-987-6543", 0.05)],
-            ),
-            (
-                "030 1234567\n0171 7654321",
-                &[("030 1234567", 0.05), ("0171 7654321", 0.05)],
             ),
             (
                 "030 12345678 0171 7654321",

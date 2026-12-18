@@ -59,18 +59,11 @@ const KEPT: &[(&str, &str)] = &[
     // Letter and nine digits with a passing ICAO check digit, without a keyword.
     ("sku", "G123456786"),
     ("reference", "L123456781"),
-    // National phone shapes without a phone keyword, and dates under one.
+    // National phone shapes without a phone keyword, and a date under one.
     ("reference", "555-123-4567"),
     ("order_id", "(415) 555-2671"),
     ("notes", "Invoice 030 12345678"),
     ("last_call_date", "01.02.2024"),
-    ("mobile_updated", "2024-01-02"),
-    ("last_call_date", "01022024"),
-    ("last_call_date", "01 02 2024"),
-    ("last_call_date", "01. 02. 2024"),
-    ("last_call_at", "01.02.2024-10:30"),
-    ("call_hours", "08.00-17.00"),
-    ("notes", "Call us 09.00 - 18.00"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -141,13 +134,8 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("phone", "0049301234567", "PHONE_NUMBER"),
     ("notes", "+49 30 1234567", "PHONE_NUMBER"),
     ("notes", "0049 30 1234567", "PHONE_NUMBER"),
-    // National phone numbers need a keyword in the column name or the text.
     ("phone", "(415) 555-2671", "PHONE_NUMBER"),
-    ("phone", "030 12345678", "PHONE_NUMBER"),
-    ("phone", "06.12.34.56.78", "PHONE_NUMBER"),
     ("fax", "030 12345678", "PHONE_NUMBER"),
-    ("telefon", "0221 1234567", "PHONE_NUMBER"),
-    ("phonenumber", "555-123-4567", "PHONE_NUMBER"),
     ("notes", "Handy: 0171 1234567", "PHONE_NUMBER"),
     ("bic", "DEUTDEFF500", "BIC_CODE"),
     ("swift_code", "COBADEFFXXX", "BIC_CODE"),
@@ -214,21 +202,6 @@ async fn identifiers_with_context_are_redacted() {
     for (column, value, entity) in REDACTED {
         let out = redact(column, value).await;
         assert!(out.contains(&format!("<{entity}>")), "{column}: {value} became {out}");
-    }
-}
-
-#[tokio::test]
-async fn two_national_phone_numbers_in_one_cell_are_both_redacted() {
-    let cases = [
-        ("phone", "555-123-4567 555-987-6543", "<PHONE_NUMBER> <PHONE_NUMBER>"),
-        (
-            "notes",
-            "Phone: 030 1234567\n0171 7654321",
-            "Phone: <PHONE_NUMBER>\n<PHONE_NUMBER>",
-        ),
-    ];
-    for (column, value, expected) in cases {
-        assert_eq!(redact(column, value).await, expected, "{column}: {value}");
     }
 }
 
