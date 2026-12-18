@@ -31,12 +31,12 @@ fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
 }
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
-fn server(readonly: bool) -> Server<SqliteSource> {
+fn server(readonly: bool) -> Server {
     server_with_privacy(readonly, None)
 }
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
-fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server<SqliteSource> {
+fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server {
     let config = source::Config {
         backend: source::Backend::Sqlite,
         database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),

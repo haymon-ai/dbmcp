@@ -1,11 +1,7 @@
-//! Shared MCP server wrapper and metadata.
-//!
-//! Provides the cloneable, generic [`Server`] consumed by the
-//! stdio and HTTP transports. It advertises the caller's server info and the
-//! source's [`Features::instructions`] and routes calls to its [`Features::tools`],
-//! reporting each call and handshake to its [`CallObserver`]s.
+//! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
 use std::fmt;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use rmcp::handler::server::tool::ToolCallContext;
@@ -16,84 +12,71 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
-use crate::observer::{CallObserver, Observers};
-use crate::tool::{ErrorContext, Features, ToolManager};
+use crate::observer::CallObserver;
+use crate::tool::{ErrorContext, Features, Routed, ToolManager};
 
-/// Cloneable MCP server over one source `S`.
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Cloneable MCP server over its mounted sources.
 ///
-/// Clones share the source's [`Arc`], and with it the connection pools.
-pub struct Server<S> {
+/// Clones share each source's [`Arc`], and with it the connection pools.
+#[derive(Clone)]
+pub struct Server {
     info: Arc<Implementation>,
-    source: Arc<S>,
-    tools: Arc<ToolManager<S>>,
-    instructions: Arc<str>,
-    error_context: Option<ErrorContext>,
-    observers: Observers,
+    observer: Arc<dyn CallObserver>,
+    mounts: Arc<[Mount]>,
 }
 
-impl<S> Clone for Server<S> {
-    fn clone(&self) -> Self {
-        Self {
-            info: Arc::clone(&self.info),
-            source: Arc::clone(&self.source),
-            tools: Arc::clone(&self.tools),
-            instructions: Arc::clone(&self.instructions),
-            error_context: self.error_context.clone(),
-            observers: self.observers.clone(),
-        }
-    }
-}
-
-impl<S> fmt::Debug for Server<S> {
+impl fmt::Debug for Server {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Server").finish_non_exhaustive()
     }
 }
 
-impl<S: Features> Server<S> {
-    /// Builds `source`'s tools and instructions once; `info` is the handshake's `serverInfo`.
-    pub fn new(info: Implementation, source: S) -> Self {
+impl Server {
+    /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `mounts` holds exactly one mount.
+    pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
+        assert_eq!(mounts.len(), 1, "a server fronts exactly one source");
         Self {
             info: Arc::new(info),
-            tools: Arc::new(source.tools()),
-            instructions: source.instructions().into(),
-            source: Arc::new(source),
-            error_context: None,
-            observers: Observers::default(),
+            observer: Arc::new(observer),
+            mounts: mounts.into(),
         }
     }
 
-    /// Adds an observer of every routed call and client handshake.
-    #[must_use]
-    pub fn with_observer(mut self, observer: impl CallObserver) -> Self {
-        self.observers = self.observers.with(observer);
-        self
-    }
-
-    /// Appends `context` to tool error messages it selects, before redaction.
-    #[must_use]
-    pub fn with_error_context(mut self, context: ErrorContext) -> Self {
-        self.error_context = Some(context);
-        self
-    }
-
-    /// Returns `true` when the default database answers a trivial query.
+    /// Returns `true` when every mounted source's default database answers a trivial query.
     pub async fn ping(&self) -> bool {
-        self.source.ping().await
+        for mount in self.mounts.iter() {
+            if !mount.source.ping().await {
+                return false;
+            }
+        }
+        true
     }
 
-    /// Closes every live connection pool. Idempotent.
+    /// Closes every mounted source's pools. Idempotent.
     pub async fn shutdown(&self) {
-        self.source.shutdown().await;
+        for mount in self.mounts.iter() {
+            mount.source.shutdown().await;
+        }
+    }
+
+    /// The mount offering tool `name`.
+    fn route(&self, name: &str) -> Option<&Mount> {
+        self.mounts.iter().find(|mount| mount.source.get(name).is_some())
     }
 }
 
-impl<S: Features> ServerHandler for Server<S> {
+impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
-            .with_instructions(&*self.instructions)
+            .with_instructions(self.mounts[0].source.instructions())
     }
 
     async fn call_tool(
@@ -101,17 +84,20 @@ impl<S: Features> ServerHandler for Server<S> {
         request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if let Some(error_context) = &self.error_context {
+        let Some(mount) = self.route(&request.name) else {
+            return Err(ErrorData::invalid_params("tool not found", None));
+        };
+        if let Some(error_context) = &mount.error_context {
             context.extensions.insert(error_context.clone());
         }
-        context.extensions.insert(self.observers.clone());
-        self.tools
-            .0
-            .call(ToolCallContext::new(&*self.source, request, context))
-            .await
+        context.extensions.insert(Routed {
+            observer: Arc::clone(&self.observer),
+            source: Arc::clone(&mount.id),
+        });
+        mount.source.call(request, context).await
     }
 
-    /// Lists the source's tools without cache hints.
+    /// Lists every mounted source's tools without cache hints.
     ///
     /// The tool list depends on server config, so no hint is set: rmcp
     /// fills the conservative `ttlMs: 0` / `cacheScope: private`.
@@ -120,16 +106,341 @@ impl<S: Features> ServerHandler for Server<S> {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools.list_all()))
+        let tools = self.mounts.iter().flat_map(|mount| mount.source.list()).collect();
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.tools.get(name).cloned()
+        self.mounts.iter().find_map(|mount| mount.source.get(name)).cloned()
     }
 
-    /// Logs the handshake, as rmcp's default does, and tells every observer.
+    /// Logs the handshake, as rmcp's default does, and tells the observer.
     async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
-        self.observers.on_initialized();
+        self.observer.on_initialized();
+    }
+}
+
+/// One source's routed tools and instructions, served by a [`Server`].
+pub struct Mount {
+    id: Arc<str>,
+    source: Arc<dyn Mounted>,
+    error_context: Option<ErrorContext>,
+}
+
+impl fmt::Debug for Mount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Mount").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+impl Mount {
+    /// Builds `source`'s tools and instructions once, under `id`.
+    pub fn new<S: Features>(id: &str, source: S) -> Self {
+        Self {
+            id: id.into(),
+            source: Arc::new(Erased {
+                tools: source.tools(),
+                instructions: source.instructions(),
+                source,
+            }),
+            error_context: None,
+        }
+    }
+
+    /// Appends `context` to tool error messages it selects, before redaction.
+    #[must_use]
+    pub fn with_error_context(mut self, context: ErrorContext) -> Self {
+        self.error_context = Some(context);
+        self
+    }
+}
+
+/// A source with its tools and instructions, its type erased.
+trait Mounted: Send + Sync + 'static {
+    fn instructions(&self) -> &str;
+    fn list(&self) -> Vec<Tool>;
+    fn get(&self, name: &str) -> Option<&Tool>;
+    fn call(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Boxed<'_, Result<CallToolResponse, ErrorData>>;
+    fn ping(&self) -> Boxed<'_, bool>;
+    fn shutdown(&self) -> Boxed<'_, ()>;
+}
+
+/// [`Mounted`] over source `S`.
+struct Erased<S> {
+    source: S,
+    tools: ToolManager<S>,
+    instructions: String,
+}
+
+impl<S: Features> Mounted for Erased<S> {
+    fn instructions(&self) -> &str {
+        &self.instructions
+    }
+
+    fn list(&self) -> Vec<Tool> {
+        self.tools.list_all()
+    }
+
+    fn get(&self, name: &str) -> Option<&Tool> {
+        self.tools.get(name)
+    }
+
+    fn call(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Boxed<'_, Result<CallToolResponse, ErrorData>> {
+        Box::pin(self.tools.0.call(ToolCallContext::new(&self.source, request, context)))
+    }
+
+    fn ping(&self) -> Boxed<'_, bool> {
+        Box::pin(self.source.ping())
+    }
+
+    fn shutdown(&self) -> Boxed<'_, ()> {
+        Box::pin(self.source.shutdown())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use dbmcp_source::{Mode, Source};
+    use rmcp::model::{ContentBlock, NumberOrString, ToolAnnotations};
+    use rmcp::service::{RunningService, serve_directly};
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+    use tokio::io::AsyncWriteExt as _;
+
+    use super::*;
+    use crate::tool::{ToolDefinition, ToolExecution};
+
+    const INSTRUCTIONS: &str = "Call `echo` first.";
+
+    /// Source offering one tool, with fixed instructions.
+    #[derive(Default)]
+    struct Fixture {
+        down: bool,
+        closed: Arc<AtomicBool>,
+    }
+
+    impl Source for Fixture {
+        async fn redact(&self, message: &str) -> String {
+            message.to_owned()
+        }
+
+        async fn ping(&self) -> bool {
+            !self.down
+        }
+
+        async fn shutdown(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Features for Fixture {
+        fn tools(&self) -> ToolManager<Self> {
+            ToolManager::new().register::<Echo, Request>(Mode {
+                readonly: true,
+                pinned: true,
+                rules: false,
+                masking: false,
+                timeout: None,
+            })
+        }
+
+        fn instructions(&self) -> String {
+            INSTRUCTIONS.into()
+        }
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Request {
+        text: String,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Response {
+        echoed: String,
+    }
+
+    /// Returns its argument.
+    struct Echo;
+
+    impl ToolDefinition for Echo {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "echo"
+        }
+
+        fn title() -> &'static str {
+            "Echo"
+        }
+
+        fn description(_: Mode) -> String {
+            "Returns its text.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new().read_only(true)
+        }
+    }
+
+    impl ToolExecution<Fixture, Request> for Echo {
+        async fn invoke(_: &Fixture, request: Request) -> Result<Response, ErrorData> {
+            Ok(Response { echoed: request.text })
+        }
+    }
+
+    /// Server with rmcp's default handlers, to own a test peer.
+    struct Bare;
+
+    impl ServerHandler for Bare {}
+
+    /// A request context on a live peer; keep the service while it is used.
+    fn request() -> (RequestContext<RoleServer>, RunningService<RoleServer, Bare>) {
+        let (io, _client) = tokio::io::duplex(64);
+        let running = serve_directly::<RoleServer, _, _, _, _>(Bare, io, None);
+        let context = RequestContext::new(NumberOrString::Number(1), running.peer().clone());
+        (context, running)
+    }
+
+    fn echo(text: &str) -> CallToolRequestParams {
+        let arguments = serde_json::json!({ "text": text });
+        CallToolRequestParams::new("echo").with_arguments(arguments.as_object().expect("object").clone())
+    }
+
+    /// Observer keeping each call's source and tool, and counting handshakes.
+    #[derive(Clone, Default)]
+    struct Recorder {
+        calls: Arc<Mutex<Vec<(String, &'static str)>>>,
+        handshakes: Arc<AtomicUsize>,
+    }
+
+    impl CallObserver for Recorder {
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            let mut calls = self.calls.lock().expect("recorder lock");
+            calls.push((record.source.to_owned(), record.tool));
+        }
+
+        fn on_initialized(&self) {
+            self.handshakes.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn info() -> Implementation {
+        Implementation::new("dbmcp", "1.2.3").with_description("SQL databases")
+    }
+
+    #[test]
+    fn one_mount_advertises_its_instructions_and_the_server_info() {
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+
+        let config = server.get_info();
+
+        assert_eq!(config.instructions.as_deref(), Some(INSTRUCTIONS));
+        assert_eq!(config.server_info, info());
+        assert!(config.capabilities.tools.is_some(), "tools capability");
+    }
+
+    #[tokio::test]
+    async fn one_mount_lists_and_routes_its_tools_under_bare_names() {
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let (context, _running) = request();
+
+        let listed = server.list_tools(None, context.clone()).await.expect("lists");
+        let called = server.call_tool(echo("hi"), context).await.expect("routes");
+
+        let names: Vec<&str> = listed.tools.iter().map(|tool| &*tool.name).collect();
+        assert_eq!(names, ["echo"]);
+        assert_eq!(
+            server.get_tool("echo").map(|tool| tool.title),
+            Some(Some("Echo".into()))
+        );
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        assert_eq!(result.structured_content, Some(serde_json::json!({ "echoed": "hi" })));
+        let Some(ContentBlock::Text(text)) = result.content.first() else {
+            panic!("a text block");
+        };
+        assert!(text.text.contains("<untrusted-data-"), "{}", text.text);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_tool_is_not_found() {
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let (context, _running) = request();
+
+        let mut params = echo("hi");
+        params.name = "default_echo".into();
+        let error = server.call_tool(params, context).await.expect_err("not routed");
+
+        assert_eq!(error, ErrorData::invalid_params("tool not found", None));
+        assert!(server.get_tool("default_echo").is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "a server fronts exactly one source")]
+    fn new_refuses_any_mount_count_but_one() {
+        let _ = Server::new(info(), (), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn ping_and_shutdown_reach_the_mounted_source() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let up = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let down = Fixture {
+            down: true,
+            closed: Arc::clone(&closed),
+        };
+        let down = Server::new(info(), (), vec![Mount::new("default", down)]);
+
+        assert!(up.ping().await, "an answering source");
+        assert!(!down.ping().await, "a source that does not answer");
+        down.shutdown().await;
+        assert!(closed.load(Ordering::SeqCst), "pools closed");
+    }
+
+    #[tokio::test]
+    async fn the_observer_sees_each_call_with_its_source_and_each_handshake() {
+        let recorder = Recorder::default();
+        let server = Server::new(
+            info(),
+            recorder.clone(),
+            vec![Mount::new("default", Fixture::default())],
+        );
+        let (context, _running) = request();
+
+        let _ = server.call_tool(echo("hi"), context).await.expect("routes");
+        let (io, mut client) = tokio::io::duplex(256);
+        let running = serve_directly::<RoleServer, _, _, _, _>(server, io, None);
+        client
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+            .await
+            .expect("notification sent");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while recorder.handshakes.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("handshake observed");
+        running.cancel().await.expect("server stops");
+
+        assert_eq!(
+            *recorder.calls.lock().expect("recorder lock"),
+            [("default".to_owned(), "echo")]
+        );
+        assert_eq!(recorder.handshakes.load(Ordering::SeqCst), 1);
     }
 }
