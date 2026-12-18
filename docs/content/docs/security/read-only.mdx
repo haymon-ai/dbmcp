@@ -81,4 +81,4 @@ On SQLite and PostgreSQL, `read`, `explain`, and `write` refuse SQL that holds a
 
 Read-only mode can be explicitly disabled if you need write access. Set the `DBMCP_SOURCE_READONLY` environment variable to `false`, or `source.readonly: false` in the config file. This makes `write` available to the AI assistant. Only disable read-only mode in environments where you trust the AI assistant to make changes to your data.
 
-With [multiple sources](/features/multiple-sources), read-only mode is per source: `sources.<id>.source.readonly` sets it for one source, and the root `source.readonly` or `DBMCP_SOURCE_READONLY` only fills the sources that leave it unset. The env var is a default, not a lock: `DBMCP_SOURCE_READONLY=true` does not override an entry's `readonly: false`. Each source offers `write` only while it is writable.
+With [multiple sources](/features/multiple-sources), `readonly` is per source; the root value or `DBMCP_SOURCE_READONLY` only fills sources that leave it unset.

@@ -41,7 +41,7 @@ failed to interpolate config file /srv/dbmcp/dbmcp.yaml:
   - /srv/dbmcp/dbmcp.yaml:2:13: source.password: required variable DB_PASSWORD is missing a value: set DB_PASSWORD
 ```
 
-With [multiple sources](/features/multiple-sources), a problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key. The source of the value is where it came from: the entry, or the root setting or env var that filled it:
+With [multiple sources](/features/multiple-sources), a problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key:
 
 ```text
 $ dbmcp --config-file /srv/dbmcp/dbmcp.yaml

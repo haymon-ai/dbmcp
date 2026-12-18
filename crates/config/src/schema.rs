@@ -5,10 +5,8 @@
 //! [`validate`] strips the value keywords (`type`, `enum`, `minimum`,
 //! `maximum`, `minLength`, `items`, `additionalProperties`, `propertyNames`)
 //! from every setting, then checks the file's keys and
-//! the shape of the root and each section, `sources:` entries included
-//! (at least one; each holds `source`, `privacy` without `model`, and
-//! `ssh`). Setting values and entry ids are checked by the loader instead,
-//! values by their [`Kind`]. Errors are rendered here, value-free; `boon`'s own
+//! the shape of the root and each section, `sources:` entries included.
+//! Setting values are checked by their [`Kind`] instead, entry ids by the loader. Errors are rendered here, value-free; `boon`'s own
 //! messages echo values and are never shown.
 //!
 //! [`Kind`]: crate::registry::Kind
@@ -22,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::error::InputError;
 use crate::node::{Node, SpannedNode};
-use crate::registry::{PRIVACY_MODEL, SETTINGS, unsupported_tag};
+use crate::registry::{SETTINGS, unsupported_tag};
 use crate::source::Source;
 
 /// The schema's `$id`, also where editors fetch it from.
@@ -82,8 +80,7 @@ fn compile() -> (Schemas, SchemaIndex) {
 
 /// Removes [`VALUE_KEYWORDS`] from every leaf property: one without `properties`.
 ///
-/// `sources` is no leaf: a map whose entries hold sections. Its id pattern
-/// goes (the loader checks ids at their key); its entries are stripped too.
+/// `sources` entries are stripped too; ids are checked by the loader.
 fn strip_values(schema: &mut Value) {
     let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
         return;
@@ -174,15 +171,8 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
                 push(location, child, reason.clone());
             }
         }
-        // The one false schema: a root-only setting inside a `sources:` entry.
-        ErrorKind::FalseSchema => {
-            let setting = keys.get(2..).unwrap_or_default().join(".");
-            push(
-                node.referenced,
-                keys.join("."),
-                format!("{setting} is set at the root only"),
-            );
-        }
+        // A root-only setting inside a `sources:` entry.
+        ErrorKind::FalseSchema => push(node.referenced, keys.join("."), "allowed at the root only".to_owned()),
         kind => {
             let path = if keys.is_empty() {
                 "<root>".to_owned()
@@ -230,11 +220,6 @@ fn expected_types(want: Types) -> String {
 }
 
 /// Lists the keys accepted inside the mapping at `keys`, in setting order.
-///
-/// A `sources:` entry takes the sections of [`Setting::per_source`]
-/// settings, each without its root-only keys.
-///
-/// [`Setting::per_source`]: crate::registry::Setting::per_source
 fn expected_keys(keys: &[&str]) -> Vec<&'static str> {
     let entry = match keys {
         ["sources", _, rest @ ..] => Some(rest),
@@ -243,7 +228,7 @@ fn expected_keys(keys: &[&str]) -> Vec<&'static str> {
     let mut seen = HashSet::new();
     let mut expected: Vec<&'static str> = SETTINGS
         .iter()
-        .filter(|setting| entry.is_none() || (setting.per_source() && **setting != PRIVACY_MODEL))
+        .filter(|setting| entry.is_none() || setting.per_source())
         .filter_map(|setting| {
             let mut segments = setting.path.split('.');
             entry
@@ -489,7 +474,7 @@ pub(crate) mod tests {
             check("sources:\n  hr:\n    transport: http\n    privacy:\n      model: /m\n    source:\n      hots: a\n"),
             [
                 "f.yaml:3:5: sources.hr.transport: unknown field; expected one of source, privacy, ssh",
-                "f.yaml:5:14: sources.hr.privacy.model: privacy.model is set at the root only",
+                "f.yaml:5:14: sources.hr.privacy.model: allowed at the root only",
                 "f.yaml:7:7: sources.hr.source.hots: unknown field; expected one of backend, host, port, user, password, \
                  database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
                  connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",

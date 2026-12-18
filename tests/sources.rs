@@ -1,9 +1,6 @@
 //! Spawns `dbmcp` with a `sources:` config and checks each source stays its own.
 //!
-//! Every source is a SQLite file in a temporary directory, or a PostgreSQL
-//! source at a closed loopback port, so no database is needed and this
-//! target runs in the default `cargo nextest run`. The files start empty
-//! and are seeded through each source's own `write` tool.
+//! SQLite files and a closed PostgreSQL port: no database needed.
 
 #[path = "functional/probe.rs"]
 mod probe;
@@ -232,25 +229,26 @@ async fn one_source_down_fails_readiness_only() {
     let config = config(
         dir.path(),
         &format!(
-            "sources:\n  local:\n    source:\n      backend: sqlite\n      database: {local}\n\
-             \x20 pg:\n    source:\n      backend: postgres\n      host: 127.0.0.1\n      port: {}\n      connection_timeout: 2\n",
-            probe::free_port()
+            "sources:\n  local:\n    source:\n      backend: sqlite\n      database: {local}\n  pg:\n    source:\n      backend: postgres\n"
         ),
     );
+    // The root template points `pg` at a closed port.
+    let down = || probe::unreachable(command(&config));
 
-    probe::assert_unready(command(&config)).await;
+    probe::assert_unready(down()).await;
 
-    let client = connect(&config).await;
+    let transport = TokioChildProcess::new(down()).expect("spawn dbmcp");
+    let client = ().serve(transport).await.expect("mcp handshake");
     assert_eq!(
         rows(&client, "local_read", "SELECT 1 AS one").await,
         [json!({ "one": 1 })]
     );
-    let down = call(&client, "pg_read", "SELECT 1").await;
-    assert_eq!(down.is_error, Some(true), "pg is down");
+    let failed = call(&client, "pg_read", "SELECT 1").await;
+    assert_eq!(failed.is_error, Some(true), "pg is down");
     assert!(
-        !text(&down).contains("local"),
+        !text(&failed).contains("local"),
         "the error names no other source: {}",
-        text(&down)
+        text(&failed)
     );
     client.cancel().await.expect("shutdown");
 }

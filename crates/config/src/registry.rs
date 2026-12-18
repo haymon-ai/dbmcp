@@ -44,14 +44,12 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Returns whether each source has its own value: a `source`, `privacy` or `ssh` setting.
-    ///
-    /// A `sources:` entry may set any of these but `privacy.model`, which
-    /// the root alone sets and every entry takes.
+    /// Returns whether a `sources:` entry may set it: `source`, `privacy` and `ssh`, but `privacy.model`.
     pub(crate) fn per_source(self) -> bool {
-        ["source.", "privacy.", "ssh."]
-            .iter()
-            .any(|section| self.path.starts_with(section))
+        self != PRIVACY_MODEL
+            && ["source.", "privacy.", "ssh."]
+                .iter()
+                .any(|section| self.path.starts_with(section))
     }
 }
 

@@ -14,10 +14,7 @@ pub struct Config {
     /// MCP transport the server runs on.
     pub transport: Transport,
 
-    /// The sources to serve, in config order; never empty.
-    ///
-    /// The loader fills one per `sources:` entry, or without `sources:` one
-    /// named [`Source::DEFAULT_ID`].
+    /// One per `sources:` entry in config order, or [`Source::DEFAULT_ID`]; never empty.
     pub sources: Vec<Source>,
 
     /// HTTP transport settings (present only when the HTTP transport is selected).

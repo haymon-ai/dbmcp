@@ -4,9 +4,13 @@
 //! used by tool schema snapshot tests.
 
 use dbmcp_mcp::{Features, Mount, Server};
-use dbmcp_types::Source;
+use dbmcp_policy::Privacy;
+use dbmcp_source::{Mode, Timeout};
+use dbmcp_sqlite::SqliteSource;
+use dbmcp_types::{Source, source};
 use rmcp::model::Implementation;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
+use std::sync::Arc;
 
 /// Serves `source` under the default id with this package's Cargo metadata.
 pub fn new_server<S: Features>(source: S) -> Server {
@@ -19,6 +23,28 @@ pub fn serve_mounts(mounts: Vec<Mount>) -> Server {
         .with_description(env!("CARGO_PKG_DESCRIPTION"))
         .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
     Server::new(info, (), mounts)
+}
+
+/// A read-write in-memory `SQLite` source `local`, without privacy.
+#[allow(dead_code, reason = "used by the server backends only")]
+pub fn sqlite_local() -> Mount {
+    let config = source::Config {
+        backend: source::Backend::Sqlite,
+        database: Some(":memory:".into()),
+        readonly: false,
+        ..source::Config::default()
+    };
+    let mode = Mode {
+        readonly: false,
+        pinned: true,
+        rules: false,
+        masking: false,
+        timeout: Timeout::offered(config.query_timeout, config.max_query_timeout),
+    };
+    Mount::new(
+        "local",
+        SqliteSource::new(&config, Privacy::default(), mode, Arc::default()),
+    )
 }
 
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.

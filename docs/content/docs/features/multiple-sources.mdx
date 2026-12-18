@@ -5,7 +5,7 @@ description: Serve several databases from one dbmcp process
 
 One <Dbmcp /> process can serve several databases. Each one is a **source**: it keeps its own backend, [read-only mode](/security/read-only), [privacy settings](/privacy) and [SSH tunnel](/features/ssh-tunnel), and the model reaches it through its own tools.
 
-Without `sources:`, <Dbmcp /> serves one source from the root `source`, `privacy` and `ssh` sections, exactly as before.
+Without `sources:`, <Dbmcp /> serves one source from the root `source`, `privacy` and `ssh` sections.
 
 ## Declaring sources
 
@@ -70,7 +70,7 @@ sources:
 - **`privacy.model` is root-only**: one NER model serves every source that runs privacy mode `full`; inside an entry it is an error.
 - **`ssh.local_port`**, when set, must differ between sources; unset, each tunnel takes a free port.
 
-Each filled source is then checked like a single source: a problem names the entry and where its value came from, never the value itself. See [Errors](/configuration/errors).
+Problems name the entry, never the value; see [Errors](/configuration/errors).
 
 ## Secrets
 

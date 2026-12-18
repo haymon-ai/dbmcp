@@ -8,7 +8,6 @@ use dbmcp_mcp::{Mount, Server};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
-use dbmcp_sqlite::SqliteSource;
 use dbmcp_types::source;
 use std::sync::Arc;
 
@@ -28,7 +27,12 @@ fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
 ///
 /// `pinned` sets `database` to `"app"`; otherwise it stays `None`.
 fn server(readonly: bool, pinned: bool) -> Server {
-    let config = source::Config {
+    common::new_server(new_source(&job(readonly, pinned), Privacy::default()))
+}
+
+/// The job's database config from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT`.
+fn job(readonly: bool, pinned: bool) -> source::Config {
+    source::Config {
         backend: source::Backend::Mysql,
         host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
         port: std::env::var("DBMCP_SOURCE_PORT")
@@ -38,41 +42,14 @@ fn server(readonly: bool, pinned: bool) -> Server {
         database: pinned.then(|| "app".into()),
         readonly,
         ..source::Config::default()
-    };
-    common::new_server(new_source(&config, Privacy::default()))
+    }
 }
 
-/// Serves the job's database unpinned and read-only as `app`, then a read-write in-memory `SQLite` source `local`.
+/// Serves the job database unpinned as `app` beside an in-memory SQLite `local`.
 fn mixed() -> Server {
-    let job = source::Config {
-        backend: source::Backend::Mysql,
-        host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
-        port: std::env::var("DBMCP_SOURCE_PORT")
-            .expect("DBMCP_SOURCE_PORT must be set")
-            .parse()
-            .expect("DBMCP_SOURCE_PORT must be a valid port number"),
-        readonly: true,
-        ..source::Config::default()
-    };
-    let local = source::Config {
-        backend: source::Backend::Sqlite,
-        database: Some(":memory:".into()),
-        readonly: false,
-        ..source::Config::default()
-    };
-    let local_mode = Mode {
-        readonly: false,
-        pinned: true,
-        rules: false,
-        masking: false,
-        timeout: Timeout::offered(local.query_timeout, local.max_query_timeout),
-    };
     common::serve_mounts(vec![
-        Mount::new("app", new_source(&job, Privacy::default())),
-        Mount::new(
-            "local",
-            SqliteSource::new(&local, Privacy::default(), local_mode, Arc::default()),
-        ),
+        Mount::new("app", new_source(&job(true, false), Privacy::default())),
+        common::sqlite_local(),
     ])
 }
 

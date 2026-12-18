@@ -254,28 +254,27 @@ impl From<ConfigError> for Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // An entry's settings are YAML only, so its hints name its own keys.
         let prefix = self.entry.as_ref().map_or_default(|id| format!("sources.{id}."));
         write!(f, "{prefix}{}", self.error)?;
-        match (self.missing.as_slice(), &self.entry) {
-            ([], _) => {}
-            (many, Some(_)) => {
-                let keys: Vec<String> = many.iter().map(|setting| format!("{prefix}{}", setting.path)).collect();
-                match keys.as_slice() {
-                    [key] => write!(f, "; set {key} in the config file")?,
-                    keys => write!(f, "; set one of {} in the config file", keys.join(", "))?,
-                }
-            }
-            ([setting], None) => match setting.env {
-                Some(env) => write!(f, "; set {env} or {} in the config file", setting.path)?,
-                None => write!(f, "; set {} in the config file", setting.path)?,
-            },
-            (many, None) => {
+        // Each missing setting's env name, if any, and key; entries are YAML only.
+        let routes: Vec<(Option<&str>, String)> = self
+            .missing
+            .iter()
+            .map(|setting| match self.entry {
+                Some(_) => (None, format!("{prefix}{}", setting.path)),
+                None => (setting.env, setting.path.to_owned()),
+            })
+            .collect();
+        match routes.as_slice() {
+            [] => {}
+            [(Some(env), key)] => write!(f, "; set {env} or {key} in the config file")?,
+            [(None, key)] => write!(f, "; set {key} in the config file")?,
+            many => {
                 let routes: Vec<String> = many
                     .iter()
-                    .map(|setting| match setting.env {
-                        Some(env) => format!("{env} ({})", setting.path),
-                        None => format!("{} in the config file", setting.path),
+                    .map(|(env, key)| match env {
+                        Some(env) => format!("{env} ({key})"),
+                        None => format!("{key} in the config file"),
                     })
                     .collect();
                 write!(f, "; set one of {}", routes.join(", "))?;

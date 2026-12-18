@@ -9,9 +9,8 @@
 //!    setting's kind, even values that lose to a higher source. Winners
 //!    follow non-empty process env > the last env file's value, if
 //!    non-empty > the last config file setting it. There is no merged YAML
-//!    tree.
-//!    Each `sources:` entry's settings are checked the same way, from the
-//!    config files alone, then filled from the root's winners.
+//!    tree. `sources:` entries are checked from config files alone, then
+//!    filled from the root (see [`settings`]).
 //! 2. Build the [`Config`] from the winners and defaults, one source per
 //!    entry or, without `sources:`, one `default` source from the root,
 //!    applying activation rules and resolving a sqlite database name from a
@@ -179,17 +178,13 @@ impl Resolver<'_> {
 
     /// Resolves every setting into a [`Config`] and runs [`validate::config`].
     ///
-    /// Without `sources:` the root settings build the one source
-    /// [`dbmcp_types::Source::DEFAULT_ID`]; with it, each entry's filled
-    /// settings build one source, in config order, and the root only fills.
+    /// Builds one source per `sources:` entry, or `default` from the root.
     /// Activation rules run per source here: a section exists only when its
     /// trigger is set, and SSH settings without `ssh.host` are an error.
     /// `privacy.rules` resolves and `privacy.key` and `privacy.categories`
     /// are checked here too, so their errors show in every privacy mode,
     /// `none` included. Telemetry resolves here as well (see
     /// [`Self::telemetry`]), its settings checked in every telemetry mode.
-    /// An entry's problems name it and take their origins from its filled
-    /// settings.
     fn build(&self) -> Result<(Config, LogLevel), Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
@@ -199,22 +194,15 @@ impl Resolver<'_> {
             .unwrap_or_default();
         let http = (transport == Transport::Http).then(|| self.http());
         let (telemetry, telemetry_errors) = self.telemetry();
+        let entries = self.settings.entries();
         let mut diagnostics = Vec::new();
-        let sources = match self.settings.entries() {
-            [] => vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)],
-            entries => entries
+        let sources = if entries.is_empty() {
+            vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)]
+        } else {
+            entries
                 .iter()
-                .map(|(id, settings)| {
-                    let entry = Resolver { settings, ..*self };
-                    let mut errors = Vec::new();
-                    let source = entry.serve(id, &mut errors);
-                    diagnostics.extend(errors.into_iter().map(|mut error| {
-                        error.attach_sources(settings.sources());
-                        error.entry(id)
-                    }));
-                    source
-                })
-                .collect(),
+                .map(|(id, settings)| Resolver { settings, ..*self }.serve(id, &mut diagnostics))
+                .collect()
         };
 
         let config = Config {
@@ -224,19 +212,14 @@ impl Resolver<'_> {
             telemetry,
         };
         let mut validated = validate::config(&config).err().unwrap_or_default();
+        validated.extend(diagnostics);
         for diagnostic in &mut validated {
-            match (&diagnostic.entry, self.settings.entries()) {
-                // The root served as `default` keeps today's messages.
-                (Some(_), []) => diagnostic.entry = None,
-                (Some(id), entries) => {
-                    if let Some((_, settings)) = entries.iter().find(|(entry, _)| entry == id) {
-                        diagnostic.attach_sources(settings.sources());
-                    }
-                }
-                (None, _) => {}
+            match entries.iter().find(|(id, _)| diagnostic.entry.as_ref() == Some(id)) {
+                Some((_, settings)) => diagnostic.attach_sources(settings.sources()),
+                // Without `sources:`, problems name no entry.
+                None => diagnostic.entry = None,
             }
         }
-        validated.extend(diagnostics);
         validated.extend(telemetry_errors);
         if !validated.is_empty() {
             return Err(validated);
@@ -244,10 +227,9 @@ impl Resolver<'_> {
         Ok((config, log_level))
     }
 
-    /// Resolves one source from these settings, pushing its problems to `diagnostics`.
-    ///
-    /// The problems carry no entry id and no origins: [`Self::build`] adds both.
+    /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
     fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
+        let start = diagnostics.len();
         let source = self.source();
         let operator = self
             .enumeration(registry::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
@@ -294,6 +276,9 @@ impl Resolver<'_> {
             diagnostics.extend(error.map(|error| Diagnostic::new(error).involving(&[registry::PRIVACY_KEY])));
         }
         diagnostics.extend(rule_errors);
+        for diagnostic in &mut diagnostics[start..] {
+            diagnostic.entry = Some(id.to_owned());
+        }
         dbmcp_types::Source {
             id: id.to_owned(),
             source,

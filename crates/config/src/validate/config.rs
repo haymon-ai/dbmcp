@@ -15,7 +15,7 @@ use dbmcp_types::{Config, source};
 /// Returns one [`Diagnostic`] per failing rule.
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    for entry in &config.sources {
+    for (index, entry) in config.sources.iter().enumerate() {
         let mut own = super::source(&entry.source).err().unwrap_or_default();
         if let Some(section) = &entry.ssh {
             if entry.source.backend == source::Backend::Sqlite {
@@ -26,13 +26,10 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
             }
             own.extend(super::ssh(section).err().into_iter().flatten());
         }
-        // An unset local port is ephemeral; a set one binds one listener.
-        let port = entry.ssh.as_ref().and_then(|ssh| ssh.local_port);
-        if let Some(first) = config
-            .sources
-            .iter()
-            .take_while(|other| other.id != entry.id)
-            .find(|other| port.is_some() && other.ssh.as_ref().and_then(|ssh| ssh.local_port) == port)
+        if let Some(port) = entry.ssh.as_ref().and_then(|ssh| ssh.local_port)
+            && let Some(first) = config.sources[..index]
+                .iter()
+                .find(|other| other.ssh.as_ref().and_then(|ssh| ssh.local_port) == Some(port))
         {
             own.push(
                 Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.clone()))
