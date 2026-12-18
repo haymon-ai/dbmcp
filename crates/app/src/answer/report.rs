@@ -12,7 +12,7 @@ use dbmcp_policy::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, named};
 
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;
@@ -57,15 +57,14 @@ impl Report {
         }
     }
 
-    /// Builds the report for a source count, SSH or privacy init failure; `None` otherwise.
+    /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
-        let (class, problem) = match kind {
-            ErrorKind::Sources(_) => ("sources", kind.to_string()),
-            ErrorKind::Ssh(error) => ("SSH tunnel", ssh(error)),
-            ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
+        let (class, id, problem) = match kind {
+            ErrorKind::Ssh { id, error } => ("SSH tunnel", id, ssh(error)),
+            ErrorKind::Privacy { id, error } => ("privacy", id, privacy(error, config)),
             _ => return None,
         };
-        Some(Self::stated(class, problem))
+        Some(Self::stated(class, format!("{}{problem}", named(id.as_deref()))))
     }
 
     /// Renders the client's message, folding `home` and its canonical path to `~`.
@@ -127,9 +126,9 @@ fn ssh(error: &SshError) -> String {
 fn privacy(error: &RedactorInitError, config: &Config) -> String {
     let model = config
         .sources
-        .first()
-        .and_then(|source| source.privacy.as_ref())
-        .and_then(|privacy| privacy.model.as_ref());
+        .iter()
+        .filter_map(|source| source.privacy.as_ref())
+        .find_map(|privacy| privacy.model.as_ref());
     match error {
         RedactorInitError::Ner(_) => match model {
             Some(model) => format!("NER model load failed ({}); {SEE_LOG}", model.display()),
@@ -284,7 +283,7 @@ mod tests {
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
-            let report = Report::init(&ErrorKind::Privacy(error), config).expect("an init failure");
+            let report = Report::init(&ErrorKind::Privacy { id: None, error }, config).expect("an init failure");
             assert_eq!(report.class, "privacy");
             report.problems.concat()
         };
@@ -293,6 +292,33 @@ mod tests {
             format!("NER model load failed (/models/ner); {SEE_LOG}")
         );
         assert_eq!(problem(&config(None)), format!("NER model load failed; {SEE_LOG}"));
+    }
+
+    #[test]
+    fn a_named_source_leads_its_problem() {
+        use dbmcp_types::{Transport, telemetry};
+
+        let config = Config {
+            transport: Transport::Stdio,
+            sources: Vec::new(),
+            http: None,
+            telemetry: Err(telemetry::Off::Mode),
+        };
+        let ssh = ErrorKind::Ssh {
+            id: Some("crm".into()),
+            error: Box::new(SshError::MissingCredentials),
+        };
+        let privacy = ErrorKind::Privacy {
+            id: Some("crm".into()),
+            error: RedactorInitError::Unshared,
+        };
+        for (kind, cause) in [
+            (ssh, SshError::MissingCredentials.to_string()),
+            (privacy, RedactorInitError::Unshared.to_string()),
+        ] {
+            let report = Report::init(&kind, &config).expect("an init failure");
+            assert_eq!(report.problems, [format!("source `crm`: {cause}")]);
+        }
     }
 
     #[test]

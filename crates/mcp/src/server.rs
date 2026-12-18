@@ -13,6 +13,7 @@ use rmcp::model::{
 };
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
+use tokio::task::JoinSet;
 
 use crate::observer::CallObserver;
 use crate::tool::{ErrorContext, Features, Routed, ToolManager};
@@ -75,21 +76,24 @@ impl Server {
         }
     }
 
-    /// Returns `true` when every mounted source's default database answers a trivial query.
+    /// Returns `true` when every mounted source's default database answers a trivial query; pinged concurrently.
     pub async fn ping(&self) -> bool {
-        for route in self.mounts.iter() {
-            if !route.source.ping().await {
-                return false;
-            }
+        let mut pings = JoinSet::new();
+        for index in 0..self.mounts.len() {
+            let mounts = Arc::clone(&self.mounts);
+            pings.spawn(async move { mounts[index].source.ping().await });
         }
-        true
+        pings.join_all().await.into_iter().all(|answered| answered)
     }
 
-    /// Closes every mounted source's pools. Idempotent.
+    /// Closes every mounted source's pools concurrently. Idempotent.
     pub async fn shutdown(&self) {
-        for route in self.mounts.iter() {
-            route.source.shutdown().await;
+        let mut closes = JoinSet::new();
+        for index in 0..self.mounts.len() {
+            let mounts = Arc::clone(&self.mounts);
+            closes.spawn(async move { mounts[index].source.shutdown().await });
         }
+        closes.join_all().await;
     }
 
     /// The mount offering tool `name`, and the tool.
@@ -343,6 +347,8 @@ mod tests {
         mode: Mode,
         down: bool,
         closed: Arc<AtomicBool>,
+        /// Barrier `ping` and `shutdown` wait on.
+        meet: Option<Arc<tokio::sync::Barrier>>,
     }
 
     impl Default for Fixture {
@@ -363,6 +369,7 @@ mod tests {
                 },
                 down: false,
                 closed: Arc::default(),
+                meet: None,
             }
         }
     }
@@ -373,10 +380,16 @@ mod tests {
         }
 
         async fn ping(&self) -> bool {
+            if let Some(meet) = &self.meet {
+                meet.wait().await;
+            }
             !self.down
         }
 
         async fn shutdown(&self) {
+            if let Some(meet) = &self.meet {
+                meet.wait().await;
+            }
             self.closed.store(true, Ordering::SeqCst);
         }
     }
@@ -704,6 +717,34 @@ mod tests {
         assert!(!down.ping().await, "a source that does not answer");
         down.shutdown().await;
         assert!(closed.load(Ordering::SeqCst), "pools closed");
+    }
+
+    #[tokio::test]
+    async fn ping_and_shutdown_reach_every_mount_at_once() {
+        let meet = Arc::new(tokio::sync::Barrier::new(2));
+        let closed = Arc::new(AtomicBool::new(false));
+        let waiting = |down, closed| Fixture {
+            down,
+            closed,
+            meet: Some(Arc::clone(&meet)),
+            ..Fixture::default()
+        };
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", waiting(false, Arc::default())),
+                Mount::new("crm", waiting(true, Arc::clone(&closed))),
+            ],
+        );
+        let at_once = std::time::Duration::from_secs(5);
+
+        let answered = tokio::time::timeout(at_once, server.ping()).await;
+        assert_eq!(answered, Ok(false), "one source down: not every source answers");
+        tokio::time::timeout(at_once, server.shutdown())
+            .await
+            .expect("pools close at once");
+        assert!(closed.load(Ordering::SeqCst), "every mount closed");
     }
 
     #[tokio::test]

@@ -21,16 +21,24 @@ pub(crate) enum ErrorKind {
     #[error("stdio server task terminated abnormally: {0}")]
     Task(tokio::task::JoinError),
 
-    #[error("server initialisation failed: {0}")]
-    Ssh(dbmcp_ssh::SshError),
+    /// A source's SSH tunnel failed to start; `id` is set beside other sources.
+    #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
+    Ssh {
+        id: Option<Box<str>>,
+        error: Box<dbmcp_ssh::SshError>,
+    },
 
-    /// The redactor failed to initialise (e.g. fail-closed NER model load).
-    #[error("server initialisation failed: {0}")]
-    Privacy(dbmcp_policy::RedactorInitError),
+    /// Privacy failed to initialise (e.g. fail-closed NER model load); `id` is `None` for the shared key or model.
+    #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
+    Privacy {
+        id: Option<Box<str>>,
+        error: dbmcp_policy::RedactorInitError,
+    },
+}
 
-    /// The config holds other than one source.
-    #[error("exactly one source can be served, the config has {0}")]
-    Sources(usize),
+/// The `` source `id`: `` prefix of a named source's problem; empty without one.
+pub(crate) fn named(id: Option<&str>) -> String {
+    id.map_or_default(|id| format!("source `{id}`: "))
 }
 
 #[cfg(test)]
@@ -77,9 +85,14 @@ mod tests {
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
             ErrorKind::Task(panicked),
-            ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials),
-            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
-            ErrorKind::Sources(2),
+            ErrorKind::Ssh {
+                id: Some("sales".into()),
+                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
+            },
+            ErrorKind::Privacy {
+                id: None,
+                error: dbmcp_policy::RedactorInitError::Ner("model".into()),
+            },
         ] {
             assert_cause_shown_once(&kind);
         }
