@@ -87,7 +87,10 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         }
     };
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
-    // Pools closed through the tunnel; drop it last.
+    // The pools connect through the tunnel, so it goes after the server.
+    // Pools left busy past `CLOSE_TIMEOUT` lose their connections here,
+    // as they would at process exit.
+    drop(server);
     drop(tunnel);
     result
 }
