@@ -70,6 +70,40 @@ existingSecret:
 
 The chart refuses to render without a token, because dbmcp will not serve a non-loopback address without one (see [HTTP Transport Authentication](/features/transports#authentication)). `auth.dangerouslyAllowUnauthenticated: true` removes that check.
 
+### Several sources
+
+With [multiple sources](/features/multiple-sources), `source.password` and `existingSecret.passwordKey` set the root password, which fills every source that sets none. Give a source its own password with `${}` in `config` and set the variable from your Secret through `extraEnv`:
+
+```yaml title="values.yaml"
+config:
+  sources:
+    app:
+      source:
+        backend: postgres
+        host: app-db.db.svc.cluster.local
+        user: dbmcp
+        database: app
+    reports:
+      source:
+        backend: mysql
+        host: reports-db.db.svc.cluster.local
+        user: reader
+        password: ${REPORTS_DB_PASSWORD}
+        database: reports
+
+source:
+  password: change-me   # used by app
+
+extraEnv:
+  - name: REPORTS_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: reports-db
+        key: password
+```
+
+dbmcp fills `${REPORTS_DB_PASSWORD}` from the pod's environment at start (see [Interpolation](/configuration/interpolation)).
+
 For other secret settings, such as an SSH key passphrase, add `extraEnv` entries with `secretKeyRef`. Mount key and certificate files with `extraVolumes` and `extraVolumeMounts`, and reference their paths in `config`.
 
 ## Ingress
@@ -93,7 +127,15 @@ The Ingress hosts are added to the allowed hosts automatically. Wildcard hosts s
 
 ## Probes
 
-The liveness and startup probes call `/healthz`, and the readiness probe calls `/readyz`, which checks the database (see [Health Probes](/features/health-probes)). A pod becomes Ready only once its database answers, and leaves the Service when the database stops answering. Override the timings with `livenessProbe`, `readinessProbe`, and `startupProbe`.
+The liveness and startup probes call `/healthz`, and the readiness probe calls `/readyz`, which checks the database (see [Health Probes](/features/health-probes)). A pod becomes Ready only once its database answers, and leaves the Service when the database stops answering. With [multiple sources](/features/multiple-sources), every source's database must answer, so one database that is down takes every replica out of the Service. To keep serving the other sources while one is down, probe `/healthz` instead:
+
+```yaml title="values.yaml"
+readinessProbe:
+  httpGet:
+    path: /healthz
+```
+
+Override the timings with `livenessProbe`, `readinessProbe`, and `startupProbe`.
 
 ## Security
 
