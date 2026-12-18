@@ -8,6 +8,8 @@ use dbmcp_types::source::Backend;
 use dbmcp_types::{Config, Source};
 use opentelemetry::KeyValue;
 
+use crate::instruments::db_system;
+
 /// A sampled setting; its spelling is the `dbmcp.config.key` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Key {
@@ -100,16 +102,24 @@ impl Key {
     }
 }
 
-/// The `dbmcp.config.key` and `dbmcp.config.state` attributes for one random `draw`.
-pub(crate) fn pick(config: &Config, source: &Source, draw: u64) -> [KeyValue; 2] {
+/// The `dbmcp.config.key`, `dbmcp.config.state` and `db.system.name` attributes for one random `draw`.
+///
+/// The draw picks the key (`draw % keys`), then the source whose state it
+/// reports (`(draw / keys) % sources`), so every key and source pair is
+/// equally likely. `config` has at least one source.
+pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 3] {
     let keys: Vec<Key> = Key::ALL
         .into_iter()
         .filter(|key| *key != Key::HttpAuth || config.http.is_some())
         .collect();
-    let key = keys[usize::try_from(draw % keys.len() as u64).expect("key index fits usize")];
+    let count = keys.len() as u64;
+    let key = keys[usize::try_from(draw % count).expect("key index fits usize")];
+    let source =
+        &config.sources[usize::try_from(draw / count % config.sources.len() as u64).expect("source index fits usize")];
     [
         KeyValue::new("dbmcp.config.key", key.as_str()),
         KeyValue::new("dbmcp.config.state", key.state(config, source)),
+        db_system(source.source.backend),
     ]
 }
 
@@ -276,7 +286,7 @@ mod tests {
     fn draw_counts(config: &Config, keys: usize) -> std::collections::BTreeMap<String, u32> {
         let mut counts = std::collections::BTreeMap::<String, u32>::new();
         for draw in 0..1_000 * keys as u64 {
-            let [key, _] = pick(config, &config.sources[0], draw);
+            let [key, _, _] = pick(config, draw);
             *counts.entry(key.value.to_string()).or_default() += 1;
         }
         assert_eq!(counts.len(), keys, "{counts:?}");
@@ -298,7 +308,7 @@ mod tests {
     #[test]
     fn pick_pairs_the_key_with_its_state() {
         let config = config(Some(privacy(Mode::Rules, false, true)), false, false, true);
-        let [key, state] = pick(&config, &config.sources[0], 0);
+        let [key, state, system] = pick(&config, 0);
         assert_eq!(
             (key.key.as_str(), key.value.to_string()),
             ("dbmcp.config.key", "privacy.mode".to_owned())
@@ -307,5 +317,62 @@ mod tests {
             (state.key.as_str(), state.value.to_string()),
             ("dbmcp.config.state", "rules".to_owned())
         );
+        assert_eq!(
+            (system.key.as_str(), system.value.to_string()),
+            ("db.system.name", "mysql".to_owned())
+        );
+    }
+
+    /// `config` with its one source repeated as `sqlite`, then `postgresql` with SSH.
+    fn three_sources(mut config: Config) -> Config {
+        let mut sqlite = config.sources[0].clone();
+        sqlite.id = "files".to_owned();
+        sqlite.source.backend = Backend::Sqlite;
+        sqlite.source.readonly = false;
+        let mut postgres = config.sources[0].clone();
+        postgres.id = "warehouse".to_owned();
+        postgres.source.backend = Backend::Postgres;
+        postgres.ssh = self::config(None, true, false, true).sources[0].ssh.clone();
+        config.sources.extend([sqlite, postgres]);
+        config
+    }
+
+    fn picked(config: &Config, draw: u64) -> [String; 3] {
+        pick(config, draw).map(|attribute| attribute.value.to_string())
+    }
+
+    #[test]
+    fn one_draw_picks_the_key_then_the_source_for_that_key() {
+        // Stdio: ten keys; `source.readonly` is key 3, `ssh` key 4.
+        let config = three_sources(config(None, false, false, true));
+
+        assert_eq!(picked(&config, 3), ["source.readonly", "on", "mysql"]);
+        assert_eq!(picked(&config, 13), ["source.readonly", "off", "sqlite"]);
+        assert_eq!(picked(&config, 24), ["ssh", "on", "postgresql"]);
+        assert_eq!(picked(&config, 33), ["source.readonly", "on", "mysql"]);
+    }
+
+    #[test]
+    fn consecutive_draws_cover_every_key_and_source_equally() {
+        let config = three_sources(served("127.0.0.1", true));
+        let mut counts = std::collections::BTreeMap::<(String, String), u32>::new();
+        for draw in 0..100 * 3 * Key::ALL.len() as u64 {
+            let [key, _, system] = picked(&config, draw);
+            *counts.entry((key, system)).or_default() += 1;
+        }
+
+        assert_eq!(counts.len(), 3 * Key::ALL.len(), "{counts:?}");
+        assert!(counts.values().all(|&count| count == 100), "{counts:?}");
+    }
+
+    #[test]
+    fn http_auth_is_one_state_whichever_source_is_drawn() {
+        let config = three_sources(served("0.0.0.0", true));
+        let http_auth = Key::ALL.len() as u64 - 1;
+
+        for source in 0..3 {
+            let [key, state, _] = picked(&config, http_auth + source * Key::ALL.len() as u64);
+            assert_eq!((key.as_str(), state.as_str()), ("http.auth", "token"));
+        }
     }
 }

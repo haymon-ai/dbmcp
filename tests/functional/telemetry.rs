@@ -74,7 +74,7 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
     })
     .expect("config loads");
 
-    let telemetry = dbmcp_telemetry::start(&loaded.config, || None);
+    let telemetry = dbmcp_telemetry::start(&loaded.config);
     let notice = telemetry.notice().unwrap_or_default();
     assert!(
         notice.starts_with("telemetry: sending "),

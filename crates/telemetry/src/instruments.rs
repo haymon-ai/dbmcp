@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
 use dbmcp_types::privacy::Gate;
+use dbmcp_types::source::Backend;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, ObservableCounter};
 
@@ -116,7 +117,7 @@ impl Exits {
     }
 }
 
-/// The connected server's line and tier, as `dbmcp.process.ready` reports them.
+/// A source's server line and tier, as `dbmcp.process.ready` reports them.
 #[derive(Debug, Clone, Copy)]
 pub struct Server<'a> {
     /// A listed line, whatever the tier; `None` is sent as `other`.
@@ -127,7 +128,7 @@ pub struct Server<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Instruments {
-    /// `dbmcp.process.starts`: +1 when telemetry starts, with one sampled setting.
+    /// `dbmcp.process.starts`: +1 when telemetry starts, with the source count and one sampled setting.
     starts: Counter<u64>,
     /// `dbmcp.process.ready`: +1 on the first `Ok` tool call.
     ready: Counter<u64>,
@@ -145,7 +146,6 @@ pub(crate) struct Instruments {
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
     network: KeyValue,
-    server: fn() -> Option<Server<'static>>,
     readied: AtomicBool,
     clients: Mutex<Vec<String>>,
     wake: Arc<Wake>,
@@ -153,12 +153,7 @@ pub(crate) struct Instruments {
 
 impl Instruments {
     /// Builds every instrument from `meter` for `transport`; uptime counts from now.
-    pub(crate) fn new(
-        meter: &Meter,
-        transport: Transport,
-        server: fn() -> Option<Server<'static>>,
-        wake: Arc<Wake>,
-    ) -> Self {
+    pub(crate) fn new(meter: &Meter, transport: Transport, wake: Arc<Wake>) -> Self {
         let started = Instant::now();
         let network = KeyValue::new("network.transport", network_transport(transport));
         let observed = network.clone();
@@ -193,7 +188,6 @@ impl Instruments {
                 })
                 .build(),
             network,
-            server,
             readied: AtomicBool::new(false),
             clients: Mutex::new(Vec::new()),
             wake,
@@ -201,21 +195,27 @@ impl Instruments {
     }
 
     /// Installs `self` process-wide and counts one start; a second call keeps the first.
-    pub(crate) fn install(self, sample: Option<[KeyValue; 2]>) {
-        INSTRUMENTS.get_or_init(|| self).count_start(sample);
+    pub(crate) fn install(self, sources: usize, sample: Option<[KeyValue; 3]>) {
+        INSTRUMENTS.get_or_init(|| self).count_start(sources, sample);
     }
 
-    /// Counts one `dbmcp.process.starts` with `sample`.
-    pub(crate) fn count_start(&self, sample: Option<[KeyValue; 2]>) {
-        let mut attributes = vec![self.network.clone()];
+    /// Counts one `dbmcp.process.starts` for `sources` sources with `sample`.
+    pub(crate) fn count_start(&self, sources: usize, sample: Option<[KeyValue; 3]>) {
+        let mut attributes = vec![
+            KeyValue::new("dbmcp.source.count", source_count(sources)),
+            self.network.clone(),
+        ];
         attributes.extend(sample.into_iter().flatten());
         self.starts.add(1, &attributes);
     }
 
-    /// Counts and times one tool call, then asks for an early export.
+    /// Counts and times one tool call to a `backend` source, then asks for an early export.
+    #[expect(clippy::too_many_arguments, reason = "the public `tool_call`'s arguments and `self`")]
     pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
+        backend: Backend,
+        server: Option<Server<'_>>,
         error: Option<&'static str>,
         client: Option<&str>,
         protocol: Option<&'static str>,
@@ -223,10 +223,11 @@ impl Instruments {
     ) {
         let client = self.admit(client_name(client));
         let protocol = protocol.map(|version| KeyValue::new("mcp.protocol.version", version));
+        let system = db_system(backend);
         if error.is_none() && !self.readied.swap(true, Ordering::AcqRel) {
-            let (line, tier) =
-                (self.server)().map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
+            let (line, tier) = server.map_or((OTHER, UNKNOWN), |server| (server.line.unwrap_or(OTHER), server.tier));
             let mut attributes = vec![
+                system.clone(),
                 KeyValue::new("dbmcp.db.line", line.to_owned()),
                 KeyValue::new("dbmcp.db.tier", tier),
                 KeyValue::new("dbmcp.mcp.client.name", client.clone()),
@@ -235,7 +236,7 @@ impl Instruments {
             attributes.extend(protocol.clone());
             self.ready.add(1, &attributes);
         }
-        let mut attributes = vec![KeyValue::new("gen_ai.tool.name", name), self.network.clone()];
+        let mut attributes = vec![system, KeyValue::new("gen_ai.tool.name", name), self.network.clone()];
         attributes.extend(error.map(|error| KeyValue::new("error.type", error)));
         self.duration.record(duration.as_secs_f64(), &attributes);
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
@@ -248,7 +249,7 @@ impl Instruments {
     ///
     /// An export often holds a single call, so an exact size would reveal
     /// the length of the data in the result.
-    pub(crate) fn tool_output(&self, name: Cow<'static, str>, chars: usize, truncated: bool) {
+    pub(crate) fn tool_output(&self, name: Cow<'static, str>, backend: Backend, chars: usize, truncated: bool) {
         let chars = u64::try_from(chars).unwrap_or(u64::MAX);
         let rounded = OUTPUT_BOUNDS
             .into_iter()
@@ -256,6 +257,7 @@ impl Instruments {
             .find(|bound| chars <= *bound)
             .unwrap_or(OUTPUT_OVER);
         let attributes = [
+            db_system(backend),
             KeyValue::new("gen_ai.tool.name", name),
             KeyValue::new("dbmcp.tool.output.truncated", truncated),
             self.network.clone(),
@@ -263,17 +265,18 @@ impl Instruments {
         self.output.record(rounded, &attributes);
     }
 
-    /// Records the catalog rounds one statement's analysis took.
-    pub(crate) fn record_catalog_rounds(&self, rounds: u64) {
-        self.rounds.record(rounds, std::slice::from_ref(&self.network));
+    /// Records the catalog rounds one statement's analysis at a `backend` source took.
+    pub(crate) fn record_catalog_rounds(&self, backend: Backend, rounds: u64) {
+        self.rounds.record(rounds, &[db_system(backend), self.network.clone()]);
     }
 
-    /// Counts one refusal of tool `name` at `gate`; an unknown gate counts nothing.
-    pub(crate) fn record_refusal(&self, name: Cow<'static, str>, gate: &str) {
+    /// Counts one refusal of tool `name` at `gate` on a `backend` source; an unknown gate counts nothing.
+    pub(crate) fn record_refusal(&self, name: Cow<'static, str>, backend: Backend, gate: &str) {
         let Some(gate) = Gate::ALL.iter().find(|known| known.as_str() == gate) else {
             return;
         };
         let attributes = [
+            db_system(backend),
             KeyValue::new("dbmcp.policy.gate", gate.as_str()),
             KeyValue::new("gen_ai.tool.name", name),
             self.network.clone(),
@@ -301,51 +304,54 @@ impl Instruments {
     }
 }
 
-/// Counts one call of tool `name` and records how long it took.
+/// Counts one call of tool `name` at a `backend` source and records how long it took.
 ///
-/// `error` is the call's `error.type`, such as `refused`; `None` for a call
-/// that returned its result.
+/// `server` is that source's line and tier, when its version check classified
+/// one. `error` is the call's `error.type`, such as `refused`; `None` for a
+/// call that returned its result.
 /// `client` is the client's raw name, guarded to a bounded set of labels.
 /// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
 /// reaches `dbmcp.tool.duration`. The first successful call of the process also
-/// counts `dbmcp.process.ready` with the server [`crate::start`] was given.
+/// counts `dbmcp.process.ready` with its `backend` and `server`.
 /// Asks for an early export; a no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
+    backend: Backend,
+    server: Option<Server<'_>>,
     error: Option<&'static str>,
     client: Option<&str>,
     protocol: Option<&'static str>,
     duration: Duration,
 ) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_call(name, error, client, protocol, duration);
+        instruments.tool_call(name, backend, server, error, client, protocol, duration);
     }
 }
 
-/// Records the size, in chars, of a successful call's result to tool `name`.
+/// Records the size, in chars, of a successful call's result to tool `name` at a `backend` source.
 ///
 /// `truncated` tells whether a size cap cut it. A no-op while telemetry is off.
-pub fn tool_output(name: Cow<'static, str>, chars: usize, truncated: bool) {
+pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, truncated: bool) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.tool_output(name, chars, truncated);
+        instruments.tool_output(name, backend, chars, truncated);
     }
 }
 
-/// Records how many catalog rounds one statement's analysis took.
+/// Records how many catalog rounds one statement's analysis at a `backend` source took.
 ///
 /// A no-op while telemetry is off.
-pub fn record_catalog_rounds(rounds: u64) {
+pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.record_catalog_rounds(rounds);
+        instruments.record_catalog_rounds(backend, rounds);
     }
 }
 
-/// Counts one `privacy.rules` refusal of tool `name` at `gate`.
+/// Counts one `privacy.rules` refusal of tool `name` at `gate` on a `backend` source.
 ///
 /// Records nothing for an unknown gate; a no-op while telemetry is off.
-pub fn record_refusal(name: Cow<'static, str>, gate: &str) {
+pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: &str) {
     if let Some(instruments) = INSTRUMENTS.get() {
-        instruments.record_refusal(name, gate);
+        instruments.record_refusal(name, backend, gate);
     }
 }
 
@@ -364,6 +370,29 @@ const fn network_transport(transport: Transport) -> &'static str {
     match transport {
         Transport::Stdio => "pipe",
         Transport::Http => "tcp",
+    }
+}
+
+/// The `db.system.name` attribute spelling `backend`.
+pub(crate) fn db_system(backend: Backend) -> KeyValue {
+    KeyValue::new(
+        "db.system.name",
+        match backend {
+            Backend::Mysql => "mysql",
+            Backend::Mariadb => "mariadb",
+            Backend::Postgres => "postgresql",
+            Backend::Sqlite => "sqlite",
+        },
+    )
+}
+
+/// Buckets a count of configured sources as its `dbmcp.source.count` value.
+const fn source_count(sources: usize) -> &'static str {
+    match sources {
+        ..=1 => "1",
+        2 => "2",
+        3..=5 => "3-5",
+        _ => "6+",
     }
 }
 
@@ -433,17 +462,17 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
-            Self::with(Transport::Stdio, || Some(SUPPORTED))
+            Self::with(Transport::Stdio)
         }
 
-        fn with(transport: Transport, server: fn() -> Option<Server<'static>>) -> Self {
+        fn with(transport: Transport) -> Self {
             let exporter = InMemoryMetricExporterBuilder::new()
                 .with_temporality(Temporality::Delta)
                 .build();
             let provider = SdkMeterProvider::builder()
                 .with_reader(PeriodicReader::builder(exporter.clone()).build())
                 .build();
-            let instruments = Instruments::new(&provider.meter(SCOPE), transport, server, Arc::default());
+            let instruments = Instruments::new(&provider.meter(SCOPE), transport, Arc::default());
             Self {
                 exporter,
                 provider,
@@ -550,9 +579,17 @@ mod tests {
 
     #[test]
     fn recording_without_start_is_a_no_op() {
-        tool_call("read".into(), None, Some("claude-code"), None, DURATION);
-        record_catalog_rounds(1);
-        record_refusal("read".into(), "reference");
+        tool_call(
+            "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
+            None,
+            Some("claude-code"),
+            None,
+            DURATION,
+        );
+        record_catalog_rounds(Backend::Postgres, 1);
+        record_refusal("read".into(), Backend::Postgres, "reference");
 
         assert!(INSTRUMENTS.get().is_none());
     }
@@ -585,11 +622,19 @@ mod tests {
     #[test]
     fn histograms_have_the_published_bounds() {
         let harness = Harness::new();
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
+            None,
+            Some("claude-code"),
+            None,
+            DURATION,
+        );
         harness
             .instruments
-            .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
-        harness.instruments.tool_output("read".into(), 100, false);
-        harness.instruments.record_catalog_rounds(2);
+            .tool_output("read".into(), Backend::Postgres, 100, false);
+        harness.instruments.record_catalog_rounds(Backend::Postgres, 2);
 
         let exported = harness.export();
         assert_eq!(
@@ -612,30 +657,56 @@ mod tests {
     #[expect(clippy::too_many_lines, reason = "one table with a row per instrument")]
     fn instruments_have_the_published_names_kinds_units_and_attributes() {
         for (transport, spelled) in [(Transport::Stdio, "pipe"), (Transport::Http, "tcp")] {
-            let harness = Harness::with(transport, || Some(SUPPORTED));
-            harness.instruments.count_start(Some([
-                KeyValue::new("dbmcp.config.key", "privacy.mode"),
-                KeyValue::new("dbmcp.config.state", "full"),
-            ]));
+            let harness = Harness::with(transport);
+            harness.instruments.count_start(
+                1,
+                Some([
+                    KeyValue::new("dbmcp.config.key", "privacy.mode"),
+                    KeyValue::new("dbmcp.config.state", "full"),
+                    KeyValue::new("db.system.name", "postgresql"),
+                ]),
+            );
+            harness.instruments.tool_call(
+                "read".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
+                None,
+                Some("claude-code"),
+                None,
+                DURATION,
+            );
+            harness.instruments.tool_call(
+                "write".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
+                Some("refused"),
+                Some("claude-code"),
+                None,
+                DURATION,
+            );
             harness
                 .instruments
-                .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
+                .tool_output("read".into(), Backend::Postgres, 100, false);
+            harness.instruments.record_catalog_rounds(Backend::Postgres, 2);
             harness
                 .instruments
-                .tool_call("write".into(), Some("refused"), Some("claude-code"), None, DURATION);
-            harness.instruments.tool_output("read".into(), 100, false);
-            harness.instruments.record_catalog_rounds(2);
-            harness.instruments.record_refusal("read".into(), "reference");
+                .record_refusal("read".into(), Backend::Postgres, "reference");
             Exits::new(&harness.provider.meter(SCOPE), transport).count(ExitReason::Stopped);
 
             let exported = harness.export();
             let shape: Vec<_> = exported
                 .into_iter()
                 .map(|(name, Metric { kind, unit, points, .. })| {
+                    let per_process = ["dbmcp.process.exits", "dbmcp.uptime"].contains(&name.as_str());
                     for (attributes, _) in &points {
                         assert_eq!(
                             attributes.get("network.transport").map(String::as_str),
                             Some(spelled),
+                            "{name} under {transport:?}"
+                        );
+                        assert_eq!(
+                            attributes.get("db.system.name").map(String::as_str),
+                            (!per_process).then_some("postgresql"),
                             "{name} under {transport:?}"
                         );
                     }
@@ -653,13 +724,18 @@ mod tests {
                     "dbmcp.policy.catalog.rounds",
                     "histogram",
                     "{round}",
-                    vec!["network.transport"],
+                    vec!["db.system.name", "network.transport"],
                 ),
                 (
                     "dbmcp.policy.refusals",
                     "counter",
                     "{refusal}",
-                    vec!["dbmcp.policy.gate", "gen_ai.tool.name", "network.transport"],
+                    vec![
+                        "db.system.name",
+                        "dbmcp.policy.gate",
+                        "gen_ai.tool.name",
+                        "network.transport",
+                    ],
                 ),
                 (
                     "dbmcp.process.exits",
@@ -672,6 +748,7 @@ mod tests {
                     "counter",
                     "{start}",
                     vec![
+                        "db.system.name",
                         "dbmcp.db.line",
                         "dbmcp.db.tier",
                         "dbmcp.mcp.client.name",
@@ -682,13 +759,20 @@ mod tests {
                     "dbmcp.process.starts",
                     "counter",
                     "{start}",
-                    vec!["dbmcp.config.key", "dbmcp.config.state", "network.transport"],
+                    vec![
+                        "db.system.name",
+                        "dbmcp.config.key",
+                        "dbmcp.config.state",
+                        "dbmcp.source.count",
+                        "network.transport",
+                    ],
                 ),
                 (
                     "dbmcp.tool.calls",
                     "counter",
                     "{call}",
                     vec![
+                        "db.system.name",
                         "dbmcp.mcp.client.name",
                         "error.type",
                         "gen_ai.tool.name",
@@ -699,13 +783,18 @@ mod tests {
                     "dbmcp.tool.duration",
                     "histogram",
                     "s",
-                    vec!["error.type", "gen_ai.tool.name", "network.transport"],
+                    vec!["db.system.name", "error.type", "gen_ai.tool.name", "network.transport"],
                 ),
                 (
                     "dbmcp.tool.output.size",
                     "histogram",
                     "{char}",
-                    vec!["dbmcp.tool.output.truncated", "gen_ai.tool.name", "network.transport"],
+                    vec![
+                        "db.system.name",
+                        "dbmcp.tool.output.truncated",
+                        "gen_ai.tool.name",
+                        "network.transport",
+                    ],
                 ),
                 ("dbmcp.uptime", "counter", "s", vec!["network.transport"]),
             ]
@@ -722,29 +811,51 @@ mod tests {
     }
 
     #[test]
-    fn start_without_a_sample_carries_the_transport_alone() {
+    fn start_without_a_sample_carries_the_transport_and_source_count_alone() {
         let harness = Harness::new();
-        harness.instruments.count_start(None);
+        harness.instruments.count_start(1, None);
 
         assert_eq!(
             harness.points("dbmcp.process.starts"),
-            [(attributes(&[("network.transport", "pipe")]), 1)]
+            [(
+                attributes(&[("dbmcp.source.count", "1"), ("network.transport", "pipe")]),
+                1
+            )]
         );
+    }
+
+    #[test]
+    fn source_count_is_sent_in_buckets() {
+        for (sources, bucket) in [(1, "1"), (2, "2"), (3, "3-5"), (5, "3-5"), (6, "6+"), (40, "6+")] {
+            let harness = Harness::new();
+            harness.instruments.count_start(sources, None);
+
+            let points = harness.points("dbmcp.process.starts");
+            assert_eq!(points.len(), 1, "{sources}: {points:?}");
+            assert_eq!(points[0].0["dbmcp.source.count"], bucket, "{sources}");
+        }
     }
 
     #[test]
     fn each_outcome_has_its_attribute_set_and_ok_has_no_error_type() {
         let harness = Harness::new();
         for error in ERRORS {
-            harness
-                .instruments
-                .tool_call("explain".into(), error, Some("cursor"), None, DURATION);
+            harness.instruments.tool_call(
+                "explain".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
+                error,
+                Some("cursor"),
+                None,
+                DURATION,
+            );
         }
 
         let mut expected: Vec<Point> = ERRORS
             .iter()
             .map(|error| {
                 let mut set = attributes(&[
+                    ("db.system.name", "postgresql"),
                     ("gen_ai.tool.name", "explain"),
                     ("dbmcp.mcp.client.name", "cursor"),
                     ("network.transport", "pipe"),
@@ -765,6 +876,8 @@ mod tests {
         for error in ERRORS {
             harness.instruments.tool_call(
                 "explain".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
                 error,
                 Some("cursor"),
                 Some("2025-11-25"),
@@ -798,12 +911,22 @@ mod tests {
     fn output_sizes_are_rounded_up_to_their_bucket_per_tool_and_truncation() {
         let harness = Harness::new();
         // 64 + 256 + 256: a size on a bound keeps it, others round up.
-        harness.instruments.tool_output("read".into(), 64, false);
-        harness.instruments.tool_output("read".into(), 100, false);
-        harness.instruments.tool_output("read".into(), 200, false);
+        harness
+            .instruments
+            .tool_output("read".into(), Backend::Postgres, 64, false);
+        harness
+            .instruments
+            .tool_output("read".into(), Backend::Postgres, 100, false);
+        harness
+            .instruments
+            .tool_output("read".into(), Backend::Postgres, 200, false);
         // 262_144 + 1_048_577: past the last bound is one char past it.
-        harness.instruments.tool_output("read".into(), 98_500, true);
-        harness.instruments.tool_output("read".into(), 2_000_000, true);
+        harness
+            .instruments
+            .tool_output("read".into(), Backend::Postgres, 98_500, true);
+        harness
+            .instruments
+            .tool_output("read".into(), Backend::Postgres, 2_000_000, true);
 
         let output = harness
             .export()
@@ -813,6 +936,7 @@ mod tests {
         points.sort_by(|a, b| a.0.cmp(&b.0));
         let point = |truncated, count, sum| {
             let set = attributes(&[
+                ("db.system.name", "postgresql"),
                 ("gen_ai.tool.name", "read"),
                 ("dbmcp.tool.output.truncated", truncated),
                 ("network.transport", "pipe"),
@@ -826,16 +950,21 @@ mod tests {
     fn refusals_count_per_gate_and_tool_and_drop_unknown_gates() {
         let harness = Harness::new();
         for gate in Gate::ALL {
-            harness.instruments.record_refusal("read".into(), gate.as_str());
+            harness
+                .instruments
+                .record_refusal("read".into(), Backend::Postgres, gate.as_str());
         }
         for unknown in ["spoof", "", "Wildcard"] {
-            harness.instruments.record_refusal("read".into(), unknown);
+            harness
+                .instruments
+                .record_refusal("read".into(), Backend::Postgres, unknown);
         }
 
         let mut expected: Vec<Point> = Gate::ALL
             .iter()
             .map(|gate| {
                 let set = attributes(&[
+                    ("db.system.name", "postgresql"),
                     ("dbmcp.policy.gate", gate.as_str()),
                     ("gen_ai.tool.name", "read"),
                     ("network.transport", "pipe"),
@@ -848,27 +977,50 @@ mod tests {
     }
 
     #[test]
-    fn ready_fires_once_on_the_first_ok_call_with_line_tier_and_client() {
+    fn ready_fires_once_with_the_first_ok_calls_backend_line_tier_and_client() {
+        let best_effort = Server {
+            line: None,
+            tier: "best_effort",
+        };
         let harness = Harness::new();
-        harness
-            .instruments
-            .tool_call("read".into(), Some("db_error"), Some("first"), None, DURATION);
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Mysql,
+            Some(best_effort),
+            Some("db_error"),
+            Some("first"),
+            None,
+            DURATION,
+        );
         assert!(
             harness.points("dbmcp.process.ready").is_empty(),
             "an error is not ready"
         );
 
-        harness
-            .instruments
-            .tool_call("read".into(), None, Some("claude-code"), None, DURATION);
-        harness
-            .instruments
-            .tool_call("read".into(), None, Some("cursor"), None, DURATION);
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Sqlite,
+            Some(SUPPORTED),
+            None,
+            Some("claude-code"),
+            None,
+            DURATION,
+        );
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Mysql,
+            Some(best_effort),
+            None,
+            Some("cursor"),
+            None,
+            DURATION,
+        );
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
             [(
                 attributes(&[
+                    ("db.system.name", "sqlite"),
                     ("dbmcp.db.line", "3.54"),
                     ("dbmcp.db.tier", "supported"),
                     ("dbmcp.mcp.client.name", "claude-code"),
@@ -877,9 +1029,15 @@ mod tests {
                 1
             )]
         );
-        harness
-            .instruments
-            .tool_call("read".into(), None, Some("cursor"), None, DURATION);
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
+            None,
+            Some("cursor"),
+            None,
+            DURATION,
+        );
         assert!(harness.points("dbmcp.process.ready").is_empty(), "ready fired again");
     }
 
@@ -887,9 +1045,15 @@ mod tests {
     fn protocol_version_is_sent_when_given_and_absent_otherwise() {
         for (protocol, expected) in [(Some("2025-11-25"), Some("2025-11-25")), (None, None)] {
             let harness = Harness::new();
-            harness
-                .instruments
-                .tool_call("read".into(), None, Some("cursor"), protocol, DURATION);
+            harness.instruments.tool_call(
+                "read".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
+                None,
+                Some("cursor"),
+                protocol,
+                DURATION,
+            );
 
             let mut exported = harness.export();
             for name in ["dbmcp.process.ready", "dbmcp.tool.calls"] {
@@ -909,14 +1073,22 @@ mod tests {
         let harness = Harness::new();
         harness.instruments.tool_call(
             "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
             Some("db_error"),
             Some("cursor"),
             Some("2026-07-28"),
             DURATION,
         );
-        harness
-            .instruments
-            .tool_call("read".into(), None, Some("cursor"), Some("2025-06-18"), DURATION);
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
+            None,
+            Some("cursor"),
+            Some("2025-06-18"),
+            DURATION,
+        );
 
         let ready = harness.points("dbmcp.process.ready");
         assert_eq!(ready.len(), 1, "{ready:?}");
@@ -925,15 +1097,16 @@ mod tests {
 
     #[test]
     fn ready_without_a_server_reports_other_and_unknown() {
-        let harness = Harness::with(Transport::Stdio, || None);
+        let harness = Harness::new();
         harness
             .instruments
-            .tool_call("objects".into(), None, None, None, DURATION);
+            .tool_call("objects".into(), Backend::Postgres, None, None, None, None, DURATION);
 
         assert_eq!(
             harness.points("dbmcp.process.ready"),
             [(
                 attributes(&[
+                    ("db.system.name", "postgresql"),
                     ("dbmcp.db.line", "other"),
                     ("dbmcp.db.tier", "unknown"),
                     ("dbmcp.mcp.client.name", "unknown"),
@@ -942,6 +1115,21 @@ mod tests {
                 1
             )]
         );
+    }
+
+    #[test]
+    fn db_system_name_spells_each_backend() {
+        let harness = Harness::new();
+        for backend in [Backend::Mysql, Backend::Mariadb, Backend::Postgres, Backend::Sqlite] {
+            harness.instruments.record_catalog_rounds(backend, 1);
+        }
+
+        let spelled: Vec<_> = harness
+            .points("dbmcp.policy.catalog.rounds")
+            .into_iter()
+            .map(|(attributes, _)| attributes["db.system.name"].clone())
+            .collect();
+        assert_eq!(spelled, ["mariadb", "mysql", "postgresql", "sqlite"]);
     }
 
     #[test]
@@ -986,13 +1174,25 @@ mod tests {
         let harness = Harness::new();
         let names: Vec<String> = (0..=CLIENT_NAMES_MAX).map(|n| format!("client-{n}")).collect();
         for name in names.iter().chain(&names) {
-            harness
-                .instruments
-                .tool_call("read".into(), Some("invalid"), Some(name), None, DURATION);
+            harness.instruments.tool_call(
+                "read".into(),
+                Backend::Postgres,
+                Some(SUPPORTED),
+                Some("invalid"),
+                Some(name),
+                None,
+                DURATION,
+            );
         }
-        harness
-            .instruments
-            .tool_call("read".into(), Some("invalid"), Some(""), None, DURATION);
+        harness.instruments.tool_call(
+            "read".into(),
+            Backend::Postgres,
+            Some(SUPPORTED),
+            Some("invalid"),
+            Some(""),
+            None,
+            DURATION,
+        );
 
         let mut sent: Vec<_> = harness
             .points("dbmcp.tool.calls")
@@ -1012,33 +1212,28 @@ mod tests {
         let provider = meter_provider(
             capture.clone(),
             "http://127.0.0.1:9/v1/metrics",
-            resource::build(
-                dbmcp_types::source::Backend::Postgres,
-                &telemetry::Config {
-                    channel: Channel::Unknown,
-                    ..collector::config("http://127.0.0.1:9/v1/metrics")
-                },
-            ),
+            resource::build(&telemetry::Config {
+                channel: Channel::Unknown,
+                ..collector::config("http://127.0.0.1:9/v1/metrics")
+            }),
             Duration::from_hours(1),
             RetryPolicy::disabled(),
         )
         .expect("provider builds");
-        let instruments = Instruments::new(
-            &provider.meter(SCOPE),
-            Transport::Stdio,
-            || {
-                Some(Server {
-                    line: None,
-                    tier: "best_effort",
-                })
-            },
-            Arc::default(),
+        let instruments = Instruments::new(&provider.meter(SCOPE), Transport::Stdio, Arc::default());
+        let server = Server {
+            line: None,
+            tier: "best_effort",
+        };
+        // The longest key, state, backend and source count.
+        instruments.count_start(
+            3,
+            Some([
+                KeyValue::new("dbmcp.config.key", "privacy.categories"),
+                KeyValue::new("dbmcp.config.state", "rules"),
+                KeyValue::new("db.system.name", "postgresql"),
+            ]),
         );
-        // The longest key and state.
-        instruments.count_start(Some([
-            KeyValue::new("dbmcp.config.key", "privacy.categories"),
-            KeyValue::new("dbmcp.config.state", "rules"),
-        ]));
         // Every admitted name at the longest length, then `other` and `unknown`.
         let mut clients: Vec<String> = (0..CLIENT_NAMES_MAX)
             .map(|n| format!("{n:0>CLIENT_NAME_MAX$}"))
@@ -1053,22 +1248,33 @@ mod tests {
             Some("2026-07-28"),
             None,
         ];
-        for client in &clients {
-            for tool in ["objects", "read", "write", "explain"] {
-                for truncated in [false, true] {
-                    instruments.tool_output(tool.into(), 1, truncated);
-                }
-                for gate in Gate::ALL {
-                    instruments.record_refusal(tool.into(), gate.as_str());
-                }
-                for error in ERRORS {
-                    for protocol in protocols {
-                        instruments.tool_call(tool.into(), error, Some(client), protocol, DURATION);
+        // One source, so one backend.
+        for backend in [Backend::Postgres] {
+            for client in &clients {
+                for tool in ["objects", "read", "write", "explain"] {
+                    for truncated in [false, true] {
+                        instruments.tool_output(tool.into(), backend, 1, truncated);
+                    }
+                    for gate in Gate::ALL {
+                        instruments.record_refusal(tool.into(), backend, gate.as_str());
+                    }
+                    for error in ERRORS {
+                        for protocol in protocols {
+                            instruments.tool_call(
+                                tool.into(),
+                                backend,
+                                Some(server),
+                                error,
+                                Some(client),
+                                protocol,
+                                DURATION,
+                            );
+                        }
                     }
                 }
             }
+            instruments.record_catalog_rounds(backend, 16);
         }
-        instruments.record_catalog_rounds(16);
         provider.force_flush().expect("flush succeeds");
 
         let bodies = capture.0.lock().expect("capture lock").clone();

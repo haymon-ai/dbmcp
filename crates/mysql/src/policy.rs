@@ -632,7 +632,7 @@ async fn resolve(
         }
     }
     .await;
-    record_catalog_rounds(analysis.rounds());
+    record_catalog_rounds(backend, analysis.rounds());
     resolved.map(|analyzed| (analyzed, probe, owners))
 }
 
