@@ -4,11 +4,41 @@
 //! then 8–15 significant digits with optional punctuation. The required
 //! international prefix keeps bare digit runs (timestamps, IDs, references) out.
 //! A `00` number written as one digit run needs a context keyword.
+//!
+//! National formats need a context keyword too: NANP (`(NNN) NNN-NNNN`,
+//! `NNN-NNN-NNNN`, optional `1` prefix) and leading-zero trunk numbers
+//! (`030 12345678`, `06.12.34.56.78`). Their base score is below `min_score`.
+//! A guard keeps dates such as `01.02.2024` out. A national number without
+//! separators (`4155552671`) is not matched.
 
 use crate::recognizers::prelude::*;
 
 /// Context keywords used by the boost step.
-const CONTEXT: &[&str] = &["phone", "telephone", "tel", "cell", "cellphone", "mobile", "call"];
+const CONTEXT: &[&str] = &[
+    "phone",
+    "phonenumber",
+    "telephone",
+    "tel",
+    "cell",
+    "cellphone",
+    "mobile",
+    "call",
+    "fax",
+    "faxnummer",
+    "telefax",
+    "telefon",
+    "telefonnummer",
+    "handy",
+    "handynummer",
+    "mobil",
+    "mobilnummer",
+    "rufnummer",
+    "festnetz",
+    "telefono",
+    "movil",
+    "gsm",
+    "whatsapp",
+];
 
 /// Build the `PHONE_NUMBER` recognizer.
 ///
@@ -30,7 +60,21 @@ pub fn phone_number() -> Recognizer {
     )
     .expect("unseparated intl-e164 pattern compiles")
     .requiring_context();
-    Recognizer::new(Entity::PhoneNumber, vec![pattern, unseparated])
+    let nanp = Pattern::new(
+        "nanp",
+        r"(?<![\w+])(?<!\d[\s.\-])(?:1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}(?!\w|[\s.\-]\d)",
+        Score::from_static(0.05),
+    )
+    .expect("nanp pattern compiles")
+    .requiring_context();
+    let leading_zero = Pattern::new(
+        "national (leading 0)",
+        r"(?<![\w+])(?<!\d[\s.\-/])(?!\d{1,2}[./\-]\d{1,2}[./\-]\d{2,4}(?![./\-]?\d))\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}(?![\s.\-/]?\d)",
+        Score::from_static(0.05),
+    )
+    .expect("leading-zero pattern compiles")
+    .requiring_context();
+    Recognizer::new(Entity::PhoneNumber, vec![pattern, unseparated, nanp, leading_zero])
         .expect("non-empty pattern list")
         .with_name("PhoneRecognizer")
         .with_category(Category::Contact)
@@ -60,12 +104,22 @@ mod tests {
             ("+43 5574 6706 0000", &[("+43 5574 6706 0000", 0.4)]),
             ("0049/5235/3-00", &[("0049/5235/3-00", 0.4)]),
             ("0033/1/34317000", &[("0033/1/34317000", 0.4)]),
-            ("(415) 555-2671", &[]),
-            ("02012345678", &[]),
+            ("(415) 555-2671", &[("(415) 555-2671", 0.05)]),
+            ("1-555-123-4567", &[("1-555-123-4567", 0.05)]),
+            ("555.123.4567", &[("555.123.4567", 0.05)]),
+            ("555-123-4567-89", &[]),
+            ("12-555-123-4567", &[]),
+            ("02012345678", &[("02012345678", 0.05)]),
+            ("030 12345678", &[("030 12345678", 0.05)]),
+            ("(0221) 123 45 67", &[("(0221) 123 45 67", 0.05)]),
+            ("06.12.34.56.78", &[("06.12.34.56.78", 0.05)]),
+            ("01.02.2024", &[]),
+            ("1.2.24", &[]),
+            ("2024-01-02", &[]),
             ("2021-10-04 09:07:51", &[]),
             ("900000000", &[]),
             ("4111111111111111", &[]),
-            ("0461234567", &[]),
+            ("0461234567", &[("0461234567", 0.05)]),
             ("00012345", &[]),
         ];
         for (input, expected) in cases {

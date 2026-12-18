@@ -59,6 +59,12 @@ const KEPT: &[(&str, &str)] = &[
     // Letter and nine digits with a passing ICAO check digit, without a keyword.
     ("sku", "G123456786"),
     ("reference", "L123456781"),
+    // National phone shapes without a phone keyword, and dates under one.
+    ("reference", "555-123-4567"),
+    ("order_id", "(415) 555-2671"),
+    ("notes", "Invoice 030 12345678"),
+    ("last_call_date", "01.02.2024"),
+    ("mobile_updated", "2024-01-02"),
 ];
 
 /// Real identifiers with a keyword in the text or the column name, and their entity.
@@ -129,6 +135,14 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("phone", "0049301234567", "PHONE_NUMBER"),
     ("notes", "+49 30 1234567", "PHONE_NUMBER"),
     ("notes", "0049 30 1234567", "PHONE_NUMBER"),
+    // National phone numbers need a keyword in the column name or the text.
+    ("phone", "(415) 555-2671", "PHONE_NUMBER"),
+    ("phone", "030 12345678", "PHONE_NUMBER"),
+    ("phone", "06.12.34.56.78", "PHONE_NUMBER"),
+    ("fax", "030 12345678", "PHONE_NUMBER"),
+    ("telefon", "0221 1234567", "PHONE_NUMBER"),
+    ("phonenumber", "555-123-4567", "PHONE_NUMBER"),
+    ("notes", "Handy: 0171 1234567", "PHONE_NUMBER"),
     ("bic", "DEUTDEFF500", "BIC_CODE"),
     ("swift_code", "COBADEFFXXX", "BIC_CODE"),
     ("notes", "SWIFT code: BNPAFRPPXXX", "BIC_CODE"),
