@@ -8,8 +8,10 @@
 //! National formats need a context keyword too: NANP (`(NNN) NNN-NNNN`,
 //! `NNN-NNN-NNNN`, optional `1` prefix) and leading-zero trunk numbers
 //! (`030 12345678`, `06.12.34.56.78`). Their base score is below `min_score`.
-//! A guard keeps dates such as `01.02.2024` out. A national number without
-//! separators (`4155552671`) is not matched.
+//! Guards keep dates (`01.02.2024`, `01 02 2024`, `01022024`) and time ranges
+//! (`08.00-17.00`) out. Whitespace ends a national number when another number
+//! follows, so two numbers in one cell are both matched. A national number
+//! without separators (`4155552671`) is not matched.
 
 use crate::recognizers::prelude::*;
 
@@ -62,14 +64,23 @@ pub fn phone_number() -> Recognizer {
     .requiring_context();
     let nanp = Pattern::new(
         "nanp",
-        r"(?<![\w+])(?<!\d[\s.\-])(?:1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}(?!\w|[\s.\-]\d)",
+        r"(?<![\w+])(?<!\d[.\-])(?:1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}(?!\w|[.\-]\d)",
         Score::from_static(0.05),
     )
     .expect("nanp pattern compiles")
     .requiring_context();
     let leading_zero = Pattern::new(
         "national (leading 0)",
-        r"(?<![\w+])(?<!\d[\s.\-/])(?!\d{1,2}[./\-]\d{1,2}[./\-]\d{2,4}(?![./\-]?\d))\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}(?![\s.\-/]?\d)",
+        concat!(
+            r"(?<![\w+])(?<!\d[.\-/])",
+            // Dates, also with a time after them.
+            r"(?!\d{1,2}[./\-]\s?\d{1,2}[./\-]\s?\d{2,4}(?:[\sT\-]+\d{1,2}:\d{2}|(?![./\-]?\d)))",
+            r"(?!\d{1,2}\s\d{1,2}\s(?:19|20)\d{2}(?!\s?\d))",
+            r"(?!(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2}(?!\d))",
+            // Time ranges such as opening hours.
+            r"(?!\d{1,2}\.\d{2}\s*-\s*\d{1,2}\.\d{2}(?!\d))",
+            r"\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}(?![.\-/]?\d)",
+        ),
         Score::from_static(0.05),
     )
     .expect("leading-zero pattern compiles")
@@ -121,6 +132,25 @@ mod tests {
             ("4111111111111111", &[]),
             ("0461234567", &[("0461234567", 0.05)]),
             ("00012345", &[]),
+            ("01022024", &[]),
+            ("01 02 2024", &[]),
+            ("01. 02. 2024", &[]),
+            ("01.02.2024-10:30", &[]),
+            ("08.00-17.00", &[]),
+            ("09.00 - 18.00", &[]),
+            ("06 12 34 56 78", &[("06 12 34 56 78", 0.05)]),
+            (
+                "555-123-4567 555-987-6543",
+                &[("555-123-4567", 0.05), ("555-987-6543", 0.05)],
+            ),
+            (
+                "030 1234567\n0171 7654321",
+                &[("030 1234567", 0.05), ("0171 7654321", 0.05)],
+            ),
+            (
+                "030 12345678 0171 7654321",
+                &[("030 12345678", 0.05), ("0171 7654321", 0.05)],
+            ),
         ];
         for (input, expected) in cases {
             assert_eq!(results(input), expected.to_vec(), "input {input:?}");
