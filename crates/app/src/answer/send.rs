@@ -20,10 +20,10 @@ pub(crate) struct Answer {
 impl Answer {
     /// Builds the answer to `kind`; `config` is `Some` once loaded.
     ///
-    /// A source count or init failure without a config gets nothing: `serve` already answered it.
+    /// An init failure without a config gets nothing: `serve` already answered it.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
-            None if matches!(kind, ErrorKind::Sources(_) | ErrorKind::Ssh(_) | ErrorKind::Privacy(_)) => {
+            None if matches!(kind, ErrorKind::Ssh { .. } | ErrorKind::Privacy { .. }) => {
                 return Self {
                     line: None,
                     report: None,
@@ -126,11 +126,17 @@ mod tests {
     }
 
     fn ssh() -> ErrorKind {
-        ErrorKind::Ssh(SshError::MissingCredentials)
+        ErrorKind::Ssh {
+            id: None,
+            error: Box::new(SshError::MissingCredentials),
+        }
     }
 
     fn privacy() -> ErrorKind {
-        ErrorKind::Privacy(RedactorInitError::Ner("model".into()))
+        ErrorKind::Privacy {
+            id: None,
+            error: RedactorInitError::Ner("model".into()),
+        }
     }
 
     fn io() -> ErrorKind {
@@ -145,12 +151,10 @@ mod tests {
         let cases = [
             ("load, stdio", load_error(Transport::Stdio), None, true, true),
             ("load, http", load_error(Transport::Http), None, true, false),
-            ("sources, answered by serve", ErrorKind::Sources(2), None, false, false),
             ("ssh, answered by serve", ssh(), None, false, false),
             ("privacy, answered by serve", privacy(), None, false, false),
             ("ssh, stdio", ssh(), Some(&stdio), true, true),
             ("privacy, stdio", privacy(), Some(&stdio), true, true),
-            ("sources, stdio", ErrorKind::Sources(2), Some(&stdio), true, true),
             ("ssh, http", ssh(), Some(&http), true, false),
             ("runtime, no config", io(), None, true, false),
             ("runtime, stdio", io(), Some(&stdio), true, false),

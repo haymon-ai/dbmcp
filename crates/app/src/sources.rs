@@ -1,4 +1,4 @@
-//! [`build`]: builds one configured source's [`Mount`] and its SSH tunnel.
+//! [`build`]: builds every configured source's [`Mount`] and SSH tunnel.
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
@@ -12,23 +12,67 @@ use tracing::info;
 
 use crate::error::ErrorKind;
 
-/// Builds one source's mount: privacy, mode and SSH tunnel.
+/// Builds every source's mount, in config order, and the SSH tunnels they need.
 ///
-/// Privacy is built before the tunnel, so a privacy failure stops first.
-/// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
-/// The tunnel, if any, must outlive the mount: its pools connect through it.
+/// Two passes: the shared privacy state and every source's privacy, then
+/// every tunnel. The first failure stops the build, and tunnels already up
+/// are dropped. Beside other sources, a source's own failure and start lines
+/// carry its id.
+/// While a tunnel fails, its source's connection errors gain a
+/// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts: their
+/// pools connect through them.
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Privacy`] if the redactor cannot be built, or
-/// [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
-pub(crate) async fn build(configured: &Source, process: &Process) -> Result<(Mount, Option<TunnelHandle>), ErrorKind> {
+/// Returns [`ErrorKind::Privacy`] if the privacy state or a redactor cannot be
+/// built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
+pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<TunnelHandle>), ErrorKind> {
+    let named = configured.len() > 1;
+    let id = |source: &Source| named.then(|| source.id.as_str().into());
+    let process = Process::from_configs(configured.iter().filter_map(|source| source.privacy.as_ref()))
+        .map_err(|error| ErrorKind::Privacy { id: None, error })?;
+    let mut privacies = Vec::with_capacity(configured.len());
+    for source in configured {
+        if source.source.readonly {
+            const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
+            if named {
+                info!(source = %source.id, "{READ_ONLY}");
+            } else {
+                info!("{READ_ONLY}");
+            }
+        }
+        let privacy = Privacy::from_config(source.privacy.as_ref(), &process)
+            .map_err(|error| ErrorKind::Privacy { id: id(source), error })?;
+        privacies.push(privacy);
+    }
+    let mut tunnels = Vec::with_capacity(configured.len());
+    for source in configured {
+        let tunnel = match &source.ssh {
+            None => None,
+            Some(ssh) => Some(
+                Tunnel::start(ssh, &source.source.host, source.source.port)
+                    .await
+                    .map_err(|error| ErrorKind::Ssh {
+                        id: id(source),
+                        error: Box::new(error),
+                    })?,
+            ),
+        };
+        tunnels.push(tunnel);
+    }
+    let mounts = configured
+        .iter()
+        .zip(privacies)
+        .zip(&tunnels)
+        .map(|((source, privacy), tunnel)| mount(source, privacy, tunnel.as_ref()))
+        .collect();
+    Ok((mounts, tunnels.into_iter().flatten().collect()))
+}
+
+/// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
+fn mount(configured: &Source, privacy: Privacy, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut source = configured.source.clone();
-    if source.readonly {
-        info!("Server running in READ-ONLY mode. Write operations are disabled.");
-    }
-    let privacy = Privacy::from_config(configured.privacy.as_ref(), process).map_err(ErrorKind::Privacy)?;
     let mode = Mode {
         readonly: source.readonly,
         pinned: source.database.is_some(),
@@ -36,43 +80,35 @@ pub(crate) async fn build(configured: &Source, process: &Process) -> Result<(Mou
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    let tunnel = match &configured.ssh {
-        None => None,
-        Some(ssh) => {
-            let tunnel = Tunnel::start(ssh, &source.host, source.port)
-                .await
-                .map_err(ErrorKind::Ssh)?;
-            let local_addr = tunnel.local_addr();
-            source.host = local_addr.ip().to_string();
-            source.port = local_addr.port();
-            Some(tunnel)
-        }
-    };
-    let mut mount = match source.backend {
+    if let Some(tunnel) = tunnel {
+        let local_addr = tunnel.local_addr();
+        source.host = local_addr.ip().to_string();
+        source.port = local_addr.port();
+    }
+    let mount = match source.backend {
         source::Backend::Sqlite => Mount::new(id, SqliteSource::new(&source, privacy, mode)),
         source::Backend::Postgres => Mount::new(id, PostgresSource::new(&source, privacy, mode)),
         source::Backend::Mysql | source::Backend::Mariadb => Mount::new(id, MysqlSource::new(&source, privacy, mode)),
     };
-    if let Some(tunnel) = &tunnel {
-        let last_error = tunnel.last_error().clone();
-        mount = mount.with_error_context(ErrorContext::new(move |outcome| {
-            (outcome == Outcome::Connection)
-                .then(|| last_error.get())
-                .flatten()
-                .map(|cause| format!("SSH tunnel: {cause}"))
-        }));
+    match tunnel {
+        None => mount,
+        Some(tunnel) => {
+            let last_error = tunnel.last_error().clone();
+            mount.with_error_context(ErrorContext::new(move |outcome| {
+                (outcome == Outcome::Connection)
+                    .then(|| last_error.get())
+                    .flatten()
+                    .map(|cause| format!("SSH tunnel: {cause}"))
+            }))
+        }
     }
-    Ok((mount, tunnel))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
-    use dbmcp_policy::Process;
     use dbmcp_types::{Source, http, privacy, source, ssh};
     use rmcp::model::Implementation;
     use serde_json::Value;
@@ -80,7 +116,6 @@ mod tests {
     use tower::ServiceExt as _;
 
     use super::build;
-    use crate::error::ErrorKind;
     use crate::metrics::Metrics;
 
     /// `source`, `privacy` and `ssh` under the default id.
@@ -132,11 +167,10 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let process = Process::from_configs([]).expect("process state");
-        let (mount, _) = build(&configured(sqlite_memory(), None, None), &process)
+        let (mounts, _) = build(&[configured(sqlite_memory(), None, None)])
             .await
             .expect("source builds");
-        let server = Server::new(Implementation::new("test", "0"), Metrics, vec![mount]);
+        let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 
         let initialized = call(
@@ -157,29 +191,5 @@ mod tests {
             .collect();
         names.sort_unstable();
         assert_eq!(names, ["explain", "objects", "read"]);
-    }
-
-    #[tokio::test]
-    async fn privacy_fails_before_the_tunnel_starts() {
-        // Built without the privacy config below: fails as `Unshared`.
-        let process = Process::from_configs([]).expect("process state");
-        // No credentials: starting this tunnel would fail as SSH.
-        let ssh = ssh::Config {
-            host: "bastion.invalid".into(),
-            port: ssh::Config::DEFAULT_PORT,
-            user: "ops".into(),
-            password: None,
-            key: None,
-            key_passphrase: None,
-            known_hosts: None,
-            strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
-            keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-            local_port: None,
-        };
-
-        let privacy = privacy::Config::default();
-        let built = build(&configured(sqlite_memory(), Some(privacy), Some(ssh)), &process).await;
-
-        assert!(matches!(built, Err(ErrorKind::Privacy(_))), "{:?}", built.err());
     }
 }

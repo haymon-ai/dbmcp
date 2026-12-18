@@ -1,10 +1,9 @@
-//! [`serve`]: builds the configured backend's source and runs it until shutdown.
+//! [`serve`]: builds every configured source and serves them until shutdown.
 
 use std::io::Write as _;
 use std::time::Duration;
 
 use dbmcp_mcp::Server;
-use dbmcp_policy::Process;
 use dbmcp_sql::support;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
@@ -39,7 +38,7 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
-/// Serves `config`'s source over its transport as `app`, then closes the pools.
+/// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
@@ -54,21 +53,14 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let [source] = config.sources.as_slice() else {
-        return fail(config, telemetry, ErrorKind::Sources(config.sources.len())).await;
-    };
-    let process = match Process::from_configs(config.sources.iter().filter_map(|source| source.privacy.as_ref())) {
-        Ok(process) => process,
-        Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
-    };
-    let (mount, tunnel) = match sources::build(source, &process).await {
+    let (mounts, tunnels) = match sources::build(&config.sources).await {
         Ok(built) => built,
         Err(error) => return fail(config, telemetry, error).await,
     };
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let server = Server::new(info, Metrics, vec![mount]);
+    let server = Server::new(info, Metrics, mounts);
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -92,9 +84,9 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         }
     };
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
-    // Server before tunnel: the pools connect through it.
+    // Server before tunnels: the pools connect through them.
     drop(server);
-    drop(tunnel);
+    drop(tunnels);
     result
 }
 
@@ -115,11 +107,11 @@ async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result
 const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
     match ended {
         Ok(()) => ExitReason::Stopped,
-        Err(ErrorKind::Ssh(_)) => ExitReason::Ssh,
-        Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
+        Err(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
+        Err(ErrorKind::Privacy { .. }) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_) | ErrorKind::Sources(_)) => ExitReason::Other,
+        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_)) => ExitReason::Other,
     }
 }
 
@@ -161,68 +153,141 @@ mod tests {
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task(panicked)), ExitReason::Other),
             (
-                Err(ErrorKind::Ssh(dbmcp_ssh::SshError::MissingCredentials)),
+                Err(ErrorKind::Ssh {
+                    id: None,
+                    error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
+                }),
                 ExitReason::Ssh,
             ),
             (
-                Err(ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner(
-                    "model failed to load".into(),
-                ))),
+                Err(ErrorKind::Privacy {
+                    id: None,
+                    error: dbmcp_policy::RedactorInitError::Ner("model failed to load".into()),
+                }),
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
             (Err(ErrorKind::Transport(Box::new(transport))), ExitReason::Transport),
             (Err(ErrorKind::Config(config)), ExitReason::Other),
-            (Err(ErrorKind::Sources(2)), ExitReason::Other),
         ];
         for (ended, reason) in cases {
             assert_eq!(exit_reason(&ended), reason, "{ended:?}");
         }
     }
 
-    #[tokio::test]
-    async fn serve_refuses_any_source_count_but_one() {
+    /// Starts `sources` over HTTP and returns how the start failed.
+    async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
         use std::time::Duration;
 
-        use dbmcp_types::{Config, Source, Transport, http, source, telemetry};
+        use dbmcp_types::{Config, Transport, http, telemetry};
 
-        use super::serve;
-        use crate::App;
-        use crate::error::ErrorKind;
-
-        let source = Source {
-            id: Source::DEFAULT_ID.to_owned(),
-            source: source::Config::default(),
-            privacy: None,
-            ssh: None,
-        };
-        let app = App::builder("dbmcp", "0.0.0")
+        let app = crate::App::builder("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid")
             .build();
-        for sources in [Vec::new(), vec![source.clone(), source]] {
-            let count = sources.len();
-            let config = Config {
-                transport: Transport::Http,
-                sources,
-                http: Some(http::Config {
-                    host: http::Config::DEFAULT_HOST.into(),
-                    port: 0,
-                    allowed_origins: http::Config::default_allowed_origins(),
-                    allowed_hosts: http::Config::default_allowed_hosts(),
-                    auth_token: None,
-                    allow_unauthenticated: true,
-                }),
-                telemetry: Err(telemetry::Off::Mode),
-            };
-            let ended = tokio::time::timeout(Duration::from_secs(5), serve(&app, &config))
-                .await
-                .expect("refused before serving");
-            assert!(
-                matches!(ended, Err(ErrorKind::Sources(n)) if n == count),
-                "{count} sources: {ended:?}"
-            );
+        let config = Config {
+            transport: Transport::Http,
+            sources,
+            http: Some(http::Config {
+                host: http::Config::DEFAULT_HOST.into(),
+                port: 0,
+                allowed_origins: http::Config::default_allowed_origins(),
+                allowed_hosts: http::Config::default_allowed_hosts(),
+                auth_token: None,
+                allow_unauthenticated: true,
+            }),
+            telemetry: Err(telemetry::Off::Mode),
+        };
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, &config))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails")
+    }
+
+    /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
+    fn sqlite(
+        id: &str,
+        privacy: Option<dbmcp_types::privacy::Config>,
+        ssh: Option<dbmcp_types::ssh::Config>,
+    ) -> dbmcp_types::Source {
+        use dbmcp_types::{Source, source};
+
+        Source {
+            id: id.to_owned(),
+            source: source::Config {
+                backend: source::Backend::Sqlite,
+                database: Some(":memory:".into()),
+                ..source::Config::default()
+            },
+            privacy,
+            ssh,
         }
+    }
+
+    /// A bastion without credentials: starting its tunnel fails as SSH.
+    fn no_credentials() -> dbmcp_types::ssh::Config {
+        use dbmcp_types::ssh;
+
+        ssh::Config {
+            host: "bastion.invalid".into(),
+            port: ssh::Config::DEFAULT_PORT,
+            user: "ops".into(),
+            password: None,
+            key: None,
+            key_passphrase: None,
+            known_hosts: None,
+            strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
+            keepalive_interval: std::time::Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
+            local_port: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_privacy_builds_before_any_tunnel_starts() {
+        use dbmcp_types::privacy;
+
+        use crate::error::ErrorKind;
+
+        let bad_model = privacy::Config {
+            model: Some("/nonexistent/ner".into()),
+            ..privacy::Config::default()
+        };
+        let failed = start_failure(vec![
+            sqlite("sales", None, Some(no_credentials())),
+            sqlite("crm", Some(bad_model), None),
+        ])
+        .await;
+
+        assert!(matches!(failed, ErrorKind::Privacy { id: None, .. }), "{failed:?}");
+        assert!(
+            failed.to_string().starts_with("server initialisation failed: NER"),
+            "a shared model failure names no source: {failed}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_source_is_named_only_beside_others() {
+        let two = start_failure(vec![
+            sqlite("sales", None, None),
+            sqlite("crm", None, Some(no_credentials())),
+        ])
+        .await;
+        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))]).await;
+
+        assert_eq!(
+            two.to_string(),
+            format!(
+                "server initialisation failed: source `crm`: {}",
+                dbmcp_ssh::SshError::MissingCredentials
+            )
+        );
+        assert_eq!(
+            one.to_string(),
+            format!(
+                "server initialisation failed: {}",
+                dbmcp_ssh::SshError::MissingCredentials
+            )
+        );
     }
 
     #[test]
