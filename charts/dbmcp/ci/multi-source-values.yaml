@@ -1,6 +1,4 @@
-# ct install values: two sources on the throwaway Postgres the CI workflow deploys into the
-# default namespace. The test pod's /readyz passes only once both answer. reports logs in as
-# the role the workflow creates, which the root password cannot open.
+# ct install values: two sources on the CI Postgres; reports logs in as the role the workflow creates.
 config:
   source:
     backend: postgres
@@ -8,7 +6,6 @@ config:
     user: postgres
     database: postgres
   sources:
-    # Takes its password from `source.password` below.
     app: {}
     reports:
       source:

@@ -36,9 +36,8 @@ config: {}
 #      - https://app.example.com
 #  privacy:
 #    mode: "rules"   # none | rules | full
-#  # Several databases: the root `source` above fills every entry's unset settings.
-#  # Give an entry its own password with ${VAR} and set VAR through `extraEnv`
-#  # (`secretKeyRef`). See https://dbmcp.haymon.ai/features/multiple-sources
+#  # Several databases; unset entry settings come from the root `source`. Per-entry
+#  # password: ${VAR} + `extraEnv`. See https://dbmcp.haymon.ai/features/multiple-sources
 #  sources:
 #    app:
 #      source:
@@ -121,9 +120,7 @@ livenessProbe:
     port: http
   timeoutSeconds: 3
 
-# /readyz needs every source's database to answer, so with `config.sources` one
-# database down takes every replica out of the Service. To stay in service while
-# one source is down, set `readinessProbe.httpGet.path: /healthz`.
+# /readyz needs every source's database; set path: /healthz to stay Ready while one is down.
 readinessProbe:
   httpGet:
     path: /readyz
