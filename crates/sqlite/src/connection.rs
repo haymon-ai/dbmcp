@@ -41,7 +41,7 @@ impl std::fmt::Debug for SqliteConnection {
 }
 
 impl SqliteConnection {
-    /// Builds the connection and its lazy pool, whose new connections report to `check`.
+    /// Builds the connection and its lazy pool.
     pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
         info!("SQLite lazy connection pool created");
 
@@ -153,7 +153,7 @@ impl Connection for SqliteConnection {
         Ok(())
     }
 }
-/// Creates a lazy `SQLite` pool from a [`source::Config`], reporting to `check`.
+/// Creates a lazy `SQLite` pool from a [`source::Config`].
 ///
 /// Forces `max_connections` to 1 — `SQLite` is a single-writer backend.
 /// Opens the file read-only when `config.readonly` is set, backing the

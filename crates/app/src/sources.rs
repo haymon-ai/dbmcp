@@ -15,11 +15,11 @@ use tracing::info;
 
 use crate::error::ErrorKind;
 
-/// Builds every source's mount and version check, in config order, and the SSH tunnels they need.
+/// Builds every source's mount, version check and SSH tunnel, in config order.
 ///
 /// Every privacy is built before any tunnel starts; the first failure stops
 /// the build. Beside other sources, a source's errors, start lines and
-/// version warning carry its id. While a tunnel fails, its connection errors gain a
+/// warnings carry its id. While a tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts.
 ///
 /// # Errors
@@ -70,7 +70,7 @@ pub(crate) async fn build(
     Ok((mounts, tunnels, checks))
 }
 
-/// Builds `configured`'s mount over `privacy` reporting to `check`, connecting through `tunnel` when set.
+/// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
 fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut source = configured.source.clone();

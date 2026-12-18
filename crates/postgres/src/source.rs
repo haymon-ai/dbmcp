@@ -41,8 +41,7 @@ impl PostgresSource {
     /// Creates a new `PostgreSQL` source.
     ///
     /// Constructs the `PostgresConnection` (which builds the
-    /// lazy default pool and the per-database pool cache), whose new connections
-    /// report to `check`. No network I/O happens here.
+    /// lazy default pool and the per-database pool cache). No network I/O happens here.
     #[must_use]
     pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {

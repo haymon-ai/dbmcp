@@ -41,7 +41,7 @@ impl SqliteSource {
     /// Creates a new `SQLite` source.
     ///
     /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool) whose new connections report to `check`. No file I/O happens here.
+    /// lazy pool). No file I/O happens here.
     #[must_use]
     pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {

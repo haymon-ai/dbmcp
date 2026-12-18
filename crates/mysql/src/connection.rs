@@ -44,7 +44,6 @@ impl MysqlConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    /// Every pool's new connections report to `check`.
     pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
         info!(
             "MySQL lazy connection pool created (max size: {})",

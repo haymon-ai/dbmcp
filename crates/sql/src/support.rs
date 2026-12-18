@@ -1,13 +1,12 @@
 //! Supported database versions and the tier of a running server.
 //!
 //! [`supported`] lists the lines CI tests per backend, edited by hand with
-//! the CI version matrix. Each source owns one [`Check`]. Until it is
-//! [settled](Check::settled), each new connection reads the server version,
-//! parses it into a [`Line`], detects a fork [`Variant`], and hands the result
-//! to [`Check::report`]. The first report settles that source's check: it
-//! classifies the server into a tier and, outside Supported, logs the one
-//! startup warning. A failed read reports nothing, so the next connection
-//! tries again. Nothing is refused by tier.
+//! the CI version matrix. Until a source's [`Check`] is settled, each new
+//! connection reads the server version, parses it into a [`Line`], detects a
+//! fork [`Variant`], and hands the result to [`Check::report`]. The first
+//! report settles the check: it classifies the server into a tier and, outside
+//! Supported, logs the one startup warning. A failed read reports nothing, so
+//! the next connection tries again. Nothing is refused by tier.
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -260,18 +259,16 @@ pub enum Report {
 }
 
 /// One source's version check: settled by its first [`report`](Self::report).
-///
-/// Holds the classified server, or `None` once a report settled it without one.
 #[derive(Debug, Default)]
 pub struct Check {
-    /// The source id the settling warning names, set beside other sources.
+    /// Source id for the warning; set beside other sources.
     source: Option<Box<str>>,
-    /// The settled check: the classified server, or `None` when it was not classified.
+    /// The classified server; `None` when settled unclassified.
     observed: OnceLock<Option<Observed>>,
 }
 
 impl Check {
-    /// Builds an unsettled check; its warning carries `source` when set.
+    /// Builds an unsettled check.
     #[must_use]
     pub const fn new(source: Option<Box<str>>) -> Self {
         Self {
@@ -280,7 +277,7 @@ impl Check {
         }
     }
 
-    /// Returns whether a [`report`](Self::report) settled the check, so connections skip the version reads.
+    /// Returns whether a [`report`](Self::report) settled the check.
     #[must_use]
     pub fn settled(&self) -> bool {
         self.observed.get().is_some()
@@ -289,11 +286,7 @@ impl Check {
     /// Settles the check with `report` unless an earlier report did; only the settling call logs.
     pub fn report(&self, backend: source::Backend, report: Report) {
         if let Some(warning) = self.settle(backend, report) {
-            if let Some(source) = &self.source {
-                warn!(source = %source, "{warning}");
-            } else {
-                warn!("{warning}");
-            }
+            warn!(source = self.source.as_deref(), "{warning}");
         }
     }
 

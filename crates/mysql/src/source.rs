@@ -42,7 +42,7 @@ impl MysqlSource {
     /// Creates a new `MySQL` source.
     ///
     /// Constructs the `MysqlConnection` (which builds the
-    /// lazy pool) whose new connections report to `check`. No network I/O happens here.
+    /// lazy pool). No network I/O happens here.
     #[must_use]
     pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         let dialect = match source.backend {

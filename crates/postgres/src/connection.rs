@@ -58,7 +58,6 @@ impl PostgresConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    /// Every pool's new connections report to `check`.
     pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
         info!(
             "PostgreSQL lazy connection pool created (max size: {})",
@@ -111,7 +110,7 @@ impl Connection for PostgresConnection {
 
         self.pools
             .get_with_by_ref(database, async {
-                create_lazy_pool(&self.config, database, &self.check)
+                create_lazy_pool(&self.config, database, Arc::clone(&self.check))
             })
             .await
     }
@@ -152,7 +151,7 @@ impl Connection for PostgresConnection {
         Ok((!conforming).then(|| NONCONFORMING.into()))
     }
 }
-/// Creates a lazy `PostgreSQL` pool for `db_name`, reporting to `check`.
+/// Creates a lazy `PostgreSQL` pool for `db_name`.
 ///
 /// Uses [`PgConnectOptions::new_without_pgpass`] to avoid unintended
 /// `PG*` environment variable influence, since our config already
@@ -163,7 +162,7 @@ impl Connection for PostgresConnection {
 /// [`Connection`] method. Also warns once
 /// when the server is outside Supported; that check never fails the
 /// connection.
-fn create_lazy_pool(config: &source::Config, database: &str, check: &Arc<Check>) -> PgPool {
+fn create_lazy_pool(config: &source::Config, database: &str, check: Arc<Check>) -> PgPool {
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
         .port(config.port)
@@ -208,7 +207,6 @@ fn create_lazy_pool(config: &source::Config, database: &str, check: &Arc<Check>)
     }
     let backend = config.backend;
     let readonly = config.readonly;
-    let check = Arc::clone(check);
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {
         let check = Arc::clone(&check);
         Box::pin(async move {
@@ -473,7 +471,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_lazy_pool_returns_idle_pool() {
-        let pool = create_lazy_pool(&base_config(), "mydb", &Arc::default());
+        let pool = create_lazy_pool(&base_config(), "mydb", Arc::default());
         assert_eq!(pool.size(), 0, "pool should be lazy (no connections yet)");
     }
 
