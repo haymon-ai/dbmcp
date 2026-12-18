@@ -1,6 +1,5 @@
 //! [`CallObserver`] and the value-free [`CallRecord`] it sees per routed call.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::outcome::Outcome;
@@ -20,6 +19,8 @@ pub trait CallObserver: Send + Sync + 'static {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
+    /// The id of the source the call was routed to.
+    pub source: &'a str,
     pub tool: &'static str,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
@@ -35,28 +36,4 @@ pub struct CallRecord<'a> {
     pub truncated: bool,
     /// From route entry to the final result.
     pub duration: Duration,
-}
-
-/// A server's observers, passed to tool routing in each call's extensions.
-#[derive(Clone, Default)]
-pub(crate) struct Observers(Arc<[Arc<dyn CallObserver>]>);
-
-impl Observers {
-    pub(crate) fn with(&self, observer: impl CallObserver) -> Self {
-        let mut observers = self.0.to_vec();
-        observers.push(Arc::new(observer));
-        Self(observers.into())
-    }
-
-    pub(crate) fn on_call(&self, record: &CallRecord<'_>) {
-        for observer in self.0.iter() {
-            observer.on_call(record);
-        }
-    }
-
-    pub(crate) fn on_initialized(&self) {
-        for observer in self.0.iter() {
-            observer.on_initialized();
-        }
-    }
 }

@@ -20,8 +20,8 @@
 //! is unchanged.
 //!
 //! Every routed call ends in one [`CallRecord`] for the server's
-//! [`CallObserver`](crate::CallObserver)s; an error's value-free `kind`
-//! marker classifies it but never reaches the client.
+//! [`CallObserver`], naming the source it was routed to; an error's
+//! value-free `kind` marker classifies it but never reaches the client.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -40,7 +40,7 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::observer::{CallRecord, Observers};
+use crate::observer::{CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
 
@@ -63,13 +63,18 @@ impl ErrorContext {
     }
 }
 
+/// The id of the source a call is routed to, placed in its extensions by [`crate::Server`].
+#[derive(Clone)]
+pub(crate) struct SourceId(pub(crate) Arc<str>);
+
 /// Extractor for what tool routing reads from the request.
 ///
 /// Unlike rmcp's `Extensions` extractor, it does not clone the whole map.
 #[derive(Default)]
 struct CallPart {
     context: Option<ErrorContext>,
-    observers: Option<Observers>,
+    observer: Option<Arc<dyn CallObserver>>,
+    source: Option<SourceId>,
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
@@ -101,7 +106,8 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             .map(ProtocolVersion::as_str);
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
-            observers: context.extensions.get::<Observers>().cloned(),
+            observer: context.extensions.get::<Arc<dyn CallObserver>>().cloned(),
+            source: context.extensions.get::<SourceId>().cloned(),
             client,
             protocol,
             cancel: context.ct.clone(),
@@ -252,7 +258,7 @@ const CANCELLED: &str = "tool call cancelled";
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
 /// Parses `arguments` as `P`, runs tool `T`, marks its result untrusted, and
-/// reports the call to the server's observers.
+/// reports the call to the server's observer.
 ///
 /// A rejected `arguments` is returned as rmcp's parameter error. Any tool
 /// error, including an output serialization failure, becomes an `isError`
@@ -273,7 +279,7 @@ where
             Ok(params) => {
                 let (outcome, gate, mut result) =
                     call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
-                if outcome == Outcome::Ok && part.observers.is_some() {
+                if outcome == Outcome::Ok && part.observer.is_some() {
                     output = Some(measure(&result));
                 }
                 mark_untrusted(&mut result);
@@ -281,8 +287,9 @@ where
             }
             Err(error) => (outcome(&error), None, Err(error)),
         };
-        if let Some(observers) = &part.observers {
-            observers.on_call(&CallRecord {
+        if let Some(observer) = &part.observer {
+            observer.on_call(&CallRecord {
+                source: part.source.as_ref().map_or("", |source| &source.0),
                 tool: name,
                 outcome,
                 client: part.client.as_deref(),
@@ -359,7 +366,7 @@ where
 
 /// Builds an internal error marked with a value-free `kind` and refusal `gate`.
 ///
-/// Tool routing reads the marker back for the call's observers. Without a
+/// Tool routing reads the marker back for the call's observer. Without a
 /// `kind` the error carries no `data`.
 #[must_use]
 pub fn marked_error(message: String, kind: Option<&str>, gate: Option<&str>) -> ErrorData {
@@ -1188,11 +1195,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn observers_see_each_call_once_with_its_value_free_facts() {
+    async fn the_observer_sees_each_call_once_with_its_value_free_facts() {
         let source = TestSource::new(false);
         let recorder = Recorder::default();
         let part = || CallPart {
-            observers: Some(Observers::default().with(recorder.clone())),
+            observer: Some(Arc::new(recorder.clone())),
             ..CallPart::default()
         };
 
