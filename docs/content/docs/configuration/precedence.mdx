@@ -12,6 +12,8 @@ Each setting is resolved on its own, highest priority first:
 
 When the same setting is set in multiple places, the higher-priority source wins. An empty `DBMCP_*` value counts as unset at every layer, so it falls through to the next source; to set a setting to an empty string, use `key: ""` in the YAML file. Unknown `DBMCP_*` variables are ignored. A YAML-only setting (`privacy.rules`) has no `DBMCP_*` variable, so it comes only from config files and defaults.
 
+[`sources:`](/features/multiple-sources) entry settings resolve from config files alone; unset ones then take the root's value, resolved through all four layers.
+
 **Worked example.** `source.port` set in three layers:
 
 ```yaml

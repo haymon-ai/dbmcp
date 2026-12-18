@@ -528,3 +528,65 @@ async fn ner_model_failure_answers_with_a_fixed_reason() {
     );
     assert!(stderr(&output).contains("config.json"));
 }
+
+#[tokio::test]
+async fn second_source_tunnel_failure_names_the_source() {
+    let home = temp_home();
+    let key = write(home.path(), "id_test", "not a key\n");
+    let config = write(
+        home.path(),
+        "dbmcp.yaml",
+        &format!(
+            "source:\n  backend: postgres\nsources:\n  sales: {{}}\n  hr:\n    ssh:\n      host: 127.0.0.1\n      user: tester\n      key: {}\n      strict_host_key_checking: \"no\"\n",
+            key.display()
+        ),
+    );
+    let mut command = dbmcp(home.path());
+    command.arg("--config-file").arg(&config);
+    let output = run(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let message = last_message(&output);
+    assert!(
+        message.starts_with(
+            "dbmcp could not start: SSH tunnel: source `hr`: failed to parse SSH key ~/id_test; details in the server log"
+        ),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn bad_entry_setting_names_the_entry_without_its_value() {
+    let home = temp_home();
+    let config = write(
+        home.path(),
+        "dbmcp.yaml",
+        "sources:\n  sales: {}\n  hr:\n    source:\n      port: s3cret\n",
+    );
+    let mut command = dbmcp(home.path());
+    command.arg("--config-file").arg(&config);
+    let output = run(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let message = last_message(&output);
+    assert!(
+        message.starts_with("dbmcp could not start: invalid settings: ~/dbmcp.yaml:5:13: sources.hr.source.port:"),
+        "{message}"
+    );
+    assert!(!message.contains("s3cret") && !stderr(&output).contains("s3cret"));
+}
+
+#[tokio::test]
+async fn empty_sources_stop_startup() {
+    let home = temp_home();
+    let config = write(home.path(), "dbmcp.yaml", "sources: {}\n");
+    let mut command = dbmcp(home.path());
+    command.arg("--config-file").arg(&config);
+    let output = run(command, HANDSHAKE).await;
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let message = last_message(&output);
+    assert!(
+        message.starts_with(
+            "dbmcp could not start: invalid settings: ~/dbmcp.yaml:1:10: sources: must list at least one source"
+        ),
+        "{message}"
+    );
+}

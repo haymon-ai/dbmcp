@@ -1,0 +1,520 @@
+---
+source: tests/approval/sqlite.rs
+expression: tools
+---
+[
+  {
+    "name": "sales_explain",
+    "title": "Explain (sales)",
+    "description": "Source `sales` (SQLite).\n\nReturn the plan of one SQL statement (EXPLAIN QUERY PLAN): how SQLite will scan tables, use indexes and order operations. Use it to find out why a query is slow or whether an index would help.\n\nUse this instead of running EXPLAIN through `sales_read`. To run a query use `sales_read`. To see a table's columns and indexes use `sales_objects`.\n\nLimits:\n- One statement per call.\n- PRAGMA is refused here; run PRAGMA reads through `sales_read`.\n\nResults: one row per plan step. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to explain.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sales_objects",
+    "title": "Objects (sales)",
+    "description": "Source `sales` (SQLite).\n\nList the tables, views or triggers: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `sales_read`.\n\nExamples:\n- sales_objects() → table names\n- sales_objects(search=\"orders\", detail=\"full\") → columns, keys, indexes\n- sales_objects(kind=\"trigger\") → trigger names\n\nMetadata per kind with detail=\"full\":\n- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- view: names only; `search` and `detail` are rejected.\n- trigger: `schema`, `table`, `definition` (the stored CREATE TRIGGER text).\n\nFor several pages, keep kind, search and detail the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind of object to list. Defaults to `table`.",
+          "oneOf": [
+            {
+              "description": "Tables in the database.",
+              "type": "string",
+              "const": "table"
+            },
+            {
+              "description": "Views in the database; names only.",
+              "type": "string",
+              "const": "view"
+            },
+            {
+              "description": "Triggers in the database.",
+              "type": "string",
+              "const": "trigger"
+            }
+          ]
+        },
+        "search": {
+          "description": "Optional case-insensitive filter on object names. The input is used within a `LIKE`\nclause: `%` matches any sequence of characters and `_` matches any single character.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detail": {
+          "description": "How much metadata to return per object. Defaults to `names`.",
+          "oneOf": [
+            {
+              "description": "A sorted array of bare object names.",
+              "type": "string",
+              "const": "names"
+            },
+            {
+              "description": "An object keyed by name, each value carrying the object's full metadata.",
+              "type": "string",
+              "const": "full"
+            }
+          ]
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "description": "Matching objects: names, or metadata keyed by name, per `detail`.",
+          "anyOf": [
+            {
+              "description": "Names, sorted.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Metadata keyed by name.",
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objects"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sales_read",
+    "title": "Read (sales)",
+    "description": "Source `sales` (SQLite).\n\nRun one read-only SQL statement (SELECT, or a PRAGMA read such as `PRAGMA table_info(t)`) and return its rows.\n\nUse for queries, aggregates and existence checks. For query plans use `sales_explain`; to find tables and columns use `sales_objects`.\n\nLimits:\n- One statement per call.\n- Only reporting PRAGMAs run, such as `user_version`, `table_info(t)` and `index_list(t)`; PRAGMA writes and settings are refused.\n- On a timeout, check the plan with `sales_explain`, filter on indexed columns, or reduce inner results before a join or aggregate.\n\nResults: SELECT results come in pages. Pass `nextCursor` back as `cursor`. Order by a unique key so pages do not skip or repeat rows. Write a row limit as a literal `LIMIT n`. A long string ends in \"…[truncated, N chars total]\"; read the rest with SUBSTR. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timeout": {
+          "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "hr_explain",
+    "title": "Explain (hr)",
+    "description": "Source `hr` (SQLite).\n\nReturn the plan of one SQL statement (EXPLAIN QUERY PLAN): how SQLite will scan tables, use indexes and order operations. Use it to find out why a query is slow or whether an index would help.\n\nUse this instead of running EXPLAIN through `hr_read`. To run a query use `hr_read`; to change data use `hr_write`. To see a table's columns and indexes use `hr_objects`.\n\nLimits:\n- One statement per call.\n- PRAGMA is refused here; run PRAGMA reads through `hr_read`.\n\nResults: one row per plan step. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to explain.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "hr_objects",
+    "title": "Objects (hr)",
+    "description": "Source `hr` (SQLite).\n\nList the tables, views or triggers: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `hr_read`.\n\nExamples:\n- hr_objects() → table names\n- hr_objects(search=\"orders\", detail=\"full\") → columns, keys, indexes\n- hr_objects(kind=\"trigger\") → trigger names\n\nMetadata per kind with detail=\"full\":\n- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- view: names only; `search` and `detail` are rejected.\n- trigger: `schema`, `table`, `definition` (the stored CREATE TRIGGER text).\n\nFor several pages, keep kind, search and detail the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind of object to list. Defaults to `table`.",
+          "oneOf": [
+            {
+              "description": "Tables in the database.",
+              "type": "string",
+              "const": "table"
+            },
+            {
+              "description": "Views in the database; names only.",
+              "type": "string",
+              "const": "view"
+            },
+            {
+              "description": "Triggers in the database.",
+              "type": "string",
+              "const": "trigger"
+            }
+          ]
+        },
+        "search": {
+          "description": "Optional case-insensitive filter on object names. The input is used within a `LIKE`\nclause: `%` matches any sequence of characters and `_` matches any single character.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detail": {
+          "description": "How much metadata to return per object. Defaults to `names`.",
+          "oneOf": [
+            {
+              "description": "A sorted array of bare object names.",
+              "type": "string",
+              "const": "names"
+            },
+            {
+              "description": "An object keyed by name, each value carrying the object's full metadata.",
+              "type": "string",
+              "const": "full"
+            }
+          ]
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "description": "Matching objects: names, or metadata keyed by name, per `detail`.",
+          "anyOf": [
+            {
+              "description": "Names, sorted.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Metadata keyed by name.",
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objects"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "hr_read",
+    "title": "Read (hr)",
+    "description": "Source `hr` (SQLite).\n\nRun one read-only SQL statement (SELECT, or a PRAGMA read such as `PRAGMA table_info(t)`) and return its rows.\n\nUse for queries, aggregates and existence checks. For query plans use `hr_explain`; to find tables and columns use `hr_objects`. For INSERT, UPDATE, DELETE or DDL use `hr_write`.\n\nLimits:\n- One statement per call.\n- Only reporting PRAGMAs run, such as `user_version`, `table_info(t)` and `index_list(t)`; PRAGMA writes and settings are refused.\n- On a timeout, check the plan with `hr_explain`, filter on indexed columns, or reduce inner results before a join or aggregate.\n\nResults: SELECT results come in pages. Pass `nextCursor` back as `cursor`. Order by a unique key so pages do not skip or repeat rows. Write a row limit as a literal `LIMIT n`. A long string ends in \"…[truncated, N chars total]\"; read the rest with SUBSTR. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timeout": {
+          "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "hr_write",
+    "title": "Write (hr)",
+    "description": "Source `hr` (SQLite).\n\nRun one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or PRAGMA reads use `hr_read`. For plans use `hr_explain`.\n\nLimits:\n- One statement per call.\n\nResults: `rowsAffected`, `lastInsertId` (the rowid of the last row an INSERT or REPLACE added), and the rows of a RETURNING clause; use RETURNING for WITHOUT ROWID tables and upserts. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Rows of a `RETURNING` clause, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "rowsAffected": {
+          "description": "Rows inserted, updated or deleted; `0` for schema changes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "lastInsertId": {
+          "description": "Id an `INSERT` generated; absent when none was reported or the table may have ruled columns.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows",
+        "rowsAffected"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

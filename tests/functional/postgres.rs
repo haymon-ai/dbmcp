@@ -6576,3 +6576,8 @@ async fn failed_session_reset_closes_the_connection() {
     assert!(logs.contains("code=25001"), "{logs}");
     assert!(!logs.contains("transaction block"), "{logs}");
 }
+
+#[tokio::test]
+async fn sources_serve_the_job_database_beside_sqlite() {
+    probe::assert_beside_sqlite("postgres", "postgres", "- `app`: PostgreSQL database").await;
+}

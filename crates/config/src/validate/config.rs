@@ -6,24 +6,37 @@ use dbmcp_types::{Config, source};
 
 /// Validates every section and the rules spanning sections.
 ///
-/// Also rejects an SSH tunnel with the `SQLite` backend.
+/// Also rejects an SSH tunnel with the `SQLite` backend and a set
+/// `ssh.local_port` an earlier source pins too. Each source's
+/// problems name its id (see [`Diagnostic::entry`]).
 ///
 /// # Errors
 ///
 /// Returns one [`Diagnostic`] per failing rule.
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    for entry in &config.sources {
-        errors.extend(super::source(&entry.source).err().into_iter().flatten());
+    for (index, entry) in config.sources.iter().enumerate() {
+        let mut own = super::source(&entry.source).err().unwrap_or_default();
         if let Some(section) = &entry.ssh {
             if entry.source.backend == source::Backend::Sqlite {
-                errors.push(
+                own.push(
                     Diagnostic::new(ConfigError::SshSqliteUnsupported)
                         .involving(&[registry::SSH_HOST, registry::SOURCE_BACKEND]),
                 );
             }
-            errors.extend(super::ssh(section).err().into_iter().flatten());
+            own.extend(super::ssh(section).err().into_iter().flatten());
         }
+        if let Some(port) = entry.ssh.as_ref().and_then(|ssh| ssh.local_port)
+            && let Some(first) = config.sources[..index]
+                .iter()
+                .find(|other| other.ssh.as_ref().and_then(|ssh| ssh.local_port) == Some(port))
+        {
+            own.push(
+                Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.clone()))
+                    .involving(&[registry::SSH_LOCAL_PORT]),
+            );
+        }
+        errors.extend(own.into_iter().map(|diagnostic| diagnostic.entry(&entry.id)));
     }
     if let Some(section) = &config.http {
         errors.extend(super::http(section).err().into_iter().flatten());
@@ -132,6 +145,41 @@ mod tests {
         );
         let errors = super::config(&config).expect_err("ssh without user must fail");
         assert_matches!(errors[0].error, ConfigError::MissingSshUser, "{errors:?}");
+    }
+
+    #[test]
+    fn sources_share_no_ssh_local_port() {
+        let tunnel = |local_port| {
+            Some(ssh::Config {
+                local_port,
+                ..ssh_config()
+            })
+        };
+        let entry = |id: &str, ssh| Source {
+            id: id.into(),
+            source: mysql(),
+            privacy: None,
+            ssh,
+        };
+        let config = |ports: [Option<u16>; 3]| Config {
+            sources: vec![
+                entry("sales", tunnel(ports[0])),
+                entry("hr", tunnel(ports[1])),
+                entry("ops", tunnel(ports[2])),
+            ],
+            ..serving(mysql(), None)
+        };
+        super::config(&config([None, None, None])).expect("ephemeral ports");
+        super::config(&config([Some(4000), Some(4001), None])).expect("distinct ports");
+        let errors = super::config(&config([Some(4000), None, Some(4000)])).expect_err("shared port");
+        let [diagnostic] = errors.as_slice() else {
+            panic!("expected one diagnostic: {errors:?}");
+        };
+        assert_eq!(diagnostic.entry.as_deref(), Some("ops"));
+        assert_eq!(
+            diagnostic.to_string(),
+            "sources.ops.ssh.local_port repeats the port of source sales"
+        );
     }
 
     #[test]

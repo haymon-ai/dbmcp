@@ -43,6 +43,16 @@ pub struct Setting {
     pub kind: Kind,
 }
 
+impl Setting {
+    /// Returns whether a `sources:` entry may set it: `source`, `privacy` and `ssh`, but `privacy.model`.
+    pub(crate) fn per_source(self) -> bool {
+        self != PRIVACY_MODEL
+            && ["source.", "privacy.", "ssh."]
+                .iter()
+                .any(|section| self.path.starts_with(section))
+    }
+}
+
 /// The type of a setting's value, with the rules the loader applies when casting it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

@@ -7135,3 +7135,8 @@ async fn test_write_drop_database_evicts_its_pool() {
         .await
         .expect("cleanup");
 }
+
+#[tokio::test]
+async fn sources_serve_the_job_database_beside_sqlite() {
+    probe::assert_beside_sqlite("mysql", "root", "- `app`: MySQL or MariaDB database").await;
+}

@@ -17,6 +17,8 @@
 //! [`Source`]: the env layers' setting view (see [`layers::candidates`])
 //! > the last config file setting it.
 //!
+//! `sources:` entries are checked from config files alone, then filled from the root's winners.
+//!
 //! [`Kind`]: crate::registry::Kind
 //! [`files`]: super::files
 
@@ -33,7 +35,7 @@ use crate::choices;
 use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
 use crate::options::LoadOptions;
-use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Raw, SETTINGS, Setting, TRANSPORT, Value};
+use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::source::Source;
 
 impl InputError {
@@ -54,6 +56,8 @@ impl InputError {
 pub(crate) struct Settings {
     values: HashMap<&'static str, Value>,
     sources: HashMap<&'static str, Source>,
+    /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
+    entries: Vec<(String, Settings)>,
 }
 
 impl Settings {
@@ -70,6 +74,53 @@ impl Settings {
     /// Returns the source of every set setting, by path.
     pub(crate) fn sources(&self) -> &HashMap<&'static str, Source> {
         &self.sources
+    }
+
+    /// Returns each `sources:` entry's id and filled settings, in config order.
+    pub(crate) fn entries(&self) -> &[(String, Self)] {
+        &self.entries
+    }
+
+    /// Checks each `(raw, source, eligible)` candidate of `path`; the first eligible value wins.
+    ///
+    /// Failures go to `errors` under the key `shown`.
+    fn take<'a>(
+        &mut self,
+        path: &'static str,
+        shown: &str,
+        kind: Kind,
+        candidates: impl Iterator<Item = (Raw<'a>, Source, bool)>,
+        home: Option<&Path>,
+        errors: &mut Vec<InputError>,
+    ) {
+        for (raw, source, eligible) in candidates {
+            match kind.check(raw, home) {
+                Ok(Some(value)) if eligible && !self.values.contains_key(path) => {
+                    self.values.insert(path, value);
+                    self.sources.insert(path, source);
+                }
+                Ok(_) => {}
+                Err(reason) => errors.push(InputError {
+                    from: source,
+                    path: shown.to_owned(),
+                    reason,
+                }),
+            }
+        }
+    }
+
+    /// Gives every entry the root's winner of each setting it leaves unset.
+    fn fill(&mut self) {
+        for (_, entry) in &mut self.entries {
+            for (path, source) in &self.sources {
+                if !entry.values.contains_key(path)
+                    && let Some(value) = self.values.get(path)
+                {
+                    entry.values.insert(path, value.clone());
+                    entry.sources.insert(path, source.clone());
+                }
+            }
+        }
     }
 
     /// Returns the transport a valid `transport` value selects, if any source sets one.
@@ -134,13 +185,15 @@ pub(crate) fn read(
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
     let files = ConfigFiles::read(config_files, &|name| layers.var(name), warnings)?;
-    check(&files, &layers, home).map_err(|(errors, partial)| {
+    let mut settings = check(&files, &layers, home).map_err(|(errors, partial_transport)| {
         // A structure error stops reading at its file; later files are unknown.
         if files.structure().is_empty() {
-            *transport = partial.transport();
+            *transport = partial_transport;
         }
         LoadErrorKind::Settings(errors)
-    })
+    })?;
+    settings.fill();
+    Ok(settings)
 }
 
 /// Checks every source's values and returns each setting's winner.
@@ -150,43 +203,59 @@ pub(crate) fn read(
 /// # Errors
 ///
 /// Returns the config files' structure errors and every value that fails its setting's checks,
-/// from any source, sorted by [`InputError::order`], beside the winners of the valid values.
+/// from any source, sorted by [`InputError::order`], beside the transport the valid values select.
 fn check(
     files: &ConfigFiles,
     layers: &Layers<'_>,
     home: Option<&Path>,
-) -> Result<Settings, (Vec<InputError>, Settings)> {
+) -> Result<Settings, (Vec<InputError>, Option<Transport>)> {
     let mut errors = files.structure().to_vec();
     let mut settings = Settings::default();
-    for &setting in SETTINGS {
-        let Setting { path, env, kind } = setting;
-        // Each candidate is checked; only an eligible one may win.
+    for &Setting { path, env, kind } in SETTINGS {
         // A YAML-only setting has no env candidates.
         let candidates = env
             .into_iter()
             .flat_map(|env| env_values(layers, env))
             // A later config file wins where it sets a value; unset ones let earlier files through.
             .chain(files.candidates(path).map(|(raw, source)| (raw, source, true)));
-        for (raw, source, eligible) in candidates {
-            match kind.check(raw, home) {
-                Ok(Some(value)) if eligible && !settings.values.contains_key(path) => {
-                    settings.values.insert(path, value);
-                    settings.sources.insert(path, source);
-                }
-                Ok(_) => {}
-                Err(reason) => errors.push(InputError {
-                    from: source,
-                    path: path.to_owned(),
-                    reason,
-                }),
-            }
+        settings.take(path, path, kind, candidates, home, &mut errors);
+    }
+    for (id, key) in files.entries() {
+        if !valid_id(id) {
+            errors.push(InputError {
+                from: key,
+                path: format!("sources.{id}"),
+                reason: "source id must be 1 to 32 characters of a-z, 0-9 and -, \
+                         starting and ending with a letter or digit"
+                    .into(),
+            });
+            continue;
         }
+        let mut entry = Settings::default();
+        for &Setting { path, kind, .. } in SETTINGS.iter().filter(|setting| setting.per_source()) {
+            let shown = format!("sources.{id}.{path}");
+            let candidates = files.candidates(&shown).map(|(raw, source)| (raw, source, true));
+            entry.take(path, &shown, kind, candidates, home, &mut errors);
+        }
+        settings.entries.push((id.to_owned(), entry));
     }
     if errors.is_empty() {
         return Ok(settings);
     }
     errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
-    Err((errors, settings))
+    Err((errors, settings.transport()))
+}
+
+/// Returns whether `id` matches `^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`.
+///
+/// Tool names join the id with `_`, so it never holds one.
+fn valid_id(id: &str) -> bool {
+    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let bytes = id.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes.first().is_some_and(|byte| alphanumeric(*byte))
+        && bytes.last().is_some_and(|byte| alphanumeric(*byte))
+        && bytes.iter().all(|byte| alphanumeric(*byte) || *byte == b'-')
 }
 
 #[cfg(test)]

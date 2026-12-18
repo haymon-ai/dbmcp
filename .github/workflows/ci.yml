@@ -132,7 +132,7 @@ jobs:
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       # Every target but the database suites, which the default filter would skip.
-      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner
+      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner --test sources
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
@@ -151,7 +151,7 @@ jobs:
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       # Every target but the database suites, which the default filter would skip.
-      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner
+      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test ner --test sources
 
   helm:
     name: Helm chart

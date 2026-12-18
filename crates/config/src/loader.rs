@@ -9,10 +9,12 @@
 //!    setting's kind, even values that lose to a higher source. Winners
 //!    follow non-empty process env > the last env file's value, if
 //!    non-empty > the last config file setting it. There is no merged YAML
-//!    tree.
-//! 2. Build the [`Config`] from the winners and defaults, applying
-//!    activation rules and resolving a sqlite database name from a config
-//!    or env file against that file's directory, then run
+//!    tree. `sources:` entries are checked from config files alone, then
+//!    filled from the root (see [`settings`]).
+//! 2. Build the [`Config`] from the winners and defaults, one source per
+//!    entry or, without `sources:`, one `default` source from the root,
+//!    applying activation rules and resolving a sqlite database name from a
+//!    config or env file against that file's directory, then run
 //!    [`validate::config`] on it.
 //!
 //! `DO_NOT_TRACK` and the install channel come from [`LoadOptions`]'s
@@ -176,12 +178,13 @@ impl Resolver<'_> {
 
     /// Resolves every setting into a [`Config`] and runs [`validate::config`].
     ///
-    /// Activation rules run here: a section exists only when its trigger is
-    /// set, and SSH settings without `ssh.host` are an error. `privacy.rules`
-    /// resolves and `privacy.key` and `privacy.categories` are checked here
-    /// too, so their errors show in every privacy mode, `none` included.
-    /// Telemetry resolves here as well (see [`Self::telemetry`]), its
-    /// settings checked in every telemetry mode.
+    /// Builds one source per `sources:` entry, or `default` from the root.
+    /// Activation rules run per source here: a section exists only when its
+    /// trigger is set, and SSH settings without `ssh.host` are an error.
+    /// `privacy.rules` resolves and `privacy.key` and `privacy.categories`
+    /// are checked here too, so their errors show in every privacy mode,
+    /// `none` included. Telemetry resolves here as well (see
+    /// [`Self::telemetry`]), its settings checked in every telemetry mode.
     fn build(&self) -> Result<(Config, LogLevel), Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
@@ -189,8 +192,45 @@ impl Resolver<'_> {
         let log_level = self
             .enumeration(registry::LOG_LEVEL, choices::LOG_LEVEL)
             .unwrap_or_default();
-        let source = self.source();
         let http = (transport == Transport::Http).then(|| self.http());
+        let (telemetry, telemetry_errors) = self.telemetry();
+        let entries = self.settings.entries();
+        let mut diagnostics = Vec::new();
+        let sources = if entries.is_empty() {
+            vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)]
+        } else {
+            entries
+                .iter()
+                .map(|(id, settings)| Resolver { settings, ..*self }.serve(id, &mut diagnostics))
+                .collect()
+        };
+
+        let config = Config {
+            transport,
+            sources,
+            http,
+            telemetry,
+        };
+        let mut validated = validate::config(&config).err().unwrap_or_default();
+        validated.extend(diagnostics);
+        for diagnostic in &mut validated {
+            match entries.iter().find(|(id, _)| diagnostic.entry.as_ref() == Some(id)) {
+                Some((_, settings)) => diagnostic.attach_sources(settings.sources()),
+                // Without `sources:`, problems name no entry.
+                None => diagnostic.entry = None,
+            }
+        }
+        validated.extend(telemetry_errors);
+        if !validated.is_empty() {
+            return Err(validated);
+        }
+        Ok((config, log_level))
+    }
+
+    /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
+    fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
+        let start = diagnostics.len();
+        let source = self.source();
         let operator = self
             .enumeration(registry::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
             .unwrap_or(privacy::Config::DEFAULT_OPERATOR);
@@ -202,64 +242,49 @@ impl Resolver<'_> {
             .enumeration(registry::PRIVACY_MODE, choices::PRIVACY_MODE)
             .unwrap_or(privacy::Mode::DEFAULT);
         let categories = self.enum_list(registry::PRIVACY_CATEGORIES, choices::PRIVACY_CATEGORY);
-        let mut category_errors = Vec::new();
         if let Some(list) = &categories {
             if list.is_empty() {
-                category_errors.push(
+                diagnostics.push(
                     Diagnostic::new(ConfigError::EmptyList(registry::PRIVACY_CATEGORIES.path))
                         .involving(&[registry::PRIVACY_CATEGORIES]),
                 );
             }
-            category_errors.extend(duplicates(registry::PRIVACY_CATEGORIES, list));
+            diagnostics.extend(duplicates(registry::PRIVACY_CATEGORIES, list));
         }
         let privacy = (mode != privacy::Mode::None).then(|| self.privacy(mode, operator, categories, column_rules));
-        let key_error = self.string(registry::PRIVACY_KEY).and_then(|key| {
-            if key.trim().is_empty() {
-                Some(ConfigError::EmptyPrivacyKey)
-            } else if key.len() < privacy::Config::MIN_KEY_BYTES {
-                Some(ConfigError::PrivacyKeyTooShort(key.len()))
-            } else {
-                None
-            }
-        });
         let ssh_set: Vec<Setting> = SETTINGS
             .iter()
             .copied()
             .filter(|setting| setting.path.starts_with("ssh.") && self.is_set(*setting))
             .collect();
         let ssh = ssh_set.contains(&registry::SSH_HOST).then(|| self.ssh());
-        let missing_ssh_host = ssh.is_none() && !ssh_set.is_empty();
-        let (telemetry, telemetry_errors) = self.telemetry();
-
-        let config = Config {
-            transport,
-            sources: vec![dbmcp_types::Source {
-                id: dbmcp_types::Source::DEFAULT_ID.to_owned(),
-                source,
-                privacy,
-                ssh,
-            }],
-            http,
-            telemetry,
-        };
-        let mut diagnostics = validate::config(&config).err().unwrap_or_default();
-        diagnostics.extend(category_errors);
-        if missing_ssh_host {
+        if ssh.is_none() && !ssh_set.is_empty() {
             diagnostics.push(
                 Diagnostic::new(ConfigError::MissingSshHost)
                     .involving(&ssh_set)
                     .missing(&[registry::SSH_HOST]),
             );
         }
-        if let Some(error) = key_error {
-            diagnostics.push(Diagnostic::new(error).involving(&[registry::PRIVACY_KEY]));
+        if let Some(key) = self.string(registry::PRIVACY_KEY) {
+            let error = if key.trim().is_empty() {
+                Some(ConfigError::EmptyPrivacyKey)
+            } else if key.len() < privacy::Config::MIN_KEY_BYTES {
+                Some(ConfigError::PrivacyKeyTooShort(key.len()))
+            } else {
+                None
+            };
+            diagnostics.extend(error.map(|error| Diagnostic::new(error).involving(&[registry::PRIVACY_KEY])));
         }
         diagnostics.extend(rule_errors);
-        diagnostics.extend(telemetry_errors);
-        if !diagnostics.is_empty() {
-            return Err(diagnostics);
+        for diagnostic in &mut diagnostics[start..] {
+            diagnostic.entry = Some(id.to_owned());
         }
-        Ok((config, log_level))
+        dbmcp_types::Source {
+            id: id.to_owned(),
+            source,
+            privacy,
+            ssh,
+        }
     }
 
     fn source(&self) -> source::Config {
@@ -609,6 +634,197 @@ mod tests {
             Some(privacy::Mode::Rules)
         );
         assert_eq!(only.ssh.as_ref().map(|ssh| ssh.host.as_str()), Some("bastion"));
+    }
+
+    #[test]
+    fn sources_serve_each_entry_in_order_filled_from_root() {
+        let loaded = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "source:\n  host: db.internal\n  user: app\nsources:\n  sales:\n    source:\n      host: sales.internal\n  hr: {}\n",
+            )
+            .ok();
+        let ids: Vec<&str> = loaded.config.sources.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["sales", "hr"]);
+        let [sales, hr] = loaded.config.sources.as_slice() else {
+            unreachable!("two sources");
+        };
+        assert_eq!(sales.source.host, "sales.internal");
+        assert_eq!(sales.source.user, "app");
+        assert_eq!(hr.source.host, "db.internal");
+        assert_eq!(hr.source.user, "app");
+    }
+
+    #[test]
+    fn entry_problems_name_the_entry_and_the_origin_of_the_value() {
+        let fixture = Fixture::new().env("DBMCP_SSH_PASSWORD", "pw").config(
+            "dbmcp.yaml",
+            "ssh:\n  host: bastion\nsources:\n  sales:\n    ssh:\n      user: ops\n  hr:\n    source:\n      backend: sqlite\n      password: s3cret\n",
+        );
+        let path = fixture.dir.path().join("dbmcp.yaml").display().to_string();
+        let message = fixture.err();
+        assert_eq!(
+            message,
+            format!(
+                "configuration validation failed:\n  \
+                 - sources.hr.source.database (file path) is required for sqlite; \
+                 set sources.hr.source.database in the config file (from {path}:9:16)\n  \
+                 - sources.hr.ssh.host: not supported with the sqlite backend \
+                 (sources.hr.ssh.host from {path}:2:9; sources.hr.source.backend from {path}:9:16)\n  \
+                 - sources.hr.ssh.user is required when ssh.host is set; \
+                 set sources.hr.ssh.user in the config file (from {path}:2:9)"
+            )
+        );
+        assert!(!message.contains("s3cret") && !message.contains("bastion"), "{message}");
+    }
+
+    #[test]
+    fn an_entry_value_beats_the_root_from_any_layer() {
+        let loaded = Fixture::new()
+            .env("DBMCP_SOURCE_READONLY", "true")
+            .env("DBMCP_SOURCE_PORT", "5433")
+            .env_file(".env", "DBMCP_PRIVACY_MODE=full\n")
+            .config(
+                "dbmcp.yaml",
+                "sources:\n  sales:\n    source:\n      readonly: false\n    privacy:\n      mode: rules\n  hr: {}\n",
+            )
+            .ok();
+        let [sales, hr] = loaded.config.sources.as_slice() else {
+            unreachable!("two sources");
+        };
+        assert!(!sales.source.readonly && hr.source.readonly);
+        assert_eq!((sales.source.port, hr.source.port), (5433, 5433));
+        let mode = |entry: &dbmcp_types::Source| entry.privacy.as_ref().map(|privacy| privacy.mode);
+        assert_eq!(mode(sales), Some(privacy::Mode::Rules));
+        assert_eq!(mode(hr), Some(privacy::Mode::Full));
+    }
+
+    #[test]
+    fn entries_layer_across_files_and_null_lets_the_root_through() {
+        let loaded = Fixture::new()
+            .config(
+                "base.yaml",
+                "source:\n  host: root.internal\n  user: app\nsources:\n  sales:\n    source:\n      host: sales.internal\n      user: sales\n",
+            )
+            .config(
+                "late.yaml",
+                "sources:\n  sales:\n    source:\n      user: ~\n      password: later\n  hr:\n",
+            )
+            .ok();
+        let ids: Vec<&str> = loaded.config.sources.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["sales", "hr"]);
+        let [sales, hr] = loaded.config.sources.as_slice() else {
+            unreachable!("two sources");
+        };
+        assert_eq!(sales.source.host, "sales.internal");
+        assert_eq!(sales.source.user, "sales");
+        assert_eq!(
+            sales
+                .source
+                .password
+                .as_ref()
+                .map(|password| password.expose_secret().to_owned()),
+            Some("later".to_owned())
+        );
+        assert_eq!(hr.source.host, "root.internal");
+    }
+
+    #[test]
+    fn entry_lists_and_rules_replace_the_root_whole() {
+        let loaded = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "source:\n  backend: postgres\n  database: shop\nprivacy:\n  categories: [contact, financial]\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
+                 sources:\n  sales:\n    privacy:\n      categories: [network]\n      rules:\n        phones:\n          columns: [users.phone]\n          entity: PHONE_NUMBER\n  hr: {}\n",
+            )
+            .ok();
+        let [sales, hr] = loaded.config.sources.as_slice() else {
+            unreachable!("two sources");
+        };
+        let privacy = |entry: &dbmcp_types::Source| entry.privacy.clone().expect("privacy on");
+        assert_eq!(privacy(sales).categories, Some(vec![privacy::Category::Network]));
+        assert_eq!(
+            privacy(hr).categories,
+            Some(vec![privacy::Category::Contact, privacy::Category::Financial])
+        );
+        let names = |entry: &dbmcp_types::Source| -> Vec<String> {
+            privacy(entry).rules.iter().map(|rule| rule.name.clone()).collect()
+        };
+        assert_eq!(names(sales), ["phones"]);
+        assert_eq!(names(hr), ["emails"]);
+    }
+
+    #[test]
+    fn entries_interpolate_and_take_the_root_model_and_no_key() {
+        let fixture = Fixture::new()
+            .env("SALES_DB_PASSWORD", "from-env")
+            .config(
+                "dbmcp.yaml",
+                "privacy:\n  model: models/ner\nsources:\n  sales:\n    source:\n      password: ${SALES_DB_PASSWORD}\n  hr: {}\n",
+            );
+        let model = fixture.dir.path().join("models/ner");
+        let loaded = fixture.ok();
+        let [sales, hr] = loaded.config.sources.as_slice() else {
+            unreachable!("two sources");
+        };
+        assert_eq!(
+            sales
+                .source
+                .password
+                .as_ref()
+                .map(|password| password.expose_secret().to_owned()),
+            Some("from-env".to_owned())
+        );
+        assert!(hr.source.password.is_none());
+        for entry in [sales, hr] {
+            let privacy = entry.privacy.as_ref().expect("privacy on");
+            assert_eq!(privacy.model.as_deref(), Some(model.as_path()), "{}", entry.id);
+            // Unset: the process draws one random key shared by every source.
+            assert!(privacy.key.is_none(), "{}", entry.id);
+        }
+    }
+
+    #[test]
+    fn entry_rules_resolve_per_entry_and_stop_the_load_under_none() {
+        let fixture = Fixture::new().env("DBMCP_PRIVACY_MODE", "none").config(
+            "dbmcp.yaml",
+            "source:\n  backend: postgres\nprivacy:\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
+             sources:\n  sales:\n    source:\n      database: shop\n  hr: {}\n",
+        );
+        let path = fixture.dir.path().join("dbmcp.yaml").display().to_string();
+        assert_eq!(
+            fixture.err(),
+            format!(
+                "configuration validation failed:\n  \
+                 - sources.hr.privacy.rules: emails: columns: item 0: a key without its database requires \
+                 source.database on postgres; set sources.hr.source.database in the config file \
+                 (sources.hr.privacy.rules from {path}:5:5; sources.hr.source.backend from {path}:2:12)"
+            )
+        );
+    }
+
+    #[test]
+    fn source_ids_are_checked_at_their_key() {
+        let long = "a".repeat(32);
+        for id in ["a", "0", "a-b", "sales-2", "default", long.as_str()] {
+            let yaml = format!("sources:\n  {id}:\n    source:\n      backend: postgres\n");
+            let loaded = Fixture::new().config("dbmcp.yaml", &yaml).ok();
+            assert_eq!(loaded.config.sources[0].id, id);
+        }
+        let too_long = "a".repeat(33);
+        for id in ["Sales", "a_b", "-a", "a-", "a.b", "\"\"", too_long.as_str()] {
+            let fixture = Fixture::new().config("dbmcp.yaml", &format!("sources:\n  ok: {{}}\n  {id}: {{}}\n"));
+            let path = fixture.dir.path().join("dbmcp.yaml").display().to_string();
+            let shown = id.trim_matches('"');
+            assert_eq!(
+                fixture.err(),
+                format!(
+                    "invalid settings:\n  - {path}:3:3: sources.{shown}: source id must be 1 to 32 characters \
+                     of a-z, 0-9 and -, starting and ending with a letter or digit"
+                ),
+                "{id}"
+            );
+        }
     }
 
     #[test]

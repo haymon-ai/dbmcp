@@ -3,7 +3,7 @@ title: YAML format
 description: Structure of the dbmcp YAML config file, with an annotated example
 ---
 
-The config file is a YAML mapping. Top-level keys are `transport` and `log_level`, plus the sections `source`, `http`, `privacy`, `ssh`, and `telemetry`. Every key is the YAML key listed in [Configuration](/configuration).
+The config file is a YAML mapping. Top-level keys are `transport` and `log_level`, plus the sections `source`, `http`, `privacy`, `ssh`, and `telemetry`, and the `sources` map of [multiple sources](/features/multiple-sources), whose entries hold `source`, `privacy` (without `model`), and `ssh`. Every key is the YAML key listed in [Configuration](/configuration).
 
 - **Keys** are snake_case and strict: an unknown key is an error that names the file, line, and column, plus the keys accepted at that level.
 - **Enum values** are kebab-case and case-sensitive (`backend: postgres`, `strict_host_key_checking: accept-new`).

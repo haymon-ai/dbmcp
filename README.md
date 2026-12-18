@@ -26,6 +26,7 @@ Works with MySQL, MariaDB, PostgreSQL, and SQLite.
 - **Transports** — stdio (for Claude Desktop, Cursor) and HTTP (for remote/multi-client)
 - **Layered config** — `DBMCP_*` environment variables, an env file, and an optional YAML config file with `${}` interpolation, with sensible defaults per backend
 - **SSH tunnel** — reach MySQL/MariaDB/PostgreSQL through an SSH bastion with an embedded client: password or key auth, `known_hosts` verification, automatic reconnect
+- **Multiple sources** — serve several databases from one process, each with its own backend, read-only mode, privacy settings, and SSH tunnel. See [Multiple sources](https://dbmcp.haymon.ai/features/multiple-sources)
 
 ## Install 📦
 
@@ -213,7 +214,7 @@ The SSH tunnel is MySQL/MariaDB/PostgreSQL only and uses an embedded SSH client 
 
 ## MCP Tools 🧩
 
-Four tools on every backend. Clients prefix the server name (for example `mcp__dbmcp__read` in Claude Code). See [Tools](https://dbmcp.haymon.ai/tools) for the full reference.
+Four tools on every backend. Clients prefix the server name (for example `mcp__dbmcp__read` in Claude Code). With two or more [sources](https://dbmcp.haymon.ai/features/multiple-sources), every tool name starts with its source id (`sales_read`). See [Tools](https://dbmcp.haymon.ai/tools) for the full reference.
 
 ### objects
 

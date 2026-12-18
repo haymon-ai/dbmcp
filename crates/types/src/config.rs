@@ -14,7 +14,7 @@ pub struct Config {
     /// MCP transport the server runs on.
     pub transport: Transport,
 
-    /// The sources to serve; the loader fills exactly one, [`Source::DEFAULT_ID`].
+    /// One per `sources:` entry in config order, or [`Source::DEFAULT_ID`]; never empty.
     pub sources: Vec<Source>,
 
     /// HTTP transport settings (present only when the HTTP transport is selected).
@@ -26,8 +26,8 @@ pub struct Config {
 
 /// One source to serve: its connection, privacy, and SSH settings.
 ///
-/// Privacy config is present only when `privacy.mode` / `DBMCP_PRIVACY_MODE`
-/// is not `none`; SSH config only when `ssh.host` / `DBMCP_SSH_HOST` is set.
+/// Privacy config is present only when the source's `privacy.mode` is not
+/// `none`; SSH config only when its `ssh.host` is set.
 #[derive(Clone, Debug)]
 pub struct Source {
     /// Names the source; unique within [`Config::sources`].
@@ -44,6 +44,6 @@ pub struct Source {
 }
 
 impl Source {
-    /// Id of the loader's one source.
+    /// Id of the one source the loader builds from the root without `sources:`.
     pub const DEFAULT_ID: &str = "default";
 }

@@ -144,7 +144,7 @@ CI automatically runs on every push and pull request:
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
 3. `cargo clippy --workspace --tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit tests and `crates/privacy/tests` on Linux, Windows, and macOS (Windows and macOS select the database-free targets by name: add a new `crates/*/tests` file to both jobs' lists)
+4. `cargo nextest run --workspace` — unit tests, `crates/privacy/tests` and `tests/sources.rs` on Linux, Windows, and macOS (Windows and macOS select the database-free targets by name: add a new `crates/*/tests` file to both jobs' lists)
 5. `cargo test --doc --workspace` — doc tests
 6. Integration tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 

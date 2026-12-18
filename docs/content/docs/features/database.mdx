@@ -3,6 +3,8 @@ title: Database connection
 description: Connect dbmcp to MySQL, MariaDB, PostgreSQL, or SQLite
 ---
 
+These settings configure one source. To serve several databases from one process, list them under `sources:`; see [Multiple sources](/features/multiple-sources).
+
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
 | `source.backend` | `DBMCP_SOURCE_BACKEND` | enum | `mysql` | Database backend: `mysql`, `mariadb`, `postgres`, `sqlite` |

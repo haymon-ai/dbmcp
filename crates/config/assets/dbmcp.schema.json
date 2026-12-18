@@ -526,6 +526,39 @@
         }
       }
     },
+    "sources": {
+      "description": "Sources to serve, keyed by id. Each entry's unset settings are filled from the root source, privacy and ssh sections; without sources, the root is served as source default.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "description": "One source: its own source, privacy and ssh settings.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "$ref": "#/properties/source"
+          },
+          "privacy": {
+            "$ref": "#/properties/privacy",
+            "properties": {
+              "model": false
+            }
+          },
+          "ssh": {
+            "$ref": "#/properties/ssh"
+          }
+        }
+      }
+    },
     "telemetry": {
       "description": "Usage metrics over OTLP/HTTP: to a collector, printed to stderr, or off.",
       "type": [
