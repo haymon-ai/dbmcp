@@ -41,6 +41,16 @@ failed to interpolate config file /srv/dbmcp/dbmcp.yaml:
   - /srv/dbmcp/dbmcp.yaml:2:13: source.password: required variable DB_PASSWORD is missing a value: set DB_PASSWORD
 ```
 
+With [multiple sources](/features/multiple-sources), a problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key. The source of the value is where it came from: the entry, or the root setting or env var that filled it:
+
+```text
+$ dbmcp --config-file /srv/dbmcp/dbmcp.yaml
+configuration validation failed:
+  - sources.hr.source.database (file path) is required for sqlite; set sources.hr.source.database in the config file (from /srv/dbmcp/dbmcp.yaml:9:16)
+```
+
+A source that fails after loading, such as its SSH tunnel, is named in the problem: `` source `hr`: `` before the cause, on stderr and in the client's copy. With one source, no source is named.
+
 A removed per-setting flag is rejected by the argument parser with exit code 2 (`error: unexpected argument '--db-backend' found`). See [Migrating from CLI flags](/configuration#migrating-from-cli-flags) for the variable that replaces each flag.
 
 ## What your MCP client shows

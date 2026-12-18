@@ -4,6 +4,7 @@
     "transports",
     "health-probes",
     "database",
+    "multiple-sources",
     "query-timeouts",
     "pagination",
     "ssh-tunnel"

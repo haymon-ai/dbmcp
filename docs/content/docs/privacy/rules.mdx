@@ -21,6 +21,8 @@ The guarantees on this page hold only on [Supported versions](/supported-version
 
 `privacy.rules` exists only in config files. Rules apply under the `rules` and `full` [modes](/privacy#modes). Under `none` they are ignored but still validated: keys, repeats, and `source.database` problems stop startup in every mode. The last config file that sets `privacy.rules` wins it whole: rules from different files never merge, `null` leaves an earlier file's rules in place, and `{}` clears them.
 
+With [multiple sources](/features/multiple-sources), each source has its own rules under `sources.<id>.privacy.rules`, checked against its own backend and `source.database`. A source that sets no rules takes the root's; one that sets rules replaces the root's whole, so copy a root rule into the entry to keep it. Rules of one source never apply to another.
+
 Under `rules`, nothing else is detected: other cells and error messages come back as the database returned them, apart from withheld errors. Refusals and withheld errors work as under `full`.
 
 ```yaml

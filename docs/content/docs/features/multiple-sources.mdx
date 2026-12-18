@@ -1,0 +1,106 @@
+---
+title: Multiple sources
+description: Serve several databases from one dbmcp process
+---
+
+One <Dbmcp /> process can serve several databases. Each one is a **source**: it keeps its own backend, [read-only mode](/security/read-only), [privacy settings](/privacy) and [SSH tunnel](/features/ssh-tunnel), and the model reaches it through its own tools.
+
+Without `sources:`, <Dbmcp /> serves one source from the root `source`, `privacy` and `ssh` sections, exactly as before.
+
+## Declaring sources
+
+List the sources under `sources:` in a [config file](/configuration/config-files), keyed by id. Each entry takes the `source`, `privacy` and `ssh` sections:
+
+```yaml
+sources:
+  shop:
+    source:
+      backend: mysql
+      host: shop-db.internal
+      user: reader
+      password: ${SHOP_DB_PASSWORD}
+      database: shop
+  crm:
+    source:
+      backend: postgres
+      host: 10.0.0.12
+      user: crm_app
+      password: ${CRM_DB_PASSWORD}
+      database: crm
+      readonly: false
+    ssh:
+      host: bastion.example.com
+      user: deploy
+      key: ~/.ssh/id_ed25519
+```
+
+- **Ids** are 1 to 32 characters of `a-z`, `0-9` and `-`, starting and ending with a letter or digit. `default` is an ordinary id. A bad id stops startup at its `file:line`.
+- **Order** is the order of the file: tools and server instructions list the sources in it.
+- **At least one** entry: `sources: {}` stops startup.
+- **The root is a template.** With `sources:`, the root `source`, `privacy` and `ssh` sections are never served on their own; they only fill the entries (see below).
+- Entries are YAML only: no env var sets a value inside an entry. `transport`, `http`, `telemetry` and `log_level` stay at the root; inside an entry they are an error.
+
+Several config files layer per setting as usual: a later file can set `sources.crm.source.password` and keep everything else. A key under `sources:` declares its source even when its value is empty (`hr:` or `hr: {}`).
+
+## Shared settings
+
+Every setting an entry leaves unset takes the root's value, from any layer: the root `source`, `privacy` and `ssh` sections, the `DBMCP_*` env vars, env files, and defaults. Put what every source shares at the root and what differs in the entries:
+
+```yaml
+source:
+  user: reader          # every source connects as reader
+privacy:
+  mode: rules           # and masks by its rules
+sources:
+  shop:
+    source:
+      backend: mysql
+      database: shop
+  crm:
+    source:
+      backend: postgres
+      database: crm
+      user: crm_app     # crm alone connects as crm_app
+```
+
+- **An entry value wins** over the root from any layer. An env var is a default, not a lock: `DBMCP_SOURCE_READONLY=true` does not override an entry's `readonly: false`.
+- **No opt-out.** An entry cannot unset an inherited value: a `null` in an entry is a no-op, as everywhere else. Keep a setting out of the root when only some sources want it.
+- **Lists replace**: an entry's `privacy.categories` replaces the root's list.
+- **`privacy.rules` is one setting**: an entry that sets rules replaces the root's rules whole. Copy a root rule into the entry to keep it. See [column rules](/privacy/rules).
+- **`privacy.model` is root-only**: one NER model serves every source that runs privacy mode `full`; inside an entry it is an error.
+- **`ssh.local_port`**, when set, must differ between sources; unset, each tunnel takes a free port.
+
+Each filled source is then checked like a single source: a problem names the entry and where its value came from, never the value itself. See [Errors](/configuration/errors).
+
+## Secrets
+
+Write an entry's secrets as [`${VAR}`](/configuration/interpolation) and set the variables in the environment or an [env file](/configuration/env-files):
+
+```yaml
+sources:
+  shop:
+    source:
+      password: ${SHOP_DB_PASSWORD}
+    privacy:
+      key: ${SHOP_PRIVACY_KEY}
+```
+
+> **Warning**: root secrets fill every source that sets none of its own, also a source on another host. A `DBMCP_SOURCE_PASSWORD` or root `source.password` is sent to every database that sets no `password`; the same holds for `ssh.password`, `ssh.key` and `privacy.key`. Give each source its own secret when the sources do not share one.
+
+An unset `privacy.key` draws one random key per process, shared by every source: the same value gets the same `hash` token in every source. A source with its own `privacy.key` gets its own tokens.
+
+## Tool names
+
+With one source, the tools keep their names: `read`, `objects`, `explain`, `write`.
+
+With two or more, every tool name starts with its source id and `_`, the first source included: `shop_read`, `shop_objects`, `crm_read`, `crm_write`. Each tool's title ends with ` (id)` and its description starts with the source and its backend. Each source offers only its own tools: `write` only on a writable source, the `database` parameter only on a source without a pinned `source.database`.
+
+> **Warning**: adding a second source renames every tool. Allow rules and prompts that name a tool must follow: in Claude Code, `mcp__dbmcp__read` becomes `mcp__dbmcp__shop_read`. Allow `mcp__dbmcp__*` for every source, or `mcp__dbmcp__shop_*` for one.
+
+Each source adds four or five tools and about 1,000 tokens of tool descriptions. Some clients cap the tool count: VS Code allows 128 tools including its built-ins, about 32 sources.
+
+## Startup and readiness
+
+- **Any source failing to start stops <Dbmcp />.** Its privacy setup and its SSH tunnel start in config order; the first failure stops the start and names the source (`` source `crm`: ``).
+- **A database that is down does not stop the start.** Connections open on first use, so only that source's tool calls fail.
+- **[`/readyz`](/features/health-probes) answers `200` only when every source answers.** One shared database that is down makes every replica not ready; probe [`/healthz`](/features/health-probes) instead to keep replicas in service while one source is down.
