@@ -1,7 +1,6 @@
 //! The privacy state a backend runs with, built once at startup.
 //!
-//! [`Privacy::from_config`] is the only fallible step: it fails when the
-//! [`Process`] state was not built for its config.
+//! [`Privacy::from_config`] is the only fallible step.
 
 use dbmcp_privacy::{Process, RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
@@ -23,7 +22,7 @@ enum State {
 }
 
 impl Privacy {
-    /// Builds the redactor over `process` and keeps the section when it has column rules.
+    /// Builds the redactor and keeps the section when it has column rules.
     ///
     /// # Errors
     ///
@@ -130,7 +129,6 @@ mod tests {
         }
     }
 
-    /// The privacy state `config` builds over its own process state.
     fn build(config: Option<&privacy::Config>) -> Result<Privacy, RedactorInitError> {
         Privacy::from_config(config, &Process::from_configs(config)?)
     }

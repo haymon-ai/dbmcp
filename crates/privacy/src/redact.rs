@@ -138,19 +138,15 @@ impl Redactor {
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
     ///
-    /// The `hash` operator is keyed from `cfg.key`, or, when unset, from
-    /// `process`'s random key (one per process, so tokens match across
-    /// redactors, change on restart and differ across replicas). Column rules
-    /// hash under a key derived from it for rules only, so their tokens never
-    /// equal global detection's. A set `model` runs `process`'s NER model.
+    /// The `hash` operator is keyed from `cfg.key`, else from `process`'s
+    /// random key. Column rules hash under a key derived from it for rules
+    /// only, so their tokens never equal global detection's.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::Unshared`] when `process` was built
-    /// without `cfg`: `cfg` sets no key and `process` drew none, or `full`
-    /// sets a model `process` did not load from that path. Startup must
-    /// abort — the redactor is fail-closed and never degrades to regex-only
-    /// when NER was requested.
+    /// Returns [`RedactorInitError::Unshared`] when `process` was not built
+    /// from `cfg` (no key drawn, or no model loaded from `cfg.model`).
+    /// Startup must abort: the redactor never runs degraded.
     pub fn from_config(cfg: Option<&privacy::Config>, process: &Process) -> Result<Option<Self>, RedactorInitError> {
         let Some(cfg) = cfg else {
             return Ok(None);
@@ -457,17 +453,18 @@ pub(crate) fn log_redactions(stats: &RedactionStats, row_count: Option<usize>) {
     }
 }
 
-/// Attaches the process's NER model when `cfg` sets one; fails closed without it.
+/// Returns the model path `cfg` runs: `full`, a model set, and an NER entity in its categories.
+pub(crate) fn ner_model(cfg: &privacy::Config) -> Option<&std::path::Path> {
+    let needed = cfg.mode == privacy::Mode::Full && !allowed_ner_entities(cfg).is_empty();
+    cfg.model.as_deref().filter(|_| needed)
+}
+
+/// Attaches the process's NER model when `cfg` needs one; fails closed without it.
 fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config, process: &Process) -> Result<(), RedactorInitError> {
-    let Some(path) = cfg.model.as_deref() else {
+    let Some(path) = ner_model(cfg) else {
         return Ok(());
     };
-    // NER respects the category filter via each entity's category. When the
-    // category subset selects none of the NER entities, no model is needed.
     let allowed = allowed_ner_entities(cfg);
-    if allowed.is_empty() {
-        return Ok(());
-    }
     let model = process.model(path).ok_or(RedactorInitError::Unshared)?;
     let threshold = crate::Score::from_static(privacy::Config::DEFAULT_NER_THRESHOLD);
     let mut engine = crate::ner::NerEngine::new(Arc::clone(model), threshold);
@@ -488,7 +485,7 @@ fn ner_entity_category(entity: Entity) -> Option<privacy::Category> {
 /// Resolves the NER entities permitted by the category filter.
 ///
 /// An unset category subset means all NER entities apply.
-pub(crate) fn allowed_ner_entities(cfg: &privacy::Config) -> Vec<Entity> {
+fn allowed_ner_entities(cfg: &privacy::Config) -> Vec<Entity> {
     let selected = cfg.categories.as_ref();
     crate::ner::NER_ENTITIES
         .iter()
@@ -641,7 +638,6 @@ mod tests {
         build_in(cfg, &process)
     }
 
-    /// Builds the redactor of `cfg` over the shared state `process`.
     fn build_in(cfg: &privacy::Config, process: &Process) -> Redactor {
         Redactor::from_config(Some(cfg), process)
             .expect("config ok")

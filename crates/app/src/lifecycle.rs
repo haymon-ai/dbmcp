@@ -57,7 +57,6 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     let [source] = config.sources.as_slice() else {
         return fail(config, telemetry, ErrorKind::Sources(config.sources.len())).await;
     };
-    // One state for every source: one random key, one model load.
     let process = match Process::from_configs(config.sources.iter().filter_map(|source| source.privacy.as_ref())) {
         Ok(process) => process,
         Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,

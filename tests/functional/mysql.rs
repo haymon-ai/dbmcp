@@ -24,7 +24,6 @@ use rmcp::model::ErrorData;
 use serde_json::Value;
 use std::assert_matches;
 
-/// The source's privacy state, built over its own process state.
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     let process = Process::from_configs(config).expect("process state");
     Privacy::from_config(config, &process).expect("privacy builds")

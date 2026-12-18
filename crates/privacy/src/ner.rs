@@ -120,8 +120,6 @@ fn span_to_result(span: dbmcp_ner::Span<Entity>) -> Option<RecognizerResult> {
 }
 
 /// A loaded NER model with dbmcp's threshold and category filter.
-///
-/// The model is shared: every engine of one [`crate::Process`] wraps the same one.
 #[derive(Debug)]
 pub struct NerEngine {
     model: Arc<dbmcp_ner::Model>,
@@ -129,12 +127,7 @@ pub struct NerEngine {
     allowed: Vec<Entity>,
 }
 
-/// Loads a model from `model_dir` (`config.json`, `tokenizer.json`, `model.onnx`).
-///
-/// # Errors
-///
-/// Returns [`NerError::Load`] when the model fails to load or exposes no
-/// supported NER label.
+/// Loads the model [`NerEngine::load`] wraps; see there for its errors.
 pub(crate) fn load_model(model_dir: &Path) -> Result<Arc<dbmcp_ner::Model>, NerError> {
     let model = dbmcp_ner::Model::load(model_dir)?;
     if !model.label_cores().any(|core| entity_for_core(core).is_some()) {

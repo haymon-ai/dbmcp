@@ -14,8 +14,7 @@ use crate::error::ErrorKind;
 
 /// Builds one source's mount: privacy, mode and SSH tunnel.
 ///
-/// Privacy (the source's redactor over the shared `process` state) is built
-/// before the tunnel, so a privacy failure stops first.
+/// Privacy is built before the tunnel, so a privacy failure stops first.
 /// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
 /// The tunnel, if any, must outlive the mount: its pools connect through it.
 ///
@@ -162,7 +161,7 @@ mod tests {
 
     #[tokio::test]
     async fn privacy_fails_before_the_tunnel_starts() {
-        // A process state built without this config: the redactor finds no key.
+        // Built without the privacy config below: fails as `Unshared`.
         let process = Process::from_configs([]).expect("process state");
         // No credentials: starting this tunnel would fail as SSH.
         let ssh = ssh::Config {
