@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// Errors that surface when constructing a `Pattern` or [`crate::Score`].
+/// Errors that surface when constructing a [`crate::Score`] or a recognizer regex.
 #[derive(Debug, Error)]
 pub enum PatternError {
     /// `fancy-regex`-engine compile error.

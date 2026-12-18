@@ -2,8 +2,6 @@
 
 use super::{Recognizer, can, deu, eur, gbr, generic, usa};
 
-/// Return all built-in recognizers in registration order.
-///
 /// Order is load-bearing for overlap tie-breaks. The AWS-secret leg of
 /// `API_KEY` ships as a separate keyword-context recognizer that shares the
 /// `API_KEY` entity type but has a different validator profile.

@@ -31,11 +31,7 @@ impl fmt::Debug for Pattern {
 }
 
 impl Pattern {
-    /// Build a pattern.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PatternError::InvalidRegex`] when the source fails to compile.
+    /// Build a pattern; errs with [`PatternError::InvalidRegex`] when the source fails to compile.
     pub fn new(
         name: impl Into<Cow<'static, str>>,
         regex_src: impl AsRef<str>,

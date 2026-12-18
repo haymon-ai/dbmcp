@@ -38,11 +38,7 @@ pub struct Recognizer {
 }
 
 impl Recognizer {
-    /// Build a recognizer for `entity_type`. Defaults: name `"<Entity>Recognizer"`, no validator.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RecognizerError::EmptyPatternList`] when `regexes` is empty.
+    /// Build a recognizer for `entity_type` (name `"<Entity>Recognizer"`, no validator); errs on empty `regexes`.
     pub(crate) fn new(entity_type: Entity, regexes: Vec<Pattern>) -> Result<Self, RecognizerError> {
         if regexes.is_empty() {
             return Err(RecognizerError::EmptyPatternList);
