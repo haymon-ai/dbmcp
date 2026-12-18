@@ -1,6 +1,6 @@
 Return the execution plan of one SQL statement as JSON (EXPLAIN FORMAT=JSON), to find out why a query is slow or whether an index would help.
 
-Use this instead of running EXPLAIN through `read`. To run a query use `read`<% if !mode.readonly { %>; to change data use `write`<% } %>. To see a table's columns and indexes use `objects`.
+Use this instead of running EXPLAIN through `<%= prefix %>read`. To run a query use `<%= prefix %>read`<% if !mode.readonly { %>; to change data use `<%= prefix %>write`<% } %>. To see a table's columns and indexes use `<%= prefix %>objects`.
 
 Limits:
 - One statement per call.

@@ -776,7 +776,7 @@ fn other_explain_of_ruled_relation_points_to_explain_query() {
     assert_eq!(rejection.gate(), privacy::Gate::Explain);
     assert_eq!(
         rejection.to_string(),
-        "column policy: EXPLAIN touches ruled relation \"public.users\"; use the explain tool"
+        "column policy: EXPLAIN touches ruled relation \"public.users\"; use this source's explain tool"
     );
 }
 

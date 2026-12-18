@@ -1,6 +1,6 @@
 Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.
 
-For SELECT or PRAGMA reads use `read`. For plans use `explain`.
+For SELECT or PRAGMA reads use `<%= prefix %>read`. For plans use `<%= prefix %>explain`.
 
 Limits:
 - One statement per call.

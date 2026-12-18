@@ -6372,7 +6372,7 @@ async fn column_rules_refuse_read_query_explain_of_ruled_relations_in_other_form
         "EXPLAIN FORMAT=TREE SELECT email FROM users",
     ] {
         let error = ruled_refusal(&source, query).await;
-        assert!(error.contains("use the explain tool"), "{query}: {error}");
+        assert!(error.contains("use this source's explain tool"), "{query}: {error}");
     }
     let error = ruled_refusal(&source, "EXPLAIN ANALYZE SELECT email FROM users").await;
     assert!(error.contains("explain without ANALYZE"), "{error}");

@@ -1,10 +1,10 @@
-List the tables, views, materialized views, triggers, functions or procedures in the `public` schema<% if !mode.pinned { %>, or the databases on the server<% } %>: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `read`.
+List the tables, views, materialized views, triggers, functions or procedures in the `public` schema<% if !mode.pinned { %>, or the databases on the server<% } %>: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `<%= prefix %>read`.
 
 Examples:
-- objects() → table names
-- objects(search="orders", detail="full") → columns, keys, indexes
-- objects(kind="trigger") → trigger names
-<% if !mode.pinned { %>- objects(kind="database") → databases on the server
+- <%= prefix %>objects() → table names
+- <%= prefix %>objects(search="orders", detail="full") → columns, keys, indexes
+- <%= prefix %>objects(kind="trigger") → trigger names
+<% if !mode.pinned { %>- <%= prefix %>objects(kind="database") → databases on the server
 <% } %>
 Metadata per kind with detail="full":
 - table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.
