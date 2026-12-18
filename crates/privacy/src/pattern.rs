@@ -75,12 +75,6 @@ impl Pattern {
         self.name.clone()
     }
 
-    /// Regex source (the string the pattern was constructed with).
-    #[must_use]
-    pub fn regex(&self) -> &str {
-        self.compiled.as_str()
-    }
-
     /// Base confidence score, before any validator promotion.
     #[must_use]
     pub fn score(&self) -> Score {

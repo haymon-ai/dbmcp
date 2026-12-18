@@ -1,6 +1,6 @@
 //! Validator outcome enum.
 
-/// Outcome of running a [`crate::validators::Validator`] on a candidate match.
+/// Outcome of running a recognizer's checksum or shape validator on a candidate match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationOutcome {
     /// Validator confirmed the candidate; promote to `MAX_SCORE`.

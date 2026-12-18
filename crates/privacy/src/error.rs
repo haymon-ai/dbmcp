@@ -16,9 +16,9 @@ pub enum PatternError {
     },
 }
 
-/// Errors that surface when constructing a [`crate::recognizers::Recognizer`].
+/// Errors that surface when constructing a [`crate::Recognizer`].
 #[derive(Debug, Error)]
-pub enum RecognizerError {
+pub(crate) enum RecognizerError {
     /// Caller supplied no regexes.
     #[error("recognizer requires at least one regex")]
     EmptyPatternList,

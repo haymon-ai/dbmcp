@@ -2,4 +2,4 @@
 
 mod sin;
 
-pub use sin::sin_can;
+pub(super) use sin::sin_can;

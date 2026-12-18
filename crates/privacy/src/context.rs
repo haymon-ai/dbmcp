@@ -5,8 +5,8 @@
 //! around the match, or in an external context list supplied by the
 //! integration layer (e.g. the redactor's JSON key path split into
 //! folded words), plus [`ContextSettings::cue_factor`] when a country cue
-//! ([`Recognizer::with_cues`]) is there too; a cue alone lifts nothing, but a
-//! cue and a weak word ([`Recognizer::with_weak_context`]) together count as a
+//! (`Recognizer::with_cues`) is there too; a cue alone lifts nothing, but a
+//! cue and a weak word (`Recognizer::with_weak_context`) together count as a
 //! keyword. Word boundaries come from `words`'s Unicode
 //! `\w+`-style scan; a keyword matches a window word whole or split at `_`
 //! and camelCase, as a key is (`nhs_number` supports `nhs`). Words are
