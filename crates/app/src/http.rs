@@ -235,7 +235,8 @@ mod tests {
             privacy: None,
             ssh: None,
         };
-        let (mount, _) = crate::sources::build(&source).await.expect("source builds");
+        let process = dbmcp_policy::Process::from_configs([]).expect("process state");
+        let (mount, _) = crate::sources::build(&source, &process).await.expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics, vec![mount]);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, &cancel)
