@@ -1,5 +1,6 @@
 # ct install values: two sources on the throwaway Postgres the CI workflow deploys into the
-# default namespace. The test pod's /readyz passes only once both answer.
+# default namespace. The test pod's /readyz passes only once both answer. reports logs in as
+# the role the workflow creates, which the root password cannot open.
 config:
   source:
     backend: postgres
@@ -11,6 +12,7 @@ config:
     app: {}
     reports:
       source:
+        user: reports
         password: ${REPORTS_DB_PASSWORD}
 source:
   password: postgres
@@ -20,4 +22,4 @@ extraEnv:
   - name: DO_NOT_TRACK
     value: "1"
   - name: REPORTS_DB_PASSWORD
-    value: postgres
+    value: reports
