@@ -24,13 +24,32 @@ privacy:
 - YAML only; the last config file setting `privacy.rules` wins whole. Applies under `rules` and `full`, not `none`.
 - Tell the user: while rules exist, uncheckable SQL is refused, ruled columns work only in the select list, and migrations run outside dbmcp.
 
+## Several sources
+
+With a `sources:` map (setup writes it), root `privacy` fills every entry that does not set its own. No source named, or the rule fits every source: root `privacy.rules` as above.
+
+```yaml
+sources:
+  sales:
+    privacy:
+      rules:                    # replaces root rules whole for sales
+        customer-email: { columns: [users.email], entity: EMAIL_ADDRESS }  # copied from root
+        card-number: { columns: [orders.card], entity: CREDIT_CARD }       # the new rule
+      key: ${SALES_PRIVACY_KEY:?}
+```
+
+- Rule for one source: if the entry has no `rules`, write a copy of every root rule plus the new one (leaving one out narrows it); if it has, edit them in place.
+- Short keys need that entry's `source.database` (else root's).
+- `privacy.key` for one source: a `${NAME:?}` reference in `sources.<id>.privacy.key`, never the key itself; add an empty `NAME=` line to the env file for the user to fill.
+- `privacy.model` is root-only; in an entry it stops startup.
+
 ## Tokens
 
 `hash` → `<EMAIL_ADDRESS_3f9a…>` (equal token = equal value), `replace` → `<EMAIL_ADDRESS>`, `mask` → `*` per character, `redact` → empty. A computed ruled column (`lower(email)`) reads `<ENTITY>`.
 
 ## Tuning
 
-- `privacy.key` (≥ 32 bytes): stable `hash` tokens across restarts and replicas; makes tokens linkable across sessions. Add one only when the user asks for stable tokens. A key may already be set (adding one changes every token): check `privacy.key` in any YAML file dbmcp loads, `grep -Eq '^[[:space:]]*(export[[:space:]]+)?DBMCP_PRIVACY_KEY[[:space:]]*[=:][[:space:]]*[^[:space:]#]' FILE` on each env file (`env_file` or `DBMCP_ENV_FILE`; none: run setup), and `test -n "$DBMCP_PRIVACY_KEY"`. If none: add an empty `DBMCP_PRIVACY_KEY=` line to the env file (`chmod 600`) and tell the user to fill it themselves, e.g. with `openssl rand -hex 32`; never generate or write the key.
+- `privacy.key` (≥ 32 bytes): stable `hash` tokens across restarts and replicas; makes tokens linkable across sessions. Add one only when the user asks for stable tokens. A key may already be set (adding one changes every token): check `privacy.key` in any YAML file dbmcp loads, `grep -Eq '^[[:space:]]*(export[[:space:]]+)?DBMCP_PRIVACY_KEY[[:space:]]*[=:][[:space:]]*[^[:space:]#]' FILE` (and the same for each `${NAME:?}` an entry's `privacy.key` names) on each env file (`env_file` or `DBMCP_ENV_FILE`; none: run setup), and `test -n "$DBMCP_PRIVACY_KEY"`. If none: add an empty `DBMCP_PRIVACY_KEY=` line to the env file (`chmod 600`) and tell the user to fill it themselves, e.g. with `openssl rand -hex 32`; never generate or write the key.
 - `privacy.operator`: global detection and rules without `operator`.
 - `privacy.categories`: kebab list (`personal`, `financial`, `government`, `contact`, `network`, `digital-identity`, `crypto`); unset = all.
 - `privacy.model`: NER directory; adds names, places, organizations (`full`); a bad model stops startup.
@@ -42,4 +61,5 @@ Docs: https://dbmcp.haymon.ai/privacy/rules, https://dbmcp.haymon.ai/privacy/red
 ## Safety
 
 - Adding protection needs no request. Removing or narrowing a rule, fewer `categories`, a weaker operator, removing `privacy.model`, mode `rules`/`none`, or a new `privacy.key` needs the user's own message asking for that exact change; never as a fix for a refusal or redacted result. Before it, state in one sentence what it exposes and to whom (e.g. "Removing `customer-email` sends every `users.email` value to the model provider."), then change it.
-- Never read `privacy.key` or write it into YAML.
+- Never read `privacy.key` or write it into YAML; an entry's `${NAME:?}` reference is not the key.
+- Per source: the same holds inside a `sources:` entry; a loosening there needs the user's own message naming that source.
