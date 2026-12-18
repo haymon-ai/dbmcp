@@ -11,8 +11,9 @@ use crate::error::ToolError;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
-struct Description {
+struct Description<'a> {
     mode: Mode,
+    prefix: &'a str,
 }
 
 /// Marker type for the `read` MCP tool.
@@ -30,8 +31,8 @@ impl ToolDefinition for ReadTool {
         "Read"
     }
 
-    fn description(mode: Mode) -> String {
-        Description { mode }
+    fn description(mode: Mode, prefix: &str) -> String {
+        Description { mode, prefix }
             .render_once()
             .expect("read description template renders")
     }

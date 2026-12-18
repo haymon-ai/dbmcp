@@ -18,15 +18,17 @@ struct Instructions {
 }
 
 impl Features for MysqlSource {
-    fn tools(&self) -> ToolManager<Self> {
+    const BACKEND: &'static str = "MySQL or MariaDB";
+
+    fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
         let mut tools = if mode.pinned {
-            ToolManager::new()
+            tools
                 .register::<ObjectsTool, ObjectsRequest>(mode)
                 .register::<ReadTool, ReadRequest>(mode)
                 .register::<ExplainTool, ExplainRequest>(mode)
         } else {
-            ToolManager::new()
+            tools
                 .register::<ObjectsTool, UnpinnedObjectsRequest>(mode)
                 .register::<ReadTool, UnpinnedReadRequest>(mode)
                 .register::<ExplainTool, UnpinnedExplainRequest>(mode)
@@ -46,10 +48,15 @@ impl Features for MysqlSource {
             .render_once()
             .expect("instructions template renders")
     }
+
+    fn mode(&self) -> Mode {
+        self.mode
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
     use dbmcp_types::source;
@@ -89,7 +96,7 @@ mod tests {
                 mode.masking,
                 "{mode:?}"
             );
-            let tools = source.tools().list_all();
+            let tools = source.tools(ToolManager::new()).list_all();
             let mut registered: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
             registered.sort_unstable();
             let expected: &[&str] = if mode.readonly {
@@ -114,6 +121,27 @@ mod tests {
             assert_eq!(named("`timeout`"), mode.timeout.is_some(), "{mode:?}");
             assert_eq!(named("default 30, up to 120."), mode.timeout.is_some(), "{mode:?}");
             assert!(named("`objects`"), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_reaches_every_sibling_tool_name() {
+        for mode in modes() {
+            let texts = [
+                ObjectsTool::description(mode, "sales_"),
+                ReadTool::description(mode, "sales_"),
+                ExplainTool::description(mode, "sales_"),
+                WriteTool::description(mode, "sales_"),
+            ];
+            for text in &texts {
+                for tool in ["objects", "read", "explain", "write"] {
+                    assert!(!text.contains(&format!("`{tool}`")), "{mode:?}: {text}");
+                }
+            }
+            for tool in ["objects", "read", "explain"] {
+                let name = format!("`sales_{tool}`");
+                assert!(texts.iter().any(|text| text.contains(&name)), "{mode:?}: {name}");
+            }
         }
     }
 }

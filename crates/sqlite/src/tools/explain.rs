@@ -12,8 +12,9 @@ use crate::types::ExplainRequest;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
-struct Description {
+struct Description<'a> {
     mode: Mode,
+    prefix: &'a str,
 }
 
 /// Marker type for the `explain` MCP tool.
@@ -31,8 +32,8 @@ impl ToolDefinition for ExplainTool {
         "Explain"
     }
 
-    fn description(mode: Mode) -> String {
-        Description { mode }
+    fn description(mode: Mode, prefix: &str) -> String {
+        Description { mode, prefix }
             .render_once()
             .expect("explain description template renders")
     }

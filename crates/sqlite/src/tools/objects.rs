@@ -13,8 +13,9 @@ use crate::types::ObjectsRequest;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
-struct Description {
+struct Description<'a> {
     _mode: Mode,
+    prefix: &'a str,
 }
 
 /// Marker type for the `objects` MCP tool.
@@ -32,8 +33,8 @@ impl ToolDefinition for ObjectsTool {
         "Objects"
     }
 
-    fn description(mode: Mode) -> String {
-        Description { _mode: mode }
+    fn description(mode: Mode, prefix: &str) -> String {
+        Description { _mode: mode, prefix }
             .render_once()
             .expect("objects description template renders")
     }

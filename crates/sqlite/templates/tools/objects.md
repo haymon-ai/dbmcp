@@ -1,4 +1,4 @@
-List the tables, views or triggers: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `read`.
+List the tables, views or triggers: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `<%= prefix %>read`.
 
 Examples:
 - objects() → table names

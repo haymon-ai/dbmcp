@@ -137,8 +137,9 @@ pub trait ToolDefinition: 'static {
     /// Human-readable title.
     fn title() -> &'static str;
 
-    /// Description shown to the model in `mode`.
-    fn description(mode: Mode) -> String;
+    /// Description shown to the model in `mode`, naming sibling tools as
+    /// `{prefix}{name}`; `prefix` is empty for a server with one source.
+    fn description(mode: Mode, prefix: &str) -> String;
 
     /// Behaviour hints advertised in `tools/list`.
     fn annotations() -> ToolAnnotations;
@@ -156,13 +157,31 @@ pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'st
 ///
 /// [`register`](Self::register) is the only way in, so every call passes
 /// through the untrusted-data envelope.
-pub struct ToolManager<S>(pub(crate) ToolRouter<S>);
+pub struct ToolManager<S> {
+    pub(crate) router: ToolRouter<S>,
+    /// The source's id and backend when [`crate::Server`] serves several sources.
+    source: Option<(Arc<str>, &'static str)>,
+}
 
 impl<S: Source> ToolManager<S> {
-    /// An empty manager.
+    /// An empty manager naming its tools bare.
     #[must_use]
     pub fn new() -> Self {
-        Self(ToolRouter::new())
+        Self {
+            router: ToolRouter::new(),
+            source: None,
+        }
+    }
+
+    /// An empty manager naming its tools for source `id` among several.
+    ///
+    /// Each tool is named `{id}_{name}`, titled `{title} ({id})`, and its
+    /// description opens with the source's id and `backend`.
+    pub(crate) fn named(id: Arc<str>, backend: &'static str) -> Self {
+        Self {
+            router: ToolRouter::new(),
+            source: Some((id, backend)),
+        }
     }
 
     /// Adds tool `T` taking arguments `P`, described for `mode`.
@@ -176,29 +195,42 @@ impl<S: Source> ToolManager<S> {
         T: ToolExecution<S, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
     {
-        let tool = Tool::new(T::name(), T::description(mode), input_schema::<P>())
-            .with_title(T::title())
-            .with_raw_output_schema(output_schema::<T::Output>())
-            .with_annotations(T::annotations());
-        Self(self.0.with_route(ToolRoute::new(tool, invoke::<S, T, P>)))
+        let tool = match &self.source {
+            None => Tool::new(T::name(), T::description(mode, ""), input_schema::<P>()).with_title(T::title()),
+            Some((id, backend)) => {
+                let prefix = format!("{id}_");
+                let description = format!("Source `{id}` ({backend}).\n\n{}", T::description(mode, &prefix));
+                Tool::new(format!("{prefix}{}", T::name()), description, input_schema::<P>())
+                    .with_title(format!("{} ({id})", T::title()))
+            }
+        }
+        .with_raw_output_schema(output_schema::<T::Output>())
+        .with_annotations(T::annotations());
+        Self {
+            router: self.router.with_route(ToolRoute::new(tool, invoke::<S, T, P>)),
+            source: self.source,
+        }
     }
 
     /// Returns every registered tool.
     #[must_use]
     pub fn list_all(&self) -> Vec<Tool> {
-        self.0.list_all()
+        self.router.list_all()
     }
 
     /// Returns the tool named `name`, if registered.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Tool> {
-        self.0.get(name)
+        self.router.get(name)
     }
 }
 
 impl<S> Clone for ToolManager<S> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            router: self.router.clone(),
+            source: self.source.clone(),
+        }
     }
 }
 
@@ -216,11 +248,17 @@ impl<S: Source> Default for ToolManager<S> {
 
 /// What a source offers MCP clients: its tools and server instructions.
 pub trait Features: Source + Sized {
-    /// The tools this source offers in its mode.
-    fn tools(&self) -> ToolManager<Self>;
+    /// The database product, as the model reads it, e.g. `PostgreSQL`.
+    const BACKEND: &'static str;
+
+    /// Registers the tools this source offers in its mode onto `tools`.
+    fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self>;
 
     /// Server instructions for this source's mode, sent on `initialize`.
     fn instructions(&self) -> String;
+
+    /// The mode this source's tools and instructions are built for.
+    fn mode(&self) -> Mode;
 }
 
 /// Wraps each text block of `result` in an untrusted-data envelope.
@@ -463,7 +501,7 @@ mod tests {
             "Failing"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Always fails.".into()
         }
 
@@ -493,7 +531,7 @@ mod tests {
             "Rows"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Returns a row.".into()
         }
 
@@ -539,7 +577,7 @@ mod tests {
             "Scoped"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Any database.".into()
         }
 
@@ -692,7 +730,7 @@ mod tests {
             "Unserializable"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Returns output that fails to serialize.".into()
         }
 
@@ -768,7 +806,7 @@ mod tests {
             "Modal"
         }
 
-        fn description(mode: Mode) -> String {
+        fn description(mode: Mode, _: &str) -> String {
             if mode.readonly { "Reads." } else { "Writes." }.into()
         }
 
@@ -897,7 +935,7 @@ mod tests {
             "Offline"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Loses its connection.".into()
         }
 
@@ -945,7 +983,7 @@ mod tests {
             "Refused"
         }
 
-        fn description(_: Mode) -> String {
+        fn description(_: Mode, _: &str) -> String {
             "Always refused.".into()
         }
 

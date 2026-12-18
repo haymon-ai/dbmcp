@@ -1,9 +1,11 @@
 //! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use dbmcp_source::Mode;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams,
@@ -23,8 +25,9 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 #[derive(Clone)]
 pub struct Server {
     info: Arc<Implementation>,
+    instructions: Arc<str>,
     observer: Arc<dyn CallObserver>,
-    mounts: Arc<[Mount]>,
+    mounts: Arc<[Route]>,
 }
 
 impl fmt::Debug for Server {
@@ -36,22 +39,42 @@ impl fmt::Debug for Server {
 impl Server {
     /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
     ///
-    /// # Panics
-    ///
-    /// Panics unless `mounts` holds exactly one mount.
+    /// One mount names its tools bare. Two or more name every tool
+    /// `{id}_{name}`, the first mount's included; mount ids must be unique
+    /// and hold no `_`.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
-        assert_eq!(mounts.len(), 1, "a server fronts exactly one source");
+        let prefixed = mounts.len() > 1;
+        let mounts: Arc<[Route]> = mounts
+            .into_iter()
+            .map(|mount| Route {
+                source: (mount.build)(prefixed.then(|| Arc::clone(&mount.id))),
+                id: mount.id,
+                error_context: mount.error_context,
+            })
+            .collect();
+        debug_assert!(
+            {
+                let names: Vec<String> = mounts
+                    .iter()
+                    .flat_map(|route| route.source.list())
+                    .map(|tool| tool.name.into_owned())
+                    .collect();
+                names.iter().collect::<std::collections::HashSet<_>>().len() == names.len()
+            },
+            "tool names are unique across mounts"
+        );
         Self {
             info: Arc::new(info),
+            instructions: instructions(&mounts).into(),
             observer: Arc::new(observer),
-            mounts: mounts.into(),
+            mounts,
         }
     }
 
     /// Returns `true` when every mounted source's default database answers a trivial query.
     pub async fn ping(&self) -> bool {
-        for mount in self.mounts.iter() {
-            if !mount.source.ping().await {
+        for route in self.mounts.iter() {
+            if !route.source.ping().await {
                 return false;
             }
         }
@@ -60,14 +83,22 @@ impl Server {
 
     /// Closes every mounted source's pools. Idempotent.
     pub async fn shutdown(&self) {
-        for mount in self.mounts.iter() {
-            mount.source.shutdown().await;
+        for route in self.mounts.iter() {
+            route.source.shutdown().await;
         }
     }
 
-    /// The mount offering tool `name`.
-    fn route(&self, name: &str) -> Option<&Mount> {
-        self.mounts.iter().find(|mount| mount.source.get(name).is_some())
+    /// The mount offering tool `name`: the only one, else the one whose id
+    /// precedes the name's first `_`.
+    fn route(&self, name: &str) -> Option<&Route> {
+        let route = match &*self.mounts {
+            [only] => only,
+            mounts => {
+                let (id, _) = name.split_once('_')?;
+                mounts.iter().find(|route| &*route.id == id)?
+            }
+        };
+        route.source.get(name).is_some().then_some(route)
     }
 }
 
@@ -76,7 +107,7 @@ impl ServerHandler for Server {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
-            .with_instructions(self.mounts[0].source.instructions())
+            .with_instructions(&*self.instructions)
     }
 
     async fn call_tool(
@@ -84,17 +115,17 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let Some(mount) = self.route(&request.name) else {
+        let Some(route) = self.route(&request.name) else {
             return Err(ErrorData::invalid_params("tool not found", None));
         };
-        if let Some(error_context) = &mount.error_context {
+        if let Some(error_context) = &route.error_context {
             context.extensions.insert(error_context.clone());
         }
         context.extensions.insert(Routed {
             observer: Arc::clone(&self.observer),
-            source: Arc::clone(&mount.id),
+            source: Arc::clone(&route.id),
         });
-        mount.source.call(request, context).await
+        route.source.call(request, context).await
     }
 
     /// Lists every mounted source's tools without cache hints.
@@ -106,12 +137,12 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = self.mounts.iter().flat_map(|mount| mount.source.list()).collect();
+        let tools = self.mounts.iter().flat_map(|route| route.source.list()).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.mounts.iter().find_map(|mount| mount.source.get(name)).cloned()
+        self.route(name)?.source.get(name).cloned()
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
@@ -121,10 +152,61 @@ impl ServerHandler for Server {
     }
 }
 
-/// One source's routed tools and instructions, served by a [`Server`].
+/// Server instructions: the only mount's own, else shared rules and one line per mount.
+///
+/// A rule about a mode is left out when no mount has that mode.
+fn instructions(mounts: &[Route]) -> String {
+    let [first, _, ..] = mounts else {
+        return mounts
+            .first()
+            .map_or_else(String::new, |route| route.source.instructions().to_owned());
+    };
+    let id = &first.id;
+    let any = |has: fn(Mode) -> bool| mounts.iter().any(|route| has(route.source.mode()));
+    let mut text = format!(
+        "SQL databases, one set of tools per source. Each tool name starts with its source id: `{id}_read` runs \
+         `read` on `{id}`. Pick the source the question is about; dialect and mode differ per source.\n\n\
+         - Call the source's `objects` tool (`{id}_objects`) before you write SQL. Do not guess table or column \
+         names.\n"
+    );
+    if any(|mode| mode.readonly) {
+        text.push_str(
+            "- A read-only source refuses every data or schema change. Tell the user; do not look for a way \
+             around it.\n",
+        );
+    }
+    if any(|mode| !mode.pinned) {
+        text.push_str("- On a server source, tools use the active database. Pass `database` to target another.\n");
+    }
+    if any(|mode| mode.masking) {
+        text.push_str(
+            "- Some values come back masked. A masked value is final. Do not try to recover it with another \
+             query.\n",
+        );
+    }
+    text.push_str("\nSources:");
+    for route in mounts {
+        let mode = route.source.mode();
+        let scope = if mode.pinned { "database" } else { "server" };
+        write!(text, "\n- `{}`: {} {scope}", route.id, route.source.backend()).expect("a String takes any text");
+        if mode.readonly {
+            text.push_str(", read-only");
+        }
+        if mode.masking {
+            text.push_str(", values masked");
+        }
+        text.push('.');
+    }
+    text
+}
+
+/// Builds a [`Mount`]'s source: named for the given id, or bare given `None`.
+type Build = dyn FnOnce(Option<Arc<str>>) -> Arc<dyn Mounted> + Send;
+
+/// One source to be served by a [`Server`], under its id.
 pub struct Mount {
     id: Arc<str>,
-    source: Arc<dyn Mounted>,
+    build: Box<Build>,
     error_context: Option<ErrorContext>,
 }
 
@@ -135,14 +217,20 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Builds `source`'s tools and instructions once, under `id`.
+    /// Mounts `source` under `id`; [`Server::new`] builds its tools and instructions once.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
         Self {
             id: id.into(),
-            source: Arc::new(Erased {
-                tools: source.tools(),
-                instructions: source.instructions(),
-                source,
+            build: Box::new(|id| {
+                let tools = match id {
+                    None => ToolManager::new(),
+                    Some(id) => ToolManager::named(id, S::BACKEND),
+                };
+                Arc::new(Erased {
+                    tools: source.tools(tools),
+                    instructions: source.instructions(),
+                    source,
+                })
             }),
             error_context: None,
         }
@@ -156,8 +244,17 @@ impl Mount {
     }
 }
 
+/// A built [`Mount`], as the [`Server`] routes to it.
+struct Route {
+    id: Arc<str>,
+    source: Arc<dyn Mounted>,
+    error_context: Option<ErrorContext>,
+}
+
 /// A source with its tools and instructions, its type erased.
 trait Mounted: Send + Sync + 'static {
+    fn backend(&self) -> &'static str;
+    fn mode(&self) -> Mode;
     fn instructions(&self) -> &str;
     fn list(&self) -> Vec<Tool>;
     fn get(&self, name: &str) -> Option<&Tool>;
@@ -178,6 +275,14 @@ struct Erased<S> {
 }
 
 impl<S: Features> Mounted for Erased<S> {
+    fn backend(&self) -> &'static str {
+        S::BACKEND
+    }
+
+    fn mode(&self) -> Mode {
+        self.source.mode()
+    }
+
     fn instructions(&self) -> &str {
         &self.instructions
     }
@@ -195,7 +300,11 @@ impl<S: Features> Mounted for Erased<S> {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Boxed<'_, Result<CallToolResponse, ErrorData>> {
-        Box::pin(self.tools.0.call(ToolCallContext::new(&self.source, request, context)))
+        Box::pin(
+            self.tools
+                .router
+                .call(ToolCallContext::new(&self.source, request, context)),
+        )
     }
 
     fn ping(&self) -> Boxed<'_, bool> {
@@ -212,7 +321,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use dbmcp_source::{Mode, Source};
+    use dbmcp_source::Source;
     use rmcp::model::{ContentBlock, NumberOrString, ToolAnnotations};
     use rmcp::service::{RunningService, serve_directly};
     use schemars::JsonSchema;
@@ -225,10 +334,32 @@ mod tests {
     const INSTRUCTIONS: &str = "Call `echo` first.";
 
     /// Source offering one tool, with fixed instructions.
-    #[derive(Default)]
     struct Fixture {
+        mode: Mode,
         down: bool,
         closed: Arc<AtomicBool>,
+    }
+
+    impl Default for Fixture {
+        fn default() -> Self {
+            Self::new(true, true, false)
+        }
+    }
+
+    impl Fixture {
+        fn new(readonly: bool, pinned: bool, masking: bool) -> Self {
+            Self {
+                mode: Mode {
+                    readonly,
+                    pinned,
+                    rules: false,
+                    masking,
+                    timeout: None,
+                },
+                down: false,
+                closed: Arc::default(),
+            }
+        }
     }
 
     impl Source for Fixture {
@@ -246,14 +377,14 @@ mod tests {
     }
 
     impl Features for Fixture {
-        fn tools(&self) -> ToolManager<Self> {
-            ToolManager::new().register::<Echo, Request>(Mode {
-                readonly: true,
-                pinned: true,
-                rules: false,
-                masking: false,
-                timeout: None,
-            })
+        const BACKEND: &'static str = "Echo DB";
+
+        fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
+            tools.register::<Echo, Request>(self.mode)
+        }
+
+        fn mode(&self) -> Mode {
+            self.mode
         }
 
         fn instructions(&self) -> String {
@@ -286,8 +417,8 @@ mod tests {
             "Echo"
         }
 
-        fn description(_: Mode) -> String {
-            "Returns its text.".into()
+        fn description(_: Mode, prefix: &str) -> String {
+            format!("Returns its text; call `{prefix}echo` again for more.")
         }
 
         fn annotations() -> ToolAnnotations {
@@ -352,6 +483,69 @@ mod tests {
         assert!(config.capabilities.tools.is_some(), "tools capability");
     }
 
+    #[test]
+    fn two_mounts_merge_their_instructions_with_one_line_per_source() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::new(true, true, true)),
+                Mount::new("crm", Fixture::new(false, false, false)),
+                Mount::new("ops", Fixture::new(false, true, false)),
+            ],
+        );
+
+        let config = server.get_info();
+
+        assert_eq!(
+            config.instructions.as_deref(),
+            Some(
+                "SQL databases, one set of tools per source. Each tool name starts with its source id: \
+                 `sales_read` runs `read` on `sales`. Pick the source the question is about; dialect and mode \
+                 differ per source.\n\n\
+                 - Call the source's `objects` tool (`sales_objects`) before you write SQL. Do not guess table \
+                 or column names.\n\
+                 - A read-only source refuses every data or schema change. Tell the user; do not look for a way \
+                 around it.\n\
+                 - On a server source, tools use the active database. Pass `database` to target another.\n\
+                 - Some values come back masked. A masked value is final. Do not try to recover it with another \
+                 query.\n\n\
+                 Sources:\n\
+                 - `sales`: Echo DB database, read-only, values masked.\n\
+                 - `crm`: Echo DB server.\n\
+                 - `ops`: Echo DB database."
+            )
+        );
+    }
+
+    #[test]
+    fn merged_instructions_leave_out_modes_no_source_has() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("app", Fixture::new(false, true, false)),
+                Mount::new("reports", Fixture::new(false, true, false)),
+            ],
+        );
+
+        let config = server.get_info();
+
+        assert_eq!(
+            config.instructions.as_deref(),
+            Some(
+                "SQL databases, one set of tools per source. Each tool name starts with its source id: \
+                 `app_read` runs `read` on `app`. Pick the source the question is about; dialect and mode \
+                 differ per source.\n\n\
+                 - Call the source's `objects` tool (`app_objects`) before you write SQL. Do not guess table \
+                 or column names.\n\n\
+                 Sources:\n\
+                 - `app`: Echo DB database.\n\
+                 - `reports`: Echo DB database."
+            )
+        );
+    }
+
     #[tokio::test]
     async fn one_mount_lists_and_routes_its_tools_under_bare_names() {
         let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
@@ -389,10 +583,79 @@ mod tests {
         assert!(server.get_tool("default_echo").is_none());
     }
 
+    #[tokio::test]
+    async fn two_mounts_name_title_and_describe_each_tool_by_its_source() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        );
+        let (context, _running) = request();
+
+        let listed = server.list_tools(None, context).await.expect("lists");
+
+        let names: Vec<&str> = listed.tools.iter().map(|tool| &*tool.name).collect();
+        assert_eq!(names, ["sales_echo", "crm_echo"]);
+        let crm = server.get_tool("crm_echo").expect("prefixed tool");
+        assert_eq!(crm.title.as_deref(), Some("Echo (crm)"));
+        assert_eq!(
+            crm.description.as_deref(),
+            Some("Source `crm` (Echo DB).\n\nReturns its text; call `crm_echo` again for more.")
+        );
+    }
+
+    #[tokio::test]
+    async fn two_mounts_route_each_prefixed_name_to_its_source_only() {
+        let recorder = Recorder::default();
+        let server = Server::new(
+            info(),
+            recorder.clone(),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        );
+        let (context, _running) = request();
+        let named = |name: &str| {
+            let mut params = echo("hi");
+            params.name = name.to_owned().into();
+            params
+        };
+
+        let called = server
+            .call_tool(named("crm_echo"), context.clone())
+            .await
+            .expect("routes");
+        for name in ["echo", "nope_echo", "crm_nope", "crm"] {
+            let error = server.call_tool(named(name), context.clone()).await.expect_err(name);
+            assert_eq!(error, ErrorData::invalid_params("tool not found", None), "{name}");
+            assert!(server.get_tool(name).is_none(), "{name}");
+        }
+
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        let Some(ContentBlock::Text(text)) = result.content.first() else {
+            panic!("a text block");
+        };
+        assert!(text.text.contains("<untrusted-data-"), "{}", text.text);
+        assert_eq!(
+            *recorder.calls.lock().expect("recorder lock"),
+            [("crm".to_owned(), "echo")]
+        );
+    }
+
     #[test]
-    #[should_panic(expected = "a server fronts exactly one source")]
-    fn new_refuses_any_mount_count_but_one() {
-        let _ = Server::new(info(), (), Vec::new());
+    #[should_panic(expected = "tool names are unique across mounts")]
+    fn new_refuses_two_mounts_under_one_id() {
+        let mounts = vec![
+            Mount::new("sales", Fixture::default()),
+            Mount::new("sales", Fixture::default()),
+        ];
+        let _ = Server::new(info(), (), mounts);
     }
 
     #[tokio::test]
@@ -402,6 +665,7 @@ mod tests {
         let down = Fixture {
             down: true,
             closed: Arc::clone(&closed),
+            ..Fixture::default()
         };
         let down = Server::new(info(), (), vec![Mount::new("default", down)]);
 
