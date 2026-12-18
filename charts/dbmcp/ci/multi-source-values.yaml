@@ -1,0 +1,23 @@
+# ct install values: two sources on the throwaway Postgres the CI workflow deploys into the
+# default namespace. The test pod's /readyz passes only once both answer.
+config:
+  source:
+    backend: postgres
+    host: postgres.default.svc.cluster.local
+    user: postgres
+    database: postgres
+  sources:
+    # Takes its password from `source.password` below.
+    app: {}
+    reports:
+      source:
+        password: ${REPORTS_DB_PASSWORD}
+source:
+  password: postgres
+auth:
+  token: ci-token
+extraEnv:
+  - name: DO_NOT_TRACK
+    value: "1"
+  - name: REPORTS_DB_PASSWORD
+    value: postgres
