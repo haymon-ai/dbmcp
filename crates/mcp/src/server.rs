@@ -13,6 +13,7 @@ use rmcp::model::{
 };
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
+use tokio::task::JoinSet;
 
 use crate::observer::CallObserver;
 use crate::tool::{ErrorContext, Features, Routed, ToolManager};
@@ -75,17 +76,24 @@ impl Server {
         }
     }
 
-    /// Returns `true` when every mounted source's default database answers a trivial query.
-    ///
-    /// The sources are pinged concurrently.
+    /// Returns `true` when every mounted source's default database answers a trivial query; pinged concurrently.
     pub async fn ping(&self) -> bool {
-        let answers = join_all(self.mounts.iter().map(|route| route.source.ping()).collect()).await;
-        answers.into_iter().all(|answered| answered)
+        let mut pings = JoinSet::new();
+        for index in 0..self.mounts.len() {
+            let mounts = Arc::clone(&self.mounts);
+            pings.spawn(async move { mounts[index].source.ping().await });
+        }
+        pings.join_all().await.into_iter().all(|answered| answered)
     }
 
     /// Closes every mounted source's pools concurrently. Idempotent.
     pub async fn shutdown(&self) {
-        join_all(self.mounts.iter().map(|route| route.source.shutdown()).collect()).await;
+        let mut closes = JoinSet::new();
+        for index in 0..self.mounts.len() {
+            let mounts = Arc::clone(&self.mounts);
+            closes.spawn(async move { mounts[index].source.shutdown().await });
+        }
+        closes.join_all().await;
     }
 
     /// The mount offering tool `name`, and the tool.
@@ -253,29 +261,6 @@ struct Route {
     error_context: Option<ErrorContext>,
 }
 
-/// Runs `futures` concurrently on this task; returns their outputs in order.
-async fn join_all<T>(futures: Vec<Boxed<'_, T>>) -> Vec<T> {
-    let mut pending: Vec<Option<Boxed<'_, T>>> = futures.into_iter().map(Some).collect();
-    let mut outputs: Vec<Option<T>> = pending.iter().map(|_| None).collect();
-    std::future::poll_fn(|cx| {
-        for (future, output) in pending.iter_mut().zip(&mut outputs) {
-            if let Some(running) = future
-                && let std::task::Poll::Ready(value) = running.as_mut().poll(cx)
-            {
-                *output = Some(value);
-                *future = None;
-            }
-        }
-        if pending.iter().all(Option::is_none) {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    })
-    .await;
-    outputs.into_iter().flatten().collect()
-}
-
 /// A source with its tools, its type erased.
 trait Mounted: Send + Sync + 'static {
     fn backend(&self) -> &'static str;
@@ -362,7 +347,7 @@ mod tests {
         mode: Mode,
         down: bool,
         closed: Arc<AtomicBool>,
-        /// Held by `ping` and `shutdown` until every mount sharing it arrives.
+        /// Barrier `ping` and `shutdown` wait on.
         meet: Option<Arc<tokio::sync::Barrier>>,
     }
 
