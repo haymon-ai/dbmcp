@@ -200,6 +200,11 @@ jobs:
       - name: Install and test
         run: |
           kubectl rollout status deployment/postgres --timeout=120s
+          # initdb's temporary server listens on the socket only; wait for TCP.
+          timeout 60 sh -c 'until kubectl exec deployment/postgres -- pg_isready -q -h 127.0.0.1; do sleep 1; done'
+          # Role for multi-source-values.yaml.
+          kubectl exec deployment/postgres -- env PGPASSWORD=postgres \
+            psql -h 127.0.0.1 -U postgres -c "CREATE ROLE reports LOGIN PASSWORD 'reports'"
           ct install --config ct.yaml --all \
             --helm-extra-set-args "--set image.repository=dbmcp --set image.tag=ci --set image.pullPolicy=Never"
 

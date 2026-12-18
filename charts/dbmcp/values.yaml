@@ -36,6 +36,18 @@ config: {}
 #      - https://app.example.com
 #  privacy:
 #    mode: "rules"   # none | rules | full
+#  # Several databases; unset entry settings come from the root `source`. Per-entry
+#  # password: ${VAR} + `extraEnv`. See https://dbmcp.haymon.ai/features/multiple-sources
+#  sources:
+#    app:
+#      source:
+#        database: app
+#    reports:
+#      source:
+#        host: reports.default.svc.cluster.local
+#        user: reports
+#        password: ${REPORTS_DB_PASSWORD}
+#        database: reports
 
 auth:
   # -- Bearer token clients send as `Authorization: Bearer <token>`.
@@ -46,6 +58,7 @@ auth:
 
 source:
   # -- Database password. Stored in a Secret the chart creates.
+  # With `config.sources`, it fills every source that sets none.
   password: ""
 
 # Use a Secret you manage instead of the one the chart creates.
@@ -107,6 +120,7 @@ livenessProbe:
     port: http
   timeoutSeconds: 3
 
+# /readyz needs every source's database; set path: /healthz to stay Ready while one is down.
 readinessProbe:
   httpGet:
     path: /readyz
