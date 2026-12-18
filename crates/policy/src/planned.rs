@@ -160,8 +160,8 @@ impl<'c> Planned<'c> {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_privacy::ShapeError;
     use dbmcp_privacy::cells::PlannedColumn;
+    use dbmcp_privacy::{Process, ShapeError};
     use serde_json::json;
     use std::assert_matches;
 
@@ -213,7 +213,7 @@ mod tests {
 
     /// The redactor `config` builds.
     fn redactor(config: &privacy::Config) -> Redactor {
-        Redactor::from_config(Some(config))
+        Redactor::from_config(Some(config), &Process::from_configs([config]).expect("process state"))
             .expect("builds")
             .expect("configured")
     }

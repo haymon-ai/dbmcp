@@ -299,6 +299,7 @@ mod tests {
     use super::*;
     use crate::plan::Families;
     use crate::planned::Mode;
+    use dbmcp_privacy::Process;
     use dbmcp_privacy::cells::Plan;
 
     type TestStop = Stop<Infallible>;
@@ -356,7 +357,7 @@ mod tests {
     }
 
     fn redactor(config: &privacy::Config) -> Redactor {
-        Redactor::from_config(Some(config))
+        Redactor::from_config(Some(config), &Process::from_configs([config]).expect("process state"))
             .expect("builds")
             .expect("configured")
     }
