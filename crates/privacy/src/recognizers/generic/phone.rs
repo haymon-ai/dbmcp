@@ -6,7 +6,8 @@
 //! A `00` number written as one digit run needs a context keyword.
 //!
 //! National formats (NANP, leading-`0` trunk numbers) score below `min_score`
-//! and need a context keyword.
+//! and need a context keyword. A longer digit run that holds one but does not
+//! split into whole numbers is matched whole, so none of it stays visible.
 
 use crate::recognizers::prelude::*;
 
@@ -37,6 +38,29 @@ const CONTEXT: &[&str] = &[
     "whatsapp",
 ];
 
+/// Start of a national number: not inside a word or a `+` number, and not
+/// after a digit joined by `.`, `-` or `/`.
+const START: &str = r"(?<![\w+])(?<!\d[.\-/])";
+
+/// NANP: `(NNN) NNN-NNNN`, `NNN-NNN-NNNN`, optional `1` prefix.
+const NANP: &str = r"(?:1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}";
+
+/// Leading-zero trunk number, such as `030 12345678` or `06.12.34.56.78`.
+const LEADING_ZERO: &str = concat!(
+    r"(?=\(?0[1-9])",
+    // Dates, also with a time after them.
+    r"(?!\d{1,2}[./\-]\s?\d{1,2}[./\-]\s?\d{2,4}(?:[\sT\-]+\d{1,2}:\d{2}|(?![./\-]?\d)))",
+    r"(?!\d{1,2}\s\d{1,2}\s(?:19|20)\d{2}(?!\d))",
+    r"(?!(?<=\d\s)\d{1,2}\s(?:19|20)\d{2}(?!\d))",
+    r"(?!0[1-9](?:0[1-9]|1[0-2])(?:19|20)\d{2}(?!\d))",
+    // Time ranges such as opening hours.
+    r"(?!\d{1,2}\.\d{2}\s*-\s*\d{1,2}\.\d{2}(?!\d))",
+    r"\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}",
+);
+
+/// One group of a digit run: digits joined by `.`, `-`, `/` or parentheses.
+const GROUP: &str = r"[(\d](?:[\d().\-/]*[\d)])?";
+
 /// Build the `PHONE_NUMBER` recognizer.
 ///
 /// # Panics
@@ -59,28 +83,32 @@ pub fn phone_number() -> Recognizer {
     .requiring_context();
     let nanp = Pattern::new(
         "nanp",
-        r"(?<![\w+])(?<!\d[.\-])(?:1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}(?!\w|[.\-]\d)",
+        format!(r"{START}{NANP}(?!\w|[.\-]\d)"),
         Score::from_static(0.05),
     )
     .expect("nanp pattern compiles")
     .requiring_context();
     let leading_zero = Pattern::new(
         "national (leading 0)",
-        concat!(
-            r"(?<![\w+])(?=\(?0[1-9])(?<!\d[.\-/])",
-            // Dates, also with a time after them.
-            r"(?!\d{1,2}[./\-]\s?\d{1,2}[./\-]\s?\d{2,4}(?:[\sT\-]+\d{1,2}:\d{2}|(?![./\-]?\d)))",
-            r"(?!\d{1,2}\s\d{1,2}\s(?:19|20)\d{2}(?!\s?\d))",
-            r"(?!0[1-9](?:0[1-9]|1[0-2])(?:19|20)\d{2}(?!\d))",
-            // Time ranges such as opening hours.
-            r"(?!\d{1,2}\.\d{2}\s*-\s*\d{1,2}\.\d{2}(?!\d))",
-            r"\(?0[1-9]\d{0,4}\)?(?:[\s.\-/]{0,3}\d){5,9}(?![.\-/]?\d)",
-        ),
+        format!(r"{START}{LEADING_ZERO}(?![.\-/]?\d)"),
         Score::from_static(0.05),
     )
     .expect("leading-zero pattern compiles")
     .requiring_context();
-    Recognizer::new(Entity::PhoneNumber, vec![pattern, unseparated, nanp, leading_zero])
+    // A run of digit groups with a national number in it that does not split
+    // into whole national numbers, such as `087 123-456-7890`. Its national
+    // match merges into this span, so no part of the run stays visible.
+    let whole = format!(r"{START}(?:{NANP}|{LEADING_ZERO})(?!\w|[.\-/]\d)");
+    let run = Pattern::new(
+        "national (digit run)",
+        format!(
+            r"{START}(?<![\d)]\s)(?!(?:{whole}\s)*{whole}(?!\s[(\d]))(?=(?:{GROUP}\s)*(?:{NANP}|{LEADING_ZERO})){GROUP}(?:\s{GROUP})+(?!\w|\s[(\d]|[.\-/(]\d)"
+        ),
+        Score::from_static(0.05),
+    )
+    .expect("digit-run pattern compiles")
+    .requiring_context();
+    Recognizer::new(Entity::PhoneNumber, vec![pattern, unseparated, nanp, leading_zero, run])
         .expect("non-empty pattern list")
         .with_name("PhoneRecognizer")
         .with_category(Category::Contact)
@@ -91,9 +119,9 @@ pub fn phone_number() -> Recognizer {
 mod tests {
     use super::phone_number;
 
+    /// Matches after overlap resolution, as the redactor sees them.
     fn results(text: &str) -> Vec<(&str, f32)> {
-        phone_number()
-            .analyze(text)
+        crate::overlap::resolve(text, phone_number().analyze(text))
             .into_iter()
             .map(|r| (&text[r.start..r.end], r.score.as_f32()))
             .collect()
@@ -140,6 +168,18 @@ mod tests {
                 "030 12345678 0171 7654321",
                 &[("030 12345678", 0.05), ("0171 7654321", 0.05)],
             ),
+            (
+                "555-123-4567 555-987-6543 555-111-2222",
+                &[("555-123-4567", 0.05), ("555-987-6543", 0.05), ("555-111-2222", 0.05)],
+            ),
+            ("087 123-456-7890", &[("087 123-456-7890", 0.05)]),
+            ("017-123 045-6789", &[("017-123 045-6789", 0.05)]),
+            ("12 555-123-4567", &[("12 555-123-4567", 0.05)]),
+            ("555-123-4567 89", &[("555-123-4567 89", 0.05)]),
+            ("order 4711 030 12345678", &[("4711 030 12345678", 0.05)]),
+            ("01 02 2024 12 34", &[]),
+            ("01 02 2024 1234", &[]),
+            ("01 02 2024 12:34", &[]),
         ];
         for (input, expected) in cases {
             assert_eq!(results(input), expected.to_vec(), "input {input:?}");

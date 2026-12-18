@@ -205,6 +205,23 @@ async fn identifiers_with_context_are_redacted() {
     }
 }
 
+#[tokio::test]
+async fn national_phone_number_in_a_longer_digit_run_is_redacted_whole() {
+    let cases = [
+        (
+            "You can reach us by phone at 087 123-456-7890 during office hours.",
+            "You can reach us by phone at <PHONE_NUMBER> during office hours.",
+        ),
+        (
+            "Please call 017-123 045-6789 for support.",
+            "Please call <PHONE_NUMBER> for support.",
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(redact("notes", value).await, expected, "{value}");
+    }
+}
+
 /// Builds the default redactor with the `replace` operator.
 fn replacer() -> Redactor {
     let config = privacy::Config {
