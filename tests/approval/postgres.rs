@@ -25,7 +25,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
 /// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.
 ///
 /// `pinned` sets `database` to `"app"`; otherwise it stays `None`.
-fn server(readonly: bool, pinned: bool) -> Server<PostgresSource> {
+fn server(readonly: bool, pinned: bool) -> Server {
     let config = source::Config {
         backend: source::Backend::Postgres,
         host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
