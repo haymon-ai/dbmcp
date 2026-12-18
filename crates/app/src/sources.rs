@@ -167,6 +167,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_built_source_settles_its_own_version_check() {
+        let mut replica = configured(sqlite_memory(), None, None);
+        replica.id = "replica".to_owned();
+        let (mounts, _, checks) = build(&[configured(sqlite_memory(), None, None), replica])
+            .await
+            .expect("sources build");
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|check| !check.settled()));
+
+        let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
+        assert!(server.ping().await);
+        assert!(checks.iter().all(|check| check.observed().is_some()));
+    }
+
+    #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
         let (mounts, _, _) = build(&[configured(sqlite_memory(), None, None)])
             .await
