@@ -36,8 +36,12 @@ impl fmt::Debug for Server {
 
 impl Server {
     /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `mounts` holds exactly one mount.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
-        debug_assert_eq!(mounts.len(), 1, "a server fronts exactly one source");
+        assert_eq!(mounts.len(), 1, "a server fronts exactly one source");
         Self {
             info: Arc::new(info),
             observer: Arc::new(observer),
@@ -393,6 +397,12 @@ mod tests {
 
         assert_eq!(error, ErrorData::invalid_params("tool not found", None));
         assert!(server.get_tool("default_echo").is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "a server fronts exactly one source")]
+    fn new_refuses_any_mount_count_but_one() {
+        let _ = Server::new(info(), Ignore, Vec::new());
     }
 
     #[tokio::test]
