@@ -10,25 +10,21 @@ use dbmcp_types::source::Backend;
 
 /// Records every tool call and client handshake in `dbmcp-telemetry`.
 ///
-/// Maps each call's source id to that source's backend and version check;
-/// a call to an id it does not hold records nothing.
-#[derive(Debug, Default)]
+/// A call to an unknown source id records nothing.
+#[derive(Debug)]
 pub(crate) struct Metrics {
     sources: HashMap<String, (Backend, Arc<Check>)>,
 }
 
 impl Metrics {
-    /// Builds the observer over each source's id, backend and version check.
-    pub(crate) fn new(sources: impl IntoIterator<Item = (String, Backend, Arc<Check>)>) -> Self {
+    /// Builds the observer from each source's id, backend and version check.
+    pub(crate) fn new(sources: impl IntoIterator<Item = (String, (Backend, Arc<Check>))>) -> Self {
         Self {
-            sources: sources
-                .into_iter()
-                .map(|(id, backend, check)| (id, (backend, check)))
-                .collect(),
+            sources: sources.into_iter().collect(),
         }
     }
 
-    /// Returns source `id`'s backend and, once its check classified one, its server.
+    /// Source `id`'s backend and, once classified, its server.
     fn source(&self, id: &str) -> Option<(Backend, Option<Server<'_>>)> {
         let (backend, check) = self.sources.get(id)?;
         let server = check.observed().map(|observed| Server {
@@ -91,8 +87,8 @@ mod tests {
         let files = Arc::new(Check::new(None));
         classified(&files, Backend::Sqlite, 3, 54);
         let metrics = Metrics::new([
-            ("sales".to_owned(), Backend::Mariadb, sales),
-            ("files".to_owned(), Backend::Sqlite, files),
+            ("sales".to_owned(), (Backend::Mariadb, sales)),
+            ("files".to_owned(), (Backend::Sqlite, files)),
         ]);
 
         let (backend, server) = metrics.source("sales").expect("sales is known");
@@ -107,9 +103,8 @@ mod tests {
 
     #[test]
     fn an_unknown_source_id_maps_to_nothing() {
-        let metrics = Metrics::new([("default".to_owned(), Backend::Postgres, Arc::new(Check::new(None)))]);
+        let metrics = Metrics::new([("default".to_owned(), (Backend::Postgres, Arc::new(Check::new(None))))]);
 
         assert!(metrics.source("other").is_none());
-        assert!(Metrics::default().source("default").is_none());
     }
 }

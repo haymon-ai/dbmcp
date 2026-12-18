@@ -128,7 +128,7 @@ pub struct Server<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Instruments {
-    /// `dbmcp.process.starts`: +1 when telemetry starts, with the source count and one sampled setting.
+    /// `dbmcp.process.starts`: +1 per start, with the source count and one sampled setting.
     starts: Counter<u64>,
     /// `dbmcp.process.ready`: +1 on the first `Ok` tool call.
     ready: Counter<u64>,
@@ -199,7 +199,7 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).count_start(sources, sample);
     }
 
-    /// Counts one `dbmcp.process.starts` for `sources` sources with `sample`.
+    /// Counts one `dbmcp.process.starts` with `sample`.
     pub(crate) fn count_start(&self, sources: usize, sample: Option<[KeyValue; 3]>) {
         let mut attributes = vec![
             KeyValue::new("dbmcp.source.count", source_count(sources)),
@@ -209,8 +209,8 @@ impl Instruments {
         self.starts.add(1, &attributes);
     }
 
-    /// Counts and times one tool call to a `backend` source, then asks for an early export.
-    #[expect(clippy::too_many_arguments, reason = "the public `tool_call`'s arguments and `self`")]
+    /// Counts and times one tool call, then asks for an early export.
+    #[expect(clippy::too_many_arguments, reason = "mirrors the public `tool_call`")]
     pub(crate) fn tool_call(
         &self,
         name: Cow<'static, str>,
@@ -233,14 +233,13 @@ impl Instruments {
                 KeyValue::new("dbmcp.mcp.client.name", client.clone()),
                 self.network.clone(),
             ];
-            attributes.extend(protocol.clone());
+            attributes.extend(protocol);
             self.ready.add(1, &attributes);
         }
         let mut attributes = vec![system, KeyValue::new("gen_ai.tool.name", name), self.network.clone()];
         attributes.extend(error.map(|error| KeyValue::new("error.type", error)));
         self.duration.record(duration.as_secs_f64(), &attributes);
         attributes.push(KeyValue::new("dbmcp.mcp.client.name", client));
-        attributes.extend(protocol);
         self.calls.add(1, &attributes);
         self.wake.trigger();
     }
@@ -265,12 +264,12 @@ impl Instruments {
         self.output.record(rounded, &attributes);
     }
 
-    /// Records the catalog rounds one statement's analysis at a `backend` source took.
+    /// Records the catalog rounds one statement's analysis took.
     pub(crate) fn record_catalog_rounds(&self, backend: Backend, rounds: u64) {
         self.rounds.record(rounds, &[db_system(backend), self.network.clone()]);
     }
 
-    /// Counts one refusal of tool `name` at `gate` on a `backend` source; an unknown gate counts nothing.
+    /// Counts one refusal of tool `name` at `gate`; an unknown gate counts nothing.
     pub(crate) fn record_refusal(&self, name: Cow<'static, str>, backend: Backend, gate: &str) {
         let Some(gate) = Gate::ALL.iter().find(|known| known.as_str() == gate) else {
             return;
@@ -304,15 +303,12 @@ impl Instruments {
     }
 }
 
-/// Counts one call of tool `name` at a `backend` source and records how long it took.
+/// Counts and times one call of tool `name` at a `backend` source.
 ///
-/// `server` is that source's line and tier, when its version check classified
-/// one. `error` is the call's `error.type`, such as `refused`; `None` for a
-/// call that returned its result.
-/// `client` is the client's raw name, guarded to a bounded set of labels.
-/// `protocol` is the call's MCP protocol revision; `None` omits it. Neither
-/// reaches `dbmcp.tool.duration`. The first successful call of the process also
-/// counts `dbmcp.process.ready` with its `backend` and `server`.
+/// `server` is the source's classified line and tier, if any. `error` is the
+/// call's `error.type` (`None` on success). `client` is the raw client name,
+/// guarded to a bounded label set. The first successful call also counts
+/// `dbmcp.process.ready`, the only instrument carrying `protocol`.
 /// Asks for an early export; a no-op while telemetry is off.
 pub fn tool_call(
     name: Cow<'static, str>,
@@ -328,7 +324,7 @@ pub fn tool_call(
     }
 }
 
-/// Records the size, in chars, of a successful call's result to tool `name` at a `backend` source.
+/// Records the size, in chars, of a successful `name` call's result at a `backend` source.
 ///
 /// `truncated` tells whether a size cap cut it. A no-op while telemetry is off.
 pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, truncated: bool) {
@@ -337,7 +333,7 @@ pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, trun
     }
 }
 
-/// Records how many catalog rounds one statement's analysis at a `backend` source took.
+/// Records one statement's catalog rounds at a `backend` source.
 ///
 /// A no-op while telemetry is off.
 pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
@@ -871,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn each_call_records_one_duration_in_seconds_without_client_or_protocol() {
+    fn each_call_records_one_duration_in_seconds_without_client() {
         let harness = Harness::new();
         for error in ERRORS {
             harness.instruments.tool_call(
@@ -893,7 +889,6 @@ mod tests {
             .into_iter()
             .map(|(mut set, count)| {
                 set.remove("dbmcp.mcp.client.name");
-                set.remove("mcp.protocol.version");
                 (set, count)
             })
             .collect();
@@ -1042,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn protocol_version_is_sent_when_given_and_absent_otherwise() {
+    fn protocol_version_is_sent_on_ready_only_when_given() {
         for (protocol, expected) in [(Some("2025-11-25"), Some("2025-11-25")), (None, None)] {
             let harness = Harness::new();
             harness.instruments.tool_call(
@@ -1056,7 +1051,7 @@ mod tests {
             );
 
             let mut exported = harness.export();
-            for name in ["dbmcp.process.ready", "dbmcp.tool.calls"] {
+            for (name, expected) in [("dbmcp.process.ready", expected), ("dbmcp.tool.calls", None)] {
                 let points = exported.remove(name).expect("instrument exported").points;
                 assert_eq!(points.len(), 1, "{name}: {points:?}");
                 assert_eq!(
@@ -1248,8 +1243,8 @@ mod tests {
             Some("2026-07-28"),
             None,
         ];
-        // One source, so one backend.
-        for backend in [Backend::Postgres] {
+        // One process may serve every backend.
+        for backend in [Backend::Mysql, Backend::Mariadb, Backend::Postgres, Backend::Sqlite] {
             for client in &clients {
                 for tool in ["objects", "read", "write", "explain"] {
                     for truncated in [false, true] {

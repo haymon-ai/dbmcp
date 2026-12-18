@@ -56,7 +56,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
             .sources
             .iter()
             .zip(checks)
-            .map(|(source, check)| (source.id.clone(), source.source.backend, check)),
+            .map(|(source, check)| (source.id.clone(), (source.source.backend, check))),
     );
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)

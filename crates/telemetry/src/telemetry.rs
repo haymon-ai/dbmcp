@@ -95,9 +95,8 @@ impl Telemetry {
 
 /// Starts telemetry for `config`'s server and counts `dbmcp.process.starts`.
 ///
-/// Every point carries the transport as `network.transport`; the start also
-/// carries the bucketed source count and one randomly picked feature
-/// setting's state with its source's `db.system.name`.
+/// Every point carries `network.transport`; the start also carries the
+/// source count and one sampled setting.
 /// Telemetry is off when `config` has no source, `config.telemetry` is `Err`,
 /// or the client or exporter fails to build; [`Telemetry::notice`] then
 /// names the reason.

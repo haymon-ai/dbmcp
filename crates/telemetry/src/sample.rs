@@ -102,11 +102,10 @@ impl Key {
     }
 }
 
-/// The `dbmcp.config.key`, `dbmcp.config.state` and `db.system.name` attributes for one random `draw`.
+/// The sampled key, its state and its source's `db.system.name` for one random `draw`.
 ///
-/// The draw picks the key (`draw % keys`), then the source whose state it
-/// reports (`(draw / keys) % sources`), so every key and source pair is
-/// equally likely. `config` has at least one source.
+/// `draw % keys` picks the key, `draw / keys % sources` the source, so every
+/// pair is equally likely. `config` has at least one source.
 pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 3] {
     let keys: Vec<Key> = Key::ALL
         .into_iter()
@@ -323,7 +322,7 @@ mod tests {
         );
     }
 
-    /// `config` with its one source repeated as `sqlite`, then `postgresql` with SSH.
+    /// `config` plus a writable `sqlite` source and a `postgresql` source over SSH.
     fn three_sources(mut config: Config) -> Config {
         let mut sqlite = config.sources[0].clone();
         sqlite.id = "files".to_owned();
