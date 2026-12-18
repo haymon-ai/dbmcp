@@ -3,8 +3,11 @@
 //! Pools live in [`MysqlConnection`], tool logic in [`operations`](crate::operations),
 //! MCP wiring in [`mcp`](crate::mcp).
 
+use std::sync::Arc;
+
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::{Mode, Source};
+use dbmcp_sql::support::Check;
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::source;
@@ -41,7 +44,7 @@ impl MysqlSource {
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool). No network I/O happens here.
     #[must_use]
-    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode) -> Self {
+    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         let dialect = match source.backend {
             source::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
@@ -49,7 +52,7 @@ impl MysqlSource {
         Self {
             config: source.clone(),
             dialect,
-            connection: MysqlConnection::new(source),
+            connection: MysqlConnection::new(source, check),
             privacy,
             mode,
         }
@@ -145,6 +148,7 @@ mod tests {
                     masking: false,
                     timeout: None,
                 },
+                Arc::default(),
             );
             let write = source
                 .write(

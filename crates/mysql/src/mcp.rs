@@ -56,6 +56,8 @@ impl Features for MysqlSource {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
@@ -84,6 +86,7 @@ mod tests {
                 },
                 Privacy::default(),
                 mode,
+                Arc::default(),
             );
             let instructions = source.instructions();
             assert_eq!(

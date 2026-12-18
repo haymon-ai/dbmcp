@@ -3,9 +3,12 @@
 //! Pools live in [`PostgresConnection`], tool logic in [`operations`](crate::operations),
 //! MCP wiring in [`mcp`](crate::mcp).
 
+use std::sync::Arc;
+
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
+use dbmcp_sql::support::Check;
 use dbmcp_truncate::Window;
 use dbmcp_types::source;
 
@@ -40,10 +43,10 @@ impl PostgresSource {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache). No network I/O happens here.
     #[must_use]
-    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode) -> Self {
+    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {
             config: source.clone(),
-            connection: PostgresConnection::new(source),
+            connection: PostgresConnection::new(source, check),
             privacy,
             mode,
         }

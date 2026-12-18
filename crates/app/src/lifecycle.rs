@@ -1,10 +1,11 @@
 //! [`serve`]: builds every configured source and serves them until shutdown.
 
 use std::io::Write as _;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dbmcp_mcp::Server;
-use dbmcp_sql::support;
+use dbmcp_sql::support::Check;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
 use rmcp::model::Implementation;
@@ -38,12 +39,15 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
+/// The first source's version check, which telemetry reports.
+static CHECK: OnceLock<Arc<Check>> = OnceLock::new();
+
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     let telemetry = dbmcp_telemetry::start(config, || {
-        support::observed().map(|observed| dbmcp_telemetry::Server {
+        CHECK.get()?.observed().map(|observed| dbmcp_telemetry::Server {
             line: observed.line.as_deref(),
             tier: observed.tier,
         })
@@ -53,10 +57,13 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let (mounts, tunnels) = match sources::build(&config.sources).await {
+    let (mounts, tunnels, checks) = match sources::build(&config.sources).await {
         Ok(built) => built,
         Err(error) => return fail(config, telemetry, error).await,
     };
+    if let Some(first) = checks.into_iter().next() {
+        let _ = CHECK.set(first);
+    }
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
