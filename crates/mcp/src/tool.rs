@@ -161,8 +161,15 @@ pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'st
 /// through the untrusted-data envelope.
 pub struct ToolManager<S> {
     pub(crate) router: ToolRouter<S>,
-    /// The source's id and backend when [`crate::Server`] serves several sources.
-    source: Option<(Arc<str>, &'static str)>,
+    naming: Naming,
+}
+
+/// What [`ToolManager::register`] adds to each tool's name, title and description.
+#[derive(Clone, Default)]
+struct Naming {
+    prefix: String,
+    title: String,
+    head: String,
 }
 
 impl<S: Source> ToolManager<S> {
@@ -171,7 +178,7 @@ impl<S: Source> ToolManager<S> {
     pub fn new() -> Self {
         Self {
             router: ToolRouter::new(),
-            source: None,
+            naming: Naming::default(),
         }
     }
 
@@ -179,10 +186,14 @@ impl<S: Source> ToolManager<S> {
     ///
     /// Each tool is named `{id}_{name}`, titled `{title} ({id})`, and its
     /// description opens with the source's id and `backend`.
-    pub(crate) fn named(id: Arc<str>, backend: &'static str) -> Self {
+    pub(crate) fn named(id: &str, backend: &str) -> Self {
         Self {
             router: ToolRouter::new(),
-            source: Some((id, backend)),
+            naming: Naming {
+                prefix: format!("{id}_"),
+                title: format!(" ({id})"),
+                head: format!("Source `{id}` ({backend}).\n\n"),
+            },
         }
     }
 
@@ -197,20 +208,18 @@ impl<S: Source> ToolManager<S> {
         T: ToolExecution<S, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
     {
-        let tool = match &self.source {
-            None => Tool::new(T::name(), T::description(mode, ""), input_schema::<P>()).with_title(T::title()),
-            Some((id, backend)) => {
-                let prefix = format!("{id}_");
-                let description = format!("Source `{id}` ({backend}).\n\n{}", T::description(mode, &prefix));
-                Tool::new(format!("{prefix}{}", T::name()), description, input_schema::<P>())
-                    .with_title(format!("{} ({id})", T::title()))
-            }
-        }
+        let Naming { prefix, title, head } = &self.naming;
+        let tool = Tool::new(
+            format!("{prefix}{}", T::name()),
+            format!("{head}{}", T::description(mode, prefix)),
+            input_schema::<P>(),
+        )
+        .with_title(format!("{}{title}", T::title()))
         .with_raw_output_schema(output_schema::<T::Output>())
         .with_annotations(T::annotations());
         Self {
             router: self.router.with_route(ToolRoute::new(tool, invoke::<S, T, P>)),
-            source: self.source,
+            naming: self.naming,
         }
     }
 
@@ -231,7 +240,7 @@ impl<S> Clone for ToolManager<S> {
     fn clone(&self) -> Self {
         Self {
             router: self.router.clone(),
-            source: self.source.clone(),
+            naming: self.naming.clone(),
         }
     }
 }

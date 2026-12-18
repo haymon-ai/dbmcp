@@ -39,8 +39,7 @@ impl fmt::Debug for Server {
 impl Server {
     /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
     ///
-    /// One mount names its tools bare. Two or more name every tool
-    /// `{id}_{name}`, the first mount's included.
+    /// One mount names its tools bare; two or more name each `{id}_{name}`.
     ///
     /// # Panics
     ///
@@ -63,7 +62,7 @@ impl Server {
         let mounts: Arc<[Route]> = mounts
             .into_iter()
             .map(|mount| Route {
-                source: (mount.build)(prefixed.then(|| Arc::clone(&mount.id))),
+                source: (mount.build)(prefixed.then_some(&*mount.id)),
                 id: mount.id,
                 error_context: mount.error_context,
             })
@@ -93,10 +92,10 @@ impl Server {
         }
     }
 
-    /// The mount offering tool `name`.
+    /// The mount offering tool `name`, and the tool.
     ///
     /// That is the only mount, else the one whose id precedes the name's first `_`.
-    fn route(&self, name: &str) -> Option<&Route> {
+    fn route(&self, name: &str) -> Option<(&Route, &Tool)> {
         let route = match &*self.mounts {
             [only] => only,
             mounts => {
@@ -104,7 +103,7 @@ impl Server {
                 mounts.iter().find(|route| &*route.id == id)?
             }
         };
-        route.source.get(name).is_some().then_some(route)
+        Some((route, route.source.get(name)?))
     }
 }
 
@@ -121,7 +120,7 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let Some(route) = self.route(&request.name) else {
+        let Some((route, _)) = self.route(&request.name) else {
             return Err(ErrorData::invalid_params("tool not found", None));
         };
         if let Some(error_context) = &route.error_context {
@@ -148,7 +147,7 @@ impl ServerHandler for Server {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.route(name)?.source.get(name).cloned()
+        self.route(name).map(|(_, tool)| tool.clone())
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
@@ -170,12 +169,10 @@ fn valid_id(id: &str) -> bool {
 ///
 /// A rule about a mode is left out when no mount has that mode.
 fn instructions(mounts: &[Route]) -> String {
-    let [first, _, ..] = mounts else {
-        return mounts
-            .first()
-            .map_or_else(String::new, |route| route.source.instructions().to_owned());
-    };
-    let id = &first.id;
+    if let [only] = mounts {
+        return only.source.instructions();
+    }
+    let id = &mounts[0].id;
     let any = |has: fn(Mode) -> bool| mounts.iter().any(|route| has(route.source.mode()));
     let mut text = format!(
         "SQL databases, one set of tools per source. Each tool name starts with its source id: `{id}_read` runs \
@@ -202,20 +199,16 @@ fn instructions(mounts: &[Route]) -> String {
     for route in mounts {
         let mode = route.source.mode();
         let scope = if mode.pinned { "database" } else { "server" };
-        write!(text, "\n- `{}`: {} {scope}", route.id, route.source.backend()).expect("a String takes any text");
-        if mode.readonly {
-            text.push_str(", read-only");
-        }
-        if mode.masking {
-            text.push_str(", values masked");
-        }
-        text.push('.');
+        let readonly = if mode.readonly { ", read-only" } else { "" };
+        let masked = if mode.masking { ", values masked" } else { "" };
+        let (id, backend) = (&route.id, route.source.backend());
+        write!(text, "\n- `{id}`: {backend} {scope}{readonly}{masked}.").expect("a String takes any text");
     }
     text
 }
 
 /// Builds a [`Mount`]'s source: named for the given id, or bare given `None`.
-type Build = dyn FnOnce(Option<Arc<str>>) -> Arc<dyn Mounted> + Send;
+type Build = dyn FnOnce(Option<&str>) -> Arc<dyn Mounted> + Send;
 
 /// One source to be served by a [`Server`], under its id.
 pub struct Mount {
@@ -231,7 +224,7 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Mounts `source` under `id`; [`Server::new`] builds its tools and instructions once.
+    /// Mounts `source` under `id`; [`Server::new`] builds its tools.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
         Self {
             id: id.into(),
@@ -242,7 +235,6 @@ impl Mount {
                 };
                 Arc::new(Erased {
                     tools: source.tools(tools),
-                    instructions: source.instructions(),
                     source,
                 })
             }),
@@ -265,11 +257,11 @@ struct Route {
     error_context: Option<ErrorContext>,
 }
 
-/// A source with its tools and instructions, its type erased.
+/// A source with its tools, its type erased.
 trait Mounted: Send + Sync + 'static {
     fn backend(&self) -> &'static str;
     fn mode(&self) -> Mode;
-    fn instructions(&self) -> &str;
+    fn instructions(&self) -> String;
     fn list(&self) -> Vec<Tool>;
     fn get(&self, name: &str) -> Option<&Tool>;
     fn call(
@@ -285,7 +277,6 @@ trait Mounted: Send + Sync + 'static {
 struct Erased<S> {
     source: S,
     tools: ToolManager<S>,
-    instructions: String,
 }
 
 impl<S: Features> Mounted for Erased<S> {
@@ -297,8 +288,8 @@ impl<S: Features> Mounted for Erased<S> {
         self.source.mode()
     }
 
-    fn instructions(&self) -> &str {
-        &self.instructions
+    fn instructions(&self) -> String {
+        self.source.instructions()
     }
 
     fn list(&self) -> Vec<Tool> {
@@ -347,7 +338,7 @@ mod tests {
 
     const INSTRUCTIONS: &str = "Call `echo` first.";
 
-    /// Source offering one tool, with fixed instructions.
+    /// Source offering one tool in a chosen mode, with fixed instructions.
     struct Fixture {
         mode: Mode,
         down: bool,
