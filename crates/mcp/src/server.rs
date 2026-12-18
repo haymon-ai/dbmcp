@@ -40,10 +40,26 @@ impl Server {
     /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
     ///
     /// One mount names its tools bare. Two or more name every tool
-    /// `{id}_{name}`, the first mount's included; mount ids must be unique
-    /// and hold no `_`.
+    /// `{id}_{name}`, the first mount's included.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `mounts` is empty, or when two or more mounts share an id
+    /// or one has an id outside `[A-Za-z0-9-]{1,32}`.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
+        assert!(!mounts.is_empty(), "a server fronts at least one source");
         let prefixed = mounts.len() > 1;
+        if prefixed {
+            let mut seen = std::collections::HashSet::new();
+            for mount in &mounts {
+                assert!(
+                    valid_id(&mount.id),
+                    "mount id {:?} is not [A-Za-z0-9-]{{1,32}}",
+                    mount.id
+                );
+                assert!(seen.insert(&*mount.id), "mount id {:?} is used twice", mount.id);
+            }
+        }
         let mounts: Arc<[Route]> = mounts
             .into_iter()
             .map(|mount| Route {
@@ -52,17 +68,6 @@ impl Server {
                 error_context: mount.error_context,
             })
             .collect();
-        debug_assert!(
-            {
-                let names: Vec<String> = mounts
-                    .iter()
-                    .flat_map(|route| route.source.list())
-                    .map(|tool| tool.name.into_owned())
-                    .collect();
-                names.iter().collect::<std::collections::HashSet<_>>().len() == names.len()
-            },
-            "tool names are unique across mounts"
-        );
         Self {
             info: Arc::new(info),
             instructions: instructions(&mounts).into(),
@@ -88,8 +93,9 @@ impl Server {
         }
     }
 
-    /// The mount offering tool `name`: the only one, else the one whose id
-    /// precedes the name's first `_`.
+    /// The mount offering tool `name`.
+    ///
+    /// That is the only mount, else the one whose id precedes the name's first `_`.
     fn route(&self, name: &str) -> Option<&Route> {
         let route = match &*self.mounts {
             [only] => only,
@@ -150,6 +156,14 @@ impl ServerHandler for Server {
         tracing::info!("client initialized");
         self.observer.on_initialized();
     }
+}
+
+/// Whether `id` may prefix tool names: 1 to 32 ASCII letters, digits or `-`.
+///
+/// No `_`, so [`Server::route`] splits a name at its first `_`; the cap keeps
+/// `{id}_{name}` within client limits on tool names (64 characters at most).
+fn valid_id(id: &str) -> bool {
+    (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// Server instructions: the only mount's own, else shared rules and one line per mount.
@@ -649,13 +663,39 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "tool names are unique across mounts")]
+    #[should_panic(expected = "mount id \"sales\" is used twice")]
     fn new_refuses_two_mounts_under_one_id() {
         let mounts = vec![
             Mount::new("sales", Fixture::default()),
             Mount::new("sales", Fixture::default()),
         ];
         let _ = Server::new(info(), (), mounts);
+    }
+
+    #[test]
+    #[should_panic(expected = "mount id \"my_db\" is not [A-Za-z0-9-]{1,32}")]
+    fn new_refuses_an_id_that_cannot_prefix_tool_names() {
+        let mounts = vec![
+            Mount::new("my_db", Fixture::default()),
+            Mount::new("crm", Fixture::default()),
+        ];
+        let _ = Server::new(info(), (), mounts);
+    }
+
+    #[test]
+    #[should_panic(expected = "a server fronts at least one source")]
+    fn new_refuses_no_mounts() {
+        let _ = Server::new(info(), (), Vec::new());
+    }
+
+    #[test]
+    fn valid_id_takes_letters_digits_and_dashes_up_to_32() {
+        for id in ["sales", "crm-2", "A1", &"a".repeat(32)] {
+            assert!(valid_id(id), "{id}");
+        }
+        for id in ["", "my_db", "sales db", "säles", "a.b", &"a".repeat(33)] {
+            assert!(!valid_id(id), "{id}");
+        }
     }
 
     #[tokio::test]

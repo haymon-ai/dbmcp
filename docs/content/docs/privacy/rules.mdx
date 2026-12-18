@@ -261,7 +261,7 @@ The statement inside must pass every other check, so a ruled column in a conditi
 
 ```text
 column policy: EXPLAIN ANALYZE on ruled relation "public.users" is denied; actual row counts can reveal values, explain without ANALYZE
-column policy: EXPLAIN touches ruled relation "public.users"; use the explain tool
+column policy: EXPLAIN touches ruled relation "public.users"; use this source's explain tool
 ```
 
 The first answers any `ANALYZE`, `explain`'s `analyze` included: actual row counts can reveal values. The second answers every other form, such as a text plan, `VERBOSE`, or any other PostgreSQL option. A plan that does not have the shape <Dbmcp /> expects is not returned; the error ends in `column policy: EXPLAIN plan has an unexpected shape`.

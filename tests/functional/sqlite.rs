@@ -3339,7 +3339,7 @@ async fn column_rules_read_query_explain_query_plan_of_ruled_relations_returns_p
 async fn column_rules_refuse_read_query_bytecode_explain_of_ruled_relations() {
     let source = source_with_rules(100);
     let error = ruled_refusal(&source, "EXPLAIN SELECT email FROM users").await;
-    assert!(error.contains("use the explain tool"), "{error}");
+    assert!(error.contains("use this source's explain tool"), "{error}");
 }
 
 #[tokio::test]

@@ -137,8 +137,10 @@ pub trait ToolDefinition: 'static {
     /// Human-readable title.
     fn title() -> &'static str;
 
-    /// Description shown to the model in `mode`, naming sibling tools as
-    /// `{prefix}{name}`; `prefix` is empty for a server with one source.
+    /// Description shown to the model in `mode`.
+    ///
+    /// Sibling tools are named `{prefix}{name}`; `prefix` is empty for a
+    /// server with one source.
     fn description(mode: Mode, prefix: &str) -> String;
 
     /// Behaviour hints advertised in `tools/list`.
