@@ -9,6 +9,7 @@ use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_types::source;
+use std::sync::Arc;
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
@@ -19,7 +20,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    PostgresSource::new(source, privacy, mode)
+    PostgresSource::new(source, privacy, mode, Arc::default())
 }
 
 /// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.

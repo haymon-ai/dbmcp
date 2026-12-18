@@ -20,6 +20,7 @@ use dbmcp_sql::SqlError;
 use dbmcp_types::{privacy, source};
 use indexmap::IndexMap;
 use serde_json::Value;
+use std::sync::Arc;
 
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     let process = Process::from_configs(config).expect("process state");
@@ -35,7 +36,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    PostgresSource::new(source, privacy, mode)
+    PostgresSource::new(source, privacy, mode, Arc::default())
 }
 
 /// Reads the server's `server_version_num`, for example `180001`.

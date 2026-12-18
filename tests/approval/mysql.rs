@@ -9,6 +9,7 @@ use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_types::source;
+use std::sync::Arc;
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
@@ -19,7 +20,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    MysqlSource::new(source, privacy, mode)
+    MysqlSource::new(source, privacy, mode, Arc::default())
 }
 
 /// Creates a `MySQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.

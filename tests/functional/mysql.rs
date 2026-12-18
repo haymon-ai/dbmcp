@@ -23,6 +23,7 @@ use dbmcp_types::{privacy, source};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use std::assert_matches;
+use std::sync::Arc;
 
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     let process = Process::from_configs(config).expect("process state");
@@ -38,7 +39,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    MysqlSource::new(source, privacy, mode)
+    MysqlSource::new(source, privacy, mode, Arc::default())
 }
 
 /// Returns the backend under test from `DBMCP_SOURCE_BACKEND` (default `Mysql`).

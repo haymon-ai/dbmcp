@@ -586,6 +586,32 @@ mod tests {
     }
 
     #[test]
+    fn checks_settle_independently() {
+        let first = Check::new(None);
+        let second = Check::new(Some("replica".into()));
+        first.report(Postgres, classified(Line::major(17), None));
+        assert!(first.settled());
+        assert!(!second.settled());
+        assert_eq!(second.observed(), None);
+
+        second.report(Mysql, classified(Line::new(9, 5), None));
+        assert_eq!(
+            first.observed(),
+            Some(&Observed {
+                line: Some("17".to_owned()),
+                tier: "supported",
+            })
+        );
+        assert_eq!(
+            second.observed(),
+            Some(&Observed {
+                line: None,
+                tier: "best_effort",
+            })
+        );
+    }
+
+    #[test]
     fn first_report_settles_and_later_ones_are_silent() {
         let check = Check::default();
         let warning = check.settle(Postgres, classified(Line::major(9), None));

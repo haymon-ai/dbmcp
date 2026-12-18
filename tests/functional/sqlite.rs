@@ -26,6 +26,7 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     let process = Process::from_configs(config).expect("process state");
@@ -41,7 +42,7 @@ fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
         masking: privacy.masks(),
         timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
     };
-    SqliteSource::new(source, privacy, mode)
+    SqliteSource::new(source, privacy, mode, Arc::default())
 }
 
 fn base_db_config(readonly: bool) -> source::Config {
