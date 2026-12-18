@@ -87,7 +87,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         }
     };
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
-    // The pools closed through the tunnel; only now may it go.
+    // Pools closed through the tunnel; drop it last.
     drop(tunnel);
     result
 }

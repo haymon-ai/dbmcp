@@ -63,9 +63,12 @@ impl ErrorContext {
     }
 }
 
-/// The id of the source a call is routed to, placed in its extensions by [`crate::Server`].
+/// The server's observer and the routed source's id, set by [`crate::Server`].
 #[derive(Clone)]
-pub(crate) struct SourceId(pub(crate) Arc<str>);
+pub(crate) struct Routed {
+    pub(crate) observer: Arc<dyn CallObserver>,
+    pub(crate) source: Arc<str>,
+}
 
 /// Extractor for what tool routing reads from the request.
 ///
@@ -73,8 +76,7 @@ pub(crate) struct SourceId(pub(crate) Arc<str>);
 #[derive(Default)]
 struct CallPart {
     context: Option<ErrorContext>,
-    observer: Option<Arc<dyn CallObserver>>,
-    source: Option<SourceId>,
+    routed: Option<Routed>,
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
@@ -106,8 +108,7 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             .map(ProtocolVersion::as_str);
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
-            observer: context.extensions.get::<Arc<dyn CallObserver>>().cloned(),
-            source: context.extensions.get::<SourceId>().cloned(),
+            routed: context.extensions.get::<Routed>().cloned(),
             client,
             protocol,
             cancel: context.ct.clone(),
@@ -279,7 +280,7 @@ where
             Ok(params) => {
                 let (outcome, gate, mut result) =
                     call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
-                if outcome == Outcome::Ok && part.observer.is_some() {
+                if outcome == Outcome::Ok && part.routed.is_some() {
                     output = Some(measure(&result));
                 }
                 mark_untrusted(&mut result);
@@ -287,9 +288,9 @@ where
             }
             Err(error) => (outcome(&error), None, Err(error)),
         };
-        if let Some(observer) = &part.observer {
-            observer.on_call(&CallRecord {
-                source: part.source.as_ref().map_or("", |source| &source.0),
+        if let Some(routed) = &part.routed {
+            routed.observer.on_call(&CallRecord {
+                source: &routed.source,
                 tool: name,
                 outcome,
                 client: part.client.as_deref(),
@@ -1199,7 +1200,10 @@ mod tests {
         let source = TestSource::new(false);
         let recorder = Recorder::default();
         let part = || CallPart {
-            observer: Some(Arc::new(recorder.clone())),
+            routed: Some(Routed {
+                observer: Arc::new(recorder.clone()),
+                source: "default".into(),
+            }),
             ..CallPart::default()
         };
 

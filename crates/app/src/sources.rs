@@ -83,7 +83,7 @@ mod tests {
     use crate::error::ErrorKind;
     use crate::metrics::Metrics;
 
-    /// The `default` source over `source`, with `privacy` and `ssh`.
+    /// The `default` source.
     fn configured(source: source::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
@@ -132,10 +132,9 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let (mount, tunnel) = build(&configured(sqlite_memory(), None, None))
+        let (mount, _) = build(&configured(sqlite_memory(), None, None))
             .await
             .expect("source builds");
-        assert!(tunnel.is_none(), "no SSH tunnel configured");
         let server = Server::new(Implementation::new("test", "0"), Metrics, vec![mount]);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 

@@ -1,10 +1,4 @@
-//! The MCP server the transports serve, and the sources it fronts.
-//!
-//! [`Server`] is the only [`ServerHandler`]: it advertises the caller's
-//! server info and its [`Mount`]'s [`Features::instructions`], routes calls
-//! to the mount's [`Features::tools`], and reports each call and handshake
-//! to its [`CallObserver`]. A [`Mount`] is one source's routed tools, its
-//! type erased.
+//! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
 use std::fmt;
 use std::pin::Pin;
@@ -19,7 +13,7 @@ use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
 use crate::observer::CallObserver;
-use crate::tool::{ErrorContext, Features, SourceId, ToolManager};
+use crate::tool::{ErrorContext, Features, Routed, ToolManager};
 
 /// Boxed future of a [`Mounted`] method.
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -41,8 +35,7 @@ impl fmt::Debug for Server {
 }
 
 impl Server {
-    /// Serves `mounts`; `info` is the handshake's `serverInfo`, `observer`
-    /// sees every routed call and client handshake.
+    /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
         debug_assert_eq!(mounts.len(), 1, "a server fronts exactly one source");
         Self {
@@ -62,7 +55,7 @@ impl Server {
         true
     }
 
-    /// Closes every live connection pool of every mounted source. Idempotent.
+    /// Closes every mounted source's pools. Idempotent.
     pub async fn shutdown(&self) {
         for mount in self.mounts.iter() {
             mount.source.shutdown().await;
@@ -96,8 +89,10 @@ impl ServerHandler for Server {
         if let Some(error_context) = &mount.error_context {
             context.extensions.insert(error_context.clone());
         }
-        context.extensions.insert(Arc::clone(&self.observer));
-        context.extensions.insert(SourceId(Arc::clone(&mount.id)));
+        context.extensions.insert(Routed {
+            observer: Arc::clone(&self.observer),
+            source: Arc::clone(&mount.id),
+        });
         mount.source.call(request, context).await
     }
 
@@ -211,6 +206,7 @@ impl<S: Features> Mounted for Erased<S> {
         Box::pin(self.source.shutdown())
     }
 }
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
