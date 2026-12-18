@@ -58,8 +58,9 @@ pub enum RedactorInitError {
     /// The OS random source failed while drawing the fallback `hash` key.
     #[error("failed to generate a random privacy key: {0}")]
     Rng(getrandom::Error),
-    /// The config sets no `key` and its [`crate::Process`] drew none: it was
-    /// built without this config.
+    /// The [`crate::Process`] lacks this config's random key or NER model.
+    ///
+    /// It was built without this config.
     #[error("the process privacy state was built without this privacy configuration")]
     Unshared,
 }

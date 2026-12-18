@@ -146,11 +146,11 @@ impl Redactor {
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::Ner`] when `full` sets a model `process`
-    /// did not load, and [`RedactorInitError::Unshared`] when `cfg` sets no
-    /// key and `process` drew none: `process` was built without `cfg`. Startup
-    /// must abort — the redactor is fail-closed and never degrades to
-    /// regex-only when NER was requested.
+    /// Returns [`RedactorInitError::Unshared`] when `process` was built
+    /// without `cfg`: `cfg` sets no key and `process` drew none, or `full`
+    /// sets a model `process` did not load from that path. Startup must
+    /// abort — the redactor is fail-closed and never degrades to regex-only
+    /// when NER was requested.
     pub fn from_config(cfg: Option<&privacy::Config>, process: &Process) -> Result<Option<Self>, RedactorInitError> {
         let Some(cfg) = cfg else {
             return Ok(None);
@@ -457,20 +457,18 @@ pub(crate) fn log_redactions(stats: &RedactionStats, row_count: Option<usize>) {
     }
 }
 
-/// Attaches the process's NER model when `cfg` sets one, failing closed when it is not loaded.
+/// Attaches the process's NER model when `cfg` sets one; fails closed without it.
 fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config, process: &Process) -> Result<(), RedactorInitError> {
-    if cfg.model.is_none() {
+    let Some(path) = cfg.model.as_deref() else {
         return Ok(());
-    }
+    };
     // NER respects the category filter via each entity's category. When the
     // category subset selects none of the NER entities, no model is needed.
     let allowed = allowed_ner_entities(cfg);
     if allowed.is_empty() {
         return Ok(());
     }
-    let model = process
-        .model()
-        .ok_or_else(|| RedactorInitError::Ner("the NER model was not loaded".to_owned()))?;
+    let model = process.model(path).ok_or(RedactorInitError::Unshared)?;
     let threshold = crate::Score::from_static(privacy::Config::DEFAULT_NER_THRESHOLD);
     let mut engine = crate::ner::NerEngine::new(Arc::clone(model), threshold);
     engine.set_allowed(allowed);
@@ -1475,7 +1473,26 @@ mod tests {
         };
         let process = Process::from_configs([&privacy::Config::default()]).expect("process state");
         let err = Redactor::from_config(Some(&cfg), &process).expect_err("NER requested");
-        assert_matches!(err, RedactorInitError::Ner(_));
+        assert_matches!(err, RedactorInitError::Unshared);
+    }
+
+    #[test]
+    fn a_model_from_another_path_fails_closed() {
+        let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
+            eprintln!("PRIVACY_TEST_MODEL unset; skipping model path test");
+            return;
+        };
+        let loaded = privacy::Config {
+            model: Some(dir),
+            ..privacy::Config::default()
+        };
+        let other = privacy::Config {
+            model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
+            ..privacy::Config::default()
+        };
+        let process = Process::from_configs([&loaded, &other]).expect("first model loads");
+        let err = Redactor::from_config(Some(&other), &process).expect_err("another model requested");
+        assert_matches!(err, RedactorInitError::Unshared);
     }
 
     #[test]
