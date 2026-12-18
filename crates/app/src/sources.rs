@@ -2,7 +2,7 @@
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
@@ -14,7 +14,8 @@ use crate::error::ErrorKind;
 
 /// Builds one source's mount: privacy, mode and SSH tunnel.
 ///
-/// Privacy is built before the tunnel, so a failed model load stops first.
+/// Privacy (the process state, then the source's redactor) is built before
+/// the tunnel, so a failed model load stops first.
 /// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
 /// The tunnel, if any, must outlive the mount: its pools connect through it.
 ///
@@ -28,7 +29,8 @@ pub(crate) async fn build(configured: &Source) -> Result<(Mount, Option<TunnelHa
     if source.readonly {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
-    let privacy = Privacy::from_config(configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
+    let process = Process::from_configs(configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
+    let privacy = Privacy::from_config(configured.privacy.as_ref(), &process).map_err(ErrorKind::Privacy)?;
     let mode = Mode {
         readonly: source.readonly,
         pinned: source.database.is_some(),

@@ -136,6 +136,7 @@ fn privacy(error: &RedactorInitError, config: &Config) -> String {
             None => format!("NER model load failed; {SEE_LOG}"),
         },
         RedactorInitError::Rng(_) => format!("failed to generate a random privacy key; {SEE_LOG}"),
+        RedactorInitError::Unshared => error.to_string(),
     }
 }
 
