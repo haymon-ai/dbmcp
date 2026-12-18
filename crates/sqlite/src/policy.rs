@@ -393,6 +393,7 @@ mod tests {
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
+    use std::sync::Arc;
 
     use super::*;
     use dbmcp_source::types::{ReadRequest, WriteRequest};
@@ -406,7 +407,7 @@ mod tests {
             masking: privacy.masks(),
             timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
         };
-        SqliteSource::new(source, privacy, mode)
+        SqliteSource::new(source, privacy, mode, Arc::default())
     }
 
     const KEY: &str = "0123456789abcdef0123456789abcdef";
