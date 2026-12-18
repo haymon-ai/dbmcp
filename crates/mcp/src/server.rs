@@ -76,20 +76,16 @@ impl Server {
     }
 
     /// Returns `true` when every mounted source's default database answers a trivial query.
+    ///
+    /// The sources are pinged concurrently.
     pub async fn ping(&self) -> bool {
-        for route in self.mounts.iter() {
-            if !route.source.ping().await {
-                return false;
-            }
-        }
-        true
+        let answers = join_all(self.mounts.iter().map(|route| route.source.ping()).collect()).await;
+        answers.into_iter().all(|answered| answered)
     }
 
-    /// Closes every mounted source's pools. Idempotent.
+    /// Closes every mounted source's pools concurrently. Idempotent.
     pub async fn shutdown(&self) {
-        for route in self.mounts.iter() {
-            route.source.shutdown().await;
-        }
+        join_all(self.mounts.iter().map(|route| route.source.shutdown()).collect()).await;
     }
 
     /// The mount offering tool `name`, and the tool.
@@ -257,6 +253,29 @@ struct Route {
     error_context: Option<ErrorContext>,
 }
 
+/// Runs `futures` concurrently on this task; returns their outputs in order.
+async fn join_all<T>(futures: Vec<Boxed<'_, T>>) -> Vec<T> {
+    let mut pending: Vec<Option<Boxed<'_, T>>> = futures.into_iter().map(Some).collect();
+    let mut outputs: Vec<Option<T>> = pending.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        for (future, output) in pending.iter_mut().zip(&mut outputs) {
+            if let Some(running) = future
+                && let std::task::Poll::Ready(value) = running.as_mut().poll(cx)
+            {
+                *output = Some(value);
+                *future = None;
+            }
+        }
+        if pending.iter().all(Option::is_none) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    outputs.into_iter().flatten().collect()
+}
+
 /// A source with its tools, its type erased.
 trait Mounted: Send + Sync + 'static {
     fn backend(&self) -> &'static str;
@@ -343,6 +362,8 @@ mod tests {
         mode: Mode,
         down: bool,
         closed: Arc<AtomicBool>,
+        /// Held by `ping` and `shutdown` until every mount sharing it arrives.
+        meet: Option<Arc<tokio::sync::Barrier>>,
     }
 
     impl Default for Fixture {
@@ -363,6 +384,7 @@ mod tests {
                 },
                 down: false,
                 closed: Arc::default(),
+                meet: None,
             }
         }
     }
@@ -373,10 +395,16 @@ mod tests {
         }
 
         async fn ping(&self) -> bool {
+            if let Some(meet) = &self.meet {
+                meet.wait().await;
+            }
             !self.down
         }
 
         async fn shutdown(&self) {
+            if let Some(meet) = &self.meet {
+                meet.wait().await;
+            }
             self.closed.store(true, Ordering::SeqCst);
         }
     }
@@ -704,6 +732,34 @@ mod tests {
         assert!(!down.ping().await, "a source that does not answer");
         down.shutdown().await;
         assert!(closed.load(Ordering::SeqCst), "pools closed");
+    }
+
+    #[tokio::test]
+    async fn ping_and_shutdown_reach_every_mount_at_once() {
+        let meet = Arc::new(tokio::sync::Barrier::new(2));
+        let closed = Arc::new(AtomicBool::new(false));
+        let waiting = |down, closed| Fixture {
+            down,
+            closed,
+            meet: Some(Arc::clone(&meet)),
+            ..Fixture::default()
+        };
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", waiting(false, Arc::default())),
+                Mount::new("crm", waiting(true, Arc::clone(&closed))),
+            ],
+        );
+        let at_once = std::time::Duration::from_secs(5);
+
+        let answered = tokio::time::timeout(at_once, server.ping()).await;
+        assert_eq!(answered, Ok(false), "one source down: not every source answers");
+        tokio::time::timeout(at_once, server.shutdown())
+            .await
+            .expect("pools close at once");
+        assert!(closed.load(Ordering::SeqCst), "every mount closed");
     }
 
     #[tokio::test]
