@@ -1,10 +1,13 @@
-//! [`build`]: builds every configured source's [`Mount`] and SSH tunnel.
+//! [`build`]: builds every configured source's [`Mount`], SSH tunnel and version [`Check`].
+
+use std::sync::Arc;
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
+use dbmcp_sql::support::Check;
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Source, source};
@@ -12,18 +15,20 @@ use tracing::info;
 
 use crate::error::ErrorKind;
 
-/// Builds every source's mount, in config order, and the SSH tunnels they need.
+/// Builds every source's mount and version check, in config order, and the SSH tunnels they need.
 ///
 /// Every privacy is built before any tunnel starts; the first failure stops
-/// the build. Beside other sources, a source's errors and start lines carry
-/// its id. While a tunnel fails, its connection errors gain a
+/// the build. Beside other sources, a source's errors, start lines and
+/// version warning carry its id. While a tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts.
 ///
 /// # Errors
 ///
 /// Returns [`ErrorKind::Privacy`] if the privacy state or a redactor cannot be
 /// built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
-pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<TunnelHandle>), ErrorKind> {
+pub(crate) async fn build(
+    configured: &[Source],
+) -> Result<(Vec<Mount>, Vec<TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
     let named = configured.len() > 1;
     let id = |source: &Source| named.then(|| source.id.as_str().into());
     let process = Process::from_configs(configured.iter().filter_map(|source| source.privacy.as_ref()))
@@ -44,6 +49,7 @@ pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<Tunn
     }
     let mut mounts = Vec::with_capacity(configured.len());
     let mut tunnels = Vec::new();
+    let mut checks = Vec::with_capacity(configured.len());
     for (source, privacy) in configured.iter().zip(privacies) {
         let tunnel = match &source.ssh {
             None => None,
@@ -56,14 +62,16 @@ pub(crate) async fn build(configured: &[Source]) -> Result<(Vec<Mount>, Vec<Tunn
                     })?,
             ),
         };
-        mounts.push(mount(source, privacy, tunnel.as_ref()));
+        let check = Arc::new(Check::new(id(source)));
+        mounts.push(mount(source, privacy, Arc::clone(&check), tunnel.as_ref()));
         tunnels.extend(tunnel);
+        checks.push(check);
     }
-    Ok((mounts, tunnels))
+    Ok((mounts, tunnels, checks))
 }
 
-/// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
-fn mount(configured: &Source, privacy: Privacy, tunnel: Option<&TunnelHandle>) -> Mount {
+/// Builds `configured`'s mount over `privacy` reporting to `check`, connecting through `tunnel` when set.
+fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut source = configured.source.clone();
     let mode = Mode {
@@ -79,9 +87,11 @@ fn mount(configured: &Source, privacy: Privacy, tunnel: Option<&TunnelHandle>) -
         source.port = local_addr.port();
     }
     let mut mount = match source.backend {
-        source::Backend::Sqlite => Mount::new(id, SqliteSource::new(&source, privacy, mode)),
-        source::Backend::Postgres => Mount::new(id, PostgresSource::new(&source, privacy, mode)),
-        source::Backend::Mysql | source::Backend::Mariadb => Mount::new(id, MysqlSource::new(&source, privacy, mode)),
+        source::Backend::Sqlite => Mount::new(id, SqliteSource::new(&source, privacy, mode, check)),
+        source::Backend::Postgres => Mount::new(id, PostgresSource::new(&source, privacy, mode, check)),
+        source::Backend::Mysql | source::Backend::Mariadb => {
+            Mount::new(id, MysqlSource::new(&source, privacy, mode, check))
+        }
     };
     if let Some(tunnel) = tunnel {
         let last_error = tunnel.last_error().clone();
@@ -158,7 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let (mounts, _) = build(&[configured(sqlite_memory(), None, None)])
+        let (mounts, _, _) = build(&[configured(sqlite_memory(), None, None)])
             .await
             .expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics, mounts);
