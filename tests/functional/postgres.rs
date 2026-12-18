@@ -11,7 +11,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::types::{ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresSource, ToolError};
 use dbmcp_source::types::{Detail, ExplainRequest, ReadRequest, WriteRequest};
@@ -20,6 +20,11 @@ use dbmcp_sql::SqlError;
 use dbmcp_types::{privacy, source};
 use indexmap::IndexMap;
 use serde_json::Value;
+
+fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
+    let process = Process::from_configs(config).expect("process state");
+    Privacy::from_config(config, &process).expect("privacy builds")
+}
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
@@ -3789,7 +3794,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 fn source_with_redaction(redact_privacy: bool) -> PostgresSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -3799,12 +3804,11 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn source_with_operator(operator: privacy::Operator) -> PostgresSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -4538,7 +4542,7 @@ fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pri
             max_response_chars,
             ..base_db_config(false)
         },
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -4877,12 +4881,11 @@ fn ruled_source(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRu
             user: user.map_or(base.user.clone(), Into::into),
             ..base
         },
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -5936,12 +5939,11 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
                 database: None,
                 ..base_db_config(false)
             },
-            Privacy::from_config(Some(&privacy::Config {
+            built_privacy(Some(&privacy::Config {
                 key: Some(PRIVACY_TEST_KEY.into()),
                 rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
-            }))
-            .expect("privacy builds"),
+            })),
         )
     };
     let analytics = || Some("analytics".into());

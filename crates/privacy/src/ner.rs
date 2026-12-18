@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::Entity;
 use crate::error::NerError;
@@ -121,9 +122,18 @@ fn span_to_result(span: dbmcp_ner::Span<Entity>) -> Option<RecognizerResult> {
 /// A loaded NER model with dbmcp's threshold and category filter.
 #[derive(Debug)]
 pub struct NerEngine {
-    model: dbmcp_ner::Model,
+    model: Arc<dbmcp_ner::Model>,
     threshold: Score,
     allowed: Vec<Entity>,
+}
+
+/// Loads the model [`NerEngine::load`] wraps; see there for its errors.
+pub(crate) fn load_model(model_dir: &Path) -> Result<Arc<dbmcp_ner::Model>, NerError> {
+    let model = dbmcp_ner::Model::load(model_dir)?;
+    if !model.label_cores().any(|core| entity_for_core(core).is_some()) {
+        return Err(NerError::Load("model exposes no supported NER label".to_owned()));
+    }
+    Ok(Arc::new(model))
 }
 
 impl NerEngine {
@@ -136,15 +146,22 @@ impl NerEngine {
     /// Returns [`NerError::Load`] when the model fails to load or exposes no
     /// supported NER label.
     pub fn load(model_dir: &Path, threshold: Score) -> Result<Self, NerError> {
-        let model = dbmcp_ner::Model::load(model_dir)?;
-        if !model.label_cores().any(|core| entity_for_core(core).is_some()) {
-            return Err(NerError::Load("model exposes no supported NER label".to_owned()));
-        }
-        Ok(Self {
+        Ok(Self::new(load_model(model_dir)?, threshold))
+    }
+
+    /// Wraps a loaded `model`, emitting every NER entity at `threshold` or above.
+    pub(crate) fn new(model: Arc<dbmcp_ner::Model>, threshold: Score) -> Self {
+        Self {
             model,
             threshold,
             allowed: NER_ENTITIES.to_vec(),
-        })
+        }
+    }
+
+    /// Borrows the shared model.
+    #[cfg(test)]
+    pub(crate) const fn model(&self) -> &Arc<dbmcp_ner::Model> {
+        &self.model
     }
 
     /// Restricts which entities the engine emits (respects `privacy.categories`).

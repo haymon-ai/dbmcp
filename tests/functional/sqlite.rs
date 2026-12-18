@@ -14,7 +14,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::types::{Detail, ReadRequest, WriteRequest};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
@@ -26,6 +26,11 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::transport::TokioChildProcess;
 use serde_json::Value;
 use std::path::Path;
+
+fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
+    let process = Process::from_configs(config).expect("process state");
+    Privacy::from_config(config, &process).expect("privacy builds")
+}
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
@@ -1635,7 +1640,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 fn source_with_redaction(redact_privacy: bool) -> SqliteSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -1645,12 +1650,11 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn source_with_operator(operator: privacy::Operator) -> SqliteSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -2680,7 +2684,7 @@ fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pri
             max_response_chars,
             ..base_db_config(false)
         },
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -2897,7 +2901,7 @@ fn source_with_rules(page_size: u16) -> SqliteSource {
             page_size,
             ..base_db_config(false)
         },
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![
                 column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash),
@@ -2935,8 +2939,7 @@ fn source_with_rules(page_size: u16) -> SqliteSource {
                 column_rule("policy_ruled_id_copy", "id", "US_SSN", privacy::Operator::Redact),
             ]),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -3439,7 +3442,7 @@ async fn ruled_write(source: &SqliteSource, query: &str) -> Result<u64, ToolErro
 async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     let source = new_source(
         &base_db_config(false),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
@@ -3449,8 +3452,7 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
                 operator: privacy::Operator::Hash,
             }]),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     );
     let rows = ruled_read(&source, "SELECT p.user_id, p.title FROM posts p WHERE p.id = 1")
         .await
@@ -3720,7 +3722,7 @@ async fn column_rules_replace_and_drop_views() {
             database: Some(copy.display().to_string()),
             ..base_db_config(false)
         },
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![column_rule(
                 "users",
@@ -3729,8 +3731,7 @@ async fn column_rules_replace_and_drop_views() {
                 privacy::Operator::Hash,
             )]),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     );
     // SQLite has no `CREATE OR REPLACE VIEW`: a view is replaced by dropping and recreating it.
     for query in [

@@ -2,7 +2,7 @@
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
@@ -14,7 +14,7 @@ use crate::error::ErrorKind;
 
 /// Builds one source's mount: privacy, mode and SSH tunnel.
 ///
-/// Privacy is built before the tunnel, so a failed model load stops first.
+/// Privacy is built before the tunnel, so a privacy failure stops first.
 /// While the tunnel fails, connection errors gain a `(SSH tunnel: <cause>)` suffix.
 /// The tunnel, if any, must outlive the mount: its pools connect through it.
 ///
@@ -22,13 +22,13 @@ use crate::error::ErrorKind;
 ///
 /// Returns [`ErrorKind::Privacy`] if the redactor cannot be built, or
 /// [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
-pub(crate) async fn build(configured: &Source) -> Result<(Mount, Option<TunnelHandle>), ErrorKind> {
+pub(crate) async fn build(configured: &Source, process: &Process) -> Result<(Mount, Option<TunnelHandle>), ErrorKind> {
     let id = configured.id.as_str();
     let mut source = configured.source.clone();
     if source.readonly {
         info!("Server running in READ-ONLY mode. Write operations are disabled.");
     }
-    let privacy = Privacy::from_config(configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
+    let privacy = Privacy::from_config(configured.privacy.as_ref(), process).map_err(ErrorKind::Privacy)?;
     let mode = Mode {
         readonly: source.readonly,
         pinned: source.database.is_some(),
@@ -67,12 +67,12 @@ pub(crate) async fn build(configured: &Source) -> Result<(Mount, Option<TunnelHa
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
+    use dbmcp_policy::Process;
     use dbmcp_types::{Source, http, privacy, source, ssh};
     use rmcp::model::Implementation;
     use serde_json::Value;
@@ -132,7 +132,8 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let (mount, _) = build(&configured(sqlite_memory(), None, None))
+        let process = Process::from_configs([]).expect("process state");
+        let (mount, _) = build(&configured(sqlite_memory(), None, None), &process)
             .await
             .expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics, vec![mount]);
@@ -160,10 +161,8 @@ mod tests {
 
     #[tokio::test]
     async fn privacy_fails_before_the_tunnel_starts() {
-        let privacy = privacy::Config {
-            model: Some(PathBuf::from("/nonexistent/ner")),
-            ..privacy::Config::default()
-        };
+        // Built without the privacy config below: fails as `Unshared`.
+        let process = Process::from_configs([]).expect("process state");
         // No credentials: starting this tunnel would fail as SSH.
         let ssh = ssh::Config {
             host: "bastion.invalid".into(),
@@ -178,7 +177,8 @@ mod tests {
             local_port: None,
         };
 
-        let built = build(&configured(sqlite_memory(), Some(privacy), Some(ssh))).await;
+        let privacy = privacy::Config::default();
+        let built = build(&configured(sqlite_memory(), Some(privacy), Some(ssh)), &process).await;
 
         assert!(matches!(built, Err(ErrorKind::Privacy(_))), "{:?}", built.err());
     }

@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 use crate::Entity;
 use crate::result::RecognizerResult;
 use crate::words::push_key_words;
-use crate::{AnalyzeOptions, Analyzer, Operator, RedactionError, RedactorInitError, anonymize};
+use crate::{AnalyzeOptions, Analyzer, Operator, Process, RedactionError, RedactorInitError, anonymize};
 
 /// Per-request redaction summary returned by [`Redactor::apply`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -138,34 +138,27 @@ impl Redactor {
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
     ///
-    /// The `hash` operator is keyed from `cfg.key`, or, when unset, from
-    /// [`privacy::Config::MIN_KEY_BYTES`]
-    /// bytes drawn from the OS random source (a per-process key, so tokens
-    /// change on restart and differ across replicas), logging a warning when `cfg.operator` or any column rule hashes. Column rules
-    /// hash under a key derived from it for rules only, so their tokens never
-    /// equal global detection's.
+    /// The `hash` operator is keyed from `cfg.key`, else from `process`'s
+    /// random key. Column rules hash under a key derived from it for rules
+    /// only, so their tokens never equal global detection's.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::Ner`] when `full` sets a model that fails
-    /// to load, and [`RedactorInitError::Rng`] when the
-    /// fallback `hash` key cannot be drawn. Startup must abort — the redactor
-    /// is fail-closed and never degrades to regex-only when NER was requested.
-    pub fn from_config(cfg: Option<&privacy::Config>) -> Result<Option<Self>, RedactorInitError> {
+    /// Returns [`RedactorInitError::Unshared`] when `process` was not built
+    /// from `cfg` (no key drawn, or no model loaded from `cfg.model`).
+    /// Startup must abort: the redactor never runs degraded.
+    pub fn from_config(cfg: Option<&privacy::Config>, process: &Process) -> Result<Option<Self>, RedactorInitError> {
         let Some(cfg) = cfg else {
             return Ok(None);
         };
-        let random;
-        let key = if let Some(key) = &cfg.key {
-            key.expose_secret().as_bytes()
-        } else {
-            random = random_key()?;
-            &random[..]
+        let key = match &cfg.key {
+            Some(key) => key.expose_secret().as_bytes(),
+            None => process.key().ok_or(RedactorInitError::Unshared)?,
         };
         let analyzer = match cfg.mode {
             privacy::Mode::Full => {
                 let mut analyzer = crate::Analyzer::from_config(cfg);
-                attach_ner(&mut analyzer, cfg)?;
+                attach_ner(&mut analyzer, cfg, process)?;
                 Some(analyzer)
             }
             privacy::Mode::Rules | privacy::Mode::None => None,
@@ -460,22 +453,23 @@ pub(crate) fn log_redactions(stats: &RedactionStats, row_count: Option<usize>) {
     }
 }
 
-/// Loads the NER engine when a model is set, failing closed on any load error.
-fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config) -> Result<(), RedactorInitError> {
-    let Some(model) = cfg.model.as_ref() else {
+/// Returns the model path `cfg` runs: `full`, a model set, and an NER entity in its categories.
+pub(crate) fn ner_model(cfg: &privacy::Config) -> Option<&std::path::Path> {
+    let needed = cfg.mode == privacy::Mode::Full && !allowed_ner_entities(cfg).is_empty();
+    cfg.model.as_deref().filter(|_| needed)
+}
+
+/// Attaches the process's NER model when `cfg` needs one; fails closed without it.
+fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config, process: &Process) -> Result<(), RedactorInitError> {
+    let Some(path) = ner_model(cfg) else {
         return Ok(());
     };
-    // NER respects the category filter via each entity's category. When the
-    // category subset selects none of the NER entities, skip loading entirely.
     let allowed = allowed_ner_entities(cfg);
-    if allowed.is_empty() {
-        return Ok(());
-    }
+    let model = process.model(path).ok_or(RedactorInitError::Unshared)?;
     let threshold = crate::Score::from_static(privacy::Config::DEFAULT_NER_THRESHOLD);
-    let mut engine =
-        crate::ner::NerEngine::load(model, threshold).map_err(|e| RedactorInitError::Ner(e.to_string()))?;
+    let mut engine = crate::ner::NerEngine::new(Arc::clone(model), threshold);
     engine.set_allowed(allowed);
-    analyzer.attach_ner(std::sync::Arc::new(engine));
+    analyzer.attach_ner(Arc::new(engine));
     Ok(())
 }
 
@@ -616,13 +610,6 @@ fn free_key(taken: &mut HashSet<String>, next: &mut HashMap<String, usize>, key:
     candidate
 }
 
-/// Draws the random per-process `hash` key used when `privacy.key` is unset.
-fn random_key() -> Result<[u8; privacy::Config::MIN_KEY_BYTES], RedactorInitError> {
-    let mut key = [0u8; privacy::Config::MIN_KEY_BYTES];
-    getrandom::fill(&mut key).map_err(RedactorInitError::Rng)?;
-    Ok(key)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,7 +634,12 @@ mod tests {
     }
 
     fn build(cfg: &privacy::Config) -> Redactor {
-        Redactor::from_config(Some(cfg))
+        let process = Process::from_configs([cfg]).expect("process state");
+        build_in(cfg, &process)
+    }
+
+    fn build_in(cfg: &privacy::Config, process: &Process) -> Redactor {
+        Redactor::from_config(Some(cfg), process)
             .expect("config ok")
             .expect("redactor present")
     }
@@ -1269,7 +1261,11 @@ mod tests {
 
     #[test]
     fn from_config_disabled_is_none() {
-        assert!(Redactor::from_config(None).expect("ok").is_none());
+        assert!(
+            Redactor::from_config(None, &Process::from_configs([]).expect("process state"))
+                .expect("ok")
+                .is_none()
+        );
     }
 
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -1444,8 +1440,77 @@ mod tests {
             model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
             ..privacy::Config::default()
         };
-        let err = Redactor::from_config(Some(&cfg)).expect_err("unreadable model must fail closed");
+        let err = Process::from_configs([&cfg]).expect_err("unreadable model must fail closed");
         assert_matches!(err, RedactorInitError::Ner(_));
+    }
+
+    #[test]
+    fn a_model_outside_full_or_its_categories_is_not_loaded() {
+        let path = Some(std::path::PathBuf::from("/nonexistent/model/dir"));
+        let rules = privacy::Config {
+            mode: privacy::Mode::Rules,
+            model: path.clone(),
+            ..privacy::Config::default()
+        };
+        let financial = privacy::Config {
+            categories: Some(vec![privacy::Category::Financial]),
+            model: path,
+            ..privacy::Config::default()
+        };
+        let process = Process::from_configs([&rules, &financial]).expect("no model loads");
+        assert!(!build_in(&financial, &process).uses_ner());
+    }
+
+    #[test]
+    fn a_model_the_process_did_not_load_fails_closed() {
+        let cfg = privacy::Config {
+            model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
+            ..privacy::Config::default()
+        };
+        let process = Process::from_configs([&privacy::Config::default()]).expect("process state");
+        let err = Redactor::from_config(Some(&cfg), &process).expect_err("NER requested");
+        assert_matches!(err, RedactorInitError::Unshared);
+    }
+
+    #[test]
+    fn a_model_from_another_path_fails_closed() {
+        let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
+            eprintln!("PRIVACY_TEST_MODEL unset; skipping model path test");
+            return;
+        };
+        let loaded = privacy::Config {
+            model: Some(dir),
+            ..privacy::Config::default()
+        };
+        let other = privacy::Config {
+            model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
+            ..privacy::Config::default()
+        };
+        let process = Process::from_configs([&loaded, &other]).expect("first model loads");
+        let err = Redactor::from_config(Some(&other), &process).expect_err("another model requested");
+        assert_matches!(err, RedactorInitError::Unshared);
+    }
+
+    #[test]
+    fn redactors_from_one_process_share_one_model() {
+        fn model(r: &Redactor) -> &Arc<dbmcp_ner::Model> {
+            r.analyzer
+                .as_deref()
+                .and_then(Analyzer::ner_engine)
+                .expect("NER attached")
+                .model()
+        }
+        let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
+            eprintln!("PRIVACY_TEST_MODEL unset; skipping shared model test");
+            return;
+        };
+        let cfg = privacy::Config {
+            model: Some(dir),
+            ..privacy::Config::default()
+        };
+        let process = Process::from_configs([&cfg, &cfg]).expect("model loads");
+        let (a, b) = (build_in(&cfg, &process), build_in(&cfg, &process));
+        assert!(Arc::ptr_eq(model(&a), model(&b)));
     }
 
     #[test]
@@ -1553,9 +1618,7 @@ mod tests {
             model: Some(dir),
             ..privacy::Config::default()
         };
-        let r = Redactor::from_config(Some(&cfg))
-            .expect("config ok")
-            .expect("redactor present");
+        let r = build(&cfg);
         let mut rows = vec![json!({
             "name": "Alice Johnson",
             "clean": "status code 200 returned",
@@ -1580,7 +1643,7 @@ mod tests {
             operator: privacy::Operator::Replace,
             ..privacy::Config::default()
         };
-        let r = Redactor::from_config(Some(&cfg)).expect("config ok").expect("redactor");
+        let r = build(&cfg);
         let out = r
             .redact_message("Key (customer_name)=(Jane Doe) already exists.")
             .await
@@ -1622,17 +1685,40 @@ mod tests {
     }
 
     #[test]
-    fn from_config_without_key_draws_a_random_key_per_redactor() {
+    fn redactors_from_one_process_use_the_same_key() {
         let cfg = hash_config(None);
-        let (a, b) = (build(&cfg), build(&cfg));
-        let token = a.redact_text("x@y.com").expect("redacts");
+        let process = Process::from_configs([&cfg]).expect("process state");
+        let token = build_in(&cfg, &process).redact_text("x@y.com").expect("redacts");
         assert!(token.starts_with("<EMAIL_ADDRESS_") && token.len() == "<EMAIL_ADDRESS_>".len() + 16);
         assert_eq!(
-            a.redact_text("x@y.com").expect("redacts"),
+            build_in(&cfg, &process).redact_text("x@y.com").expect("redacts"),
             token,
-            "stable within one redactor"
+            "same key across redactors of one process"
         );
-        assert_ne!(b.redact_text("x@y.com").expect("redacts"), token);
+        assert_ne!(
+            build(&cfg).redact_text("x@y.com").expect("redacts"),
+            token,
+            "another process draws another key"
+        );
+    }
+
+    #[test]
+    fn a_configured_key_wins_over_the_process_key() {
+        let keyed = hash_config(Some(KEY));
+        let process = Process::from_configs([&hash_config(None), &keyed]).expect("process state");
+        assert_eq!(
+            build_in(&keyed, &process)
+                .redact_text("jane.doe@example.com")
+                .expect("redacts"),
+            "<EMAIL_ADDRESS_4e1f0dd69c51e84c>"
+        );
+    }
+
+    #[test]
+    fn a_config_the_process_was_not_built_from_fails_closed() {
+        let process = Process::from_configs([&hash_config(Some(KEY))]).expect("process state");
+        let err = Redactor::from_config(Some(&hash_config(None)), &process).expect_err("no key to hash with");
+        assert_matches!(err, RedactorInitError::Unshared);
     }
 
     #[test]

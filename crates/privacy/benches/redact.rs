@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use dbmcp_privacy::Redactor;
+use dbmcp_privacy::{Process, Redactor};
 use dbmcp_types::privacy;
 use serde_json::{Map, Value, json};
 
@@ -83,7 +83,7 @@ fn bench_redact_shapes(c: &mut Criterion) {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    let redactor = Redactor::from_config(Some(&config))
+    let redactor = Redactor::from_config(Some(&config), &Process::from_configs([&config]).expect("process state"))
         .expect("replace needs no key or model")
         .expect("pii is enabled");
     let pool = POOL.concat();
