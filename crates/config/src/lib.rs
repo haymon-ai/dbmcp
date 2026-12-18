@@ -9,6 +9,11 @@
 //! last env file's value, if non-empty > the last config file's value >
 //! default. All defaults (backend-aware port, user, host) are resolved by
 //! the loader, so consumers access plain values directly.
+//!
+//! `Config::sources` is never empty: one source per `sources:` entry, in
+//! config order, or without `sources:` the root settings as source
+//! `default`. An entry's settings come from config files alone; each one it
+//! leaves unset takes the root's resolved value, from any layer.
 
 mod choices;
 mod error;

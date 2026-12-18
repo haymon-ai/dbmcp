@@ -5,8 +5,10 @@
 //! [`validate`] strips the value keywords (`type`, `enum`, `minimum`,
 //! `maximum`, `minLength`, `items`, `additionalProperties`, `propertyNames`)
 //! from every setting, then checks the file's keys and
-//! the shape of the root and each section. Setting values are checked by
-//! their [`Kind`] instead. Errors are rendered here, value-free; `boon`'s own
+//! the shape of the root and each section, `sources:` entries included
+//! (at least one; each holds `source`, `privacy` without `model`, and
+//! `ssh`). Setting values and entry ids are checked by the loader instead,
+//! values by their [`Kind`]. Errors are rendered here, value-free; `boon`'s own
 //! messages echo values and are never shown.
 //!
 //! [`Kind`]: crate::registry::Kind
@@ -20,7 +22,7 @@ use serde_json::{Map, Value};
 
 use crate::error::InputError;
 use crate::node::{Node, SpannedNode};
-use crate::registry::{SETTINGS, unsupported_tag};
+use crate::registry::{PRIVACY_MODEL, SETTINGS, unsupported_tag};
 use crate::source::Source;
 
 /// The schema's `$id`, also where editors fetch it from.
@@ -79,13 +81,23 @@ fn compile() -> (Schemas, SchemaIndex) {
 }
 
 /// Removes [`VALUE_KEYWORDS`] from every leaf property: one without `properties`.
+///
+/// `sources` is no leaf: a map whose entries hold sections. Its id pattern
+/// goes (the loader checks ids at their key); its entries are stripped too.
 fn strip_values(schema: &mut Value) {
     let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
         return;
     };
-    for property in properties.values_mut() {
+    for (key, property) in properties.iter_mut() {
         if property.get("properties").is_some() {
             strip_values(property);
+        } else if key == "sources"
+            && let Some(entry) = property.get_mut("additionalProperties")
+        {
+            strip_values(entry);
+            if let Some(property) = property.as_object_mut() {
+                property.shift_remove("propertyNames");
+            }
         } else if let Some(property) = property.as_object_mut() {
             for keyword in VALUE_KEYWORDS {
                 property.shift_remove(keyword);
@@ -162,6 +174,15 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
                 push(location, child, reason.clone());
             }
         }
+        // The one false schema: a root-only setting inside a `sources:` entry.
+        ErrorKind::FalseSchema => {
+            let setting = keys.get(2..).unwrap_or_default().join(".");
+            push(
+                node.referenced,
+                keys.join("."),
+                format!("{setting} is set at the root only"),
+            );
+        }
         kind => {
             let path = if keys.is_empty() {
                 "<root>".to_owned()
@@ -180,6 +201,8 @@ fn reason(kind: &ErrorKind<'_, '_>, value: &Node) -> String {
     }
     match kind {
         ErrorKind::Type { want, .. } => format!("expected {}, found {}", expected_types(*want), value.kind()),
+        // Only `sources` sets a minimum.
+        ErrorKind::MinProperties { .. } => "must list at least one source".to_owned(),
         kind => {
             let keyword = kind
                 .keyword_path()
@@ -207,18 +230,34 @@ fn expected_types(want: Types) -> String {
 }
 
 /// Lists the keys accepted inside the mapping at `keys`, in setting order.
+///
+/// A `sources:` entry takes the sections of [`Setting::per_source`]
+/// settings, each without its root-only keys.
+///
+/// [`Setting::per_source`]: crate::registry::Setting::per_source
 fn expected_keys(keys: &[&str]) -> Vec<&'static str> {
+    let entry = match keys {
+        ["sources", _, rest @ ..] => Some(rest),
+        _ => None,
+    };
     let mut seen = HashSet::new();
-    SETTINGS
+    let mut expected: Vec<&'static str> = SETTINGS
         .iter()
+        .filter(|setting| entry.is_none() || (setting.per_source() && **setting != PRIVACY_MODEL))
         .filter_map(|setting| {
             let mut segments = setting.path.split('.');
-            keys.iter()
+            entry
+                .unwrap_or(keys)
+                .iter()
                 .all(|key| segments.next() == Some(key))
                 .then(|| segments.next())?
         })
         .filter(|key| seen.insert(*key))
-        .collect()
+        .collect();
+    if keys.is_empty() {
+        expected.push("sources");
+    }
+    expected
 }
 
 #[cfg(test)]
@@ -253,6 +292,10 @@ pub(crate) mod tests {
             return;
         };
         for (key, child) in properties {
+            // `sources` holds entries of the root sections, not settings of its own.
+            if prefix.is_empty() && key == "sources" {
+                continue;
+            }
             let path = if prefix.is_empty() {
                 key.clone()
             } else {
@@ -347,7 +390,7 @@ pub(crate) mod tests {
                         keywords(child, out);
                     }
                 }
-                "items" => keywords(value, out),
+                "items" | "additionalProperties" => keywords(value, out),
                 _ => {}
             }
         }
@@ -355,12 +398,14 @@ pub(crate) mod tests {
 
     #[test]
     fn stripped_schema_keeps_only_keywords_with_a_rendered_reason() {
-        // `type` and `additionalProperties` have their own reason in
-        // `reason` / `collect`; the rest are annotations and applicators.
+        // `type`, `additionalProperties` and `minProperties` have their own
+        // reason in `reason` / `collect`; the rest are annotations and applicators.
         const STRUCTURAL: &[&str] = &[
             "type",
             "additionalProperties",
+            "minProperties",
             "properties",
+            "$ref",
             "$schema",
             "$id",
             "title",
@@ -413,8 +458,52 @@ pub(crate) mod tests {
                 "f.yaml:2:3: source.hots: unknown field; expected one of backend, host, port, user, password, \
                  database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
                  connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
-                "f.yaml:3:1: extra: unknown field; expected one of transport, log_level, source, http, privacy, ssh, telemetry",
+                "f.yaml:3:1: extra: unknown field; expected one of transport, log_level, source, http, privacy, ssh, \
+                 telemetry, sources",
             ]
+        );
+    }
+
+    #[test]
+    fn sources_entries_hold_source_privacy_and_ssh() {
+        assert!(
+            check(
+                "sources:\n  sales:\n    source:\n      host: a\n    privacy:\n      mode: rules\n    ssh:\n      host: b\n  hr:\n  ops: {}\n"
+            )
+            .is_empty()
+        );
+        assert!(check("sources:\n").is_empty());
+    }
+
+    #[test]
+    fn empty_sources_are_refused() {
+        assert_eq!(
+            check("sources: {}\n"),
+            ["f.yaml:1:10: sources: must list at least one source"]
+        );
+    }
+
+    #[test]
+    fn sources_entries_refuse_root_only_settings() {
+        assert_eq!(
+            check("sources:\n  hr:\n    transport: http\n    privacy:\n      model: /m\n    source:\n      hots: a\n"),
+            [
+                "f.yaml:3:5: sources.hr.transport: unknown field; expected one of source, privacy, ssh",
+                "f.yaml:5:14: sources.hr.privacy.model: privacy.model is set at the root only",
+                "f.yaml:7:7: sources.hr.source.hots: unknown field; expected one of backend, host, port, user, password, \
+                 database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
+                 connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
+            ]
+        );
+        assert_eq!(
+            check("sources:\n  hr:\n    privacy:\n      modle: full\n"),
+            [
+                "f.yaml:4:7: sources.hr.privacy.modle: unknown field; expected one of mode, operator, key, categories, rules"
+            ]
+        );
+        assert_eq!(
+            check("sources:\n  hr: []\n"),
+            ["f.yaml:2:7: sources.hr: expected mapping, found sequence"]
         );
     }
 

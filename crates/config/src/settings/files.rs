@@ -9,7 +9,7 @@
 //! value error, so one load reports every problem at once.
 //!
 //! [`ConfigFiles::candidates`] then yields a setting's value from each file,
-//! the last file first.
+//! the last file first, and [`ConfigFiles::entries`] the `sources:` ids.
 
 use std::path::{Path, PathBuf};
 
@@ -105,6 +105,32 @@ impl ConfigFiles {
             let dir = file.parent().unwrap_or(Path::new(""));
             Some((Raw::Node { node: &node.value, dir }, source))
         })
+    }
+
+    /// Returns each `sources:` entry id with its first key, in the order the files first name them.
+    ///
+    /// A key declares its entry whatever its value, null included.
+    pub(super) fn entries(&self) -> Vec<(&str, Source)> {
+        let mut entries: Vec<(&str, Source)> = Vec::new();
+        for (file, root) in &self.files {
+            let Some(SpannedNode {
+                value: Node::Map(ids), ..
+            }) = leaf(root, "sources")
+            else {
+                continue;
+            };
+            for (id, (key, _)) in ids {
+                if entries.iter().all(|(seen, _)| seen != id) {
+                    let source = Source::File {
+                        path: file.clone(),
+                        line: key.line(),
+                        column: key.column(),
+                    };
+                    entries.push((id, source));
+                }
+            }
+        }
+        entries
     }
 
     /// Returns the list position of the first config file read from `path`.

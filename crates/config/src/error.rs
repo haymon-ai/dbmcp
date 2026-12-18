@@ -171,6 +171,10 @@ pub enum ConfigError {
     #[error("ssh.password or ssh.key is required when ssh.host is set")]
     MissingSshAuth,
 
+    /// Two sources pin the same `ssh.local_port`; names the first source holding it.
+    #[error("ssh.local_port repeats the port of source {0}")]
+    SharedSshLocalPort(String),
+
     /// `ssh.key_passphrase` was set without `ssh.key`.
     #[error("ssh.key_passphrase requires ssh.key")]
     SshKeyPassphraseWithoutKey,
@@ -185,7 +189,8 @@ pub enum ConfigError {
 /// Renders as the error, then a hint naming every way to set the
 /// [`missing`](Self::missing) settings, then the source of each involved
 /// setting that has one, e.g. `… ; set DBMCP_SOURCE_DATABASE or source.database in the
-/// config file (from DBMCP_SOURCE_BACKEND)`.
+/// config file (from DBMCP_SOURCE_BACKEND)`. An [`entry`](Self::entry)'s
+/// problem starts with `sources.<id>.` and its hint names the entry's own keys.
 #[derive(Debug)]
 pub struct Diagnostic {
     /// What is wrong.
@@ -194,6 +199,8 @@ pub struct Diagnostic {
     pub involved: Vec<(Setting, Option<Source>)>,
     /// Required settings that are unset; any one of them fixes the problem.
     pub missing: Vec<Setting>,
+    /// The id of the `sources:` entry the problem belongs to; `None` for the root.
+    pub entry: Option<String>,
 }
 
 impl Diagnostic {
@@ -204,6 +211,7 @@ impl Diagnostic {
             error,
             involved: Vec::new(),
             missing: Vec::new(),
+            entry: None,
         }
     }
 
@@ -218,6 +226,13 @@ impl Diagnostic {
     #[must_use]
     pub fn missing(mut self, settings: &[Setting]) -> Self {
         self.missing.extend_from_slice(settings);
+        self
+    }
+
+    /// Names the source `id` the problem belongs to.
+    #[must_use]
+    pub fn entry(mut self, id: &str) -> Self {
+        self.entry = Some(id.to_owned());
         self
     }
 
@@ -239,14 +254,23 @@ impl From<ConfigError> for Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.error)?;
-        match self.missing.as_slice() {
-            [] => {}
-            [setting] => match setting.env {
+        // An entry's settings are YAML only, so its hints name its own keys.
+        let prefix = self.entry.as_ref().map_or_default(|id| format!("sources.{id}."));
+        write!(f, "{prefix}{}", self.error)?;
+        match (self.missing.as_slice(), &self.entry) {
+            ([], _) => {}
+            (many, Some(_)) => {
+                let keys: Vec<String> = many.iter().map(|setting| format!("{prefix}{}", setting.path)).collect();
+                match keys.as_slice() {
+                    [key] => write!(f, "; set {key} in the config file")?,
+                    keys => write!(f, "; set one of {} in the config file", keys.join(", "))?,
+                }
+            }
+            ([setting], None) => match setting.env {
                 Some(env) => write!(f, "; set {env} or {} in the config file", setting.path)?,
                 None => write!(f, "; set {} in the config file", setting.path)?,
             },
-            many => {
+            (many, None) => {
                 let routes: Vec<String> = many
                     .iter()
                     .map(|setting| match setting.env {
@@ -268,7 +292,7 @@ impl fmt::Display for Diagnostic {
             many => {
                 let list: Vec<String> = many
                     .iter()
-                    .map(|(path, source)| format!("{path} from {source}"))
+                    .map(|(path, source)| format!("{prefix}{path} from {source}"))
                     .collect();
                 write!(f, " ({})", list.join("; "))
             }
