@@ -14,7 +14,7 @@ mod rows;
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
@@ -23,6 +23,12 @@ use dbmcp_types::{privacy, source};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use std::assert_matches;
+
+/// The source's privacy state, built over its own process state.
+fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
+    let process = Process::from_configs(config).expect("process state");
+    Privacy::from_config(config, &process).expect("privacy builds")
+}
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> MysqlSource {
@@ -1531,12 +1537,11 @@ async fn test_write_temporary_tables_do_not_reach_later_calls() {
 async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
     let source = new_source(
         &single_connection_config(0),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     );
     let session = async || ruled_read(&source, "SELECT CONNECTION_ID() AS id").await.expect("read")[0]["id"].clone();
 
@@ -4890,7 +4895,7 @@ fn replace_privacy(on: bool) -> Option<privacy::Config> {
 fn source_with_redaction(redact_privacy: bool) -> MysqlSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -4900,12 +4905,11 @@ const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 fn source_with_operator(operator: privacy::Operator) -> MysqlSource {
     new_source(
         &base_db_config(false),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             operator,
             key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -5429,7 +5433,7 @@ fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pri
             max_response_chars,
             ..base_db_config(false)
         },
-        Privacy::from_config(replace_privacy(redact_privacy).as_ref()).expect("privacy builds"),
+        built_privacy(replace_privacy(redact_privacy).as_ref()),
     )
 }
 
@@ -5724,12 +5728,11 @@ fn ruled_source(user: Option<&str>, page_size: u16) -> MysqlSource {
     };
     new_source(
         &database,
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     )
 }
 
@@ -5807,7 +5810,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
 async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
     let source = new_source(
         &base_db_config(false),
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
@@ -5817,8 +5820,7 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
                 operator: privacy::Operator::Hash,
             }]),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     );
     let rows = ruled_read(
         &source,
@@ -6397,12 +6399,11 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
             max_pool_size: 1,
             ..base_db_config(false)
         },
-        Privacy::from_config(Some(&privacy::Config {
+        built_privacy(Some(&privacy::Config {
             key: Some(PRIVACY_TEST_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
-        }))
-        .expect("privacy builds"),
+        })),
     );
     let unruled = async |source: &MysqlSource| {
         let response = source

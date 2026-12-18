@@ -6,7 +6,7 @@
 mod common;
 
 use dbmcp_mcp::Server;
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_types::{privacy, source};
@@ -17,6 +17,12 @@ use rmcp::model::{
 use rmcp::service::{ClientLifecycleMode, Peer, ServiceError};
 use serde_json::json;
 use std::assert_matches;
+
+/// The source's privacy state, built over its own process state.
+fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
+    let process = Process::from_configs(config).expect("process state");
+    Privacy::from_config(config, &process).expect("privacy builds")
+}
 
 /// Builds the source with the mode `serve` derives from its config and `privacy`.
 fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
@@ -43,10 +49,7 @@ fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Ser
         readonly,
         ..source::Config::default()
     };
-    common::new_server(new_source(
-        &config,
-        Privacy::from_config(privacy).expect("privacy builds"),
-    ))
+    common::new_server(new_source(&config, built_privacy(privacy)))
 }
 
 /// Calls tool `name` through the client and returns its completed result.

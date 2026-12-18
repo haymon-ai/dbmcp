@@ -111,7 +111,7 @@ impl Source for SqliteSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_policy::EnforceError;
+    use dbmcp_policy::{EnforceError, Process};
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
 
@@ -130,7 +130,8 @@ mod tests {
                 readonly,
                 ..source::Config::default()
             },
-            Privacy::from_config(privacy).expect("privacy builds"),
+            Privacy::from_config(privacy, &Process::from_configs(privacy).expect("process state"))
+                .expect("privacy builds"),
             Mode {
                 readonly,
                 pinned: true,
