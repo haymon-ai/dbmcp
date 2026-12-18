@@ -1,0 +1,574 @@
+---
+source: tests/approval/mysql.rs
+expression: tools
+---
+[
+  {
+    "name": "app_explain",
+    "title": "Explain (app)",
+    "description": "Source `app` (MySQL or MariaDB).\n\nReturn the execution plan of one SQL statement as JSON (EXPLAIN FORMAT=JSON), to find out why a query is slow or whether an index would help.\n\nUse this instead of running EXPLAIN through `app_read`. To run a query use `app_read`. To see a table's columns and indexes use `app_objects`.\n\nLimits:\n- One statement per call.\n- `analyze` runs the statement, so it accepts read-only statements only. Without it, nothing runs: the plan comes from a read-only transaction.\n\nResults: plan rows with access methods, join types, row estimates and costs. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to explain.",
+          "type": "string"
+        },
+        "analyze": {
+          "description": "If true, run the statement and report actual execution statistics (EXPLAIN ANALYZE; ANALYZE on `MariaDB`). Only allowed for read-only statements. Defaults to false.",
+          "type": "boolean",
+          "default": false
+        },
+        "timeout": {
+          "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        },
+        "database": {
+          "description": "Database to explain against. Defaults to the active database.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "app_objects",
+    "title": "Objects (app)",
+    "description": "Source `app` (MySQL or MariaDB).\n\nList the tables, views, triggers, functions or procedures, or the databases on the server: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `app_read`.\n\nExamples:\n- app_objects() → table names\n- app_objects(search=\"orders\", detail=\"full\") → columns, keys, indexes\n- app_objects(kind=\"trigger\") → trigger names\n- app_objects(kind=\"database\") → databases on the server\n\nMetadata per kind with detail=\"full\":\n- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- view: `schema`, `definer`, `security`, `checkOption`, `updatable`, `characterSetClient`, `collationConnection`, `definition` (the SELECT body).\n- trigger: `schema`, `table`, `timing`, `events`, `activationLevel`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.\n- function: `schema`, `language`, `arguments`, `returnType`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.\n- procedure: `schema`, `language`, `arguments`, `deterministic`, `sqlDataAccess`, `security`, `definer`, `description`, `definition`, `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`.\n- database: names only; `search`, `detail` and `database` are rejected.\n\nFor several pages, keep kind, search and detail the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind of object to list. Defaults to `table`.",
+          "oneOf": [
+            {
+              "description": "Tables in the database.",
+              "type": "string",
+              "const": "table"
+            },
+            {
+              "description": "Views in the database.",
+              "type": "string",
+              "const": "view"
+            },
+            {
+              "description": "User-defined triggers in the database.",
+              "type": "string",
+              "const": "trigger"
+            },
+            {
+              "description": "Stored functions in the database.",
+              "type": "string",
+              "const": "function"
+            },
+            {
+              "description": "Stored procedures in the database.",
+              "type": "string",
+              "const": "procedure"
+            },
+            {
+              "description": "Databases on the server; only the pinned one when a database is pinned.",
+              "type": "string",
+              "const": "database"
+            }
+          ]
+        },
+        "search": {
+          "description": "Optional case-insensitive filter on object names. The input is used within a `LIKE`\nclause: `%` matches any sequence of characters and `_` matches any single character.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detail": {
+          "description": "How much metadata to return per object. Defaults to `names`.",
+          "oneOf": [
+            {
+              "description": "A sorted array of bare object names.",
+              "type": "string",
+              "const": "names"
+            },
+            {
+              "description": "An object keyed by name, each value carrying the object's full metadata.",
+              "type": "string",
+              "const": "full"
+            }
+          ]
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "database": {
+          "description": "Database to list objects from. Defaults to the active database.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "description": "Matching objects: names, or metadata keyed by name, per `detail`.",
+          "anyOf": [
+            {
+              "description": "Names, sorted.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Metadata keyed by name.",
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objects"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "app_read",
+    "title": "Read (app)",
+    "description": "Source `app` (MySQL or MariaDB).\n\nRun one read-only SQL statement (SELECT, SHOW, DESCRIBE) and return its rows.\n\nUse for queries, aggregates, server variables and table structure. For query plans use `app_explain`; to find tables and columns use `app_objects`.\n\nLimits:\n- One statement per call.\n- USE is refused; pass `database` instead.\n- On a timeout, check the plan with `app_explain`, filter on indexed columns, or reduce inner results before a join or aggregate.\n\nResults: SELECT results come in pages. Pass `nextCursor` back as `cursor`. Order by a unique key so pages do not skip or repeat rows. Write a row limit as a literal `LIMIT n`. A long string ends in \"…[truncated, N chars total]\"; read the rest with SUBSTRING. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timeout": {
+          "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        },
+        "database": {
+          "description": "Database to run the query against. Defaults to the active database.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "local_explain",
+    "title": "Explain (local)",
+    "description": "Source `local` (SQLite).\n\nReturn the plan of one SQL statement (EXPLAIN QUERY PLAN): how SQLite will scan tables, use indexes and order operations. Use it to find out why a query is slow or whether an index would help.\n\nUse this instead of running EXPLAIN through `local_read`. To run a query use `local_read`; to change data use `local_write`. To see a table's columns and indexes use `local_objects`.\n\nLimits:\n- One statement per call.\n- PRAGMA is refused here; run PRAGMA reads through `local_read`.\n\nResults: one row per plan step. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to explain.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "local_objects",
+    "title": "Objects (local)",
+    "description": "Source `local` (SQLite).\n\nList the tables, views or triggers: names, or full metadata keyed by name. Call this before writing SQL, instead of querying the catalog with `local_read`.\n\nExamples:\n- local_objects() → table names\n- local_objects(search=\"orders\", detail=\"full\") → columns, keys, indexes\n- local_objects(kind=\"trigger\") → trigger names\n\nMetadata per kind with detail=\"full\":\n- table: `schema`, `kind`, `owner`, `comment`, `columns`, `constraints`, `indexes`, `triggers`.\n- view: names only; `search` and `detail` are rejected.\n- trigger: `schema`, `table`, `definition` (the stored CREATE TRIGGER text).\n\nFor several pages, keep kind, search and detail the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind of object to list. Defaults to `table`.",
+          "oneOf": [
+            {
+              "description": "Tables in the database.",
+              "type": "string",
+              "const": "table"
+            },
+            {
+              "description": "Views in the database; names only.",
+              "type": "string",
+              "const": "view"
+            },
+            {
+              "description": "Triggers in the database.",
+              "type": "string",
+              "const": "trigger"
+            }
+          ]
+        },
+        "search": {
+          "description": "Optional case-insensitive filter on object names. The input is used within a `LIKE`\nclause: `%` matches any sequence of characters and `_` matches any single character.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detail": {
+          "description": "How much metadata to return per object. Defaults to `names`.",
+          "oneOf": [
+            {
+              "description": "A sorted array of bare object names.",
+              "type": "string",
+              "const": "names"
+            },
+            {
+              "description": "An object keyed by name, each value carrying the object's full metadata.",
+              "type": "string",
+              "const": "full"
+            }
+          ]
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "description": "Matching objects: names, or metadata keyed by name, per `detail`.",
+          "anyOf": [
+            {
+              "description": "Names, sorted.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Metadata keyed by name.",
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objects"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "local_read",
+    "title": "Read (local)",
+    "description": "Source `local` (SQLite).\n\nRun one read-only SQL statement (SELECT, or a PRAGMA read such as `PRAGMA table_info(t)`) and return its rows.\n\nUse for queries, aggregates and existence checks. For query plans use `local_explain`; to find tables and columns use `local_objects`. For INSERT, UPDATE, DELETE or DDL use `local_write`.\n\nLimits:\n- One statement per call.\n- Only reporting PRAGMAs run, such as `user_version`, `table_info(t)` and `index_list(t)`; PRAGMA writes and settings are refused.\n- On a timeout, check the plan with `local_explain`, filter on indexed columns, or reduce inner results before a join or aggregate.\n\nResults: SELECT results come in pages. Pass `nextCursor` back as `cursor`. Order by a unique key so pages do not skip or repeat rows. Write a row limit as a literal `LIMIT n`. A long string ends in \"…[truncated, N chars total]\"; read the rest with SUBSTR. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "Opaque cursor from a prior response's `nextCursor`; omit for the first page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timeout": {
+          "description": "Seconds this call may run, from 1 up to the server maximum. Defaults to the configured query timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Result rows, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "nextCursor": {
+          "description": "Pass as `cursor` for the next page; absent on the last page and for a non-`SELECT`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "local_write",
+    "title": "Write (local)",
+    "description": "Source `local` (SQLite).\n\nRun one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or PRAGMA reads use `local_read`. For plans use `local_explain`.\n\nLimits:\n- One statement per call.\n\nResults: `rowsAffected`, `lastInsertId` (the rowid of the last row an INSERT or REPLACE added), and the rows of a RETURNING clause; use RETURNING for WITHOUT ROWID tables and upserts. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "The SQL query to execute.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "Rows of a `RETURNING` clause, keyed by column name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "rowsAffected": {
+          "description": "Rows inserted, updated or deleted; `0` for schema changes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "lastInsertId": {
+          "description": "Id an `INSERT` generated; absent when none was reported or the table may have ruled columns.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "truncated": {
+          "description": "`true` when a cap cut a value or dropped rows.",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "What to do next; present when `truncated`.",
+          "type": "string"
+        },
+        "rowsOmitted": {
+          "description": "Rows dropped that no cursor can fetch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rows",
+        "rowsAffected"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

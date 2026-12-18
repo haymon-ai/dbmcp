@@ -5,7 +5,7 @@
 
 mod common;
 
-use dbmcp_mcp::Server;
+use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
@@ -50,6 +50,21 @@ fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Ser
         ..source::Config::default()
     };
     common::new_server(new_source(&config, built_privacy(privacy)))
+}
+
+/// Serves two sources from `DB_PATH`: `sales` read-only without masking, `hr` read-write masking values.
+fn two_sources() -> Server {
+    let config = |readonly| source::Config {
+        backend: source::Backend::Sqlite,
+        database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        readonly,
+        ..source::Config::default()
+    };
+    let masking = privacy::Config::default();
+    common::serve_mounts(vec![
+        Mount::new("sales", new_source(&config(true), Privacy::default())),
+        Mount::new("hr", new_source(&config(false), built_privacy(Some(&masking)))),
+    ])
 }
 
 /// Calls tool `name` through the client and returns its completed result.
@@ -117,6 +132,26 @@ async fn test_list_tools_readonly() {
     common::run_with_client(server(true), |peer| async move {
         let tools = peer.list_all_tools().await.expect("list_all_tools failed");
         insta::assert_json_snapshot!("list_tools_readonly", tools);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn test_server_info_two_sources() {
+    common::run_with_client(two_sources(), |peer| async move {
+        let info = peer.peer_info().expect("missing peer_info");
+        insta::assert_json_snapshot!("server_info_two_sources", info, {
+            ".serverInfo.version" => "[version]"
+        });
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_tools_two_sources() {
+    common::run_with_client(two_sources(), |peer| async move {
+        let tools = peer.list_all_tools().await.expect("list_all_tools failed");
+        insta::assert_json_snapshot!("list_tools_two_sources", tools);
     })
     .await;
 }

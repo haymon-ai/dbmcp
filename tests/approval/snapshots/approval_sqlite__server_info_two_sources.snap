@@ -1,0 +1,17 @@
+---
+source: tests/approval/sqlite.rs
+expression: info
+---
+{
+  "protocolVersion": "2025-11-25",
+  "capabilities": {
+    "tools": {}
+  },
+  "serverInfo": {
+    "name": "dbmcp",
+    "version": "[version]",
+    "description": "The privacy first MCP server for SQL databases.",
+    "websiteUrl": "https://dbmcp.haymon.ai"
+  },
+  "instructions": "SQL databases, one set of tools per source. Each tool name starts with its source id: `sales_read` runs `read` on `sales`. Pick the source the question is about; dialect and mode differ per source.\n\n- Call the source's `objects` tool (`sales_objects`) before you write SQL. Do not guess table or column names.\n- A read-only source refuses every data or schema change. Tell the user; do not look for a way around it.\n- Some values come back masked. A masked value is final. Do not try to recover it with another query.\n\nSources:\n- `sales`: SQLite database, read-only.\n- `hr`: SQLite database, values masked."
+}

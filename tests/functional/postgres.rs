@@ -6576,3 +6576,43 @@ async fn failed_session_reset_closes_the_connection() {
     assert!(logs.contains("code=25001"), "{logs}");
     assert!(!logs.contains("transaction block"), "{logs}");
 }
+
+/// The job's database, filled from the root `DBMCP_SOURCE_*` template, served beside a `SQLite` entry.
+#[tokio::test]
+async fn sources_serve_the_job_database_beside_sqlite() {
+    use rmcp::ServiceExt as _;
+    use rmcp::model::CallToolRequestParams;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("local.db");
+    std::fs::write(&file, "").expect("create database file");
+    let config = dir.path().join("dbmcp.yaml");
+    let file = file.display().to_string().replace('\'', "''");
+    std::fs::write(
+        &config,
+        format!("sources:\n  app: {{}}\n  local:\n    source:\n      backend: sqlite\n      database: '{file}'\n"),
+    )
+    .expect("write config");
+    let mut command = probe::backend_command("postgres", "postgres");
+    command.arg("--config-file").arg(&config);
+    let transport = rmcp::transport::TokioChildProcess::new(command).expect("spawn dbmcp");
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    let instructions = client
+        .peer_info()
+        .and_then(|info| info.instructions.clone())
+        .expect("instructions");
+    assert!(instructions.contains("- `app`: PostgreSQL database"), "{instructions}");
+    assert!(instructions.contains("- `local`: SQLite database"), "{instructions}");
+    for tool in ["app_read", "local_read"] {
+        let arguments = serde_json::json!({ "query": "SELECT 1 AS one" });
+        let result = client
+            .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments.as_object().cloned().expect("object")))
+            .await
+            .expect(tool);
+        assert_ne!(result.is_error, Some(true), "{tool}: {result:?}");
+        let rows = &result.structured_content.expect("structured content")["rows"];
+        assert_eq!(rows[0]["one"], 1, "{tool}");
+    }
+    client.cancel().await.expect("shutdown");
+}

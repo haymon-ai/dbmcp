@@ -10,10 +10,15 @@ use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService,
 
 /// Serves `source` under the default id with this package's Cargo metadata.
 pub fn new_server<S: Features>(source: S) -> Server {
+    serve_mounts(vec![Mount::new(Source::DEFAULT_ID, source)])
+}
+
+/// Serves `mounts`, in order, with this package's Cargo metadata.
+pub fn serve_mounts(mounts: Vec<Mount>) -> Server {
     let info = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
         .with_description(env!("CARGO_PKG_DESCRIPTION"))
         .with_website_url(env!("CARGO_PKG_HOMEPAGE"));
-    Server::new(info, (), vec![Mount::new(Source::DEFAULT_ID, source)])
+    Server::new(info, (), mounts)
 }
 
 /// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.
