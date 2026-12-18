@@ -3,17 +3,17 @@
 use std::io::Write as _;
 use std::time::Duration;
 
+use dbmcp_mcp::Server;
 use dbmcp_sql::support;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
 use rmcp::model::Implementation;
 use tracing::{info, warn};
 
-use crate::App;
 use crate::answer::Answer;
 use crate::error::ErrorKind;
-use crate::http;
-use crate::sources::Sources;
+use crate::metrics::Metrics;
+use crate::{App, http, sources, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -53,44 +53,42 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let sources = Sources::new(
-        Implementation::new(app.name, app.version)
-            .with_description(app.description)
-            .with_website_url(app.homepage),
-    );
     let [source] = config.sources.as_slice() else {
         return fail(config, telemetry, ErrorKind::Sources(config.sources.len())).await;
     };
-    let server = match sources
-        .build(&source.source, source.privacy.as_ref(), source.ssh.as_ref())
-        .await
-    {
-        Ok(server) => server,
+    let (mount, tunnel) = match sources::build(source).await {
+        Ok(built) => built,
         Err(error) => return fail(config, telemetry, error).await,
     };
+    let info = Implementation::new(app.name, app.version)
+        .with_description(app.description)
+        .with_website_url(app.homepage);
+    let server = Server::new(info, Metrics, vec![mount]);
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
     let signal = dbmcp_shutdown::signal();
     let result = match config.transport {
-        Transport::Stdio => server.stdio(Box::pin(signal)).await,
+        Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {
             let http_config = config
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server, &sources, http_config, signal).await
+            http::serve(&server, http_config, signal).await
         }
     };
 
     let close = async {
-        if tokio::time::timeout(CLOSE_TIMEOUT, sources.shutdown()).await.is_ok() {
+        if tokio::time::timeout(CLOSE_TIMEOUT, server.shutdown()).await.is_ok() {
             info!("All connection pools closed.");
         } else {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
         }
     };
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
+    // The pools closed through the tunnel; only now may it go.
+    drop(tunnel);
     result
 }
 

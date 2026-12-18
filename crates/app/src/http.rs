@@ -8,6 +8,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use dbmcp_mcp::Server;
 use dbmcp_types::http;
 use rmcp::ServerHandler;
 use rmcp::transport::streamable_http_server::{
@@ -25,7 +26,6 @@ use tracing::{info, warn};
 use crate::error::ErrorKind;
 use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
-use crate::sources::{AnyServer, Sources};
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
@@ -39,13 +39,12 @@ use crate::sources::{AnyServer, Sources};
 /// Returns an error if TCP bind fails (port in use, permission denied)
 /// or the HTTP service fails to serve.
 pub(crate) async fn serve(
-    server: &AnyServer,
-    sources: &Sources,
+    server: &Server,
     config: &http::Config,
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, sources, &cancel_token);
+    let router = build_http_router(config, server, &cancel_token);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -95,21 +94,17 @@ pub(crate) async fn serve(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router(
-    http_config: &http::Config,
-    server: &AnyServer,
-    sources: &Sources,
-    cancel_token: &CancellationToken,
-) -> axum::Router {
-    let pinged = sources.clone();
+fn build_http_router(http_config: &http::Config, server: &Server, cancel_token: &CancellationToken) -> axum::Router {
+    let pinged = server.clone();
     let probes = probe::router(
         move || -> probe::PingFuture {
-            let sources = pinged.clone();
-            Box::pin(async move { sources.ping().await })
+            let server = pinged.clone();
+            Box::pin(async move { server.ping().await })
         },
         cancel_token.clone(),
     );
-    let mut mcp = server.http(http_config, cancel_token);
+    let mcp_server = server.clone();
+    let mut mcp = router(move || mcp_server.clone(), http_config, cancel_token);
     if let Some(token) = &http_config.auth_token {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             BearerAuth::new(token.expose_secret()),
@@ -200,10 +195,12 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
-    use dbmcp_types::source;
+    use dbmcp_types::{Source, source};
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
+
+    use crate::metrics::Metrics;
 
     fn sqlite_memory_db_config() -> source::Config {
         source::Config {
@@ -232,13 +229,16 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
-        let sources = Sources::new(Implementation::new("test", "0"));
-        let server = sources
-            .build(&sqlite_memory_db_config(), None, None)
-            .await
-            .expect("source builds");
+        let source = Source {
+            id: Source::DEFAULT_ID.to_owned(),
+            source: sqlite_memory_db_config(),
+            privacy: None,
+            ssh: None,
+        };
+        let (mount, _) = crate::sources::build(&source).await.expect("source builds");
+        let server = Server::new(Implementation::new("test", "0"), Metrics, vec![mount]);
         let cancel = CancellationToken::new();
-        build_http_router(&http_config, &server, &sources, &cancel)
+        build_http_router(&http_config, &server, &cancel)
     }
 
     async fn send(router: axum::Router, request: Request<Body>) -> (StatusCode, String) {
