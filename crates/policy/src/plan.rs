@@ -406,14 +406,12 @@ fn cascades_and_triggers(
     let fired = fired(lineage, effects, members, cascades);
     for edge in &fired {
         if edge.action != CascadeAction::Delete {
-            let relation = fold_relation(&edge.child.relation);
-            let column = fold(&edge.child.column);
-            for rule in &config.rules {
-                if rule.operator != privacy::Operator::Hash || !rule.on(&relation) {
+            for rule in config.rules.on(parts(&edge.child.relation)) {
+                if rule.operator != privacy::Operator::Hash {
                     continue;
                 }
                 let other = column_of(rule)?;
-                if other != column {
+                if !eq_folded(other, &edge.child.column) {
                     return Err(Rejection::Computed {
                         column: column_name(&SourceRef::new(edge.child.relation.clone(), other)),
                     });
@@ -573,12 +571,11 @@ fn known_name(column: &OutputColumn) -> Option<String> {
     eq_folded(&column.name, &source.column).then(|| fold(&source.column))
 }
 
-/// Returns the first rule whose key matches the folded `catalog.schema.table.column`.
+/// Returns the first rule whose key matches `catalog.schema.table.column`.
 #[must_use]
 pub(crate) fn rule<'a>(config: &'a privacy::Config, relation: &RelationId, column: &str) -> Option<&'a ColumnRule> {
-    let [catalog, schema, name] = fold_relation(relation);
-    let key = [catalog, schema, name, fold(column)];
-    config.rules.first(&key)
+    let [catalog, schema, name] = parts(relation);
+    config.rules.first([catalog, schema, name, column])
 }
 
 /// Each resolved relation's inheritance tree, by identity.
@@ -622,13 +619,12 @@ fn direct<'a>(
 /// whatever columns the catalog read reported: a column added after that
 /// read would otherwise pass unruled (fail closed).
 pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool {
-    let relation = fold_relation(relation);
-    config.rules.names(&relation)
+    config.rules.names(parts(relation))
 }
 
-/// Folds `relation`'s catalog, schema, and name.
-fn fold_relation(relation: &RelationId) -> [String; 3] {
-    [fold(&relation.catalog), fold(&relation.schema), fold(&relation.name)]
+/// Returns `relation`'s catalog, schema, and name.
+fn parts(relation: &RelationId) -> [&str; 3] {
+    [&relation.catalog, &relation.schema, &relation.name]
 }
 
 /// Reports whether any rule names a column of `relation` or of its family.
