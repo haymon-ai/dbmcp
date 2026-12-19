@@ -1,7 +1,6 @@
 //! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
 use std::fmt;
-use std::fmt::Write as _;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -13,6 +12,7 @@ use rmcp::model::{
 };
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
+use sailfish::TemplateSimple;
 use tokio::task::JoinSet;
 
 use crate::observer::CallObserver;
@@ -170,45 +170,19 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// Server instructions: the only mount's own, else shared rules and one line per mount.
-///
-/// A rule about a mode is left out when no mount has that mode.
 fn instructions(mounts: &[Route]) -> String {
     if let [only] = mounts {
         return only.source.instructions();
     }
-    let id = &mounts[0].id;
-    let any = |has: fn(Mode) -> bool| mounts.iter().any(|route| has(route.source.mode()));
-    let mut text = format!(
-        "SQL databases, one set of tools per source. Each tool name starts with its source id: `{id}_read` runs \
-         `read` on `{id}`. Pick the source the question is about; dialect and mode differ per source.\n\n\
-         - Call the source's `objects` tool (`{id}_objects`) before you write SQL. Do not guess table or column \
-         names.\n"
-    );
-    if any(|mode| mode.readonly) {
-        text.push_str(
-            "- A read-only source refuses every data or schema change. Tell the user; do not look for a way \
-             around it.\n",
-        );
-    }
-    if any(|mode| !mode.pinned) {
-        text.push_str("- On a server source, tools use the active database. Pass `database` to target another.\n");
-    }
-    if any(|mode| mode.masking) {
-        text.push_str(
-            "- Some values come back masked. A masked value is final. Do not try to recover it with another \
-             query.\n",
-        );
-    }
-    text.push_str("\nSources:");
-    for route in mounts {
-        let mode = route.source.mode();
-        let scope = if mode.pinned { "database" } else { "server" };
-        let readonly = if mode.readonly { ", read-only" } else { "" };
-        let masked = if mode.masking { ", values masked" } else { "" };
-        let (id, backend) = (&route.id, route.source.backend());
-        write!(text, "\n- `{id}`: {backend} {scope}{readonly}{masked}.").expect("a String takes any text");
-    }
-    text
+    Instructions { mounts }
+        .render_once()
+        .expect("instructions template renders")
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "server/instructions.md")]
+struct Instructions<'a> {
+    mounts: &'a [Route],
 }
 
 /// Builds a [`Mount`]'s source: named for the given id, or bare given `None`.
