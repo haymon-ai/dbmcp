@@ -257,40 +257,30 @@ pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     Ok(())
 }
 
-/// Reports, per statement of `sql`, whether it is an `INSERT`, `REPLACE` or
-/// `DELETE` with a `RETURNING` clause.
+/// Reports, per `;`-separated statement, whether it is an `INSERT`, `REPLACE`
+/// or `DELETE` with `RETURNING`; `None` if the SQL does not tokenize.
 ///
-/// Reads tokens, not a parse, so it also finds a `RETURNING` the parser
-/// cannot place (`DELETE … LIMIT n RETURNING`). Executable comments
-/// (`/*! … */`, `/*M! … */`) are expanded whatever their version: the
-/// caller must check that the server ran the clause. Statements are split
-/// at `;`, and parts without tokens are skipped. Returns `None` for SQL the
-/// tokenizer cannot read.
+/// Reads tokens, so it finds a clause the parser cannot place
+/// (`DELETE … LIMIT n RETURNING`). Executable comments are expanded whatever
+/// their version: the caller must check that the server ran the clause.
 #[must_use]
 pub fn returning_writes(sql: &str, dialect: Dialect) -> Option<Vec<bool>> {
-    let tokens = dialect.tokenize(sql).ok()?;
-    let tokens = expand_mariadb_hints(tokens, dialect).ok()?;
+    let tokens = expand_mariadb_hints(dialect.tokenize(sql).ok()?, dialect).ok()?;
+    let keyword = |token: &Token| match token {
+        Token::Word(word) => Some(word.keyword),
+        _ => None,
+    };
     let statements = tokens
         .split(|token| *token == Token::SemiColon)
-        .map(|statement| {
-            statement
-                .iter()
-                .filter(|token| !matches!(token, Token::Whitespace(_)))
-                .collect::<Vec<_>>()
-        })
-        .filter(|statement| !statement.is_empty())
-        .map(|statement| {
-            let keyword = |token: &Token| match token {
-                Token::Word(word) => Some(word.keyword),
-                _ => None,
-            };
-            matches!(
-                statement.first().and_then(|token| keyword(token)),
-                Some(Keyword::INSERT | Keyword::REPLACE | Keyword::DELETE)
-            ) && statement.iter().any(|token| keyword(token) == Some(Keyword::RETURNING))
-        })
-        .collect();
-    Some(statements)
+        .filter_map(|statement| {
+            let mut tokens = statement.iter().filter(|token| !matches!(token, Token::Whitespace(_)));
+            let first = keyword(tokens.next()?);
+            Some(
+                matches!(first, Some(Keyword::INSERT | Keyword::REPLACE | Keyword::DELETE))
+                    && tokens.any(|token| keyword(token) == Some(Keyword::RETURNING)),
+            )
+        });
+    Some(statements.collect())
 }
 
 /// Replaces each `/*M! … */` comment with its tokens, as the tokenizer does for `/*! … */`.

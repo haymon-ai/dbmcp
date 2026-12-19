@@ -7061,8 +7061,7 @@ async fn write_query_returning_reports_rows_affected() {
         )
     };
     assert_eq!(counts(insert, "insert"), (2, 2, false));
-    // A REPLACE that replaced a row counts its one returned row, not 2.
-    assert_eq!(counts(replace, "replace"), (1, 1, false));
+    assert_eq!(counts(replace, "replace that replaced a row"), (1, 1, false));
     assert_eq!(counts(run_hint, "executable comment the server runs"), (1, 1, false));
     assert_eq!(counts(skip_hint, "executable comment the server skips"), (0, 1, true));
     assert_eq!(counts(delete, "delete with ORDER BY and LIMIT"), (3, 3, false));

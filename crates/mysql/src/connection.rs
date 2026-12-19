@@ -7,7 +7,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_sql::connection::QueryResult;
 use dbmcp_sql::support::{Check, Report, Variant};
 use dbmcp_sql::validation::returning_writes;
 use dbmcp_sql::{Connection, Dialect};
@@ -239,36 +238,33 @@ impl Connection for MysqlConnection {
         queries::session::kill(conn, id).await
     }
 
-    /// Counts the rows a `MariaDB` `… RETURNING` write returned: its result
-    /// reports none, so a `REPLACE` that replaced a row counts 1, not 2.
-    /// The SQL is read only when a result returned rows and reported none
-    /// affected; see [`returning_writes`]. SQL whose statements do not pair
-    /// one to one with its results (a `CALL`, unreadable SQL) keeps the
-    /// server's counts.
+    /// `MariaDB` reports no affected rows for `… RETURNING`: count the returned
+    /// rows instead, so a `REPLACE` that replaced a row counts 1, not 2.
+    /// Results that do not pair one to one with statements keep the server's counts.
     fn counts(sql: &str, results: &[(MySqlQueryResult, u64)]) -> (u64, Option<u64>) {
-        let returned = |(result, rows): &(MySqlQueryResult, u64)| *rows > 0 && QueryResult::rows_affected(result) == 0;
-        let returning = if results.iter().any(returned) {
-            returning_writes(sql, Dialect::Mariadb)
-                .filter(|statements| statements.len() == results.len())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let returned = |(result, rows): &(MySqlQueryResult, u64)| *rows > 0 && result.rows_affected() == 0;
+        let returning = results
+            .iter()
+            .any(returned)
+            .then(|| returning_writes(sql, Dialect::Mariadb))
+            .flatten()
+            .filter(|statements| statements.len() == results.len())
+            .unwrap_or_else(|| vec![false; results.len()]);
         let rows_affected = results
             .iter()
-            .enumerate()
-            .map(|(index, pair)| {
-                if returning.get(index) == Some(&true) && returned(pair) {
+            .zip(returning)
+            .map(|(pair, returning)| {
+                if returning && returned(pair) {
                     pair.1
                 } else {
-                    QueryResult::rows_affected(&pair.0)
+                    pair.0.rows_affected()
                 }
             })
             .sum();
         let last_insert_id = results
             .iter()
             .rev()
-            .find_map(|(result, _)| QueryResult::last_insert_id(result));
+            .find_map(|(result, _)| Some(result.last_insert_id()).filter(|id| *id != 0));
         (rows_affected, last_insert_id)
     }
 
