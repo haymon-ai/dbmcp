@@ -98,13 +98,13 @@ impl ColumnRule {
 
     /// Reports whether the key matches a folded `catalog.schema.table.column`.
     #[must_use]
-    pub fn matches(&self, key: &[String; 4]) -> bool {
+    pub(super) fn matches(&self, key: &[String; 4]) -> bool {
         self.key.iter().zip(key).all(|(segment, name)| segment.matches(name))
     }
 
     /// Reports whether the catalog, schema, and table segments match a folded relation.
     #[must_use]
-    pub fn on(&self, relation: &[String; 3]) -> bool {
+    pub(super) fn on(&self, relation: &[String; 3]) -> bool {
         self.key
             .iter()
             .zip(relation)

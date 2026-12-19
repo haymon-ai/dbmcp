@@ -1,6 +1,11 @@
 //! Column rules, indexed by exact key.
+//!
+//! Lookups take names as the catalog reports them and fold them here, the
+//! way the loader folded every key segment.
 
 use std::collections::HashMap;
+
+use dbmcp_miniglob::fold;
 
 use super::ColumnRule;
 
@@ -50,25 +55,32 @@ impl Rules {
         !self.patterns.is_empty()
     }
 
-    /// Returns the first rule matching a folded `catalog.schema.table.column`.
+    /// Returns the first rule matching `catalog.schema.table.column`.
     ///
     /// Only pattern rules listed before the exact hit are tried.
     #[must_use]
-    pub fn first(&self, key: &[String; 4]) -> Option<&ColumnRule> {
-        let exact = self.exact.get(key).copied();
+    pub fn first(&self, key: [&str; 4]) -> Option<&ColumnRule> {
+        let key = key.map(fold);
+        let exact = self.exact.get(&key).copied();
         self.patterns
             .iter()
             .copied()
             .take_while(|&index| exact.is_none_or(|exact| index < exact))
-            .find(|&index| self.list[index].matches(key))
+            .find(|&index| self.list[index].matches(&key))
             .or(exact)
             .map(|index| &self.list[index])
     }
 
-    /// Reports whether any rule names a column of a folded relation.
+    /// Iterates, in file order, the rules naming a column of `catalog.schema.table`.
+    pub fn on(&self, relation: [&str; 3]) -> impl Iterator<Item = &ColumnRule> {
+        let relation = relation.map(fold);
+        self.list.iter().filter(move |rule| rule.on(&relation))
+    }
+
+    /// Reports whether any rule names a column of `catalog.schema.table`.
     #[must_use]
-    pub fn names(&self, relation: &[String; 3]) -> bool {
-        self.list.iter().any(|rule| rule.on(relation))
+    pub fn names(&self, relation: [&str; 3]) -> bool {
+        self.on(relation).next().is_some()
     }
 }
 
@@ -88,9 +100,9 @@ mod tests {
     use super::*;
     use crate::privacy::{Entity, Operator};
 
-    /// Splits a dotted, folded name into its `N` parts.
-    fn dotted<const N: usize>(text: &str) -> [String; N] {
-        let parts: Vec<String> = text.split('.').map(str::to_owned).collect();
+    /// Splits a dotted name into its `N` parts.
+    fn dotted<const N: usize>(text: &str) -> [&str; N] {
+        let parts: Vec<&str> = text.split('.').collect();
         parts.try_into().expect("N parts")
     }
 
@@ -108,7 +120,7 @@ mod tests {
 
     /// The name of the first rule matching `key`.
     fn first<'a>(rules: &'a Rules, key: &str) -> Option<&'a str> {
-        rules.first(&dotted(key)).map(|rule| rule.name.as_str())
+        rules.first(dotted(key)).map(|rule| rule.name.as_str())
     }
 
     #[test]
@@ -137,8 +149,25 @@ mod tests {
     #[test]
     fn names_matches_exact_and_pattern_relations() {
         let rules = Rules::new(vec![rule("col", "a.s.users.*"), rule("tenants", "a.tenant_*.orders.c")]);
-        assert!(rules.names(&dotted("a.s.users")));
-        assert!(rules.names(&dotted("a.tenant_1.orders")));
-        assert!(!rules.names(&dotted("a.s.orders")));
+        assert!(rules.names(dotted("a.s.users")));
+        assert!(rules.names(dotted("a.tenant_1.orders")));
+        assert!(!rules.names(dotted("a.s.orders")));
+    }
+
+    #[test]
+    fn lookups_fold_names_per_character() {
+        let rules = Rules::new(vec![
+            rule("exact", "Def.App.Users.ΣTATUS"),
+            rule("glob", "def.app.*.İd"),
+        ]);
+        assert_eq!(first(&rules, "DEF.app.USERS.σtatus"), Some("exact"));
+        assert_eq!(first(&rules, "def.APP.orders.İD"), Some("glob"));
+        assert_eq!(first(&rules, "def.app.orders.ID"), None);
+        assert!(rules.names(dotted("DEF.APP.USERS")));
+        let on: Vec<&str> = rules
+            .on(dotted("def.app.USERS"))
+            .map(|rule| rule.name.as_str())
+            .collect();
+        assert_eq!(on, ["exact", "glob"]);
     }
 }
