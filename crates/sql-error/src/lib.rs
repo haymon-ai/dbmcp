@@ -4,6 +4,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     /// dbmcp refused the statement before or instead of running it.
+    ///
+    /// The message holds no database text; tool routing returns it unredacted.
     Refused,
     /// The database reported an error, or its detail was withheld.
     DbError,
@@ -38,10 +40,14 @@ pub enum SqlError {
     LoadFileBlocked,
 
     /// Dangerous function (file access, large objects, sequences, extensions) blocked.
+    ///
+    /// Holds the function name from the caller's SQL.
     #[error("Operation forbidden: {0}() is not allowed for security reasons")]
     DangerousFunctionBlocked(String),
 
     /// Name after a dot that PostgreSQL may run as a function call (attribute notation).
+    ///
+    /// Holds the name from the caller's SQL.
     #[error(
         "Operation forbidden: .{name} may call {name}() through attribute notation, which is not allowed \
          for security reasons. If {name} is a column, select it without a qualifier; if it is a field of a \
@@ -118,7 +124,8 @@ pub enum SqlError {
 
     /// dbmcp's own parser rejected the SQL before any database saw it.
     ///
-    /// Renders like [`SqlError::Query`]; only the classification differs.
+    /// Renders like [`SqlError::Query`]; only the classification differs. Holds
+    /// only dbmcp's parser message, never a database error.
     #[error("Database error: {0}")]
     Parse(String),
 
@@ -140,6 +147,7 @@ impl SqlError {
     #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         match self {
+            // Refusals skip redaction: list a variant here only if its text holds no database text.
             Self::ReadonlyViolation
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)
