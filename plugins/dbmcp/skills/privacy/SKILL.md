@@ -26,7 +26,7 @@ privacy:
 
 ## Several sources
 
-With a `sources:` map (setup writes it), root `privacy` fills every entry that does not set its own. No source named, or the rule fits every source: root `privacy.rules` as above.
+With a `sources:` map (setup writes it), root `privacy` fills every entry that does not set its own; an entry's `rules` replace root rules whole, so a root rule never reaches it. No source named, or the rule fits every source: add it to root `privacy.rules` as above and to every `sources.<id>.privacy.rules` that exists, then tell the user each source it went to.
 
 ```yaml
 sources:
