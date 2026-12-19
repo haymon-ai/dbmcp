@@ -10,7 +10,15 @@
     ## Unreleased ([{{ from_shorthand ~ ".." ~ to_shorthand }}]({{repository_url ~ "/compare/" ~ from_shorthand ~ ".." ~ to_shorthand}}))
 {% endif -%}
 
-{% set breaking = commits | filter(attribute="breaking_change", value=true) -%}
+{#- Commits whose change was undone before any release: c2048ce (#673) renamed database to source. -#}
+{% set retracted = ["c2048ce4546cad45e3be100c9ac3bafb2c3e36f6"] -%}
+{% set_global kept = [] -%}
+{% for commit in commits -%}
+{% if commit.id not in retracted -%}
+{% set_global kept = kept | concat(with=commit) -%}
+{% endif -%}
+{% endfor -%}
+{% set breaking = kept | filter(attribute="breaking_change", value=true) -%}
 {% if breaking | length > 0 %}
 #### 💥 Breaking Changes
 {% for commit in breaking -%}
@@ -36,7 +44,7 @@
 {% endfor -%}
 {% endif -%}
 
-{% for value in commits | group_by_type-%}
+{% for value in kept | group_by_type-%}
 
 #### {{ value.0 | upper_first }}
 {% for scope, scoped_commits in value.1 | group_by(attribute="scope") -%}
