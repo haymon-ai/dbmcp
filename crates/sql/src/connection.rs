@@ -8,7 +8,10 @@ use crate::SqlError;
 use futures_util::TryStreamExt as _;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Decode, Either, Execute, Executor, FromRow, Row, SqlSafeStr, SqlStr, Type};
-use sqlx_json::{QueryResult, RowExt};
+use sqlx_json::RowExt;
+
+/// Per-backend counts of a statement result, which [`Connection::counts`] folds.
+pub use sqlx_json::QueryResult;
 
 use crate::timeout::execute_with_timeout;
 

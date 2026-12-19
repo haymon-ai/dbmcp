@@ -15,7 +15,7 @@ use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::{Privacy, Process};
-use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest};
+use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest, WriteResponse};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
@@ -7036,22 +7036,36 @@ async fn write_query_returning_reports_rows_affected() {
         source
             .write(WriteRequest { query: query.into() }, Some("app".into()))
             .await
-            .expect(query)
     };
     let insert = write(
         "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
          RETURNING id",
     )
     .await;
-    let id = &insert.rows[0]["id"];
-    let replace = write(&format!(
-        "REPLACE INTO users (id, name, email) VALUES ({id}, 'Ret', 'returning1@test.com') RETURNING id"
-    ))
-    .await;
-    let delete = write("DELETE FROM users WHERE email LIKE 'returning_@test.com' RETURNING id").await;
-    assert_eq!((insert.rows_affected, insert.last_insert_id), (2, None));
-    assert_eq!(replace.rows_affected, 1);
-    assert_eq!(delete.rows_affected, 2);
+    let replace = write("REPLACE INTO users (name, email) VALUES ('Ret', 'returning1@test.com') RETURNING id").await;
+    let run_hint =
+        write("INSERT INTO users (name, email) VALUES ('Ret', 'returning3@test.com') /*M!100500 RETURNING id */").await;
+    let skip_hint =
+        write("INSERT INTO users (name, email) VALUES ('Ret', 'returning4@test.com') /*M!999999 RETURNING id */").await;
+    let delete =
+        write("DELETE FROM users WHERE email LIKE 'returning_@test.com' ORDER BY id LIMIT 3 RETURNING id").await;
+    write("DELETE FROM users WHERE email LIKE 'returning_@test.com'")
+        .await
+        .expect("cleanup");
+    let counts = |response: Result<WriteResponse, _>, query: &str| {
+        let response = response.expect(query);
+        (
+            response.rows.len(),
+            response.rows_affected,
+            response.last_insert_id.is_some(),
+        )
+    };
+    assert_eq!(counts(insert, "insert"), (2, 2, false));
+    // A REPLACE that replaced a row counts its one returned row, not 2.
+    assert_eq!(counts(replace, "replace"), (1, 1, false));
+    assert_eq!(counts(run_hint, "executable comment the server runs"), (1, 1, false));
+    assert_eq!(counts(skip_hint, "executable comment the server skips"), (0, 1, true));
+    assert_eq!(counts(delete, "delete with ORDER BY and LIMIT"), (3, 3, false));
 }
 
 #[tokio::test]

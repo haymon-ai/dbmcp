@@ -6059,7 +6059,6 @@ async fn write_query_returning_reports_rows_affected() {
         source
             .write(WriteRequest { query: query.into() }, Some(PG_DB.into()))
             .await
-            .expect(query)
     };
     let insert = write(
         "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
@@ -6067,6 +6066,11 @@ async fn write_query_returning_reports_rows_affected() {
     )
     .await;
     let delete = write("DELETE FROM users WHERE email LIKE 'returning_@test.com' RETURNING id").await;
+    write("DELETE FROM users WHERE email LIKE 'returning_@test.com'")
+        .await
+        .expect("cleanup");
+    let insert = insert.expect("insert");
+    let delete = delete.expect("delete");
     assert_eq!((insert.rows_affected, insert.last_insert_id), (2, None));
     assert_eq!(delete.rows_affected, 2);
 }

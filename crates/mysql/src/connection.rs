@@ -7,13 +7,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use dbmcp_sql::connection::QueryResult;
 use dbmcp_sql::support::{Check, Report, Variant};
+use dbmcp_sql::validation::returning_writes;
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
-use sqlparser::ast::{Delete, Insert, Statement};
-use sqlparser::parser::Parser;
 use sqlx::ConnectOptions;
 use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlQueryResult, MySqlSslMode};
 use tracing::{debug, info};
@@ -240,30 +240,35 @@ impl Connection for MysqlConnection {
     }
 
     /// Counts the rows a `MariaDB` `… RETURNING` write returned: its result
-    /// reports none. SQL whose statements do not pair one to one with its
-    /// results (a `CALL`, unparsable SQL) keeps the server's counts.
+    /// reports none, so a `REPLACE` that replaced a row counts 1, not 2.
+    /// The SQL is read only when a result returned rows and reported none
+    /// affected; see [`returning_writes`]. SQL whose statements do not pair
+    /// one to one with its results (a `CALL`, unreadable SQL) keeps the
+    /// server's counts.
     fn counts(sql: &str, results: &[(MySqlQueryResult, u64)]) -> (u64, Option<u64>) {
-        let returned = results.iter().any(|(_, rows)| *rows > 0);
-        let statements = returned
-            .then(|| Parser::parse_sql(Dialect::Mariadb.parser(), sql).ok())
-            .flatten()
-            .filter(|statements| statements.len() == results.len())
-            .unwrap_or_default();
+        let returned = |(result, rows): &(MySqlQueryResult, u64)| *rows > 0 && QueryResult::rows_affected(result) == 0;
+        let returning = if results.iter().any(returned) {
+            returning_writes(sql, Dialect::Mariadb)
+                .filter(|statements| statements.len() == results.len())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let rows_affected = results
             .iter()
             .enumerate()
-            .map(|(index, (result, rows))| match statements.get(index) {
-                Some(
-                    Statement::Insert(Insert { returning: Some(_), .. })
-                    | Statement::Delete(Delete { returning: Some(_), .. }),
-                ) => *rows,
-                _ => result.rows_affected(),
+            .map(|(index, pair)| {
+                if returning.get(index) == Some(&true) && returned(pair) {
+                    pair.1
+                } else {
+                    QueryResult::rows_affected(&pair.0)
+                }
             })
             .sum();
         let last_insert_id = results
             .iter()
             .rev()
-            .find_map(|(result, _)| Some(result.last_insert_id()).filter(|id| *id != 0));
+            .find_map(|(result, _)| QueryResult::last_insert_id(result));
         (rows_affected, last_insert_id)
     }
 
