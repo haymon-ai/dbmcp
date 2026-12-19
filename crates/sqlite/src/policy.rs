@@ -388,7 +388,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_policy::{NamePart, Privacy, Process, ShapeError, Unfit};
+    use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
     use dbmcp_source::{Mode, Timeout};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
@@ -480,11 +480,9 @@ mod tests {
                 readonly,
                 ..database::Config::default()
             },
-            Privacy::from_config(
-                Some(&privacy),
-                &Process::from_configs([&privacy]).expect("process state"),
-            )
-            .expect("privacy builds"),
+            Privacy::from_configs([Some(&privacy)])
+                .expect("privacy builds")
+                .remove(0),
         );
         if !readonly {
             sqlx::raw_sql(SETUP)

@@ -23,7 +23,7 @@ impl Answer {
     /// An init failure without a config gets nothing: `serve` already answered it.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
-            None if matches!(kind, ErrorKind::Ssh { .. } | ErrorKind::Privacy { .. }) => {
+            None if matches!(kind, ErrorKind::Ssh { .. } | ErrorKind::Privacy(_)) => {
                 return Self {
                     line: None,
                     report: None,
@@ -133,10 +133,7 @@ mod tests {
     }
 
     fn privacy() -> ErrorKind {
-        ErrorKind::Privacy {
-            id: None,
-            error: RedactorInitError::Ner("model".into()),
-        }
+        ErrorKind::Privacy(RedactorInitError::Ner("model".into()))
     }
 
     fn io() -> ErrorKind {

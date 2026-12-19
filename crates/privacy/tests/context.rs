@@ -1,6 +1,5 @@
 //! Context-required recognizers through the redactor: business numbers stay, real ones go.
 
-use dbmcp_privacy::Process;
 use dbmcp_privacy::redact::Redactor;
 use dbmcp_types::privacy;
 use serde_json::json;
@@ -181,8 +180,9 @@ async fn redact(column: &str, value: &str) -> String {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    let redactor = Redactor::from_config(Some(&config), &Process::from_configs([&config]).expect("process state"))
+    let redactor = Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
+        .remove(0)
         .expect("redaction enabled");
     let rows = redactor
         .redact_rows(vec![json!({ column: value })])
@@ -229,8 +229,9 @@ fn replacer() -> Redactor {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    Redactor::from_config(Some(&config), &Process::from_configs([&config]).expect("process state"))
+    Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
+        .remove(0)
         .expect("redaction enabled")
 }
 

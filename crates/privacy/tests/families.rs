@@ -1,7 +1,6 @@
 //! Entity families through the redactor: a country cue picks the country label,
 //! no cue gives the neutral label, and `hash` gives one suffix per family.
 
-use dbmcp_privacy::Process;
 use dbmcp_privacy::redact::Redactor;
 use dbmcp_types::privacy;
 use secrecy::SecretString;
@@ -79,8 +78,9 @@ fn redactor(operator: privacy::Operator) -> Redactor {
         key: Some(SecretString::from("0123456789abcdef0123456789abcdef".to_string())),
         ..privacy::Config::default()
     };
-    Redactor::from_config(Some(&config), &Process::from_configs([&config]).expect("process state"))
+    Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
+        .remove(0)
         .expect("redaction enabled")
 }
 

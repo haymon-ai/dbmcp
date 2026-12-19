@@ -109,7 +109,7 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
     match ended {
         Ok(()) => ExitReason::Stopped,
         Err(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
-        Err(ErrorKind::Privacy { .. }) => ExitReason::Privacy,
+        Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
         Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_)) => ExitReason::Other,
@@ -161,10 +161,9 @@ mod tests {
                 ExitReason::Ssh,
             ),
             (
-                Err(ErrorKind::Privacy {
-                    id: None,
-                    error: dbmcp_policy::RedactorInitError::Ner("model failed to load".into()),
-                }),
+                Err(ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner(
+                    "model failed to load".into(),
+                ))),
                 ExitReason::Privacy,
             ),
             (Err(ErrorKind::Bind(bind)), ExitReason::Bind),
@@ -259,7 +258,7 @@ mod tests {
         ])
         .await;
 
-        assert!(matches!(failed, ErrorKind::Privacy { id: None, .. }), "{failed:?}");
+        assert!(matches!(failed, ErrorKind::Privacy(_)), "{failed:?}");
         assert!(
             failed.to_string().starts_with("server initialisation failed: NER"),
             "a shared model failure names no source: {failed}"

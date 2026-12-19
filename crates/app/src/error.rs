@@ -28,12 +28,9 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// Privacy failed to initialise (e.g. fail-closed NER model load); `id` is `None` for the shared key or model.
-    #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
-    Privacy {
-        id: Option<Box<str>>,
-        error: dbmcp_policy::RedactorInitError,
-    },
+    /// Privacy failed to initialise (NER model load or random key).
+    #[error("server initialisation failed: {0}")]
+    Privacy(dbmcp_policy::RedactorInitError),
 }
 
 /// The `` source `id`: `` prefix of a named source's problem; empty without one.
@@ -89,10 +86,7 @@ mod tests {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
             },
-            ErrorKind::Privacy {
-                id: None,
-                error: dbmcp_policy::RedactorInitError::Ner("model".into()),
-            },
+            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
             assert_cause_shown_once(&kind);
         }
