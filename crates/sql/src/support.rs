@@ -11,7 +11,7 @@
 use std::fmt;
 use std::sync::OnceLock;
 
-use dbmcp_types::source;
+use dbmcp_types::database;
 use tracing::{debug, warn};
 
 /// A release line: a `PostgreSQL` major, or a `major.minor` elsewhere.
@@ -100,12 +100,12 @@ const SQLITE: &[Line] = &[Line::new(3, 54)];
 
 /// Returns the Supported lines for `backend`, ascending.
 #[must_use]
-pub const fn supported(backend: source::Backend) -> &'static [Line] {
+pub const fn supported(backend: database::Backend) -> &'static [Line] {
     match backend {
-        source::Backend::Postgres => POSTGRES,
-        source::Backend::Mysql => MYSQL,
-        source::Backend::Mariadb => MARIADB,
-        source::Backend::Sqlite => SQLITE,
+        database::Backend::Postgres => POSTGRES,
+        database::Backend::Mysql => MYSQL,
+        database::Backend::Mariadb => MARIADB,
+        database::Backend::Sqlite => SQLITE,
     }
 }
 
@@ -158,7 +158,7 @@ enum Tier {
     /// An upstream line that is not listed.
     BestEffort {
         /// The configured backend.
-        backend: source::Backend,
+        backend: database::Backend,
         /// The server's line.
         line: Line,
         /// Why the line is not Supported.
@@ -223,7 +223,7 @@ impl Tier {
 ///
 /// A variant is Unsupported whatever line it reports, since forks fake it.
 /// A pre-release is Best effort even on a listed line.
-fn classify(backend: source::Backend, line: Line, variant: Option<Variant>, pre_release: bool) -> Tier {
+fn classify(backend: database::Backend, line: Line, variant: Option<Variant>, pre_release: bool) -> Tier {
     if let Some(variant) = variant {
         return Tier::Unsupported(variant);
     }
@@ -284,7 +284,7 @@ impl Check {
     }
 
     /// Settles the check with `report` unless an earlier report did; only the settling call logs.
-    pub fn report(&self, backend: source::Backend, report: Report) {
+    pub fn report(&self, backend: database::Backend, report: Report) {
         if let Some(warning) = self.settle(backend, report) {
             warn!(source = self.source.as_deref(), "{warning}");
         }
@@ -297,7 +297,7 @@ impl Check {
     }
 
     /// Sets the check from `report`; returns the warning to log when this call set it.
-    fn settle(&self, backend: source::Backend, report: Report) -> Option<String> {
+    fn settle(&self, backend: database::Backend, report: Report) -> Option<String> {
         if self.settled() {
             return None;
         }
@@ -334,7 +334,7 @@ pub struct Observed {
 }
 
 impl Observed {
-    fn new(backend: source::Backend, line: Line, tier: &Tier) -> Self {
+    fn new(backend: database::Backend, line: Line, tier: &Tier) -> Self {
         Self {
             line: supported(backend).contains(&line).then(|| line.to_string()),
             tier: tier.as_str(),
@@ -343,19 +343,19 @@ impl Observed {
 }
 
 /// Returns the product name of `backend`.
-const fn name(backend: source::Backend) -> &'static str {
+const fn name(backend: database::Backend) -> &'static str {
     match backend {
-        source::Backend::Postgres => "PostgreSQL",
-        source::Backend::Mysql => "MySQL",
-        source::Backend::Mariadb => "MariaDB",
-        source::Backend::Sqlite => "SQLite",
+        database::Backend::Postgres => "PostgreSQL",
+        database::Backend::Mysql => "MySQL",
+        database::Backend::Mariadb => "MariaDB",
+        database::Backend::Sqlite => "SQLite",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use source::Backend::{Mariadb, Mysql, Postgres, Sqlite};
+    use database::Backend::{Mariadb, Mysql, Postgres, Sqlite};
     use std::assert_matches;
 
     #[test]

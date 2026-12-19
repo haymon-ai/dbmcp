@@ -194,11 +194,11 @@ mod tests {
     #[test]
     fn candidates_come_last_file_first_with_source_and_directory() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  host: a\n")
-            .config("sub/b.yaml", "\nsource:\n    host: b\n");
+            .config("a.yaml", "database:\n  host: a\n")
+            .config("sub/b.yaml", "\ndatabase:\n    host: b\n");
         let files = fixture.read();
         assert_eq!(
-            sources(&files, "source.host"),
+            sources(&files, "database.host"),
             [
                 (
                     Source::File {
@@ -225,12 +225,12 @@ mod tests {
     #[test]
     fn files_without_the_key_yield_nothing_and_null_is_yielded() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  host: a\n")
-            .config("b.yaml", "source:\n  host:\n")
+            .config("a.yaml", "database:\n  host: a\n")
+            .config("b.yaml", "database:\n  host:\n")
             .config("c.yaml", "log_level: warn\n");
         let candidates: Vec<_> = fixture
             .read()
-            .candidates("source.host")
+            .candidates("database.host")
             .map(|(raw, _)| match raw {
                 Raw::Node { node, .. } => node.clone(),
                 Raw::Text(_) | Raw::EnvFile { .. } => panic!("config candidates are nodes"),
@@ -242,13 +242,13 @@ mod tests {
     #[test]
     fn reading_stops_at_the_first_file_with_structure_errors_and_keeps_them() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  host: a\n")
-            .config("b.yaml", "source:\n  hots: b\n")
-            .config("c.yaml", "source:\n  host: c\n");
+            .config("a.yaml", "database:\n  host: a\n")
+            .config("b.yaml", "database:\n  hots: b\n")
+            .config("c.yaml", "database:\n  host: c\n");
         let files = fixture.read();
-        assert_eq!(files.candidates("source.host").count(), 1, "c.yaml is not read");
+        assert_eq!(files.candidates("database.host").count(), 1, "c.yaml is not read");
         let structure: Vec<_> = files.structure().iter().map(ToString::to_string).collect();
         assert_eq!(structure.len(), 1, "{structure:?}");
-        assert!(structure[0].contains("source.hots"), "{structure:?}");
+        assert!(structure[0].contains("database.hots"), "{structure:?}");
     }
 }

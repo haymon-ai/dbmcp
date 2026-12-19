@@ -93,7 +93,7 @@ impl MysqlSource {
                     )
                     .into());
                 }
-                let pinned = self.config.database.as_deref();
+                let pinned = self.config.name.as_deref();
                 listing::names(cursor, page_size, async |page| {
                     queries::databases::names(&self.connection, page, pinned).await
                 })

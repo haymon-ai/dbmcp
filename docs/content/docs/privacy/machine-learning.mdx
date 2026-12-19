@@ -58,7 +58,7 @@ ls ./models/bert-ner
 **3. Start `dbmcp` with the NER pass enabled, pointing at the directory:**
 
 ```bash
-DBMCP_SOURCE_BACKEND=sqlite DBMCP_SOURCE_DATABASE=app.db \
+DBMCP_DB_BACKEND=sqlite DBMCP_DB_NAME=app.db \
 DBMCP_PRIVACY_MODE=full DBMCP_PRIVACY_MODEL=./models/bert-ner \
   dbmcp
 ```
@@ -66,9 +66,9 @@ DBMCP_PRIVACY_MODE=full DBMCP_PRIVACY_MODEL=./models/bert-ner \
 or, in a config file (relative paths resolve against the file's directory):
 
 ```yaml
-source:
+database:
   backend: sqlite
-  database: app.db
+  name: app.db
 privacy:
   mode: full
   model: ./models/bert-ner

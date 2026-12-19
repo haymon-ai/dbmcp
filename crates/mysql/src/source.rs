@@ -10,7 +10,7 @@ use dbmcp_source::{Mode, Source};
 use dbmcp_sql::support::Check;
 use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
-use dbmcp_types::source;
+use dbmcp_types::database;
 
 use crate::connection::MysqlConnection;
 use crate::error::ToolError;
@@ -21,7 +21,7 @@ use crate::error::ToolError;
 /// the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct MysqlSource {
-    pub(crate) config: source::Config,
+    pub(crate) config: database::Config,
     pub(crate) dialect: Dialect,
     pub(crate) connection: MysqlConnection,
     pub(crate) privacy: Privacy,
@@ -44,15 +44,15 @@ impl MysqlSource {
     /// Constructs the `MysqlConnection` (which builds the
     /// lazy pool). No network I/O happens here.
     #[must_use]
-    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
-        let dialect = match source.backend {
-            source::Backend::Mariadb => Dialect::Mariadb,
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
+        let dialect = match database.backend {
+            database::Backend::Mariadb => Dialect::Mariadb,
             _ => Dialect::Mysql,
         };
         Self {
-            config: source.clone(),
+            config: database.clone(),
             dialect,
-            connection: MysqlConnection::new(source, check),
+            connection: MysqlConnection::new(database, check),
             privacy,
             mode,
         }
@@ -133,12 +133,12 @@ mod tests {
 
     #[tokio::test]
     async fn hint_guards_run_on_both_dialects() {
-        for kind in [source::Backend::Mysql, source::Backend::Mariadb] {
+        for kind in [database::Backend::Mysql, database::Backend::Mariadb] {
             let source = MysqlSource::new(
-                &source::Config {
+                &database::Config {
                     backend: kind,
                     readonly: false,
-                    ..source::Config::default()
+                    ..database::Config::default()
                 },
                 Privacy::default(),
                 Mode {

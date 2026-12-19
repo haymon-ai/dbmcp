@@ -1,7 +1,7 @@
 //! Top-level [`Config`] composing the transport, the [`Source`] list, and the http and telemetry sections.
 
 use crate::transport::Transport;
-use crate::{http, privacy, source, ssh, telemetry};
+use crate::{database, http, privacy, ssh, telemetry};
 
 /// Runtime configuration for the MCP server.
 ///
@@ -33,8 +33,8 @@ pub struct Source {
     /// Names the source; unique within [`Config::sources`].
     pub id: String,
 
-    /// Source connection and behavior settings.
-    pub source: source::Config,
+    /// Database connection and behavior settings.
+    pub database: database::Config,
 
     /// Privacy settings (`None` = privacy mode `none`).
     pub privacy: Option<privacy::Config>,

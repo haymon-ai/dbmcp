@@ -9,7 +9,7 @@ use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
-use dbmcp_types::{privacy, source};
+use dbmcp_types::{database, privacy};
 use rmcp::RoleClient;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, JsonObject, ProtocolVersion,
@@ -24,16 +24,16 @@ fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     Privacy::from_config(config, &process).expect("privacy builds")
 }
 
-/// Builds the source with the mode `serve` derives from its config and `privacy`.
-fn new_source(source: &source::Config, privacy: Privacy) -> SqliteSource {
+/// Builds the source with the mode `serve` derives from `database` and `privacy`.
+fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
     let mode = Mode {
-        readonly: source.readonly,
-        pinned: source.database.is_some(),
+        readonly: database.readonly,
+        pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
-    SqliteSource::new(source, privacy, mode, Arc::default())
+    SqliteSource::new(database, privacy, mode, Arc::default())
 }
 
 /// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
@@ -43,22 +43,22 @@ fn server(readonly: bool) -> Server {
 
 /// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
 fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server {
-    let config = source::Config {
-        backend: source::Backend::Sqlite,
-        database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+    let config = database::Config {
+        backend: database::Backend::Sqlite,
+        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         readonly,
-        ..source::Config::default()
+        ..database::Config::default()
     };
     common::new_server(new_source(&config, built_privacy(privacy)))
 }
 
 /// Serves two sources from `DB_PATH`: `sales` read-only without masking, `hr` read-write masking values.
 fn two_sources() -> Server {
-    let config = |readonly| source::Config {
-        backend: source::Backend::Sqlite,
-        database: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+    let config = |readonly| database::Config {
+        backend: database::Backend::Sqlite,
+        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
         readonly,
-        ..source::Config::default()
+        ..database::Config::default()
     };
     let masking = privacy::Config::default();
     common::serve_mounts(vec![

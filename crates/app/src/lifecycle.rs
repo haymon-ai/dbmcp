@@ -56,7 +56,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
             .sources
             .iter()
             .zip(checks)
-            .map(|(source, check)| (source.id.clone(), (source.source.backend, check))),
+            .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
     );
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
@@ -211,14 +211,14 @@ mod tests {
         privacy: Option<dbmcp_types::privacy::Config>,
         ssh: Option<dbmcp_types::ssh::Config>,
     ) -> dbmcp_types::Source {
-        use dbmcp_types::{Source, source};
+        use dbmcp_types::{Source, database};
 
         Source {
             id: id.to_owned(),
-            source: source::Config {
-                backend: source::Backend::Sqlite,
-                database: Some(":memory:".into()),
-                ..source::Config::default()
+            database: database::Config {
+                backend: database::Backend::Sqlite,
+                name: Some(":memory:".into()),
+                ..database::Config::default()
             },
             privacy,
             ssh,

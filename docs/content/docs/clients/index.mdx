@@ -9,7 +9,7 @@ Claude Code and Codex can also install dbmcp as a plugin, which adds the server 
 
 Each example has two tabs: **bin** runs the `dbmcp` binary from your `PATH` (see [Installation](/installation)), and **npx** runs `npx -y @haymon-ai/dbmcp`, which needs [Node.js](https://nodejs.org/) 18 or newer and no separate install (see [npm](/installation/package-managers#npm)). To run the Docker image instead, see [Docker or installed binary](#docker-or-installed-binary).
 
-The examples connect to MySQL with `DBMCP_SOURCE_BACKEND`, `DBMCP_SOURCE_HOST`, `DBMCP_SOURCE_USER`, `DBMCP_SOURCE_PASSWORD`, and `DBMCP_SOURCE_DATABASE`. Replace the values with your own; every setting is listed in [Configuration](/configuration). An empty `DBMCP_*` value counts as unset, so a blank value falls back to the default.
+The examples connect to MySQL with `DBMCP_DB_BACKEND`, `DBMCP_DB_HOST`, `DBMCP_DB_USER`, `DBMCP_DB_PASSWORD`, and `DBMCP_DB_NAME`. Replace the values with your own; every setting is listed in [Configuration](/configuration). An empty `DBMCP_*` value counts as unset, so a blank value falls back to the default.
 
 ## Clients
 
@@ -45,19 +45,19 @@ With [Docker](/installation/docker), pass each variable through with `-e NAME` (
   "command": "docker",
   "args": [
     "run", "-i", "--rm",
-    "-e", "DBMCP_SOURCE_BACKEND",
-    "-e", "DBMCP_SOURCE_HOST",
-    "-e", "DBMCP_SOURCE_USER",
-    "-e", "DBMCP_SOURCE_PASSWORD",
-    "-e", "DBMCP_SOURCE_DATABASE",
+    "-e", "DBMCP_DB_BACKEND",
+    "-e", "DBMCP_DB_HOST",
+    "-e", "DBMCP_DB_USER",
+    "-e", "DBMCP_DB_PASSWORD",
+    "-e", "DBMCP_DB_NAME",
     "ghcr.io/haymon-ai/dbmcp"
   ],
   "env": {
-    "DBMCP_SOURCE_BACKEND": "mysql",
-    "DBMCP_SOURCE_HOST": "host.docker.internal",
-    "DBMCP_SOURCE_USER": "root",
-    "DBMCP_SOURCE_PASSWORD": "secret",
-    "DBMCP_SOURCE_DATABASE": "mydb"
+    "DBMCP_DB_BACKEND": "mysql",
+    "DBMCP_DB_HOST": "host.docker.internal",
+    "DBMCP_DB_USER": "root",
+    "DBMCP_DB_PASSWORD": "secret",
+    "DBMCP_DB_NAME": "mydb"
   }
 }
 ```

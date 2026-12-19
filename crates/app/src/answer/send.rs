@@ -94,7 +94,7 @@ mod tests {
     use dbmcp_config::LoadOptions;
     use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
-    use dbmcp_types::{Source, privacy, source, telemetry};
+    use dbmcp_types::{Source, database, privacy, telemetry};
 
     use super::*;
 
@@ -103,7 +103,7 @@ mod tests {
             transport,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
-                source: source::Config::default(),
+                database: database::Config::default(),
                 privacy: Some(privacy::Config::default()),
                 ssh: None,
             }],
@@ -116,7 +116,7 @@ mod tests {
     fn load_error(transport: Transport) -> ErrorKind {
         let environment = HashMap::from([
             ("DBMCP_TRANSPORT".to_owned(), transport.as_str().to_owned()),
-            ("DBMCP_SOURCE_PORT".to_owned(), "abc".to_owned()),
+            ("DBMCP_DB_PORT".to_owned(), "abc".to_owned()),
         ]);
         let options = LoadOptions {
             environment,

@@ -38,8 +38,8 @@
       ],
       "default": "info"
     },
-    "source": {
-      "description": "Source connection and server behaviour.",
+    "database": {
+      "description": "Database connection and server behaviour.",
       "type": [
         "object",
         "null"
@@ -93,7 +93,7 @@
             "null"
           ]
         },
-        "database": {
+        "name": {
           "description": "Database name, or file path for SQLite; pinning it removes the `database` parameter.",
           "type": [
             "string",
@@ -397,7 +397,7 @@
             ],
             "properties": {
               "columns": {
-                "description": "Column keys: table.column, schema.table.column, or catalog.schema.table.column; missing leading segments come from the backend and source.database, and a segment may hold `*` (any run), `?` (one character), a `[...]` class (one character; `[.]`, `[ ]` for a literal dot or space) or `{a,b}` alternatives (at most 64 per key).",
+                "description": "Column keys: table.column, schema.table.column, or catalog.schema.table.column; missing leading segments come from the backend and database.name, and a segment may hold `*` (any run), `?` (one character), a `[...]` class (one character; `[.]`, `[ ]` for a literal dot or space) or `{a,b}` alternatives (at most 64 per key).",
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
@@ -527,7 +527,7 @@
       }
     },
     "sources": {
-      "description": "Sources to serve, keyed by id. Each entry's unset settings are filled from the root source, privacy and ssh sections; without sources, the root is served as source default.",
+      "description": "Sources to serve, keyed by id. Each entry's unset settings are filled from the root database, privacy and ssh sections; without sources, the root is served as source default.",
       "type": [
         "object",
         "null"
@@ -537,15 +537,15 @@
         "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
       },
       "additionalProperties": {
-        "description": "One source: its own source, privacy and ssh settings.",
+        "description": "One source: its own database, privacy and ssh settings.",
         "type": [
           "object",
           "null"
         ],
         "additionalProperties": false,
         "properties": {
-          "source": {
-            "$ref": "#/properties/source"
+          "database": {
+            "$ref": "#/properties/database"
           },
           "privacy": {
             "$ref": "#/properties/privacy",

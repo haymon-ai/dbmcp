@@ -270,8 +270,8 @@ mod tests {
 
     use std::sync::mpsc::Receiver;
 
-    use dbmcp_types::source::Backend;
-    use dbmcp_types::{Source, source};
+    use dbmcp_types::database::Backend;
+    use dbmcp_types::{Source, database};
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
@@ -582,7 +582,7 @@ mod tests {
             transport: Transport::Stdio,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
-                source: source::Config::default(),
+                database: database::Config::default(),
                 privacy: None,
                 ssh: None,
             }],
@@ -686,7 +686,7 @@ mod tests {
                 transport: Transport::Stdio,
                 sources: vec![Source {
                     id: Source::DEFAULT_ID.to_owned(),
-                    source: source::Config::default(),
+                    database: database::Config::default(),
                     privacy: None,
                     ssh: None,
                 }],

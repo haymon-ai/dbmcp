@@ -19,13 +19,13 @@ A minimal `values.yaml`:
 
 ```yaml title="values.yaml"
 config:
-  source:
+  database:
     backend: postgres
     host: postgres.db.svc.cluster.local
     user: dbmcp
-    database: app
+    name: app
 
-source:
+database:
   password: change-me
 
 auth:
@@ -59,7 +59,7 @@ Pods roll automatically when `config` changes.
 
 ## Secrets
 
-`auth.token` and `source.password` go into a Secret the chart creates. They reach dbmcp as `DBMCP_HTTP_AUTH_TOKEN` and `DBMCP_SOURCE_PASSWORD`. To manage the Secret yourself, for example with External Secrets or Sealed Secrets, reference it instead:
+`auth.token` and `database.password` go into a Secret the chart creates. They reach dbmcp as `DBMCP_HTTP_AUTH_TOKEN` and `DBMCP_DB_PASSWORD`. To manage the Secret yourself, for example with External Secrets or Sealed Secrets, reference it instead:
 
 ```yaml title="values.yaml"
 existingSecret:
@@ -70,14 +70,14 @@ existingSecret:
 
 The chart refuses to render without a token, because dbmcp will not serve a non-loopback address without one (see [HTTP Transport Authentication](/features/transports#authentication)). `auth.dangerouslyAllowUnauthenticated: true` removes that check.
 
-With [multiple sources](/features/multiple-sources#secrets), `source.password` and `existingSecret.passwordKey` set the root password, which fills every source that sets none. Give a source its own password with `${}` in `config` (filled from the pod's environment at start, see [Interpolation](/configuration/interpolation)) and set the variable from your Secret through `extraEnv`:
+With [multiple sources](/features/multiple-sources#secrets), `database.password` and `existingSecret.passwordKey` set the root password, which fills every source that sets none. Give a source its own password with `${}` in `config` (filled from the pod's environment at start, see [Interpolation](/configuration/interpolation)) and set the variable from your Secret through `extraEnv`:
 
 ```yaml title="values.yaml"
 config:
   sources:
-    app: {}   # root `source` and `source.password`
+    app: {}   # root `database` and `database.password`
     reports:
-      source:
+      database:
         user: reader
         password: ${REPORTS_DB_PASSWORD}
 

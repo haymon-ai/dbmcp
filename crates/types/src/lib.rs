@@ -1,7 +1,7 @@
 //! Plain dbmcp configuration types and privacy vocabulary.
 //!
 //! The root holds [`Config`], [`Source`], [`Transport`], and [`LogLevel`]; each config
-//! section is a module ([`source`], [`http`], [`privacy`], [`ssh`],
+//! section is a module ([`database`], [`http`], [`privacy`], [`ssh`],
 //! [`telemetry`]).
 //!
 //! # Security
@@ -11,10 +11,10 @@
 //! reach [`Debug`] output.
 
 mod config;
+pub mod database;
 pub mod http;
 mod logging;
 pub mod privacy;
-pub mod source;
 pub mod ssh;
 pub mod telemetry;
 mod transport;

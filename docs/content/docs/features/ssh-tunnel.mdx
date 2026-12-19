@@ -28,10 +28,10 @@ description: Reach MySQL, MariaDB, or PostgreSQL through an SSH bastion
     "dbmcp": {
       "command": "dbmcp",
       "env": {
-        "DBMCP_SOURCE_BACKEND": "postgres",
-        "DBMCP_SOURCE_HOST": "db.internal",
-        "DBMCP_SOURCE_USER": "postgres",
-        "DBMCP_SOURCE_DATABASE": "mydb",
+        "DBMCP_DB_BACKEND": "postgres",
+        "DBMCP_DB_HOST": "db.internal",
+        "DBMCP_DB_USER": "postgres",
+        "DBMCP_DB_NAME": "mydb",
         "DBMCP_SSH_HOST": "bastion.example.com",
         "DBMCP_SSH_USER": "deploy",
         "DBMCP_SSH_KEY": "~/.ssh/id_ed25519"
@@ -44,7 +44,7 @@ description: Reach MySQL, MariaDB, or PostgreSQL through an SSH bastion
 ## How It Works
 
 - <Dbmcp /> listens on `127.0.0.1:<port>` (ephemeral unless `ssh.local_port` is set) and points the database driver at it. Each database connection is forwarded over its own `direct-tcpip` channel on one shared SSH session.
-- **`DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` are resolved by the SSH server**, not locally — use the name or address the bastion can reach (e.g. `db.internal`, a private IP, or `127.0.0.1` for a database on the bastion itself).
+- **`DBMCP_DB_HOST` and `DBMCP_DB_PORT` are resolved by the SSH server**, not locally — use the name or address the bastion can reach (e.g. `db.internal`, a private IP, or `127.0.0.1` for a database on the bastion itself).
 - The SSH session opens lazily on the first database connection, so an unreachable SSH server does not prevent startup. Connecting, verifying the host key, and authenticating must finish within **10 seconds**.
 - If the session drops, the next database connection reconnects it. Concurrent connections share one reconnect attempt.
 - Keepalives are sent every `ssh.keepalive_interval` seconds; when keepalives go unanswered for about four intervals (~2 minutes at the default 30 s) the session is treated as dead. `0` disables keepalives (a silently dropped connection is then only noticed when the operating system gives up on it).
@@ -72,7 +72,7 @@ Keys marked `@revoked` are rejected under every policy, as long as `known_hosts`
 
 ## Database TLS Through the Tunnel
 
-All `DBMCP_SOURCE_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. `DBMCP_SOURCE_SSL_VERIFY_CERT=true` validates the certificate chain (against system roots and `DBMCP_SOURCE_SSL_CA`) but not the hostname, so connecting via `127.0.0.1` does not cause a name mismatch.
+All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. `DBMCP_DB_SSL_VERIFY_CERT=true` validates the certificate chain (against system roots and `DBMCP_DB_SSL_CA`) but not the hostname, so connecting via `127.0.0.1` does not cause a name mismatch.
 
 **Limitation:** because the driver connects to an IP address, no TLS SNI is sent. Services that route on SNI (for example Neon's proxy) cannot be reached through the tunnel.
 

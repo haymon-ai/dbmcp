@@ -7,7 +7,7 @@ use dbmcp_mcp::{Features, Mount, Server};
 use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
-use dbmcp_types::{Source, source};
+use dbmcp_types::{Source, database};
 use rmcp::model::Implementation;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 use std::sync::Arc;
@@ -28,11 +28,11 @@ pub fn serve_mounts(mounts: Vec<Mount>) -> Server {
 /// A read-write in-memory `SQLite` source `local`, without privacy.
 #[allow(dead_code, reason = "used by the server backends only")]
 pub fn sqlite_local() -> Mount {
-    let config = source::Config {
-        backend: source::Backend::Sqlite,
-        database: Some(":memory:".into()),
+    let config = database::Config {
+        backend: database::Backend::Sqlite,
+        name: Some(":memory:".into()),
         readonly: false,
-        ..source::Config::default()
+        ..database::Config::default()
     };
     let mode = Mode {
         readonly: false,

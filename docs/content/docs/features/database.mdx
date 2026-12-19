@@ -7,22 +7,22 @@ These settings configure one source. To serve several databases from one process
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `source.backend` | `DBMCP_SOURCE_BACKEND` | enum | `mysql` | Database backend: `mysql`, `mariadb`, `postgres`, `sqlite` |
-| `source.host` | `DBMCP_SOURCE_HOST` | string | `localhost` | Database host (as seen from the SSH server when tunnelling) |
-| `source.port` | `DBMCP_SOURCE_PORT` | integer | Backend-dependent | Database port (see [Backend Defaults](#backend-defaults)) |
-| `source.user` | `DBMCP_SOURCE_USER` | string | Backend-dependent | Database user (see [Backend Defaults](#backend-defaults)) |
-| `source.password` | `DBMCP_SOURCE_PASSWORD` | string | — | Database password |
-| `source.database` | `DBMCP_SOURCE_DATABASE` | string / path | — | Database name, or file path for SQLite. Pinning a name removes the `database` parameter on MySQL/PostgreSQL. |
+| `database.backend` | `DBMCP_DB_BACKEND` | enum | `mysql` | Database backend: `mysql`, `mariadb`, `postgres`, `sqlite` |
+| `database.host` | `DBMCP_DB_HOST` | string | `localhost` | Database host (as seen from the SSH server when tunnelling) |
+| `database.port` | `DBMCP_DB_PORT` | integer | Backend-dependent | Database port (see [Backend Defaults](#backend-defaults)) |
+| `database.user` | `DBMCP_DB_USER` | string | Backend-dependent | Database user (see [Backend Defaults](#backend-defaults)) |
+| `database.password` | `DBMCP_DB_PASSWORD` | string | — | Database password |
+| `database.name` | `DBMCP_DB_NAME` | string / path | — | Database name, or file path for SQLite. Pinning a name removes the `database` parameter on MySQL/PostgreSQL. |
 
 ## Character Set
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `source.charset` | `DBMCP_SOURCE_CHARSET` | string | — | Character set (**MySQL/MariaDB only**); `big5`, `cp932`, `gb18030`, `gbk`, and `sjis` make `read` and `explain` [refuse every query](/security/read-only#blocked-operations) |
+| `database.charset` | `DBMCP_DB_CHARSET` | string | — | Character set (**MySQL/MariaDB only**); `big5`, `cp932`, `gb18030`, `gbk`, and `sjis` make `read` and `explain` [refuse every query](/security/read-only#blocked-operations) |
 
 ## Backend Defaults
 
-Default values for `source.port` and `source.user` depend on the selected backend:
+Default values for `database.port` and `database.user` depend on the selected backend:
 
 | Backend | Default Port | Default User |
 |---------|-------------|-------------|
@@ -31,32 +31,32 @@ Default values for `source.port` and `source.user` depend on the selected backen
 | PostgreSQL | `5432` | `postgres` |
 | SQLite | N/A | N/A |
 
-On MySQL and MariaDB, dbmcp checks the server's `VERSION()` against `source.backend` when the first connection opens (on first use, not at startup) and logs one warning per process on a mismatch; while column rules apply (privacy mode `rules` or `full`), a mismatch refuses every statement. `explain`'s `analyze` also follows `source.backend`: `EXPLAIN ANALYZE` for `mysql`, `ANALYZE FORMAT=JSON` for `mariadb`, so a mismatch makes it fail with a syntax error.
+On MySQL and MariaDB, dbmcp checks the server's `VERSION()` against `database.backend` when the first connection opens (on first use, not at startup) and logs one warning per process on a mismatch; while column rules apply (privacy mode `rules` or `full`), a mismatch refuses every statement. `explain`'s `analyze` also follows `database.backend`: `EXPLAIN ANALYZE` for `mysql`, `ANALYZE FORMAT=JSON` for `mariadb`, so a mismatch makes it fail with a syntax error.
 
 Which server versions <Dbmcp /> tests, and the warning it logs on the others, are listed on [Supported versions](/supported-versions).
 
 On MariaDB, JSON values come back as a JSON **string**, not an object as on MySQL, because MariaDB stores `JSON` as `LONGTEXT`. Parse them on the client side. SQLite JSON is text too.
 
-SQLite does not use host, port, or user — only `source.database` (the file path) is required. In a YAML or env file, a relative SQLite path resolves against that file's directory; `:memory:` is passed through unchanged.
+SQLite does not use host, port, or user — only `database.name` (the file path) is required. In a YAML or env file, a relative SQLite path resolves against that file's directory; `:memory:` is passed through unchanged.
 
 ## SSL / TLS
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `source.ssl` | `DBMCP_SOURCE_SSL` | boolean | `false` | Enable SSL for the database connection |
-| `source.ssl_ca` | `DBMCP_SOURCE_SSL_CA` | path | — | Path to CA certificate |
-| `source.ssl_cert` | `DBMCP_SOURCE_SSL_CERT` | path | — | Path to client certificate |
-| `source.ssl_key` | `DBMCP_SOURCE_SSL_KEY` | path | — | Path to client key |
-| `source.ssl_verify_cert` | `DBMCP_SOURCE_SSL_VERIFY_CERT` | boolean | `true` | Verify the server certificate |
+| `database.ssl` | `DBMCP_DB_SSL` | boolean | `false` | Enable SSL for the database connection |
+| `database.ssl_ca` | `DBMCP_DB_SSL_CA` | path | — | Path to CA certificate |
+| `database.ssl_cert` | `DBMCP_DB_SSL_CERT` | path | — | Path to client certificate |
+| `database.ssl_key` | `DBMCP_DB_SSL_KEY` | path | — | Path to client key |
+| `database.ssl_verify_cert` | `DBMCP_DB_SSL_VERIFY_CERT` | boolean | `true` | Verify the server certificate |
 
-When `source.ssl` is enabled, the server validates that any provided certificate paths exist before connecting.
+When `database.ssl` is enabled, the server validates that any provided certificate paths exist before connecting.
 
 ## Connection pool
 
 | YAML key | Env var | Type | Default | Description |
 |----------|---------|------|---------|-------------|
-| `source.max_pool_size` | `DBMCP_SOURCE_MAX_POOL_SIZE` | integer | `5` | Maximum database connection pool size (at least 1) |
-| `source.connection_timeout` | `DBMCP_SOURCE_CONNECTION_TIMEOUT` | seconds | — | Connection timeout (at least 1; unset uses the driver default) |
+| `database.max_pool_size` | `DBMCP_DB_MAX_POOL_SIZE` | integer | `5` | Maximum database connection pool size (at least 1) |
+| `database.connection_timeout` | `DBMCP_DB_CONNECTION_TIMEOUT` | seconds | — | Connection timeout (at least 1; unset uses the driver default) |
 
 ### Session reset
 

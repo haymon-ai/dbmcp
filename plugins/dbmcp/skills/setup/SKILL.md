@@ -17,37 +17,37 @@ Absolute paths; if it exists, change only the asked keys, keep the rest (`privac
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/haymon-ai/dbmcp/v0.25.0/crates/config/assets/dbmcp.schema.json
-source:
+database:
   backend: postgres   # mysql | mariadb | postgres | sqlite
   host: localhost
   port: 5432          # mysql/mariadb: 3306
   user: app_reader
-  database: shop      # omit = all databases; sqlite: absolute file path, no host/port/user
+  name: shop          # omit = all databases; sqlite: absolute file path, no host/port/user
 ```
 
-SSH: `ssh: { host: bastion, user: deploy, key: ~/.ssh/id_ed25519 }` (bastion in `~/.ssh/known_hosts`; `source.host` as it sees it). TLS: `ssl: true`, `ssl_ca: /abs/ca.pem` (client cert: `ssl_cert`, `ssl_key`) under `source:`.
+SSH: `ssh: { host: bastion, user: deploy, key: ~/.ssh/id_ed25519 }` (bastion in `~/.ssh/known_hosts`; `database.host` as it sees it). TLS: `ssl: true`, `ssl_ca: /abs/ca.pem` (client cert: `ssl_cert`, `ssl_key`) under `database:`.
 
 Other settings: every key and its meaning is in the schema above (this release) or https://dbmcp.haymon.ai/configuration/. Add only what the user asks for; Safety still applies.
 
 ## Several sources
 
-Only when the user asks for another database or source; else the single `source:` above. Before writing the second source, say in one line: "Every tool name gains its source id (`shop_read`, `sales_read`); allow rules or prompts naming the old tools need updating."
+Only when the user asks for another database or source; else the single `database:` above. Before writing the second source, say in one line: "Every tool name gains its source id (`shop_read`, `sales_read`); allow rules or prompts naming the old tools need updating."
 
 ```yaml
-source:                # root: template for every entry; leave it as is
+database:            # root: template for every entry; leave it as is
   backend: postgres
   host: localhost
   user: app_reader
-  database: shop
+  name: shop
 sources:
   shop: {}             # the first database, filled from root
   sales:               # the new one, fully explicit
-    source:
+    database:
       backend: mysql
       host: sales-db
       port: 3306
       user: sales_reader
-      database: sales
+      name: sales
       password: ${SALES_DB_PASSWORD:?}
 ```
 
@@ -71,7 +71,7 @@ A `result` reply = OK; an `error` reply's `message` names the problem: on `inval
 
 ## Codex
 
-- `mkdir -p` `${CODEX_HOME:-$HOME/.codex}/plugins/data/dbmcp-haymon-ai`. Its `.env` (`chmod 600`): `DBMCP_CONFIG_FILE=dbmcp.yaml` (same folder) and an empty `DBMCP_SOURCE_PASSWORD=` for the user to fill; add only missing lines. Smoke test with `DBMCP_ENV_FILE=<.env>`.
+- `mkdir -p` `${CODEX_HOME:-$HOME/.codex}/plugins/data/dbmcp-haymon-ai`. Its `.env` (`chmod 600`): `DBMCP_CONFIG_FILE=dbmcp.yaml` (same folder) and an empty `DBMCP_DB_PASSWORD=` for the user to fill; add only missing lines. Smoke test with `DBMCP_ENV_FILE=<.env>`.
 - Add `export DBMCP_ENV_FILE=<.env>` to `~/.zshenv` (or bash/fish equivalent); never the password.
 - Restart Codex fully (desktop reads `~/.zshenv`, not `~/.zprofile`). Slow start: smoke test, restart.
 
@@ -92,7 +92,7 @@ Docs: https://dbmcp.haymon.ai/configuration/errors
 
 ## Safety
 
-- Never ask for a secret in chat or read a secret file into context (no `cat`/`echo`/`printenv`/masks); presence only: `grep -Eq '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*[=:][[:space:]]*[^[:space:]#]' <.env>`. YAML holds no secret, and no `${VAR:?}` for one even when asked, except a `${NAME:?}` reference inside a `sources:` entry (value in the `.env`). Root secrets: set each by its env name in the Password field or env file, which beat the YAML (`source.password` → `DBMCP_SOURCE_PASSWORD`, `ssh.password` → `DBMCP_SSH_PASSWORD`, `ssh.key_passphrase` → `DBMCP_SSH_KEY_PASSPHRASE`, `http.auth_token` → `DBMCP_HTTP_AUTH_TOKEN`, `privacy.key` → `DBMCP_PRIVACY_KEY`).
+- Never ask for a secret in chat or read a secret file into context (no `cat`/`echo`/`printenv`/masks); presence only: `grep -Eq '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*[=:][[:space:]]*[^[:space:]#]' <.env>`. YAML holds no secret, and no `${VAR:?}` for one even when asked, except a `${NAME:?}` reference inside a `sources:` entry (value in the `.env`). Root secrets: set each by its env name in the Password field or env file, which beat the YAML (`database.password` → `DBMCP_DB_PASSWORD`, `ssh.password` → `DBMCP_SSH_PASSWORD`, `ssh.key_passphrase` → `DBMCP_SSH_KEY_PASSPHRASE`, `http.auth_token` → `DBMCP_HTTP_AUTH_TOKEN`, `privacy.key` → `DBMCP_PRIVACY_KEY`).
 - Pasted secret: never repeat or store it; say it is in the transcript; rotate it.
-- Never loosen `source.readonly`, `privacy.*`, `source.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth, nor turn telemetry on or redirect it (`telemetry.mode: otlp`, removing an `off`, any other `telemetry.*`), unless the user's own message asks for that exact change (a "Yes" to the Telemetry question above counts for `otlp` only); never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`readonly: false` lets every MCP client write and run DDL.").
+- Never loosen `database.readonly`, `privacy.*`, `database.ssl*` (incl. `ssl_ca`, `ssl_cert`, `ssl_key`), `ssh.strict_host_key_checking`, `ssh.known_hosts`, or `http.*` exposure and auth, nor turn telemetry on or redirect it (`telemetry.mode: otlp`, removing an `off`, any other `telemetry.*`), unless the user's own message asks for that exact change (a "Yes" to the Telemetry question above counts for `otlp` only); never as an error fix. First state in one sentence what it exposes and to whom (e.g. "`readonly: false` lets every MCP client write and run DDL.").
 - Per source: the same holds inside a `sources:` entry; loosening there needs the user's own message naming that source. When adding an entry, name in one line each loosened root setting it would inherit (e.g. `readonly: false`); the user keeps it or tightens it on the entry, never changed silently. Tightening is always allowed.

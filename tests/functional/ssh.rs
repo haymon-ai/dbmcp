@@ -1,8 +1,8 @@
 //! Functional tests for the SSH tunnel.
 //!
 //! Spawns the `dbmcp` binary over stdio and queries a database that is only
-//! reachable through the sshd container. The child inherits `DBMCP_SOURCE_BACKEND`,
-//! `DBMCP_SOURCE_HOST`, `DBMCP_SOURCE_PORT`, and every `DBMCP_SSH_*` variable from the environment.
+//! reachable through the sshd container. The child inherits `DBMCP_DB_BACKEND`,
+//! `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, and every `DBMCP_SSH_*` variable from the environment.
 //! Key tests drop `DBMCP_SSH_PASSWORD` and authenticate with the fixture keys
 //! in `crates/ssh/testdata`, authorised via `tests/ssh/authorized_keys`.
 //! Host-key tests point `DBMCP_SSH_KNOWN_HOSTS` at a temporary file; the H4
@@ -49,7 +49,7 @@ fn command() -> tokio::process::Command {
         std::env::var("CARGO_BIN_EXE_dbmcp")
             .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
     );
-    command.env("DBMCP_SOURCE_DATABASE", "app").env("DO_NOT_TRACK", "1");
+    command.env("DBMCP_DB_NAME", "app").env("DO_NOT_TRACK", "1");
     command
 }
 
@@ -70,7 +70,7 @@ fn verifying_command(known_hosts: &Path, mode: &str) -> tokio::process::Command 
     command
         .env("DBMCP_SSH_KNOWN_HOSTS", known_hosts)
         .env("DBMCP_SSH_STRICT_HOST_KEY_CHECKING", mode)
-        .env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "5");
+        .env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
     command
 }
 
@@ -318,7 +318,7 @@ async fn tool_error_names_ssh_failure() {
         .env("DBMCP_PRIVACY_MODE", "none")
         .env("DBMCP_SSH_PASSWORD", "wrong")
         .env_remove("DBMCP_SSH_KEY")
-        .env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "5");
+        .env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
     let client = connect(command).await;
 
     let text = tool_error_text(&call_read_query(&client, "SELECT 1").await);
@@ -342,7 +342,7 @@ async fn tool_error_names_ssh_failure() {
 async fn queries_recover_after_sshd_restart() {
     let container = std::env::var("SSHD_CONTAINER").expect("SSHD_CONTAINER must be set (run via ./tests/run.sh)");
     let mut command = command();
-    command.env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "5");
+    command.env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
     let (client, logs) = connect_with_logs(command).await;
     read_query(&client, "SELECT name FROM users WHERE id = 1").await;
 
@@ -377,10 +377,10 @@ async fn queries_recover_after_sshd_restart() {
 fn tls_command(ca: &str) -> tokio::process::Command {
     let mut command = command();
     command
-        .env("DBMCP_SOURCE_SSL", "true")
-        .env("DBMCP_SOURCE_SSL_VERIFY_CERT", "true")
-        .env("DBMCP_SOURCE_SSL_CA", ca)
-        .env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "5");
+        .env("DBMCP_DB_SSL", "true")
+        .env("DBMCP_DB_SSL_VERIFY_CERT", "true")
+        .env("DBMCP_DB_SSL_CA", ca)
+        .env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
     command
 }
 
@@ -393,7 +393,7 @@ fn tls_test_ca() -> Option<String> {
     ca
 }
 
-/// `DBMCP_SOURCE_SSL_VERIFY_CERT` ignores the hostname, so `127.0.0.1` verifies.
+/// `DBMCP_DB_SSL_VERIFY_CERT` ignores the hostname, so `127.0.0.1` verifies.
 #[tokio::test]
 async fn tls_database_verifies_through_ssh_tunnel() {
     let Some(ca) = tls_test_ca() else { return };

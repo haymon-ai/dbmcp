@@ -3,8 +3,8 @@
 //! Each start sends one [`Key`] and its effective state, never a value the
 //! user typed; across many processes the shares estimate every setting's.
 
+use dbmcp_types::database::Backend;
 use dbmcp_types::privacy::{Category, Mode, Operator};
-use dbmcp_types::source::Backend;
 use dbmcp_types::{Config, Source};
 use opentelemetry::KeyValue;
 
@@ -22,7 +22,7 @@ enum Key {
     PrivacyOperator,
     PrivacyKeySource,
     PrivacyCategories,
-    SourceDatabase,
+    DatabaseName,
     HttpAuth,
 }
 
@@ -38,7 +38,7 @@ impl Key {
         Self::PrivacyOperator,
         Self::PrivacyKeySource,
         Self::PrivacyCategories,
-        Self::SourceDatabase,
+        Self::DatabaseName,
         Self::HttpAuth,
     ];
 
@@ -47,13 +47,13 @@ impl Key {
             Self::PrivacyMode => "privacy.mode",
             Self::PrivacyRules => "privacy.rules",
             Self::PrivacyModel => "privacy.model",
-            Self::Readonly => "source.readonly",
+            Self::Readonly => "database.readonly",
             Self::Ssh => "ssh",
-            Self::Ssl => "source.ssl",
+            Self::Ssl => "database.ssl",
             Self::PrivacyOperator => "privacy.operator",
             Self::PrivacyKeySource => "privacy.key",
             Self::PrivacyCategories => "privacy.categories",
-            Self::SourceDatabase => "source.database",
+            Self::DatabaseName => "database.name",
             Self::HttpAuth => "http.auth",
         }
     }
@@ -68,10 +68,10 @@ impl Key {
             Self::PrivacyModel => {
                 on(privacy.is_some_and(|privacy| privacy.mode == Mode::Full && privacy.model.is_some()))
             }
-            Self::Readonly => on(source.source.readonly),
+            Self::Readonly => on(source.database.readonly),
             Self::Ssh => on(source.ssh.is_some()),
             // SQLite has no TLS; the flag is ignored there.
-            Self::Ssl => on(source.source.ssl && source.source.backend != Backend::Sqlite),
+            Self::Ssl => on(source.database.ssl && source.database.backend != Backend::Sqlite),
             Self::PrivacyOperator => privacy.map_or("none", |privacy| privacy.operator.as_str()),
             Self::PrivacyKeySource => match privacy.filter(|privacy| privacy.operator == Operator::Hash) {
                 None => "none",
@@ -86,8 +86,8 @@ impl Key {
                 Some(Some(set)) if !Category::ALL.iter().all(|category| set.contains(category)) => "subset",
                 Some(_) => "all",
             },
-            Self::SourceDatabase => {
-                if source.source.database.is_some() {
+            Self::DatabaseName => {
+                if source.database.name.is_some() {
                     "pinned"
                 } else {
                     "unpinned"
@@ -118,7 +118,7 @@ pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 3] {
     [
         KeyValue::new("dbmcp.config.key", key.as_str()),
         KeyValue::new("dbmcp.config.state", key.state(config, source)),
-        db_system(source.source.backend),
+        db_system(source.database.backend),
     ]
 }
 
@@ -129,7 +129,7 @@ mod tests {
 
     use dbmcp_miniglob::Segment;
     use dbmcp_types::privacy::{self, ColumnRule, Entity};
-    use dbmcp_types::{Transport, http, source, ssh, telemetry};
+    use dbmcp_types::{Transport, database, http, ssh, telemetry};
     use secrecy::SecretString;
 
     use super::*;
@@ -139,10 +139,10 @@ mod tests {
             transport: Transport::Stdio,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
-                source: source::Config {
+                database: database::Config {
                     ssl,
                     readonly,
-                    ..source::Config::default()
+                    ..database::Config::default()
                 },
                 privacy,
                 ssh: ssh.then(|| ssh::Config {
@@ -207,15 +207,15 @@ mod tests {
     #[test]
     fn each_key_reports_its_effective_state() {
         let mut sqlite = config(None, false, true, true);
-        sqlite.sources[0].source.backend = Backend::Sqlite;
-        sqlite.sources[0].source.database = Some("/data/app.db".to_owned());
+        sqlite.sources[0].database.backend = Backend::Sqlite;
+        sqlite.sources[0].database.name = Some("/data/app.db".to_owned());
         let keyed = privacy::Config {
             key: Some(SecretString::from("k".repeat(32))),
             categories: Some(Category::ALL.to_vec()),
             ..privacy(Mode::Full, true, true)
         };
         let mut pinned = config(Some(keyed), false, false, true);
-        pinned.sources[0].source.database = Some("shop".to_owned());
+        pinned.sources[0].database.name = Some("shop".to_owned());
         let masked = privacy::Config {
             operator: Operator::Mask,
             ..privacy(Mode::Rules, true, true)
@@ -326,11 +326,11 @@ mod tests {
     fn three_sources(mut config: Config) -> Config {
         let mut sqlite = config.sources[0].clone();
         sqlite.id = "files".to_owned();
-        sqlite.source.backend = Backend::Sqlite;
-        sqlite.source.readonly = false;
+        sqlite.database.backend = Backend::Sqlite;
+        sqlite.database.readonly = false;
         let mut postgres = config.sources[0].clone();
         postgres.id = "warehouse".to_owned();
-        postgres.source.backend = Backend::Postgres;
+        postgres.database.backend = Backend::Postgres;
         postgres.ssh = self::config(None, true, false, true).sources[0].ssh.clone();
         config.sources.extend([sqlite, postgres]);
         config
@@ -342,13 +342,13 @@ mod tests {
 
     #[test]
     fn one_draw_picks_the_key_then_the_source_for_that_key() {
-        // Stdio: ten keys; `source.readonly` is key 3, `ssh` key 4.
+        // Stdio: ten keys; `database.readonly` is key 3, `ssh` key 4.
         let config = three_sources(config(None, false, false, true));
 
-        assert_eq!(picked(&config, 3), ["source.readonly", "on", "mysql"]);
-        assert_eq!(picked(&config, 13), ["source.readonly", "off", "sqlite"]);
+        assert_eq!(picked(&config, 3), ["database.readonly", "on", "mysql"]);
+        assert_eq!(picked(&config, 13), ["database.readonly", "off", "sqlite"]);
         assert_eq!(picked(&config, 24), ["ssh", "on", "postgresql"]);
-        assert_eq!(picked(&config, 33), ["source.readonly", "on", "mysql"]);
+        assert_eq!(picked(&config, 33), ["database.readonly", "on", "mysql"]);
     }
 
     #[test]

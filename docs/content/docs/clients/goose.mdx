@@ -14,11 +14,11 @@ extensions:
     cmd: dbmcp
     args: []
     envs:
-      DBMCP_SOURCE_BACKEND: mysql
-      DBMCP_SOURCE_HOST: 127.0.0.1
-      DBMCP_SOURCE_USER: root
-      DBMCP_SOURCE_PASSWORD: secret
-      DBMCP_SOURCE_DATABASE: mydb
+      DBMCP_DB_BACKEND: mysql
+      DBMCP_DB_HOST: 127.0.0.1
+      DBMCP_DB_USER: root
+      DBMCP_DB_PASSWORD: secret
+      DBMCP_DB_NAME: mydb
     timeout: 300
 ```
 
@@ -31,10 +31,10 @@ extensions:
     cmd: npx
     args: ["-y", "@haymon-ai/dbmcp"]
     envs:
-      DBMCP_SOURCE_BACKEND: mysql
-      DBMCP_SOURCE_HOST: 127.0.0.1
-      DBMCP_SOURCE_USER: root
-      DBMCP_SOURCE_PASSWORD: secret
-      DBMCP_SOURCE_DATABASE: mydb
+      DBMCP_DB_BACKEND: mysql
+      DBMCP_DB_HOST: 127.0.0.1
+      DBMCP_DB_USER: root
+      DBMCP_DB_PASSWORD: secret
+      DBMCP_DB_NAME: mydb
     timeout: 300
 ```

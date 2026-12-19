@@ -6,7 +6,7 @@ use std::sync::Arc;
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
 use dbmcp_telemetry::Server;
-use dbmcp_types::source::Backend;
+use dbmcp_types::database::Backend;
 
 /// Records every tool call and client handshake in `dbmcp-telemetry`.
 ///
@@ -68,7 +68,7 @@ mod tests {
     use std::sync::Arc;
 
     use dbmcp_sql::support::{Check, Line, Report};
-    use dbmcp_types::source::Backend;
+    use dbmcp_types::database::Backend;
 
     use super::Metrics;
 

@@ -1,11 +1,11 @@
 # ct install values: a throwaway Postgres the CI workflow deploys into the default namespace.
 config:
-  source:
+  database:
     backend: postgres
     host: postgres.default.svc.cluster.local
     user: postgres
-    database: postgres
-source:
+    name: postgres
+database:
   password: postgres
 auth:
   token: ci-token

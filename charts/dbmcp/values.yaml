@@ -20,15 +20,15 @@ replicaCount: 1
 # The chart sets transport, http.host, http.port, and http.allowed_hosts through
 # environment variables, which win over this file; entries in http.allowed_hosts
 # are added to the Service DNS names, localhost, and the Ingress hosts.
-# Keep secrets out of it: use `auth`, `source.password`, or `existingSecret` below.
+# Keep secrets out of it: use `auth`, `database.password`, or `existingSecret` below.
 # Set DBMCP_PRIVACY_KEY from a Secret through `extraEnv` (`secretKeyRef`), so
 # hash tokens stay stable across replicas and rollouts.
 config: {}
-#  source:
+#  database:
 #    backend: postgres
 #    host: postgres.default.svc.cluster.local
 #    user: dbmcp
-#    database: app
+#    name: app
 #  http:
 #    allowed_hosts:
 #      - mcp.example.com
@@ -36,18 +36,18 @@ config: {}
 #      - https://app.example.com
 #  privacy:
 #    mode: "rules"   # none | rules | full
-#  # Several databases; unset entry settings come from the root `source`. Per-entry
+#  # Several databases; unset entry settings come from the root `database`. Per-entry
 #  # password: ${VAR} + `extraEnv`. See https://dbmcp.haymon.ai/features/multiple-sources
 #  sources:
 #    app:
-#      source:
-#        database: app
+#      database:
+#        name: app
 #    reports:
-#      source:
+#      database:
 #        host: reports.default.svc.cluster.local
 #        user: reports
 #        password: ${REPORTS_DB_PASSWORD}
-#        database: reports
+#        name: reports
 
 auth:
   # -- Bearer token clients send as `Authorization: Bearer <token>`.
@@ -56,14 +56,14 @@ auth:
   # -- Serve /mcp without a token. Anyone who reaches the Service can query the database.
   dangerouslyAllowUnauthenticated: false
 
-source:
+database:
   # -- Database password. Stored in a Secret the chart creates.
   # With `config.sources`, it fills every source that sets none.
   password: ""
 
 # Use a Secret you manage instead of the one the chart creates.
 existingSecret:
-  # -- Name of the existing Secret. When set, `auth.token` and `source.password` are ignored.
+  # -- Name of the existing Secret. When set, `auth.token` and `database.password` are ignored.
   name: ""
   # -- Key holding the bearer token (required unless unauthenticated).
   authTokenKey: auth-token

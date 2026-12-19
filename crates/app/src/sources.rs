@@ -10,7 +10,7 @@ use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_types::{Source, source};
+use dbmcp_types::{Source, database};
 use tracing::info;
 
 use crate::error::ErrorKind;
@@ -35,7 +35,7 @@ pub(crate) async fn build(
         .map_err(|error| ErrorKind::Privacy { id: None, error })?;
     let mut privacies = Vec::with_capacity(configured.len());
     for source in configured {
-        if source.source.readonly {
+        if source.database.readonly {
             const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
             if named {
                 info!(source = %source.id, "{READ_ONLY}");
@@ -54,7 +54,7 @@ pub(crate) async fn build(
         let tunnel = match &source.ssh {
             None => None,
             Some(ssh) => Some(
-                Tunnel::start(ssh, &source.source.host, source.source.port)
+                Tunnel::start(ssh, &source.database.host, source.database.port)
                     .await
                     .map_err(|error| ErrorKind::Ssh {
                         id: id(source),
@@ -73,24 +73,24 @@ pub(crate) async fn build(
 /// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
 fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
-    let mut source = configured.source.clone();
+    let mut database = configured.database.clone();
     let mode = Mode {
-        readonly: source.readonly,
-        pinned: source.database.is_some(),
+        readonly: database.readonly,
+        pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
     if let Some(tunnel) = tunnel {
         let local_addr = tunnel.local_addr();
-        source.host = local_addr.ip().to_string();
-        source.port = local_addr.port();
+        database.host = local_addr.ip().to_string();
+        database.port = local_addr.port();
     }
-    let mut mount = match source.backend {
-        source::Backend::Sqlite => Mount::new(id, SqliteSource::new(&source, privacy, mode, check)),
-        source::Backend::Postgres => Mount::new(id, PostgresSource::new(&source, privacy, mode, check)),
-        source::Backend::Mysql | source::Backend::Mariadb => {
-            Mount::new(id, MysqlSource::new(&source, privacy, mode, check))
+    let mut mount = match database.backend {
+        database::Backend::Sqlite => Mount::new(id, SqliteSource::new(&database, privacy, mode, check)),
+        database::Backend::Postgres => Mount::new(id, PostgresSource::new(&database, privacy, mode, check)),
+        database::Backend::Mysql | database::Backend::Mariadb => {
+            Mount::new(id, MysqlSource::new(&database, privacy, mode, check))
         }
     };
     if let Some(tunnel) = tunnel {
@@ -110,7 +110,7 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
-    use dbmcp_types::{Source, http, privacy, source, ssh};
+    use dbmcp_types::{Source, database, http, privacy, ssh};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio_util::sync::CancellationToken;
@@ -119,22 +119,22 @@ mod tests {
     use super::build;
     use crate::metrics::Metrics;
 
-    /// `source`, `privacy` and `ssh` under the default id.
-    fn configured(source: source::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
+    /// `database`, `privacy` and `ssh` under the default id.
+    fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
-            source,
+            database,
             privacy,
             ssh,
         }
     }
 
-    fn sqlite_memory() -> source::Config {
-        source::Config {
-            backend: source::Backend::Sqlite,
-            database: Some(":memory:".into()),
+    fn sqlite_memory() -> database::Config {
+        database::Config {
+            backend: database::Backend::Sqlite,
+            name: Some(":memory:".into()),
             readonly: true,
-            ..source::Config::default()
+            ..database::Config::default()
         }
     }
 

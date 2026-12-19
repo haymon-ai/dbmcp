@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use dbmcp_types::source;
+use dbmcp_types::database;
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlDatabaseError;
 
@@ -79,11 +79,11 @@ const SET_TIMEOUT: &str = "SET SESSION max_execution_time = ?";
 /// Returns the [`sqlx::Error`] of a failed statement.
 pub(crate) async fn set_timeout(
     conn: &mut sqlx::MySqlConnection,
-    backend: source::Backend,
+    backend: database::Backend,
     limit: Duration,
 ) -> Result<(), sqlx::Error> {
     let query = match backend {
-        source::Backend::Mariadb => sqlx::query(SET_TIMEOUT_MARIADB).bind(limit.as_secs_f64()),
+        database::Backend::Mariadb => sqlx::query(SET_TIMEOUT_MARIADB).bind(limit.as_secs_f64()),
         _ => sqlx::query(SET_TIMEOUT).bind(u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)),
     };
     query.execute(conn).await.map(|_| ())

@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn home_folds_to_tilde() {
-        let message = report(&["/home/me/p/dbmcp.yaml:3:9: source.port: bad"]).render(Some(Path::new("/home/me")));
+        let message = report(&["/home/me/p/dbmcp.yaml:3:9: database.port: bad"]).render(Some(Path::new("/home/me")));
         assert!(message.contains("~/p/dbmcp.yaml:3:9"));
         assert!(!message.contains("/home/me"));
     }
@@ -265,13 +265,13 @@ mod tests {
 
     #[test]
     fn privacy_failures_get_a_fixed_reason() {
-        use dbmcp_types::{Source, Transport, privacy, source, telemetry};
+        use dbmcp_types::{Source, Transport, database, privacy, telemetry};
 
         let config = |model: Option<&str>| Config {
             transport: Transport::Stdio,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
-                source: source::Config::default(),
+                database: database::Config::default(),
                 privacy: Some(privacy::Config {
                     model: model.map(Into::into),
                     ..privacy::Config::default()
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn required_message_is_cut_to_the_name() {
         let message =
-            report(&["f.yaml:2:13: source.password: required variable DB is missing a value: MARKER-x"]).render(None);
+            report(&["f.yaml:2:13: database.password: required variable DB is missing a value: MARKER-x"]).render(None);
         assert!(message.contains("required variable DB is missing a value"));
         assert!(!message.contains("MARKER"));
     }

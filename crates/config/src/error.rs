@@ -15,23 +15,23 @@ use std::path::PathBuf;
 
 use crate::registry::Setting;
 use crate::source::Source;
-use dbmcp_types::{Transport, source};
+use dbmcp_types::{Transport, database};
 
 /// What is wrong with the configuration.
 ///
 /// Each message names the setting by its dotted YAML key path.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// `source.database` is required for `SQLite`.
-    #[error("source.database (file path) is required for sqlite")]
+    /// `database.name` is required for `SQLite`.
+    #[error("database.name (file path) is required for sqlite")]
     MissingSqliteDatabase,
 
-    /// `source.max_query_timeout` caps a disabled `source.query_timeout`.
-    #[error("source.max_query_timeout requires source.query_timeout to be set above 0")]
+    /// `database.max_query_timeout` caps a disabled `database.query_timeout`.
+    #[error("database.max_query_timeout requires database.query_timeout to be set above 0")]
     MaxQueryTimeoutWithoutTimeout,
 
-    /// `source.max_query_timeout` is below `source.query_timeout`.
-    #[error("source.max_query_timeout ({0}) must not be below source.query_timeout ({1})")]
+    /// `database.max_query_timeout` is below `database.query_timeout`.
+    #[error("database.max_query_timeout ({0}) must not be below database.query_timeout ({1})")]
     MaxQueryTimeoutBelowTimeout(u64, u64),
 
     /// A configured file (SSL certificate, SSH key) was not found.
@@ -80,23 +80,21 @@ pub enum ConfigError {
         rule: String,
         /// The offending items, e.g. `item 0, item 2`.
         items: String,
-        /// What the segment must be: `def`, `main`, or `source.database`.
+        /// What the segment must be: `def`, `main`, or `database.name`.
         expected: String,
         /// The configured backend.
-        backend: source::Backend,
+        backend: database::Backend,
     },
 
-    /// A shortened rule key needs `source.database` to fill its database.
-    #[error(
-        "privacy.rules: {rule}: columns: {items}: a key without its database requires source.database on {backend}"
-    )]
+    /// A shortened rule key needs `database.name` to fill its database.
+    #[error("privacy.rules: {rule}: columns: {items}: a key without its database requires database.name on {backend}")]
     PrivacyRuleNeedsDatabase {
         /// The rule's name.
         rule: String,
         /// The offending items, e.g. `item 0, item 2`.
         items: String,
         /// The configured backend.
-        backend: source::Backend,
+        backend: database::Backend,
     },
 
     /// A rule lists the same column twice.
@@ -188,8 +186,8 @@ pub enum ConfigError {
 ///
 /// Renders as the error, then a hint naming every way to set the
 /// [`missing`](Self::missing) settings, then the source of each involved
-/// setting that has one, e.g. `… ; set DBMCP_SOURCE_DATABASE or source.database in the
-/// config file (from DBMCP_SOURCE_BACKEND)`. An [`entry`](Self::entry)'s
+/// setting that has one, e.g. `… ; set DBMCP_DB_NAME or database.name in the
+/// config file (from DBMCP_DB_BACKEND)`. An [`entry`](Self::entry)'s
 /// problem starts with `sources.<id>.` and its hint names the entry's own keys.
 #[derive(Debug)]
 pub struct Diagnostic {
@@ -461,10 +459,10 @@ mod tests {
 
     #[test]
     fn single_missing_setting_names_env_and_key() {
-        let diagnostic = Diagnostic::new(ConfigError::MissingSqliteDatabase).missing(&[registry::SOURCE_DATABASE]);
+        let diagnostic = Diagnostic::new(ConfigError::MissingSqliteDatabase).missing(&[registry::DB_NAME]);
         assert_eq!(
             diagnostic.to_string(),
-            "source.database (file path) is required for sqlite; set DBMCP_SOURCE_DATABASE or source.database in the config file"
+            "database.name (file path) is required for sqlite; set DBMCP_DB_NAME or database.name in the config file"
         );
     }
 
@@ -491,23 +489,23 @@ mod tests {
 
     #[test]
     fn several_involved_sources_are_listed_per_setting() {
-        let mut diagnostic = Diagnostic::new(ConfigError::SshSqliteUnsupported)
-            .involving(&[registry::SSH_HOST, registry::SOURCE_BACKEND]);
+        let mut diagnostic =
+            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[registry::SSH_HOST, registry::DB_BACKEND]);
         diagnostic.attach_sources(&HashMap::from([
             ("ssh.host", env_source("DBMCP_SSH_HOST")),
-            ("source.backend", env_source("DBMCP_SOURCE_BACKEND")),
+            ("database.backend", env_source("DBMCP_DB_BACKEND")),
         ]));
         assert_eq!(
             diagnostic.to_string(),
             "ssh.host: not supported with the sqlite backend \
-             (ssh.host from DBMCP_SSH_HOST; source.backend from DBMCP_SOURCE_BACKEND)"
+             (ssh.host from DBMCP_SSH_HOST; database.backend from DBMCP_DB_BACKEND)"
         );
     }
 
     #[test]
     fn involved_settings_without_a_source_are_skipped() {
-        let mut diagnostic = Diagnostic::new(ConfigError::SshSqliteUnsupported)
-            .involving(&[registry::SSH_HOST, registry::SOURCE_BACKEND]);
+        let mut diagnostic =
+            Diagnostic::new(ConfigError::SshSqliteUnsupported).involving(&[registry::SSH_HOST, registry::DB_BACKEND]);
         diagnostic.attach_sources(&HashMap::from([("ssh.host", env_source("DBMCP_SSH_HOST"))]));
         assert!(diagnostic.to_string().ends_with("(ssh.host from DBMCP_SSH_HOST)"));
     }

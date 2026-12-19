@@ -93,12 +93,12 @@ mod tests {
     #[test]
     fn substitutes_values_in_sections_and_sequences() {
         let mut root =
-            node::parse("source:\n  host: ${HOST}\n  port: ${PORT}\nhttp:\n  allowed_hosts: [\"$HOST\", x]\n")
+            node::parse("database:\n  host: ${HOST}\n  port: ${PORT}\nhttp:\n  allowed_hosts: [\"$HOST\", x]\n")
                 .expect("valid yaml");
         let outcome = interpolate(&mut root, &env);
         assert!(outcome.errors.is_empty() && outcome.warnings.is_empty(), "{outcome:?}");
-        assert_eq!(get(&root, &["source", "host"]), &Node::Str("db.internal".into()));
-        assert_eq!(get(&root, &["source", "port"]), &Node::Str("5432".into()));
+        assert_eq!(get(&root, &["database", "host"]), &Node::Str("db.internal".into()));
+        assert_eq!(get(&root, &["database", "port"]), &Node::Str("5432".into()));
         let Node::Seq(items) = get(&root, &["http", "allowed_hosts"]) else {
             panic!("sequence");
         };
@@ -115,12 +115,12 @@ mod tests {
     #[test]
     fn errors_are_collected_sorted_by_path_without_values() {
         let mut root =
-            node::parse("ssh:\n  host: ${A:?need A}\nsource:\n  password: \"s3cret${\"\n").expect("valid yaml");
+            node::parse("ssh:\n  host: ${A:?need A}\ndatabase:\n  password: \"s3cret${\"\n").expect("valid yaml");
         let outcome = interpolate(&mut root, &env);
         assert_eq!(
             outcome.errors,
             [
-                "4:13: source.password: invalid interpolation format; escape a literal $ as $$",
+                "4:13: database.password: invalid interpolation format; escape a literal $ as $$",
                 "2:9: ssh.host: required variable A is missing a value: need A",
             ]
         );
@@ -129,12 +129,12 @@ mod tests {
 
     #[test]
     fn unset_variables_warn_and_become_empty() {
-        let mut root = node::parse("source:\n  user: ${NOPE}\n").expect("valid yaml");
+        let mut root = node::parse("database:\n  user: ${NOPE}\n").expect("valid yaml");
         let outcome = interpolate(&mut root, &env);
-        assert_eq!(get(&root, &["source", "user"]), &Node::Str(String::new()));
+        assert_eq!(get(&root, &["database", "user"]), &Node::Str(String::new()));
         assert_eq!(
             outcome.warnings,
-            ["2:9: source.user: the \"NOPE\" variable is not set; defaulting to a blank string"]
+            ["2:9: database.user: the \"NOPE\" variable is not set; defaulting to a blank string"]
         );
     }
 }

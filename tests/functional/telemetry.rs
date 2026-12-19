@@ -58,8 +58,8 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
     );
     let environment = HashMap::from(
         [
-            ("DBMCP_SOURCE_BACKEND", "sqlite".to_owned()),
-            ("DBMCP_SOURCE_DATABASE", "telemetry.db".to_owned()),
+            ("DBMCP_DB_BACKEND", "sqlite".to_owned()),
+            ("DBMCP_DB_NAME", "telemetry.db".to_owned()),
             ("DBMCP_TELEMETRY_MODE", "otlp".to_owned()),
             ("DBMCP_TELEMETRY_ENDPOINT", endpoint),
             ("DBMCP_TELEMETRY_SSL_CA", ca),

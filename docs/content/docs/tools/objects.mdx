@@ -11,7 +11,7 @@ List the objects of one kind, one page at a time. Results are paginated — see 
 - `search` — a case-insensitive substring filter on the object name: `order` matches `order`, `orders`, and `reorder`. The value is wrapped as `%order%` in a `LIKE`/`ILIKE` pattern, so `%` and `_` inside it still act as wildcards (`_` matches any single character). Values are bound as parameters, never interpolated.
 - `detail` — `names` (default) returns bare names; `full` returns per-object metadata keyed by name, so one call enumerates the objects and inspects them.
 - `cursor` — opaque pagination token; pass back the prior response's `nextCursor` to fetch the next page. Keep `kind`, `search`, and `detail` the same across pages.
-- `database` — MySQL/MariaDB and PostgreSQL only: the database to inspect, defaulting to the active database. Absent when `source.database` / `DBMCP_SOURCE_DATABASE` pins one database. SQLite operates on a single file and has no `database` parameter.
+- `database` — MySQL/MariaDB and PostgreSQL only: the database to inspect, defaulting to the active database. Absent when `database.name` / `DBMCP_DB_NAME` pins one database. SQLite operates on a single file and has no `database` parameter.
 
 ## Kinds
 
@@ -163,4 +163,4 @@ MySQL/MariaDB and PostgreSQL 11+.
 
 ### Databases
 
-MySQL/MariaDB and PostgreSQL. Lists every database the connected role can see, as names only. With `source.database` / `DBMCP_SOURCE_DATABASE` pinned, lists only that database.
+MySQL/MariaDB and PostgreSQL. Lists every database the connected role can see, as names only. With `database.name` / `DBMCP_DB_NAME` pinned, lists only that database.

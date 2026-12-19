@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use dbmcp_sql::support::{Check, Line, Report};
 use dbmcp_sql::{Connection, Dialect};
-use dbmcp_types::source;
+use dbmcp_types::database;
 use futures_util::TryStreamExt as _;
 use serde_json::Value;
 use sqlparser::ast::Statement;
@@ -30,7 +30,7 @@ const PROGRESS_OPS: i32 = 1000;
 /// Owns the lazy `SQLite` pool and the logic that builds it.
 #[derive(Clone)]
 pub(crate) struct SqliteConnection {
-    config: source::Config,
+    config: database::Config,
     pool: SqlitePool,
 }
 
@@ -42,7 +42,7 @@ impl std::fmt::Debug for SqliteConnection {
 
 impl SqliteConnection {
     /// Builds the connection and its lazy pool.
-    pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
+    pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!("SQLite lazy connection pool created");
 
         Self {
@@ -153,7 +153,7 @@ impl Connection for SqliteConnection {
         Ok(())
     }
 }
-/// Creates a lazy `SQLite` pool from a [`source::Config`].
+/// Creates a lazy `SQLite` pool from a [`database::Config`].
 ///
 /// Forces `max_connections` to 1 — `SQLite` is a single-writer backend.
 /// Opens the file read-only when `config.readonly` is set, backing the
@@ -161,16 +161,16 @@ impl Connection for SqliteConnection {
 /// Otherwise switches `query_only` off on every acquire, undoing
 /// [`fetch_readonly`](Connection::fetch_readonly). Also warns once when
 /// the library is outside Supported; that check never fails the connection.
-fn create_lazy_pool(config: &source::Config, check: Arc<Check>) -> SqlitePool {
+fn create_lazy_pool(config: &database::Config, check: Arc<Check>) -> SqlitePool {
     let conn_ops = SqliteConnectOptions::new()
-        .filename(config.database.as_deref().unwrap_or_default())
+        .filename(config.name.as_deref().unwrap_or_default())
         .read_only(config.readonly)
         .disable_statement_logging();
     let mut pool_ops = sqlx::pool::PoolOptions::new()
         .max_connections(1)
-        .min_connections(source::Config::DEFAULT_MIN_CONNECTIONS)
-        .idle_timeout(Duration::from_secs(source::Config::DEFAULT_IDLE_TIMEOUT_SECS))
-        .max_lifetime(Duration::from_secs(source::Config::DEFAULT_MAX_LIFETIME_SECS));
+        .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
+        .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
+        .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
 
     if !config.readonly {
         pool_ops = pool_ops.before_acquire(|conn, _meta| {
@@ -218,11 +218,11 @@ mod tests {
     /// Counts rows of an endless recursive CTE; only a timeout stops it.
     const ENDLESS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) FROM c";
 
-    fn base_config() -> source::Config {
-        source::Config {
-            backend: source::Backend::Sqlite,
-            database: Some("test.db".into()),
-            ..source::Config::default()
+    fn base_config() -> database::Config {
+        database::Config {
+            backend: database::Backend::Sqlite,
+            name: Some("test.db".into()),
+            ..database::Config::default()
         }
     }
 
@@ -235,8 +235,8 @@ mod tests {
     #[tokio::test]
     async fn bundled_sqlite_is_supported() {
         let pool = create_lazy_pool(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 ..base_config()
             },
             Arc::default(),
@@ -247,7 +247,7 @@ mod tests {
             .expect("read sqlite_version()");
         let line = Line::parse(&version).expect("parse sqlite_version()");
         assert!(
-            support::supported(source::Backend::Sqlite).contains(&line),
+            support::supported(database::Backend::Sqlite).contains(&line),
             "bundled SQLite {version} is missing from the Supported list"
         );
     }
@@ -255,8 +255,8 @@ mod tests {
     #[tokio::test]
     async fn ping_succeeds_on_memory_db() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 ..base_config()
             },
             Arc::default(),
@@ -267,8 +267,8 @@ mod tests {
     #[tokio::test]
     async fn ping_succeeds_while_connection_busy() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 ..base_config()
             },
             Arc::default(),
@@ -283,8 +283,8 @@ mod tests {
     #[tokio::test]
     async fn ping_fails_on_missing_file() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some("/nonexistent-dbmcp-dir/missing.db".into()),
+            &database::Config {
+                name: Some("/nonexistent-dbmcp-dir/missing.db".into()),
                 ..base_config()
             },
             Arc::default(),
@@ -295,8 +295,8 @@ mod tests {
     #[tokio::test]
     async fn readonly_connection_rejects_writes() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 readonly: true,
                 ..base_config()
             },
@@ -372,8 +372,8 @@ mod tests {
     #[tokio::test]
     async fn read_json_reads_in_readonly_mode() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 readonly: true,
                 ..base_config()
             },
@@ -391,8 +391,8 @@ mod tests {
     async fn read_json_rejects_writes_in_readonly_mode() {
         // Without `query_only`, only the read-only file stops this write.
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 readonly: true,
                 ..base_config()
             },
@@ -425,8 +425,8 @@ mod tests {
     #[tokio::test]
     async fn timed_out_statement_stops_and_frees_connection() {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 query_timeout: 1,
                 ..base_config()
             },
@@ -459,8 +459,8 @@ mod tests {
     /// between statements, as in production.
     async fn memory_with_table() -> SqliteConnection {
         let connection = SqliteConnection::new(
-            &source::Config {
-                database: Some(":memory:".into()),
+            &database::Config {
+                name: Some(":memory:".into()),
                 readonly: false,
                 ..base_config()
             },

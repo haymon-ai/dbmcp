@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use dbmcp_sql::Connection;
 use dbmcp_sql::support::{Check, Report, Variant};
-use dbmcp_types::source;
+use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
@@ -26,7 +26,7 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 /// Owns every `MySqlPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct MysqlConnection {
-    config: source::Config,
+    config: database::Config,
     pools: Cache<String, MySqlPool>,
     check: Arc<Check>,
 }
@@ -44,7 +44,7 @@ impl MysqlConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
+    pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!(
             "MySQL lazy connection pool created (max size: {})",
             config.max_pool_size
@@ -61,7 +61,7 @@ impl MysqlConnection {
 
     /// Returns the configured default database name, or `""` if none.
     pub(crate) fn default_database_name(&self) -> &str {
-        self.config.database.as_deref().filter(|n| !n.is_empty()).unwrap_or("")
+        self.config.name.as_deref().filter(|n| !n.is_empty()).unwrap_or("")
     }
 
     /// Evicts the cached pool for `name`; it closes when its last handle drops.
@@ -125,9 +125,9 @@ impl MysqlConnection {
 
         let mut pool_ops = sqlx::pool::PoolOptions::new()
             .max_connections(config.max_pool_size)
-            .min_connections(source::Config::DEFAULT_MIN_CONNECTIONS)
-            .idle_timeout(Duration::from_secs(source::Config::DEFAULT_IDLE_TIMEOUT_SECS))
-            .max_lifetime(Duration::from_secs(source::Config::DEFAULT_MAX_LIFETIME_SECS));
+            .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
+            .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
+            .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
 
         if let Some(timeout) = config.connection_timeout {
             pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
@@ -151,7 +151,7 @@ impl MysqlConnection {
 }
 
 /// Reads the server version for [`Check::report`].
-async fn check_version(conn: &mut sqlx::MySqlConnection, backend: source::Backend, check: &Check) {
+async fn check_version(conn: &mut sqlx::MySqlConnection, backend: database::Backend, check: &Check) {
     if check.settled() {
         return;
     }
@@ -171,7 +171,7 @@ async fn check_version(conn: &mut sqlx::MySqlConnection, backend: source::Backen
     } else if let Some(line) = flavour::line(&version, server) {
         let variant = match flavour::variant(&version) {
             Some(variant) => Some(variant),
-            None if backend == source::Backend::Mysql => match queries::session::aurora_version(&mut *conn).await {
+            None if backend == database::Backend::Mysql => match queries::session::aurora_version(&mut *conn).await {
                 Ok(aurora) => aurora.then_some(Variant::AuroraMysql),
                 Err(error) => {
                     debug!("could not probe for Aurora ({error}); checking again on the next connection");
@@ -248,15 +248,15 @@ impl Connection for MysqlConnection {
 mod tests {
     use super::*;
 
-    fn base_config() -> source::Config {
-        source::Config {
-            backend: source::Backend::Mysql,
+    fn base_config() -> database::Config {
+        database::Config {
+            backend: database::Backend::Mysql,
             host: "db.example.com".into(),
             port: 3307,
             user: "admin".into(),
             password: Some("s3cret".into()),
-            database: Some("mydb".into()),
-            ..source::Config::default()
+            name: Some("mydb".into()),
+            ..database::Config::default()
         }
     }
 
@@ -277,8 +277,8 @@ mod tests {
     #[tokio::test]
     async fn defaults_db_to_empty_when_name_missing() {
         let connection = MysqlConnection::new(
-            &source::Config {
-                database: None,
+            &database::Config {
+                name: None,
                 ..base_config()
             },
             Arc::default(),

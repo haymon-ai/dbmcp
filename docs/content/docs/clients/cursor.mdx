@@ -7,7 +7,7 @@ description: Add dbmcp to Cursor with the one-click install button or in mcp.jso
 
 The button installs placeholder values; edit them in `mcp.json` afterwards.
 
-<a href="https://cursor.com/install-mcp?name=dbmcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBoYXltb24tYWkvZGJtY3AiXSwiZW52Ijp7IkRCTUNQX1NPVVJDRV9CQUNLRU5EIjoibXlzcWwiLCJEQk1DUF9TT1VSQ0VfSE9TVCI6IjEyNy4wLjAuMSIsIkRCTUNQX1NPVVJDRV9VU0VSIjoicm9vdCIsIkRCTUNQX1NPVVJDRV9QQVNTV09SRCI6ImNoYW5nZS1tZSIsIkRCTUNQX1NPVVJDRV9EQVRBQkFTRSI6Im15ZGIifX0%3D" target="_blank" rel="noreferrer noopener"><img src="https://img.shields.io/badge/Cursor-Install_Server-000000?style=flat-square&logo=cursor&logoColor=white" alt="Add to Cursor" /></a>
+<a href="https://cursor.com/install-mcp?name=dbmcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBoYXltb24tYWkvZGJtY3AiXSwiZW52Ijp7IkRCTUNQX0RCX0JBQ0tFTkQiOiJteXNxbCIsIkRCTUNQX0RCX0hPU1QiOiIxMjcuMC4wLjEiLCJEQk1DUF9EQl9VU0VSIjoicm9vdCIsIkRCTUNQX0RCX1BBU1NXT1JEIjoiY2hhbmdlLW1lIiwiREJNQ1BfREJfTkFNRSI6Im15ZGIifX0%3D" target="_blank" rel="noreferrer noopener"><img src="https://img.shields.io/badge/Cursor-Install_Server-000000?style=flat-square&logo=cursor&logoColor=white" alt="Add to Cursor" /></a>
 
 It adds this server:
 
@@ -16,11 +16,11 @@ It adds this server:
   "command": "npx",
   "args": ["-y", "@haymon-ai/dbmcp"],
   "env": {
-    "DBMCP_SOURCE_BACKEND": "mysql",
-    "DBMCP_SOURCE_HOST": "127.0.0.1",
-    "DBMCP_SOURCE_USER": "root",
-    "DBMCP_SOURCE_PASSWORD": "change-me",
-    "DBMCP_SOURCE_DATABASE": "mydb"
+    "DBMCP_DB_BACKEND": "mysql",
+    "DBMCP_DB_HOST": "127.0.0.1",
+    "DBMCP_DB_USER": "root",
+    "DBMCP_DB_PASSWORD": "change-me",
+    "DBMCP_DB_NAME": "mydb"
   }
 }
 ```
@@ -36,11 +36,11 @@ Add the server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (thi
       "command": "dbmcp",
       "args": [],
       "env": {
-        "DBMCP_SOURCE_BACKEND": "mysql",
-        "DBMCP_SOURCE_HOST": "127.0.0.1",
-        "DBMCP_SOURCE_USER": "root",
-        "DBMCP_SOURCE_PASSWORD": "${env:DBMCP_SOURCE_PASSWORD}",
-        "DBMCP_SOURCE_DATABASE": "mydb"
+        "DBMCP_DB_BACKEND": "mysql",
+        "DBMCP_DB_HOST": "127.0.0.1",
+        "DBMCP_DB_USER": "root",
+        "DBMCP_DB_PASSWORD": "${env:DBMCP_DB_PASSWORD}",
+        "DBMCP_DB_NAME": "mydb"
       }
     }
   }
@@ -54,11 +54,11 @@ Add the server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (thi
       "command": "npx",
       "args": ["-y", "@haymon-ai/dbmcp"],
       "env": {
-        "DBMCP_SOURCE_BACKEND": "mysql",
-        "DBMCP_SOURCE_HOST": "127.0.0.1",
-        "DBMCP_SOURCE_USER": "root",
-        "DBMCP_SOURCE_PASSWORD": "${env:DBMCP_SOURCE_PASSWORD}",
-        "DBMCP_SOURCE_DATABASE": "mydb"
+        "DBMCP_DB_BACKEND": "mysql",
+        "DBMCP_DB_HOST": "127.0.0.1",
+        "DBMCP_DB_USER": "root",
+        "DBMCP_DB_PASSWORD": "${env:DBMCP_DB_PASSWORD}",
+        "DBMCP_DB_NAME": "mydb"
       }
     }
   }
@@ -78,4 +78,4 @@ For a server you started with `DBMCP_TRANSPORT=http`:
 }
 ```
 
-Cursor also supports `envFile` to load variables from a `.env` file, so sensitive values like `DBMCP_SOURCE_PASSWORD` can stay out of the JSON config.
+Cursor also supports `envFile` to load variables from a `.env` file, so sensitive values like `DBMCP_DB_PASSWORD` can stay out of the JSON config.

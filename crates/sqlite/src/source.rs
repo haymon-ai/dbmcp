@@ -10,7 +10,7 @@ use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
 use dbmcp_sql::support::Check;
 use dbmcp_truncate::Window;
-use dbmcp_types::source;
+use dbmcp_types::database;
 
 use crate::connection::SqliteConnection;
 use crate::error::ToolError;
@@ -21,7 +21,7 @@ use crate::error::ToolError;
 /// the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct SqliteSource {
-    pub(crate) config: source::Config,
+    pub(crate) config: database::Config,
     pub(crate) connection: SqliteConnection,
     pub(crate) privacy: Privacy,
     pub(crate) mode: Mode,
@@ -43,10 +43,10 @@ impl SqliteSource {
     /// Constructs the `SqliteConnection` (which builds the
     /// lazy pool). No file I/O happens here.
     #[must_use]
-    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {
-            config: source.clone(),
-            connection: SqliteConnection::new(source, check),
+            config: database.clone(),
+            connection: SqliteConnection::new(database, check),
             privacy,
             mode,
         }
@@ -127,11 +127,11 @@ mod tests {
 
     fn source_with(readonly: bool, privacy: Option<&privacy::Config>) -> SqliteSource {
         SqliteSource::new(
-            &source::Config {
-                backend: source::Backend::Sqlite,
-                database: Some(":memory:".into()),
+            &database::Config {
+                backend: database::Backend::Sqlite,
+                name: Some(":memory:".into()),
                 readonly,
-                ..source::Config::default()
+                ..database::Config::default()
             },
             Privacy::from_config(privacy, &Process::from_configs(privacy).expect("process state"))
                 .expect("privacy builds"),
