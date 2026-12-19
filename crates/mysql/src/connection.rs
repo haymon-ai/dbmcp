@@ -7,13 +7,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_sql::Connection;
 use dbmcp_sql::support::{Check, Report, Variant};
+use dbmcp_sql::validation::returning_writes;
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
-use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlSslMode};
+use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlQueryResult, MySqlSslMode};
 use tracing::{debug, info};
 
 use crate::flavour::{self, BackendMismatch};
@@ -235,6 +236,36 @@ impl Connection for MysqlConnection {
 
     async fn kill(conn: &mut sqlx::MySqlConnection, id: u64) -> Result<(), sqlx::Error> {
         queries::session::kill(conn, id).await
+    }
+
+    /// `MariaDB` reports no affected rows for `… RETURNING`: count the returned
+    /// rows instead, so a `REPLACE` that replaced a row counts 1, not 2.
+    /// Results that do not pair one to one with statements keep the server's counts.
+    fn counts(sql: &str, results: &[(MySqlQueryResult, u64)]) -> (u64, Option<u64>) {
+        let returned = |(result, rows): &(MySqlQueryResult, u64)| *rows > 0 && result.rows_affected() == 0;
+        let returning = results
+            .iter()
+            .any(returned)
+            .then(|| returning_writes(sql, Dialect::Mariadb))
+            .flatten()
+            .filter(|statements| statements.len() == results.len())
+            .unwrap_or_else(|| vec![false; results.len()]);
+        let rows_affected = results
+            .iter()
+            .zip(returning)
+            .map(|(pair, returning)| {
+                if returning && returned(pair) {
+                    pair.1
+                } else {
+                    pair.0.rows_affected()
+                }
+            })
+            .sum();
+        let last_insert_id = results
+            .iter()
+            .rev()
+            .find_map(|(result, _)| Some(result.last_insert_id()).filter(|id| *id != 0));
+        (rows_affected, last_insert_id)
     }
 
     /// Checks the session's `sql_mode` and client charset, see [`lexical`].

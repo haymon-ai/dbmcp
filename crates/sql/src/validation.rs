@@ -257,6 +257,32 @@ pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     Ok(())
 }
 
+/// Reports, per `;`-separated statement, whether it is an `INSERT`, `REPLACE`
+/// or `DELETE` with `RETURNING`; `None` if the SQL does not tokenize.
+///
+/// Reads tokens, so it finds a clause the parser cannot place
+/// (`DELETE … LIMIT n RETURNING`). Executable comments are expanded whatever
+/// their version: the caller must check that the server ran the clause.
+#[must_use]
+pub fn returning_writes(sql: &str, dialect: Dialect) -> Option<Vec<bool>> {
+    let tokens = expand_mariadb_hints(dialect.tokenize(sql).ok()?, dialect).ok()?;
+    let keyword = |token: &Token| match token {
+        Token::Word(word) => Some(word.keyword),
+        _ => None,
+    };
+    let statements = tokens
+        .split(|token| *token == Token::SemiColon)
+        .filter_map(|statement| {
+            let mut tokens = statement.iter().filter(|token| !matches!(token, Token::Whitespace(_)));
+            let first = keyword(tokens.next()?);
+            Some(
+                matches!(first, Some(Keyword::INSERT | Keyword::REPLACE | Keyword::DELETE))
+                    && tokens.any(|token| keyword(token) == Some(Keyword::RETURNING)),
+            )
+        });
+    Some(statements.collect())
+}
+
 /// Replaces each `/*M! … */` comment with its tokens, as the tokenizer does for `/*! … */`.
 fn expand_mariadb_hints(tokens: Vec<Token>, dialect: Dialect) -> Result<Vec<Token>, TokenizerError> {
     let mut expanded = Vec::with_capacity(tokens.len());
@@ -1081,6 +1107,33 @@ mod tests {
             }
             assert!(validate_write("/*M!999999\\- enable the sandbox mode */ DO 1", dialect).is_ok());
         }
+    }
+
+    #[test]
+    fn returning_writes_reads_each_statement() {
+        let returning = |sql| returning_writes(sql, Dialect::Mariadb);
+        assert_eq!(returning("INSERT INTO t (a) VALUES (1) RETURNING id"), Some(vec![true]));
+        assert_eq!(
+            returning("REPLACE INTO t (a) VALUES (1) RETURNING id;"),
+            Some(vec![true])
+        );
+        assert_eq!(
+            returning("DELETE LOW_PRIORITY QUICK FROM t ORDER BY id LIMIT 2 RETURNING id"),
+            Some(vec![true])
+        );
+        assert_eq!(
+            returning("INSERT INTO t (a) VALUES (1) /*M!100500 RETURNING id */; DO 1"),
+            Some(vec![true, false])
+        );
+        assert_eq!(
+            returning("INSERT INTO t (a) VALUES (1) /*!99999 RETURNING id */"),
+            Some(vec![true])
+        );
+        assert_eq!(
+            returning("SELECT returning FROM t; UPDATE t SET a = 'RETURNING'; INSERT INTO t SELECT `returning` FROM u"),
+            Some(vec![false, false, false])
+        );
+        assert_eq!(returning("INSERT INTO t VALUES ('unterminated"), None);
     }
 
     #[test]

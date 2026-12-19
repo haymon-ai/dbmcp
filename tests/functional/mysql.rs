@@ -15,7 +15,7 @@ use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::{Privacy, Process};
-use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest};
+use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest, WriteResponse};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
@@ -5529,8 +5529,7 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
         .await
         .expect("cleanup");
     let response = response.expect("write_query");
-    // `rows_affected` is not asserted: MariaDB reports 0 for `… RETURNING`
-    // (known bug, out of scope here).
+    assert_eq!(response.rows_affected, 3);
     assert_eq!(response.rows.len(), 1);
     assert!(response.truncation.truncated);
     assert_eq!(response.truncation.rows_omitted, Some(2));
@@ -6506,7 +6505,7 @@ async fn column_rules_redact_returning_rows() {
                 .write(WriteRequest { query: query.into() }, None)
                 .await
                 .expect(query);
-            assert_eq!(response.rows.len(), 1, "{query}");
+            assert_eq!((response.rows.len(), response.rows_affected), (1, 1), "{query}");
             assert!(
                 is_email_token(&response.rows[0]["email"]),
                 "{query}: {}",
@@ -7024,6 +7023,48 @@ async fn write_query_returning_keys_follow_returning_order() {
         .await
         .expect("clean up");
     assert_eq!(keys(&response.rows[0]), ["name", "id", "email"]);
+}
+
+#[tokio::test]
+async fn write_query_returning_reports_rows_affected() {
+    if database_backend() != database::Backend::Mariadb {
+        eprintln!("skip: MySQL has no RETURNING");
+        return;
+    }
+    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let write = async |query: &str| {
+        source
+            .write(WriteRequest { query: query.into() }, Some("app".into()))
+            .await
+    };
+    let insert = write(
+        "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
+         RETURNING id",
+    )
+    .await;
+    let replace = write("REPLACE INTO users (name, email) VALUES ('Ret', 'returning1@test.com') RETURNING id").await;
+    let run_hint =
+        write("INSERT INTO users (name, email) VALUES ('Ret', 'returning3@test.com') /*M!100500 RETURNING id */").await;
+    let skip_hint =
+        write("INSERT INTO users (name, email) VALUES ('Ret', 'returning4@test.com') /*M!999999 RETURNING id */").await;
+    let delete =
+        write("DELETE FROM users WHERE email LIKE 'returning_@test.com' ORDER BY id LIMIT 3 RETURNING id").await;
+    write("DELETE FROM users WHERE email LIKE 'returning_@test.com'")
+        .await
+        .expect("cleanup");
+    let counts = |response: Result<WriteResponse, _>, query: &str| {
+        let response = response.expect(query);
+        (
+            response.rows.len(),
+            response.rows_affected,
+            response.last_insert_id.is_some(),
+        )
+    };
+    assert_eq!(counts(insert, "insert"), (2, 2, false));
+    assert_eq!(counts(replace, "replace that replaced a row"), (1, 1, false));
+    assert_eq!(counts(run_hint, "executable comment the server runs"), (1, 1, false));
+    assert_eq!(counts(skip_hint, "executable comment the server skips"), (0, 1, true));
+    assert_eq!(counts(delete, "delete with ORDER BY and LIMIT"), (3, 3, false));
 }
 
 #[tokio::test]

@@ -6053,6 +6053,29 @@ async fn write_query_returning_keys_follow_returning_order() {
 }
 
 #[tokio::test]
+async fn write_query_returning_reports_rows_affected() {
+    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let write = async |query: &str| {
+        source
+            .write(WriteRequest { query: query.into() }, Some(PG_DB.into()))
+            .await
+    };
+    let insert = write(
+        "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
+         RETURNING id",
+    )
+    .await;
+    let delete = write("DELETE FROM users WHERE email LIKE 'returning_@test.com' RETURNING id").await;
+    write("DELETE FROM users WHERE email LIKE 'returning_@test.com'")
+        .await
+        .expect("cleanup");
+    let insert = insert.expect("insert");
+    let delete = delete.expect("delete");
+    assert_eq!((insert.rows_affected, insert.last_insert_id), (2, None));
+    assert_eq!(delete.rows_affected, 2);
+}
+
+#[tokio::test]
 async fn json_keeps_written_order_and_jsonb_canonical_order() {
     let rows = ruled_read(
         &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
