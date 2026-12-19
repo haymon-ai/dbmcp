@@ -239,17 +239,14 @@ impl Connection for MysqlConnection {
         queries::session::kill(conn, id).await
     }
 
-    /// Reports the rows a `RETURNING` write returned as its affected rows.
-    ///
-    /// Applies to `INSERT`, `REPLACE` and `DELETE … RETURNING`.
-    ///
-    /// `MariaDB` ends a result set without affected rows or insert id, so such
-    /// a statement reports no insert id. Other statements, and SQL whose
-    /// statements do not pair one to one with its results (a `CALL`,
-    /// unparsable SQL), report what the server sent.
+    /// Counts the rows a `MariaDB` `… RETURNING` write returned: its result
+    /// reports none. SQL whose statements do not pair one to one with its
+    /// results (a `CALL`, unparsable SQL) keeps the server's counts.
     fn counts(sql: &str, results: &[(MySqlQueryResult, u64)]) -> (u64, Option<u64>) {
-        let statements = Parser::parse_sql(Dialect::Mariadb.parser(), sql)
-            .ok()
+        let returned = results.iter().any(|(_, rows)| *rows > 0);
+        let statements = returned
+            .then(|| Parser::parse_sql(Dialect::Mariadb.parser(), sql).ok())
+            .flatten()
             .filter(|statements| statements.len() == results.len())
             .unwrap_or_default();
         let rows_affected = results

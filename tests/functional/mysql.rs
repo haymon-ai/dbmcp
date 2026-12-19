@@ -7049,7 +7049,6 @@ async fn write_query_returning_reports_rows_affected() {
     ))
     .await;
     let delete = write("DELETE FROM users WHERE email LIKE 'returning_@test.com' RETURNING id").await;
-    // MariaDB reports no insert id for a statement that returns rows.
     assert_eq!((insert.rows_affected, insert.last_insert_id), (2, None));
     assert_eq!(replace.rows_affected, 1);
     assert_eq!(delete.rows_affected, 2);
