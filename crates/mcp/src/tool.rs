@@ -11,7 +11,9 @@
 //! caller sees the message (e.g. a database error) and can self-correct. The
 //! message first passes through [`Source::redact`], so a source can
 //! apply PII redaction like it does to any other tool output. When the request
-//! carries an [`ErrorContext`], its text is appended before redaction.
+//! carries an [`ErrorContext`], its text is appended before redaction. A
+//! refusal (`kind: "refused"`) holds no database text, so it is returned as
+//! written unless context was appended.
 //!
 //! Tool output can carry database content (rows, schema metadata, error
 //! messages quoting values), so the text content of every tool result is
@@ -201,7 +203,8 @@ impl<S: Source> ToolManager<S> {
     ///
     /// Each text block of the tool's results, error messages included, is
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
-    /// is unchanged. Error messages pass through [`Source::redact`].
+    /// is unchanged. Error messages pass through [`Source::redact`], except
+    /// refusals without appended context.
     #[must_use]
     pub fn register<T, P>(self, mode: Mode) -> Self
     where
@@ -375,7 +378,8 @@ fn measure(result: &CallToolResult) -> (usize, bool) {
 ///
 /// A cancel while the tool runs ends the call as [`Outcome::Cancelled`]. A
 /// cancel while its error message is redacted keeps the tool's outcome and
-/// gate, so a refusal is still reported, and returns the cancel message.
+/// gate, and returns the cancel message. A refusal skips redaction unless an
+/// [`ErrorContext`] adds text to it.
 async fn call<S, T, P>(
     source: &S,
     params: P,
@@ -405,6 +409,14 @@ where
     let gate = gate(&error, outcome).map(str::to_owned);
     let message = match context.and_then(|context| (context.0)(outcome)) {
         Some(context) => format!("{} ({context})", error.message),
+        // A refusal holds no database text: dbmcp's own words, the caller's SQL and catalog names.
+        None if outcome == Outcome::Refused => {
+            return (
+                outcome,
+                gate,
+                CallToolResult::error(vec![ContentBlock::text(error.message)]),
+            );
+        }
         None => error.message.into_owned(),
     };
     let text = tokio::select! {
@@ -955,8 +967,8 @@ mod tests {
         }
     }
 
-    impl ToolExecution<TestSource, Request> for OfflineTool {
-        async fn invoke(_: &TestSource, _: Request) -> Result<Response, ErrorData> {
+    impl<S: Source> ToolExecution<S, Request> for OfflineTool {
+        async fn invoke(_: &S, _: Request) -> Result<Response, ErrorData> {
             Err(kinded("Database error: reset", "connection"))
         }
     }
@@ -1005,19 +1017,43 @@ mod tests {
 
     impl<S: Source> ToolExecution<S, Request> for RefusedTool {
         async fn invoke(_: &S, _: Request) -> Result<Response, ErrorData> {
-            Err(marked_error("denied".into(), Some("refused"), Some("wildcard")))
+            Err(marked_error(ERROR.into(), Some("refused"), Some("wildcard")))
         }
     }
 
     #[tokio::test]
-    async fn a_cancel_during_redaction_keeps_the_refusal() {
+    async fn a_refusal_skips_the_redact_hook() {
+        let source = TestSource::new(true);
+        let output = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+
+        assert_eq!(error_text(&output), ERROR);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_with_context_passes_through_redact_hook() {
+        let source = TestSource::new(true);
+        let output = invoke::<TestSource, RefusedTool, Request>(
+            &source,
+            JsonObject::new(),
+            CallPart {
+                context: Some(ErrorContext::new(|_| Some("note".into()))),
+                ..CallPart::default()
+            },
+        )
+        .await;
+
+        assert_eq!(error_text(&output), format!("{REDACTED} (note)"));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_redaction_keeps_the_outcome() {
         let cancel = CancellationToken::new();
         let source = StallingSource { cancel: cancel.clone() };
 
         let (outcome, gate, result) =
-            call::<StallingSource, RefusedTool, Request>(&source, Request::default(), None, &cancel).await;
+            call::<StallingSource, OfflineTool, Request>(&source, Request::default(), None, &cancel).await;
 
-        assert_eq!((outcome, gate.as_deref()), (Outcome::Refused, Some("wildcard")));
+        assert_eq!((outcome, gate), (Outcome::Connection, None));
         assert_eq!(result.is_error, Some(true));
         assert!(
             matches!(&result.content[..], [ContentBlock::Text(text)] if text.text == CANCELLED),

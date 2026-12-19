@@ -4,6 +4,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     /// dbmcp refused the statement before or instead of running it.
+    ///
+    /// The message holds no database text, only dbmcp's own words, the
+    /// caller's SQL, and catalog names; tool routing returns it unredacted.
     Refused,
     /// The database reported an error, or its detail was withheld.
     DbError,
