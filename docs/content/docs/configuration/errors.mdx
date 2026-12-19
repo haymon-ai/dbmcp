@@ -15,30 +15,30 @@ Any configuration problem stops startup with exit code 1 and an error on stderr:
 | `invalid settings:` | Unknown keys and non-mapping sections in a config file, and values from any source with the wrong type (including strings that do not cast to an integer or boolean), unknown enum values, out-of-range integers, or empty list items. Values that lose to a higher-priority source are checked too |
 | `configuration validation failed:` | Rule violations between valid values |
 
-Under `invalid settings`, each bullet starts with where the value is, then the dotted YAML key: `/abs/dbmcp.yaml:2:14:` for a config file, `DBMCP_SOURCE_PORT in /abs/.env:3:` for an env file, or `DBMCP_SOURCE_PORT:` for the process environment. Bullets list the config files first, then the env files, each in list order, then the process environment. A problem repeated by a file listed twice is reported once. Under `configuration validation failed`, each bullet names the setting by its dotted YAML key and ends with the source of the value: `(from /abs/dbmcp.yaml:2:14)`, `(from DBMCP_SOURCE_PORT in /abs/.env:3)`, or `(from DBMCP_SOURCE_PORT)`.
+Under `invalid settings`, each bullet starts with where the value is, then the dotted YAML key: `/abs/dbmcp.yaml:2:14:` for a config file, `DBMCP_DB_PORT in /abs/.env:3:` for an env file, or `DBMCP_DB_PORT:` for the process environment. Bullets list the config files first, then the env files, each in list order, then the process environment. A problem repeated by a file listed twice is reported once. Under `configuration validation failed`, each bullet names the setting by its dotted YAML key and ends with the source of the value: `(from /abs/dbmcp.yaml:2:14)`, `(from DBMCP_DB_PORT in /abs/.env:3)`, or `(from DBMCP_DB_PORT)`.
 
 Sample output:
 
 ```text
-$ DBMCP_SOURCE_PORT=abc DBMCP_SOURCE_CONNECTION_TIMEOUT=0 dbmcp --config-file /srv/dbmcp/dbmcp.yaml --env-file /srv/dbmcp/.env
+$ DBMCP_DB_PORT=abc DBMCP_DB_CONNECTION_TIMEOUT=0 dbmcp --config-file /srv/dbmcp/dbmcp.yaml --env-file /srv/dbmcp/.env
 invalid settings:
-  - /srv/dbmcp/dbmcp.yaml:3:3: source.pasword: unknown field; expected one of backend, host, port, user, password, database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars
-  - /srv/dbmcp/dbmcp.yaml:4:14: source.page_size: must be at least 1
-  - DBMCP_SOURCE_MAX_POOL_SIZE in /srv/dbmcp/.env:2: source.max_pool_size: must be at least 1
-  - DBMCP_SOURCE_CONNECTION_TIMEOUT: source.connection_timeout: must be at least 1
-  - DBMCP_SOURCE_PORT: source.port: expected non-negative integer, found string
+  - /srv/dbmcp/dbmcp.yaml:3:3: database.pasword: unknown field; expected one of backend, host, port, user, password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars
+  - /srv/dbmcp/dbmcp.yaml:4:14: database.page_size: must be at least 1
+  - DBMCP_DB_MAX_POOL_SIZE in /srv/dbmcp/.env:2: database.max_pool_size: must be at least 1
+  - DBMCP_DB_CONNECTION_TIMEOUT: database.connection_timeout: must be at least 1
+  - DBMCP_DB_PORT: database.port: expected non-negative integer, found string
 ```
 
 ```text
-$ DBMCP_SOURCE_BACKEND=sqlite dbmcp --config-file /srv/dbmcp/dbmcp.yaml
+$ DBMCP_DB_BACKEND=sqlite dbmcp --config-file /srv/dbmcp/dbmcp.yaml
 configuration validation failed:
-  - source.database (file path) is required for sqlite; set DBMCP_SOURCE_DATABASE or source.database in the config file (from DBMCP_SOURCE_BACKEND)
+  - database.name (file path) is required for sqlite; set DBMCP_DB_NAME or database.name in the config file (from DBMCP_DB_BACKEND)
 ```
 
 ```text
 $ dbmcp --config-file /srv/dbmcp/dbmcp.yaml
 failed to interpolate config file /srv/dbmcp/dbmcp.yaml:
-  - /srv/dbmcp/dbmcp.yaml:2:13: source.password: required variable DB_PASSWORD is missing a value: set DB_PASSWORD
+  - /srv/dbmcp/dbmcp.yaml:2:13: database.password: required variable DB_PASSWORD is missing a value: set DB_PASSWORD
 ```
 
 With [multiple sources](/features/multiple-sources), a problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key:
@@ -46,7 +46,7 @@ With [multiple sources](/features/multiple-sources), a problem in a `sources:` e
 ```text
 $ dbmcp --config-file /srv/dbmcp/dbmcp.yaml
 configuration validation failed:
-  - sources.hr.source.database (file path) is required for sqlite; set sources.hr.source.database in the config file (from /srv/dbmcp/dbmcp.yaml:9:16)
+  - sources.hr.database.name (file path) is required for sqlite; set sources.hr.database.name in the config file (from /srv/dbmcp/dbmcp.yaml:9:16)
 ```
 
 A source that fails after loading, such as its SSH tunnel, is named in the problem: `` source `hr`: `` before the cause, on stderr and in the client's copy. With one source, no source is named.
@@ -58,7 +58,7 @@ A removed per-setting flag is rejected by the argument parser with exit code 2 (
 When an MCP client starts dbmcp over stdio and startup fails, dbmcp answers the client's handshake with the error before it exits, so the client can show why instead of a bare "connection closed". dbmcp answers the `server/discover` probe with JSON-RPC error `-32601` and `initialize` (and any other request) with `-32603`. The message starts with one line that names the problem, for example:
 
 ```text
-dbmcp could not start: invalid settings: DBMCP_SOURCE_PORT: source.port: expected non-negative integer, found string
+dbmcp could not start: invalid settings: DBMCP_DB_PORT: database.port: expected non-negative integer, found string
 ```
 
 It continues with every problem, any load warnings, and a reminder to fix the config and restart the server. Claude Code shows the start of this line in `/mcp` and to the model; other clients show the whole message.

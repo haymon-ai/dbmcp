@@ -67,8 +67,8 @@ spec:
                   name: {{ include "dbmcp.secretName" . }}
                   key: {{ .Values.existingSecret.authTokenKey }}
             {{- end }}
-            {{- if or .Values.existingSecret.name .Values.source.password }}
-            - name: DBMCP_SOURCE_PASSWORD
+            {{- if or .Values.existingSecret.name .Values.database.password }}
+            - name: DBMCP_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "dbmcp.secretName" . }}

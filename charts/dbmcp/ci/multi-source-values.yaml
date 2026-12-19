@@ -1,17 +1,17 @@
 # ct install values: two sources on the CI Postgres; reports logs in as the role the workflow creates.
 config:
-  source:
+  database:
     backend: postgres
     host: postgres.default.svc.cluster.local
     user: postgres
-    database: postgres
+    name: postgres
   sources:
     app: {}
     reports:
-      source:
+      database:
         user: reports
         password: ${REPORTS_DB_PASSWORD}
-source:
+database:
   password: postgres
 auth:
   token: ci-token

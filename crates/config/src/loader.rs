@@ -32,7 +32,7 @@ use crate::rules::{self, Rule};
 use crate::settings::{self, Settings};
 use crate::source::Source;
 use crate::validate;
-use dbmcp_types::{Config, LogLevel, Transport, http, privacy, source, ssh, telemetry};
+use dbmcp_types::{Config, LogLevel, Transport, database, http, privacy, ssh, telemetry};
 
 /// A successfully loaded configuration.
 #[derive(Debug)]
@@ -230,11 +230,11 @@ impl Resolver<'_> {
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
     fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
         let start = diagnostics.len();
-        let source = self.source();
+        let database = self.database();
         let operator = self
             .enumeration(registry::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
             .unwrap_or(privacy::Config::DEFAULT_OPERATOR);
-        let (column_rules, rule_errors) = match rules::resolve(self.rules(), &source, operator) {
+        let (column_rules, rule_errors) = match rules::resolve(self.rules(), &database, operator) {
             Ok(column_rules) => (column_rules, Vec::new()),
             Err(errors) => (Vec::new(), errors),
         };
@@ -281,72 +281,70 @@ impl Resolver<'_> {
         }
         dbmcp_types::Source {
             id: id.to_owned(),
-            source,
+            database,
             privacy,
             ssh,
         }
     }
 
-    fn source(&self) -> source::Config {
+    fn database(&self) -> database::Config {
         let backend = self
-            .enumeration(registry::SOURCE_BACKEND, choices::SOURCE_BACKEND)
-            .unwrap_or(source::Config::DEFAULT_BACKEND);
-        let database =
-            self.string(registry::SOURCE_DATABASE)
-                .map(|name| match self.settings.source(registry::SOURCE_DATABASE) {
-                    Some(Source::File { path, .. } | Source::EnvFile { path, .. })
-                        if backend == source::Backend::Sqlite && !name.is_empty() && name != ":memory:" =>
-                    {
-                        let dir = path.parent().unwrap_or(Path::new(""));
-                        registry::resolve_in_file(Path::new(&name), dir, self.home)
-                            .display()
-                            .to_string()
-                    }
-                    _ => name,
-                });
+            .enumeration(registry::DB_BACKEND, choices::DB_BACKEND)
+            .unwrap_or(database::Config::DEFAULT_BACKEND);
+        let name = self
+            .string(registry::DB_NAME)
+            .map(|name| match self.settings.source(registry::DB_NAME) {
+                Some(Source::File { path, .. } | Source::EnvFile { path, .. })
+                    if backend == database::Backend::Sqlite && !name.is_empty() && name != ":memory:" =>
+                {
+                    let dir = path.parent().unwrap_or(Path::new(""));
+                    registry::resolve_in_file(Path::new(&name), dir, self.home)
+                        .display()
+                        .to_string()
+                }
+                _ => name,
+            });
         let path_string = |setting| self.path(setting).map(|p| p.display().to_string());
         let query_timeout = self
-            .int(registry::SOURCE_QUERY_TIMEOUT)
-            .unwrap_or(source::Config::DEFAULT_QUERY_TIMEOUT_SECS);
-        source::Config {
+            .int(registry::DB_QUERY_TIMEOUT)
+            .unwrap_or(database::Config::DEFAULT_QUERY_TIMEOUT_SECS);
+        database::Config {
             backend,
             host: self
-                .string(registry::SOURCE_HOST)
-                .unwrap_or_else(|| source::Config::DEFAULT_HOST.into()),
-            port: self
-                .int(registry::SOURCE_PORT)
-                .unwrap_or_else(|| backend.default_port()),
+                .string(registry::DB_HOST)
+                .unwrap_or_else(|| database::Config::DEFAULT_HOST.into()),
+            port: self.int(registry::DB_PORT).unwrap_or_else(|| backend.default_port()),
             user: self
-                .string(registry::SOURCE_USER)
+                .string(registry::DB_USER)
                 .unwrap_or_else(|| backend.default_user().into()),
-            password: self.string(registry::SOURCE_PASSWORD).map(Into::into),
-            database,
-            charset: self.string(registry::SOURCE_CHARSET),
-            ssl: self.bool(registry::SOURCE_SSL).unwrap_or(source::Config::DEFAULT_SSL),
-            ssl_ca: path_string(registry::SOURCE_SSL_CA),
-            ssl_cert: path_string(registry::SOURCE_SSL_CERT),
-            ssl_key: path_string(registry::SOURCE_SSL_KEY),
+            password: self.string(registry::DB_PASSWORD).map(Into::into),
+            name,
+            charset: self.string(registry::DB_CHARSET),
+            ssl: self.bool(registry::DB_SSL).unwrap_or(database::Config::DEFAULT_SSL),
+            ssl_ca: path_string(registry::DB_SSL_CA),
+            ssl_cert: path_string(registry::DB_SSL_CERT),
+            ssl_key: path_string(registry::DB_SSL_KEY),
             ssl_verify_cert: self
-                .bool(registry::SOURCE_SSL_VERIFY_CERT)
-                .unwrap_or(source::Config::DEFAULT_SSL_VERIFY_CERT),
+                .bool(registry::DB_SSL_VERIFY_CERT)
+                .unwrap_or(database::Config::DEFAULT_SSL_VERIFY_CERT),
             readonly: self
-                .bool(registry::SOURCE_READONLY)
-                .unwrap_or(source::Config::DEFAULT_READONLY),
+                .bool(registry::DB_READONLY)
+                .unwrap_or(database::Config::DEFAULT_READONLY),
             max_pool_size: self
-                .int(registry::SOURCE_MAX_POOL_SIZE)
-                .unwrap_or(source::Config::DEFAULT_MAX_POOL_SIZE),
-            connection_timeout: self.int(registry::SOURCE_CONNECTION_TIMEOUT),
+                .int(registry::DB_MAX_POOL_SIZE)
+                .unwrap_or(database::Config::DEFAULT_MAX_POOL_SIZE),
+            connection_timeout: self.int(registry::DB_CONNECTION_TIMEOUT),
             query_timeout,
-            max_query_timeout: self.int(registry::SOURCE_MAX_QUERY_TIMEOUT).unwrap_or(query_timeout),
+            max_query_timeout: self.int(registry::DB_MAX_QUERY_TIMEOUT).unwrap_or(query_timeout),
             page_size: self
-                .int(registry::SOURCE_PAGE_SIZE)
-                .unwrap_or(source::Config::DEFAULT_PAGE_SIZE),
+                .int(registry::DB_PAGE_SIZE)
+                .unwrap_or(database::Config::DEFAULT_PAGE_SIZE),
             max_cell_chars: self
-                .int(registry::SOURCE_MAX_CELL_CHARS)
-                .unwrap_or(source::Config::DEFAULT_MAX_CELL_CHARS),
+                .int(registry::DB_MAX_CELL_CHARS)
+                .unwrap_or(database::Config::DEFAULT_MAX_CELL_CHARS),
             max_response_chars: self
-                .int(registry::SOURCE_MAX_RESPONSE_CHARS)
-                .unwrap_or(source::Config::DEFAULT_MAX_RESPONSE_CHARS),
+                .int(registry::DB_MAX_RESPONSE_CHARS)
+                .unwrap_or(database::Config::DEFAULT_MAX_RESPONSE_CHARS),
         }
     }
 
@@ -605,9 +603,9 @@ mod tests {
         let loaded = Fixture::new().ok();
         assert_eq!(loaded.config.transport, Transport::Stdio);
         assert_eq!(loaded.log_level, LogLevel::Info);
-        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Mysql);
-        assert_eq!(loaded.config.sources[0].source.port, 3306);
-        assert!(loaded.config.sources[0].source.readonly);
+        assert_eq!(loaded.config.sources[0].database.backend, database::Backend::Mysql);
+        assert_eq!(loaded.config.sources[0].database.port, 3306);
+        assert!(loaded.config.sources[0].database.readonly);
         assert!(loaded.config.http.is_none() && loaded.config.sources[0].ssh.is_none());
         assert_eq!(
             loaded.config.sources[0].privacy.as_ref().map(|privacy| privacy.mode),
@@ -621,14 +619,15 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "source:\n  host: db.internal\nprivacy:\n  mode: rules\nssh:\n  host: bastion\n  user: ops\n  password: pw\n",
+                "database:\n  host: db.internal\n  name: shop\nprivacy:\n  mode: rules\nssh:\n  host: bastion\n  user: ops\n  password: pw\n",
             )
             .ok();
         let [only] = loaded.config.sources.as_slice() else {
             panic!("one source, got {}", loaded.config.sources.len());
         };
         assert_eq!(only.id, "default");
-        assert_eq!(only.source.host, "db.internal");
+        assert_eq!(only.database.host, "db.internal");
+        assert_eq!(only.database.name.as_deref(), Some("shop"));
         assert_eq!(
             only.privacy.as_ref().map(|privacy| privacy.mode),
             Some(privacy::Mode::Rules)
@@ -641,7 +640,7 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "source:\n  host: db.internal\n  user: app\nsources:\n  sales:\n    source:\n      host: sales.internal\n  hr: {}\n",
+                "database:\n  host: db.internal\n  user: app\nsources:\n  sales:\n    database:\n      host: sales.internal\n      name: sales\n  hr: {}\n",
             )
             .ok();
         let ids: Vec<&str> = loaded.config.sources.iter().map(|entry| entry.id.as_str()).collect();
@@ -649,17 +648,19 @@ mod tests {
         let [sales, hr] = loaded.config.sources.as_slice() else {
             unreachable!("two sources");
         };
-        assert_eq!(sales.source.host, "sales.internal");
-        assert_eq!(sales.source.user, "app");
-        assert_eq!(hr.source.host, "db.internal");
-        assert_eq!(hr.source.user, "app");
+        assert_eq!(sales.database.host, "sales.internal");
+        assert_eq!(sales.database.user, "app");
+        assert_eq!(sales.database.name.as_deref(), Some("sales"));
+        assert_eq!(hr.database.host, "db.internal");
+        assert_eq!(hr.database.user, "app");
+        assert_eq!(hr.database.name, None);
     }
 
     #[test]
     fn entry_problems_name_the_entry_and_the_origin_of_the_value() {
         let fixture = Fixture::new().env("DBMCP_SSH_PASSWORD", "pw").config(
             "dbmcp.yaml",
-            "ssh:\n  host: bastion\nsources:\n  sales:\n    ssh:\n      user: ops\n  hr:\n    source:\n      backend: sqlite\n      password: s3cret\n",
+            "ssh:\n  host: bastion\nsources:\n  sales:\n    ssh:\n      user: ops\n  hr:\n    database:\n      backend: sqlite\n      password: s3cret\n",
         );
         let path = fixture.dir.path().join("dbmcp.yaml").display().to_string();
         let message = fixture.err();
@@ -667,10 +668,10 @@ mod tests {
             message,
             format!(
                 "configuration validation failed:\n  \
-                 - sources.hr.source.database (file path) is required for sqlite; \
-                 set sources.hr.source.database in the config file (from {path}:9:16)\n  \
+                 - sources.hr.database.name (file path) is required for sqlite; \
+                 set sources.hr.database.name in the config file (from {path}:9:16)\n  \
                  - sources.hr.ssh.host: not supported with the sqlite backend \
-                 (sources.hr.ssh.host from {path}:2:9; sources.hr.source.backend from {path}:9:16)\n  \
+                 (sources.hr.ssh.host from {path}:2:9; sources.hr.database.backend from {path}:9:16)\n  \
                  - sources.hr.ssh.user is required when ssh.host is set; \
                  set sources.hr.ssh.user in the config file (from {path}:2:9)"
             )
@@ -681,19 +682,19 @@ mod tests {
     #[test]
     fn an_entry_value_beats_the_root_from_any_layer() {
         let loaded = Fixture::new()
-            .env("DBMCP_SOURCE_READONLY", "true")
-            .env("DBMCP_SOURCE_PORT", "5433")
+            .env("DBMCP_DB_READONLY", "true")
+            .env("DBMCP_DB_PORT", "5433")
             .env_file(".env", "DBMCP_PRIVACY_MODE=full\n")
             .config(
                 "dbmcp.yaml",
-                "sources:\n  sales:\n    source:\n      readonly: false\n    privacy:\n      mode: rules\n  hr: {}\n",
+                "sources:\n  sales:\n    database:\n      readonly: false\n    privacy:\n      mode: rules\n  hr: {}\n",
             )
             .ok();
         let [sales, hr] = loaded.config.sources.as_slice() else {
             unreachable!("two sources");
         };
-        assert!(!sales.source.readonly && hr.source.readonly);
-        assert_eq!((sales.source.port, hr.source.port), (5433, 5433));
+        assert!(!sales.database.readonly && hr.database.readonly);
+        assert_eq!((sales.database.port, hr.database.port), (5433, 5433));
         let mode = |entry: &dbmcp_types::Source| entry.privacy.as_ref().map(|privacy| privacy.mode);
         assert_eq!(mode(sales), Some(privacy::Mode::Rules));
         assert_eq!(mode(hr), Some(privacy::Mode::Full));
@@ -704,11 +705,11 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "base.yaml",
-                "source:\n  host: root.internal\n  user: app\nsources:\n  sales:\n    source:\n      host: sales.internal\n      user: sales\n",
+                "database:\n  host: root.internal\n  user: app\nsources:\n  sales:\n    database:\n      host: sales.internal\n      user: sales\n",
             )
             .config(
                 "late.yaml",
-                "sources:\n  sales:\n    source:\n      user: ~\n      password: later\n  hr:\n",
+                "sources:\n  sales:\n    database:\n      user: ~\n      password: later\n  hr:\n",
             )
             .ok();
         let ids: Vec<&str> = loaded.config.sources.iter().map(|entry| entry.id.as_str()).collect();
@@ -716,17 +717,17 @@ mod tests {
         let [sales, hr] = loaded.config.sources.as_slice() else {
             unreachable!("two sources");
         };
-        assert_eq!(sales.source.host, "sales.internal");
-        assert_eq!(sales.source.user, "sales");
+        assert_eq!(sales.database.host, "sales.internal");
+        assert_eq!(sales.database.user, "sales");
         assert_eq!(
             sales
-                .source
+                .database
                 .password
                 .as_ref()
                 .map(|password| password.expose_secret().to_owned()),
             Some("later".to_owned())
         );
-        assert_eq!(hr.source.host, "root.internal");
+        assert_eq!(hr.database.host, "root.internal");
     }
 
     #[test]
@@ -734,7 +735,7 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "source:\n  backend: postgres\n  database: shop\nprivacy:\n  categories: [contact, financial]\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
+                "database:\n  backend: postgres\n  name: shop\nprivacy:\n  categories: [contact, financial]\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
                  sources:\n  sales:\n    privacy:\n      categories: [network]\n      rules:\n        phones:\n          columns: [users.phone]\n          entity: PHONE_NUMBER\n  hr: {}\n",
             )
             .ok();
@@ -760,7 +761,7 @@ mod tests {
             .env("SALES_DB_PASSWORD", "from-env")
             .config(
                 "dbmcp.yaml",
-                "privacy:\n  model: models/ner\nsources:\n  sales:\n    source:\n      password: ${SALES_DB_PASSWORD}\n  hr: {}\n",
+                "privacy:\n  model: models/ner\nsources:\n  sales:\n    database:\n      password: ${SALES_DB_PASSWORD}\n  hr: {}\n",
             );
         let model = fixture.dir.path().join("models/ner");
         let loaded = fixture.ok();
@@ -769,13 +770,13 @@ mod tests {
         };
         assert_eq!(
             sales
-                .source
+                .database
                 .password
                 .as_ref()
                 .map(|password| password.expose_secret().to_owned()),
             Some("from-env".to_owned())
         );
-        assert!(hr.source.password.is_none());
+        assert!(hr.database.password.is_none());
         for entry in [sales, hr] {
             let privacy = entry.privacy.as_ref().expect("privacy on");
             assert_eq!(privacy.model.as_deref(), Some(model.as_path()), "{}", entry.id);
@@ -788,8 +789,8 @@ mod tests {
     fn entry_rules_resolve_per_entry_and_stop_the_load_under_none() {
         let fixture = Fixture::new().env("DBMCP_PRIVACY_MODE", "none").config(
             "dbmcp.yaml",
-            "source:\n  backend: postgres\nprivacy:\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
-             sources:\n  sales:\n    source:\n      database: shop\n  hr: {}\n",
+            "database:\n  backend: postgres\nprivacy:\n  rules:\n    emails:\n      columns: [users.email]\n      entity: EMAIL_ADDRESS\n\
+             sources:\n  sales:\n    database:\n      name: shop\n  hr: {}\n",
         );
         let path = fixture.dir.path().join("dbmcp.yaml").display().to_string();
         assert_eq!(
@@ -797,8 +798,8 @@ mod tests {
             format!(
                 "configuration validation failed:\n  \
                  - sources.hr.privacy.rules: emails: columns: item 0: a key without its database requires \
-                 source.database on postgres; set sources.hr.source.database in the config file \
-                 (sources.hr.privacy.rules from {path}:5:5; sources.hr.source.backend from {path}:2:12)"
+                 database.name on postgres; set sources.hr.database.name in the config file \
+                 (sources.hr.privacy.rules from {path}:5:5; sources.hr.database.backend from {path}:2:12)"
             )
         );
     }
@@ -807,7 +808,7 @@ mod tests {
     fn source_ids_are_checked_at_their_key() {
         let long = "a".repeat(32);
         for id in ["a", "0", "a-b", "sales-2", "default", long.as_str()] {
-            let yaml = format!("sources:\n  {id}:\n    source:\n      backend: postgres\n");
+            let yaml = format!("sources:\n  {id}:\n    database:\n      backend: postgres\n");
             let loaded = Fixture::new().config("dbmcp.yaml", &yaml).ok();
             assert_eq!(loaded.config.sources[0].id, id);
         }
@@ -835,16 +836,16 @@ mod tests {
             (Fixture::new().env("DBMCP_CONFIG_FILE", "a.yaml,"), "invalid file list"),
             (missing, "failed to read config file"),
             (
-                Fixture::new().config("dbmcp.yaml", "source: [\n"),
+                Fixture::new().config("dbmcp.yaml", "database: [\n"),
                 "failed to parse config file",
             ),
             (
-                Fixture::new().config("dbmcp.yaml", "source:\n  database: ${GONE:?unset}\n"),
+                Fixture::new().config("dbmcp.yaml", "database:\n  name: ${GONE:?unset}\n"),
                 "failed to interpolate config file",
             ),
-            (Fixture::new().env("DBMCP_SOURCE_PORT", "abc"), "invalid settings"),
+            (Fixture::new().env("DBMCP_DB_PORT", "abc"), "invalid settings"),
             (
-                Fixture::new().env("DBMCP_SOURCE_BACKEND", "sqlite"),
+                Fixture::new().env("DBMCP_DB_BACKEND", "sqlite"),
                 "configuration validation failed",
             ),
         ];
@@ -887,13 +888,13 @@ mod tests {
     #[test]
     fn failed_load_reports_the_transport_it_read() {
         let from_file = Fixture::new()
-            .config("dbmcp.yaml", "transport: http\nsource:\n  port: abc\n")
+            .config("dbmcp.yaml", "transport: http\ndatabase:\n  port: abc\n")
             .load()
             .expect_err("bad port");
         assert_eq!(from_file.transport, Some(Transport::Http));
 
         let invalid = Fixture::new()
-            .env_file(".env", "DBMCP_TRANSPORT=http\nDBMCP_SOURCE_BACKEND=sqlite\n")
+            .env_file(".env", "DBMCP_TRANSPORT=http\nDBMCP_DB_BACKEND=sqlite\n")
             .load()
             .expect_err("sqlite without a name");
         assert_eq!(invalid.transport, Some(Transport::Http));
@@ -916,7 +917,7 @@ mod tests {
 
         let env_over_broken = Fixture::new()
             .env_file("prod.env", "DBMCP_TRANSPORT=http\n")
-            .config("dbmcp.yaml", "source: [\n")
+            .config("dbmcp.yaml", "database: [\n")
             .load()
             .expect_err("broken YAML");
         assert_eq!(
@@ -935,7 +936,7 @@ mod tests {
         );
 
         let unread = Fixture::new()
-            .config("dbmcp.yaml", "transport: http\nsource: [\n")
+            .config("dbmcp.yaml", "transport: http\ndatabase: [\n")
             .load()
             .expect_err("broken YAML");
         assert_eq!(
@@ -962,7 +963,7 @@ mod tests {
             .env("DBMCP_SSH_PASSWORD", "p")
             .env("DBMCP_TELEMETRY_ENDPOINT", "http://localhost:4318")
             .ok();
-        let db = &plain.config.sources[0].source;
+        let db = &plain.config.sources[0].database;
         let http = active.config.http.as_ref().expect("http");
         let privacy = active.config.sources[0].privacy.as_ref().expect("privacy");
         let ssh = active.config.sources[0].ssh.as_ref().expect("ssh");
@@ -977,16 +978,16 @@ mod tests {
             let resolved: Value = match setting.path {
                 "transport" => choice(choices::TRANSPORT, &plain.config.transport),
                 "log_level" => choice(choices::LOG_LEVEL, &plain.log_level),
-                "source.backend" => choice(choices::SOURCE_BACKEND, &db.backend),
-                "source.host" => db.host.clone().into(),
-                "source.ssl" => db.ssl.into(),
-                "source.ssl_verify_cert" => db.ssl_verify_cert.into(),
-                "source.readonly" => db.readonly.into(),
-                "source.max_pool_size" => db.max_pool_size.into(),
-                "source.query_timeout" => db.query_timeout.into(),
-                "source.page_size" => db.page_size.into(),
-                "source.max_cell_chars" => db.max_cell_chars.into(),
-                "source.max_response_chars" => db.max_response_chars.into(),
+                "database.backend" => choice(choices::DB_BACKEND, &db.backend),
+                "database.host" => db.host.clone().into(),
+                "database.ssl" => db.ssl.into(),
+                "database.ssl_verify_cert" => db.ssl_verify_cert.into(),
+                "database.readonly" => db.readonly.into(),
+                "database.max_pool_size" => db.max_pool_size.into(),
+                "database.query_timeout" => db.query_timeout.into(),
+                "database.page_size" => db.page_size.into(),
+                "database.max_cell_chars" => db.max_cell_chars.into(),
+                "database.max_response_chars" => db.max_response_chars.into(),
                 "http.host" => http.host.clone().into(),
                 "http.port" => http.port.into(),
                 "http.allowed_origins" => http.allowed_origins.clone().into(),
@@ -1023,48 +1024,37 @@ mod tests {
 
     #[test]
     fn max_query_timeout_defaults_to_query_timeout() {
-        let loaded = Fixture::new().env("DBMCP_SOURCE_QUERY_TIMEOUT", "45").ok();
-        assert_eq!(loaded.config.sources[0].source.max_query_timeout, 45);
+        let loaded = Fixture::new().env("DBMCP_DB_QUERY_TIMEOUT", "45").ok();
+        assert_eq!(loaded.config.sources[0].database.max_query_timeout, 45);
         let loaded = Fixture::new()
-            .env("DBMCP_SOURCE_QUERY_TIMEOUT", "45")
-            .env("DBMCP_SOURCE_MAX_QUERY_TIMEOUT", "300")
+            .env("DBMCP_DB_QUERY_TIMEOUT", "45")
+            .env("DBMCP_DB_MAX_QUERY_TIMEOUT", "300")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.max_query_timeout, 300);
+        assert_eq!(loaded.config.sources[0].database.max_query_timeout, 300);
     }
 
     #[test]
     fn env_sets_settings_and_empty_is_unset() {
         let loaded = Fixture::new()
-            .env("DBMCP_SOURCE_BACKEND", "postgres")
-            .env("DBMCP_SOURCE_HOST", "")
+            .env("DBMCP_DB_BACKEND", "postgres")
+            .env("DBMCP_DB_HOST", "")
             .env("DBMCP_LOG_LEVEL", "debug")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Postgres);
-        assert_eq!(loaded.config.sources[0].source.port, 5432);
-        assert_eq!(loaded.config.sources[0].source.host, source::Config::DEFAULT_HOST);
+        assert_eq!(loaded.config.sources[0].database.backend, database::Backend::Postgres);
+        assert_eq!(loaded.config.sources[0].database.port, 5432);
+        assert_eq!(loaded.config.sources[0].database.host, database::Config::DEFAULT_HOST);
         assert_eq!(loaded.log_level, LogLevel::Debug);
     }
 
     #[test]
-    fn source_section_and_source_env_set_the_source() {
+    fn database_section_and_db_env_set_the_database() {
         let loaded = Fixture::new()
-            .config("dbmcp.yaml", "source:\n  backend: postgres\n  database: shop\n")
-            .env("DBMCP_SOURCE_HOST", "db.internal")
+            .config("dbmcp.yaml", "database:\n  backend: postgres\n  name: shop\n")
+            .env("DBMCP_DB_HOST", "db.internal")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.backend, source::Backend::Postgres);
-        assert_eq!(loaded.config.sources[0].source.database.as_deref(), Some("shop"));
-        assert_eq!(loaded.config.sources[0].source.host, "db.internal");
-    }
-
-    #[test]
-    fn old_database_section_is_an_unknown_field() {
-        let error = Fixture::new().config("dbmcp.yaml", "database:\n  name: shop\n").err();
-        assert!(
-            error.contains(
-                "database: unknown field; expected one of transport, log_level, source, http, privacy, ssh, telemetry"
-            ),
-            "{error}"
-        );
+        assert_eq!(loaded.config.sources[0].database.backend, database::Backend::Postgres);
+        assert_eq!(loaded.config.sources[0].database.name.as_deref(), Some("shop"));
+        assert_eq!(loaded.config.sources[0].database.host, "db.internal");
     }
 
     #[test]
@@ -1087,8 +1077,8 @@ mod tests {
     fn env_file_var_is_read_from_process_env_with_tilde() {
         let mut fixture = Fixture::new().env("DBMCP_ENV_FILE", "~/x.env");
         fixture.options.home = Some(fixture.dir.path().to_path_buf());
-        fixture.write("x.env", "DBMCP_SOURCE_HOST=tilde\n");
-        assert_eq!(fixture.ok().config.sources[0].source.host, "tilde");
+        fixture.write("x.env", "DBMCP_DB_HOST=tilde\n");
+        assert_eq!(fixture.ok().config.sources[0].database.host, "tilde");
     }
 
     #[test]
@@ -1111,10 +1101,10 @@ mod tests {
     #[test]
     fn later_env_files_win_and_see_earlier_ones() {
         let loaded = Fixture::new()
-            .env_file("a.env", "X=a\nDBMCP_SOURCE_HOST=a\nDBMCP_SOURCE_USER=a\n")
-            .env_file("b.env", "DBMCP_SOURCE_HOST=${X}-b\nX=b\nDBMCP_SOURCE_CHARSET=${X}\n")
+            .env_file("a.env", "X=a\nDBMCP_DB_HOST=a\nDBMCP_DB_USER=a\n")
+            .env_file("b.env", "DBMCP_DB_HOST=${X}-b\nX=b\nDBMCP_DB_CHARSET=${X}\n")
             .ok();
-        let db = &loaded.config.sources[0].source;
+        let db = &loaded.config.sources[0].database;
         assert_eq!(db.host, "a-b", "b's ${{X}} sees a's X");
         assert_eq!(db.user, "a");
         assert_eq!(db.charset.as_deref(), Some("b"), "b's own earlier line beats a");
@@ -1124,12 +1114,12 @@ mod tests {
     fn env_file_flag_replaces_the_env_var_list() {
         let fixture = Fixture::new()
             .env("DBMCP_ENV_FILE", "x.env")
-            .env_file("a.env", "DBMCP_SOURCE_USER=a\n");
-        fixture.write("x.env", "DBMCP_SOURCE_HOST=x\n");
-        let db = fixture.ok().config.sources[0].source.clone();
+            .env_file("a.env", "DBMCP_DB_USER=a\n");
+        fixture.write("x.env", "DBMCP_DB_HOST=x\n");
+        let db = fixture.ok().config.sources[0].database.clone();
         assert_eq!(
             (db.host.as_str(), db.user.as_str()),
-            (source::Config::DEFAULT_HOST, "a")
+            (database::Config::DEFAULT_HOST, "a")
         );
     }
 
@@ -1137,9 +1127,9 @@ mod tests {
     fn env_file_var_is_a_trimmed_comma_list_with_tilde() {
         let mut fixture = Fixture::new().env("DBMCP_ENV_FILE", "a.env , ~/b.env");
         fixture.options.home = Some(fixture.dir.path().join("home"));
-        fixture.write("a.env", "DBMCP_SOURCE_HOST=a\nDBMCP_SOURCE_USER=a\n");
-        fixture.write("home/b.env", "DBMCP_SOURCE_HOST=b\n");
-        let db = fixture.ok().config.sources[0].source.clone();
+        fixture.write("a.env", "DBMCP_DB_HOST=a\nDBMCP_DB_USER=a\n");
+        fixture.write("home/b.env", "DBMCP_DB_HOST=b\n");
+        let db = fixture.ok().config.sources[0].database.clone();
         assert_eq!((db.host.as_str(), db.user.as_str()), ("b", "a"));
     }
 
@@ -1156,28 +1146,31 @@ mod tests {
     #[test]
     fn a_later_empty_env_file_value_clears_the_setting() {
         let fixture = Fixture::new()
-            .env_file("a.env", "DBMCP_SOURCE_HOST=a\n")
-            .env_file("b.env", "DBMCP_SOURCE_HOST=\n");
-        assert_eq!(fixture.ok().config.sources[0].source.host, source::Config::DEFAULT_HOST);
-        let loaded = fixture.config("dbmcp.yaml", "source:\n  host: yaml\n").ok();
-        assert_eq!(loaded.config.sources[0].source.host, "yaml");
+            .env_file("a.env", "DBMCP_DB_HOST=a\n")
+            .env_file("b.env", "DBMCP_DB_HOST=\n");
+        assert_eq!(
+            fixture.ok().config.sources[0].database.host,
+            database::Config::DEFAULT_HOST
+        );
+        let loaded = fixture.config("dbmcp.yaml", "database:\n  host: yaml\n").ok();
+        assert_eq!(loaded.config.sources[0].database.host, "yaml");
     }
 
     #[test]
     fn values_losing_to_a_later_file_are_still_checked() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  port: abc\n")
-            .config("b.yaml", "source:\n  port: 5432\n")
-            .env_file("a.env", "DBMCP_SOURCE_PORT=abc\n")
-            .env_file("b.env", "DBMCP_SOURCE_PORT=5432\n");
+            .config("a.yaml", "database:\n  port: abc\n")
+            .config("b.yaml", "database:\n  port: 5432\n")
+            .env_file("a.env", "DBMCP_DB_PORT=abc\n")
+            .env_file("b.env", "DBMCP_DB_PORT=5432\n");
         let yaml = fixture.dir.path().join("a.yaml").display().to_string();
         let env = fixture.dir.path().join("a.env").display().to_string();
         assert_eq!(
             fixture.err(),
             format!(
                 "invalid settings:\n  \
-                 - {yaml}:2:9: source.port: expected non-negative integer, found string\n  \
-                 - DBMCP_SOURCE_PORT in {env}:1: source.port: expected non-negative integer, found string"
+                 - {yaml}:2:9: database.port: expected non-negative integer, found string\n  \
+                 - DBMCP_DB_PORT in {env}:1: database.port: expected non-negative integer, found string"
             )
         );
     }
@@ -1206,10 +1199,10 @@ mod tests {
         assert_eq!(fixture.ok().warnings.len(), 1);
 
         let fixture = Fixture::new()
-            .env_file("a.env", "DBMCP_SOURCE_PORT=abc\n")
+            .env_file("a.env", "DBMCP_DB_PORT=abc\n")
             .env_file("b.env", "\n")
-            .env_file("a.env", "DBMCP_SOURCE_PORT=abc\n");
-        assert_eq!(fixture.err().matches("source.port").count(), 1);
+            .env_file("a.env", "DBMCP_DB_PORT=abc\n");
+        assert_eq!(fixture.err().matches("database.port").count(), 1);
     }
 
     #[test]
@@ -1230,11 +1223,11 @@ mod tests {
     #[test]
     fn later_config_files_win_per_setting_and_sections_merge() {
         let loaded = Fixture::new()
-            .config("a.yaml", "log_level: warn\nsource:\n  host: a\n  user: a\n")
-            .config("b.yaml", "source:\n  host: b\n")
+            .config("a.yaml", "log_level: warn\ndatabase:\n  host: a\n  user: a\n")
+            .config("b.yaml", "database:\n  host: b\n")
             .ok();
         assert_eq!(loaded.log_level, LogLevel::Warn);
-        let db = &loaded.config.sources[0].source;
+        let db = &loaded.config.sources[0].database;
         assert_eq!((db.host.as_str(), db.user.as_str()), ("b", "a"));
     }
 
@@ -1243,11 +1236,11 @@ mod tests {
         let http = Fixture::new()
             .config(
                 "a.yaml",
-                "transport: http\nsource:\n  port: 1111\nhttp:\n  allowed_hosts: [a, b]\n  allowed_origins: [\"http://x\"]\n",
+                "transport: http\ndatabase:\n  port: 1111\nhttp:\n  allowed_hosts: [a, b]\n  allowed_origins: [\"http://x\"]\n",
             )
-            .config("b.yaml", "source:\n  port:\nhttp:\n  allowed_hosts: [c]\n  allowed_origins: []\n")
+            .config("b.yaml", "database:\n  port:\nhttp:\n  allowed_hosts: [c]\n  allowed_origins: []\n")
             .ok();
-        assert_eq!(http.config.sources[0].source.port, 1111, "a later null is a no-op");
+        assert_eq!(http.config.sources[0].database.port, 1111, "a later null is a no-op");
         let http = http.config.http.expect("http");
         assert_eq!(http.allowed_hosts, ["c"], "lists replace, not append");
         assert!(http.allowed_origins.is_empty(), "a later [] wins");
@@ -1258,12 +1251,12 @@ mod tests {
         let fixture = Fixture::new()
             .config(
                 "a.yaml",
-                "source:\n  backend: sqlite\n  database: a.db\n  ssl_cert: cert.pem\n",
+                "database:\n  backend: sqlite\n  name: a.db\n  ssl_cert: cert.pem\n",
             )
-            .config("sub/b.yaml", "source:\n  database: b.db\n  ssl_ca: ca.pem\n");
-        let db = fixture.ok().config.sources[0].source.clone();
+            .config("sub/b.yaml", "database:\n  name: b.db\n  ssl_ca: ca.pem\n");
+        let db = fixture.ok().config.sources[0].database.clone();
         let root = fixture.dir.path();
-        assert_eq!(db.database, Some(root.join("sub").join("b.db").display().to_string()));
+        assert_eq!(db.name, Some(root.join("sub").join("b.db").display().to_string()));
         assert_eq!(db.ssl_ca, Some(root.join("sub").join("ca.pem").display().to_string()));
         assert_eq!(db.ssl_cert, Some(root.join("cert.pem").display().to_string()));
     }
@@ -1271,8 +1264,8 @@ mod tests {
     #[test]
     fn loading_stops_at_the_first_broken_config_file() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source: [1, 2\n")
-            .config("b.yaml", "source: [3\n");
+            .config("a.yaml", "database: [1, 2\n")
+            .config("b.yaml", "database: [3\n");
         let error = fixture.err();
         assert!(error.starts_with(&format!(
             "failed to parse config file {}",
@@ -1281,25 +1274,25 @@ mod tests {
         assert!(!error.contains("b.yaml"), "{error}");
 
         let fixture = Fixture::new()
-            .config("a.yaml", "extra: 1\nsource:\n  port: abc\n")
+            .config("a.yaml", "extra: 1\ndatabase:\n  port: abc\n")
             .config("b.yaml", "other: 1\n");
         let error = fixture.err();
         assert!(
-            error.contains("a.yaml:1:1: extra: unknown field") && error.contains("source.port"),
+            error.contains("a.yaml:1:1: extra: unknown field") && error.contains("database.port"),
             "{error}"
         );
         assert!(!error.contains("b.yaml"), "{error}");
 
         let error = Fixture::new()
             .env_file(".env", "BAD KEY=1\n")
-            .config("a.yaml", "source: [1\n")
+            .config("a.yaml", "database: [1\n")
             .err();
         assert!(error.starts_with("failed to load env file"), "{error}");
     }
 
     #[test]
     fn a_duplicate_key_is_reported_once_without_library_hints() {
-        let fixture = Fixture::new().config("a.yaml", "source:\n  port: 1\n  port: 2\n");
+        let fixture = Fixture::new().config("a.yaml", "database:\n  port: 1\n  port: 2\n");
         let error = fixture.err();
         let a = fixture.dir.path().join("a.yaml").display().to_string();
         assert_eq!(
@@ -1311,8 +1304,8 @@ mod tests {
     #[test]
     fn anchors_do_not_cross_config_files() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  host: &h a\n")
-            .config("b.yaml", "source:\n  user: *h\n");
+            .config("a.yaml", "database:\n  host: &h a\n")
+            .config("b.yaml", "database:\n  user: *h\n");
         let error = fixture.err();
         let b = fixture.dir.path().join("b.yaml").display().to_string();
         assert!(
@@ -1324,10 +1317,10 @@ mod tests {
     #[test]
     fn a_config_file_listed_twice_reports_each_problem_once() {
         let fixture = Fixture::new()
-            .config("a.yaml", "source:\n  port: abc\n  charset: ${NOPE}\n")
-            .config("a.yaml", "source:\n  port: abc\n  charset: ${NOPE}\n");
+            .config("a.yaml", "database:\n  port: abc\n  charset: ${NOPE}\n")
+            .config("a.yaml", "database:\n  port: abc\n  charset: ${NOPE}\n");
         let error = fixture.load().expect_err("bad port");
-        assert_eq!(error.to_string().matches("source.port").count(), 1, "{error}");
+        assert_eq!(error.to_string().matches("database.port").count(), 1, "{error}");
         assert_eq!(error.warnings.len(), 1, "{:?}", error.warnings);
     }
 
@@ -1382,11 +1375,11 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "source:\n  password: ${DB_PASS:?set DB_PASS}\n  port: ${PORT}\n  user: $${literal}\n",
+                "database:\n  password: ${DB_PASS:?set DB_PASS}\n  port: ${PORT}\n  user: $${literal}\n",
             )
             .env_file(".env", "DB_PASS=s3cret\nPORT=6000\n")
             .ok();
-        let db = &loaded.config.sources[0].source;
+        let db = &loaded.config.sources[0].database;
         assert_eq!(db.password.as_ref().map(ExposeSecret::expose_secret), Some("s3cret"));
         assert_eq!(db.port, 6000);
         assert_eq!(db.user, "${literal}");
@@ -1395,35 +1388,35 @@ mod tests {
     #[test]
     fn interpolation_errors_fail_the_load() {
         let error = Fixture::new()
-            .config("dbmcp.yaml", "source:\n  password: ${DB_PASS:?set DB_PASS}\n")
+            .config("dbmcp.yaml", "database:\n  password: ${DB_PASS:?set DB_PASS}\n")
             .err();
         assert!(error.contains("failed to interpolate config file"), "{error}");
-        assert!(error.contains(":2:13: source.password: required variable DB_PASS is missing a value: set DB_PASS"));
+        assert!(error.contains(":2:13: database.password: required variable DB_PASS is missing a value: set DB_PASS"));
     }
 
     #[test]
     fn unset_variables_warn() {
         let loaded = Fixture::new()
-            .config("dbmcp.yaml", "source:\n  charset: x${NOPE}\n")
+            .config("dbmcp.yaml", "database:\n  charset: x${NOPE}\n")
             .ok();
         assert_eq!(loaded.warnings.len(), 1);
         assert!(
             loaded.warnings[0]
-                .ends_with(":2:12: source.charset: the \"NOPE\" variable is not set; defaulting to a blank string")
+                .ends_with(":2:12: database.charset: the \"NOPE\" variable is not set; defaulting to a blank string")
         );
     }
 
     #[test]
     fn yaml_cast_errors_name_path_and_location_without_the_value() {
-        let fixture = Fixture::new().config("dbmcp.yaml", "source:\n  port: \"abc-secret\"\n  ssl: yes\n");
+        let fixture = Fixture::new().config("dbmcp.yaml", "database:\n  port: \"abc-secret\"\n  ssl: yes\n");
         let error = fixture.err();
         let file = fixture.dir.path().join("dbmcp.yaml").display().to_string();
         assert!(error.starts_with("invalid settings:"), "{error}");
         assert!(error.contains(&format!(
-            "{file}:2:9: source.port: expected non-negative integer, found string"
+            "{file}:2:9: database.port: expected non-negative integer, found string"
         )));
         assert!(error.contains(&format!(
-            "{file}:3:8: source.ssl: expected boolean (true/false/1/0/t/f), found string"
+            "{file}:3:8: database.ssl: expected boolean (true/false/1/0/t/f), found string"
         )));
         assert!(!error.contains("abc-secret"));
     }
@@ -1433,33 +1426,33 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "dbmcp.yaml",
-                "source:\n  port: ${PORT}\n  readonly: \"\"\n  charset: ${NOPE}\n",
+                "database:\n  port: ${PORT}\n  readonly: \"\"\n  charset: ${NOPE}\n",
             )
             .ok();
-        let db = &loaded.config.sources[0].source;
+        let db = &loaded.config.sources[0].database;
         assert_eq!(db.port, 3306, "an unset variable falls back to the default");
         assert!(db.readonly);
         assert_eq!(db.charset.as_deref(), Some(""), "strings keep the empty value");
         assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
 
         let loaded = Fixture::new()
-            .config("dbmcp.yaml", "source:\n  port: ${PORT}\n")
-            .env_file(".env", "DBMCP_SOURCE_PORT=6000\n")
+            .config("dbmcp.yaml", "database:\n  port: ${PORT}\n")
+            .env_file(".env", "DBMCP_DB_PORT=6000\n")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.port, 6000);
+        assert_eq!(loaded.config.sources[0].database.port, 6000);
     }
 
     #[test]
     fn env_type_errors_name_path_and_source_without_the_value() {
         let error = Fixture::new()
-            .env("DBMCP_SOURCE_PORT", "abc-secret")
-            .env("DBMCP_SOURCE_READONLY", "on")
+            .env("DBMCP_DB_PORT", "abc-secret")
+            .env("DBMCP_DB_READONLY", "on")
             .err();
         assert_eq!(
             error,
             "invalid settings:\n  \
-             - DBMCP_SOURCE_PORT: source.port: expected non-negative integer, found string\n  \
-             - DBMCP_SOURCE_READONLY: source.readonly: expected boolean (true/false/1/0/t/f), found string"
+             - DBMCP_DB_PORT: database.port: expected non-negative integer, found string\n  \
+             - DBMCP_DB_READONLY: database.readonly: expected boolean (true/false/1/0/t/f), found string"
         );
         assert!(!error.contains("abc-secret"));
     }
@@ -1477,11 +1470,11 @@ mod tests {
 
     #[test]
     fn missing_required_settings_name_every_route() {
-        let error = Fixture::new().env("DBMCP_SOURCE_BACKEND", "sqlite").err();
+        let error = Fixture::new().env("DBMCP_DB_BACKEND", "sqlite").err();
         assert!(
             error.contains(
-                "source.database (file path) is required for sqlite; set DBMCP_SOURCE_DATABASE or source.database in the config file \
-                 (from DBMCP_SOURCE_BACKEND)"
+                "database.name (file path) is required for sqlite; set DBMCP_DB_NAME or database.name in the config file \
+                 (from DBMCP_DB_BACKEND)"
             ),
             "{error}"
         );
@@ -1491,16 +1484,16 @@ mod tests {
     fn file_paths_resolve_against_the_config_directory() {
         let fixture = Fixture::new().config(
             "conf/dbmcp.yaml",
-            "source:\n  backend: sqlite\n  database: data/app.db\n  ssl_ca: certs/ca.pem\nprivacy:\n  mode: full\n  model: ~/models\n",
+            "database:\n  backend: sqlite\n  name: data/app.db\n  ssl_ca: certs/ca.pem\nprivacy:\n  mode: full\n  model: ~/models\n",
         );
         let loaded = fixture.ok();
         let conf = fixture.dir.path().join("conf");
         assert_eq!(
-            loaded.config.sources[0].source.database,
+            loaded.config.sources[0].database.name,
             Some(conf.join("data/app.db").display().to_string())
         );
         assert_eq!(
-            loaded.config.sources[0].source.ssl_ca,
+            loaded.config.sources[0].database.ssl_ca,
             Some(conf.join("certs/ca.pem").display().to_string())
         );
         assert_eq!(
@@ -1512,19 +1505,16 @@ mod tests {
     #[test]
     fn env_file_paths_resolve_against_the_env_file_directory() {
         let fixture = Fixture::new()
-            .config("conf/dbmcp.yaml", "source:\n  backend: sqlite\n")
-            .env_file(
-                "envs/.env",
-                "DBMCP_SOURCE_DATABASE=data/app.db\nDBMCP_SOURCE_SSL_CA=certs/ca.pem\n",
-            );
+            .config("conf/dbmcp.yaml", "database:\n  backend: sqlite\n")
+            .env_file("envs/.env", "DBMCP_DB_NAME=data/app.db\nDBMCP_DB_SSL_CA=certs/ca.pem\n");
         let loaded = fixture.ok();
         let envs = fixture.dir.path().join("envs");
         assert_eq!(
-            loaded.config.sources[0].source.database,
+            loaded.config.sources[0].database.name,
             Some(envs.join("data/app.db").display().to_string())
         );
         assert_eq!(
-            loaded.config.sources[0].source.ssl_ca,
+            loaded.config.sources[0].database.ssl_ca,
             Some(envs.join("certs/ca.pem").display().to_string())
         );
     }
@@ -1532,9 +1522,9 @@ mod tests {
     #[test]
     fn config_file_flags_expand_tilde() {
         let mut fixture = Fixture::new();
-        fixture.write("home/dbmcp.yaml", "source:\n  host: from-home\n");
+        fixture.write("home/dbmcp.yaml", "database:\n  host: from-home\n");
         fixture.options.config_files.push(Path::new("~").join("dbmcp.yaml"));
-        assert_eq!(fixture.ok().config.sources[0].source.host, "from-home");
+        assert_eq!(fixture.ok().config.sources[0].database.host, "from-home");
     }
 
     #[test]
@@ -1542,12 +1532,12 @@ mod tests {
         let loaded = Fixture::new()
             .config(
                 "conf/dbmcp.yaml",
-                "source:\n  backend: sqlite\n  database: \":memory:\"\n",
+                "database:\n  backend: sqlite\n  name: \":memory:\"\n",
             )
-            .env("DBMCP_SOURCE_SSL_CA", "rel/ca.pem")
+            .env("DBMCP_DB_SSL_CA", "rel/ca.pem")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.database.as_deref(), Some(":memory:"));
-        assert_eq!(loaded.config.sources[0].source.ssl_ca.as_deref(), Some("rel/ca.pem"));
+        assert_eq!(loaded.config.sources[0].database.name.as_deref(), Some(":memory:"));
+        assert_eq!(loaded.config.sources[0].database.ssl_ca.as_deref(), Some("rel/ca.pem"));
     }
 
     #[test]
@@ -1726,13 +1716,13 @@ mod tests {
     fn ssh_on_sqlite_names_both_sources() {
         let fixture = Fixture::new()
             .config("dbmcp.yaml", "ssh:\n  host: bastion\n  user: u\n  password: p\n")
-            .env("DBMCP_SOURCE_BACKEND", "sqlite")
-            .env("DBMCP_SOURCE_DATABASE", "x.db");
+            .env("DBMCP_DB_BACKEND", "sqlite")
+            .env("DBMCP_DB_NAME", "x.db");
         let error = fixture.err();
         let file = fixture.dir.path().join("dbmcp.yaml").display().to_string();
         assert!(
             error.contains(&format!(
-                "ssh.host: not supported with the sqlite backend (ssh.host from {file}:2:9; source.backend from DBMCP_SOURCE_BACKEND)"
+                "ssh.host: not supported with the sqlite backend (ssh.host from {file}:2:9; database.backend from DBMCP_DB_BACKEND)"
             )),
             "{error}"
         );
@@ -1748,12 +1738,12 @@ mod tests {
 
     #[test]
     fn env_file_sources_show_file_and_line() {
-        let fixture = Fixture::new().env_file(".env", "# c\nDBMCP_SOURCE_PAGE_SIZE=9999\n");
+        let fixture = Fixture::new().env_file(".env", "# c\nDBMCP_DB_PAGE_SIZE=9999\n");
         let error = fixture.err();
         let file = fixture.dir.path().join(".env").display().to_string();
         assert!(
             error.contains(&format!(
-                "DBMCP_SOURCE_PAGE_SIZE in {file}:2: source.page_size: must be at most 500"
+                "DBMCP_DB_PAGE_SIZE in {file}:2: database.page_size: must be at most 500"
             )),
             "{error}"
         );
@@ -1761,7 +1751,7 @@ mod tests {
 
     #[test]
     fn yaml_syntax_errors_name_the_file() {
-        let fixture = Fixture::new().config("dbmcp.yaml", "source: [1, 2\n");
+        let fixture = Fixture::new().config("dbmcp.yaml", "database: [1, 2\n");
         let error = fixture.err();
         assert!(error.starts_with("failed to parse config file"), "{error}");
     }
@@ -1802,15 +1792,15 @@ mod tests {
     #[test]
     fn input_errors_stop_before_validation() {
         let error = Fixture::new()
-            .env("DBMCP_SOURCE_PORT", "x")
-            .env("DBMCP_SOURCE_BACKEND", "sqlite")
+            .env("DBMCP_DB_PORT", "x")
+            .env("DBMCP_DB_BACKEND", "sqlite")
             .load()
             .expect_err("bad port");
         let LoadErrorKind::Settings(errors) = &error.kind else {
             panic!("only the input error: {error}");
         };
         assert_eq!(errors.len(), 1, "{error}");
-        assert_eq!(errors[0].path, "source.port");
+        assert_eq!(errors[0].path, "database.port");
     }
 
     #[test]
@@ -1845,10 +1835,10 @@ mod tests {
     #[test]
     fn core_yaml_tags_are_accepted() {
         let loaded = Fixture::new()
-            .config("dbmcp.yaml", "source:\n  host: !!str 10\n  port: !!int 6000\n")
+            .config("dbmcp.yaml", "database:\n  host: !!str 10\n  port: !!int 6000\n")
             .ok();
-        assert_eq!(loaded.config.sources[0].source.host, "10");
-        assert_eq!(loaded.config.sources[0].source.port, 6000);
+        assert_eq!(loaded.config.sources[0].database.host, "10");
+        assert_eq!(loaded.config.sources[0].database.port, 6000);
     }
 
     /// Loads the fixture and returns its privacy section.
@@ -2164,7 +2154,7 @@ mod tests {
             )
             .err();
         assert!(
-            error.contains("a key without its database requires source.database on mysql"),
+            error.contains("a key without its database requires database.name on mysql"),
             "{error}"
         );
     }
@@ -2244,7 +2234,7 @@ mod tests {
         let error = Fixture::new().config("dbmcp.yaml", "pii:\n  enabled: true\n").err();
         assert!(
             error.contains(
-                "pii: unknown field; expected one of transport, log_level, source, http, privacy, ssh, telemetry"
+                "pii: unknown field; expected one of transport, log_level, database, http, privacy, ssh, telemetry"
             ),
             "{error}"
         );
@@ -2279,8 +2269,8 @@ mod tests {
         ];
         for (backend, name, key, expanded) in cases {
             let fixture = Fixture::new()
-                .env("DBMCP_SOURCE_BACKEND", backend)
-                .env("DBMCP_SOURCE_DATABASE", name)
+                .env("DBMCP_DB_BACKEND", backend)
+                .env("DBMCP_DB_NAME", name)
                 .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
                 .config(
                     "dbmcp.yaml",
@@ -2293,21 +2283,21 @@ mod tests {
 
     #[test]
     fn a_short_key_without_database_name_names_where_to_set_it() {
-        let fixture = Fixture::new().env("DBMCP_SOURCE_BACKEND", "postgres").config(
+        let fixture = Fixture::new().env("DBMCP_DB_BACKEND", "postgres").config(
             "dbmcp.yaml",
             "privacy:\n  mode: full\n  rules:\n    emails:\n      columns: [users.email]\n      entity: URL\n",
         );
         let file = fixture.dir.path().join("dbmcp.yaml").display().to_string();
-        let messages: Vec<String> = diagnostics(&fixture.load().expect_err("needs source.database"))
+        let messages: Vec<String> = diagnostics(&fixture.load().expect_err("needs database.name"))
             .iter()
             .map(ToString::to_string)
             .collect();
         assert_eq!(
             messages,
             [format!(
-                "privacy.rules: emails: columns: item 0: a key without its database requires source.database on postgres; \
-                 set DBMCP_SOURCE_DATABASE or source.database in the config file \
-                 (privacy.rules from {file}:4:5; source.backend from DBMCP_SOURCE_BACKEND)"
+                "privacy.rules: emails: columns: item 0: a key without its database requires database.name on postgres; \
+                 set DBMCP_DB_NAME or database.name in the config file \
+                 (privacy.rules from {file}:4:5; database.backend from DBMCP_DB_BACKEND)"
             )]
         );
     }
@@ -2315,8 +2305,8 @@ mod tests {
     #[test]
     fn rule_key_errors_show_under_none() {
         let fixture = Fixture::new()
-            .env("DBMCP_SOURCE_BACKEND", "sqlite")
-            .env("DBMCP_SOURCE_DATABASE", "app.db")
+            .env("DBMCP_DB_BACKEND", "sqlite")
+            .env("DBMCP_DB_NAME", "app.db")
             .config(
                 "dbmcp.yaml",
                 "privacy:\n  rules:\n    emails:\n      columns: [def.main.users.email]\n      entity: URL\n",

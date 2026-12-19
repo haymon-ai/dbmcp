@@ -85,12 +85,10 @@ async fn run_open(command: Command, input: &str) -> (Output, Duration) {
     (output, start.elapsed())
 }
 
-/// Returns a start that fails on an invalid `DBMCP_SOURCE_PORT`.
+/// Returns a start that fails on an invalid `DBMCP_DB_PORT`.
 fn broken_port(home: &Path) -> Command {
     let mut command = dbmcp(home);
-    command
-        .env("DBMCP_SOURCE_BACKEND", "postgres")
-        .env("DBMCP_SOURCE_PORT", "abc");
+    command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
     command
 }
 
@@ -157,7 +155,7 @@ async fn broken_setting_answers_discover_and_initialize_then_exits_1() {
     let message = replies[1]["error"]["message"].as_str().expect("message");
     let first = message.lines().next().expect("first line");
     assert!(
-        first.starts_with("dbmcp could not start: invalid settings: DBMCP_SOURCE_PORT: source.port:"),
+        first.starts_with("dbmcp could not start: invalid settings: DBMCP_DB_PORT: database.port:"),
         "{first}"
     );
     assert!(first.chars().count() <= 190);
@@ -280,7 +278,7 @@ async fn required_variable_message_and_home_stay_off_the_client() {
     let config = write(
         home.path(),
         "dbmcp.yaml",
-        &format!("source:\n  backend: postgres\n  password: ${{DB_PASS:?{MARKER}}}\n"),
+        &format!("database:\n  backend: postgres\n  password: ${{DB_PASS:?{MARKER}}}\n"),
     );
     let mut command = dbmcp(home.path());
     command.arg("--config-file").arg(&config);
@@ -343,7 +341,7 @@ fn broken_ssh_key(home: &Path) -> Command {
     let key = write(home, "id_test", "not a key\n");
     let mut command = dbmcp(home);
     command
-        .env("DBMCP_SOURCE_BACKEND", "postgres")
+        .env("DBMCP_DB_BACKEND", "postgres")
         .env("DBMCP_SSH_HOST", "127.0.0.1")
         .env("DBMCP_SSH_USER", "tester")
         .env("DBMCP_SSH_KEY", &key)
@@ -385,7 +383,7 @@ async fn help_lists_only_file_flags_and_hides_secrets() {
     let mut command = dbmcp(home.path());
     command.arg("--help");
     for name in [
-        "DBMCP_SOURCE_PASSWORD",
+        "DBMCP_DB_PASSWORD",
         "DBMCP_SSH_PASSWORD",
         "DBMCP_SSH_KEY_PASSPHRASE",
         "DBMCP_HTTP_AUTH_TOKEN",
@@ -425,7 +423,7 @@ async fn http_transport_in_a_config_file_skips_the_answer() {
     let config = write(
         home.path(),
         "dbmcp.yaml",
-        "transport: http\nsource:\n  backend: postgres\n  port: abc\n",
+        "transport: http\ndatabase:\n  backend: postgres\n  port: abc\n",
     );
     let mut command = dbmcp(home.path());
     command.arg("--config-file").arg(&config);
@@ -433,28 +431,9 @@ async fn http_transport_in_a_config_file_skips_the_answer() {
 }
 
 #[tokio::test]
-async fn old_database_section_stops_startup_naming_source() {
-    let home = temp_home();
-    let config = write(home.path(), "dbmcp.yaml", "database:\n  backend: postgres\n");
-    let mut command = dbmcp(home.path());
-    command.arg("--config-file").arg(&config);
-    let output = run(command, "").await;
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert!(
-        stderr(&output).contains("database: unknown field; expected one of transport, log_level, source,"),
-        "{}",
-        stderr(&output)
-    );
-}
-
-#[tokio::test]
 async fn http_transport_in_an_env_file_skips_the_answer() {
     let home = temp_home();
-    let env_file = write(
-        home.path(),
-        ".env",
-        "DBMCP_TRANSPORT=http\nDBMCP_SOURCE_BACKEND=sqlite\n",
-    );
+    let env_file = write(home.path(), ".env", "DBMCP_TRANSPORT=http\nDBMCP_DB_BACKEND=sqlite\n");
     let mut command = dbmcp(home.path());
     command.arg("--env-file").arg(&env_file);
     assert_skips_the_answer(command).await;
@@ -513,7 +492,7 @@ async fn ner_model_failure_answers_with_a_fixed_reason() {
     std::fs::create_dir(&model).expect("model dir");
     let mut command = dbmcp(home.path());
     command
-        .env("DBMCP_SOURCE_BACKEND", "postgres")
+        .env("DBMCP_DB_BACKEND", "postgres")
         .env("DBMCP_PRIVACY_MODEL", &model);
     let output = run(command, HANDSHAKE).await;
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -537,7 +516,7 @@ async fn second_source_tunnel_failure_names_the_source() {
         home.path(),
         "dbmcp.yaml",
         &format!(
-            "source:\n  backend: postgres\nsources:\n  sales: {{}}\n  hr:\n    ssh:\n      host: 127.0.0.1\n      user: tester\n      key: {}\n      strict_host_key_checking: \"no\"\n",
+            "database:\n  backend: postgres\nsources:\n  sales: {{}}\n  hr:\n    ssh:\n      host: 127.0.0.1\n      user: tester\n      key: {}\n      strict_host_key_checking: \"no\"\n",
             key.display()
         ),
     );
@@ -560,7 +539,7 @@ async fn bad_entry_setting_names_the_entry_without_its_value() {
     let config = write(
         home.path(),
         "dbmcp.yaml",
-        "sources:\n  sales: {}\n  hr:\n    source:\n      port: s3cret\n",
+        "sources:\n  sales: {}\n  hr:\n    database:\n      port: s3cret\n",
     );
     let mut command = dbmcp(home.path());
     command.arg("--config-file").arg(&config);
@@ -568,7 +547,7 @@ async fn bad_entry_setting_names_the_entry_without_its_value() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let message = last_message(&output);
     assert!(
-        message.starts_with("dbmcp could not start: invalid settings: ~/dbmcp.yaml:5:13: sources.hr.source.port:"),
+        message.starts_with("dbmcp could not start: invalid settings: ~/dbmcp.yaml:5:13: sources.hr.database.port:"),
         "{message}"
     );
     assert!(!message.contains("s3cret") && !stderr(&output).contains("s3cret"));

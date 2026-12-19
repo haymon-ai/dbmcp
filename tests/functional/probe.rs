@@ -35,16 +35,16 @@ pub fn dbmcp() -> Command {
 pub fn backend_command(backend: &str, default_user: &str) -> Command {
     let mut command = dbmcp();
     command
-        .env("DBMCP_SOURCE_BACKEND", backend)
+        .env("DBMCP_DB_BACKEND", backend)
         .env(
-            "DBMCP_SOURCE_USER",
-            std::env::var("DBMCP_SOURCE_USER").unwrap_or_else(|_| default_user.into()),
+            "DBMCP_DB_USER",
+            std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| default_user.into()),
         )
-        .env("DBMCP_SOURCE_DATABASE", "app");
+        .env("DBMCP_DB_NAME", "app");
     command
 }
 
-/// Asserts the job database, filled from `DBMCP_SOURCE_*`, serves as `app` beside a `SQLite` entry `local`.
+/// Asserts the job database, filled from `DBMCP_DB_*`, serves as `app` beside a `SQLite` entry `local`.
 #[allow(dead_code, reason = "used by the networked backends only")]
 pub async fn assert_beside_sqlite(backend: &str, default_user: &str, line: &str) {
     use rmcp::ServiceExt as _;
@@ -57,7 +57,7 @@ pub async fn assert_beside_sqlite(backend: &str, default_user: &str, line: &str)
     let config = dir.path().join("dbmcp.yaml");
     std::fs::write(
         &config,
-        format!("sources:\n  app: {{}}\n  local:\n    source:\n      backend: sqlite\n      database: '{file}'\n"),
+        format!("sources:\n  app: {{}}\n  local:\n    database:\n      backend: sqlite\n      name: '{file}'\n"),
     )
     .expect("write config");
     let mut command = backend_command(backend, default_user);
@@ -88,9 +88,9 @@ pub async fn assert_beside_sqlite(backend: &str, default_user: &str, line: &str)
 #[allow(dead_code, reason = "used by the networked backends only")]
 pub fn unreachable(mut command: Command) -> Command {
     command
-        .env("DBMCP_SOURCE_HOST", "127.0.0.1")
-        .env("DBMCP_SOURCE_PORT", free_port().to_string())
-        .env("DBMCP_SOURCE_CONNECTION_TIMEOUT", "2");
+        .env("DBMCP_DB_HOST", "127.0.0.1")
+        .env("DBMCP_DB_PORT", free_port().to_string())
+        .env("DBMCP_DB_CONNECTION_TIMEOUT", "2");
     command
 }
 

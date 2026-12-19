@@ -49,7 +49,7 @@ mod tests {
     use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_source::Timeout;
-    use dbmcp_types::source;
+    use dbmcp_types::database;
 
     use super::*;
 
@@ -68,10 +68,10 @@ mod tests {
     async fn texts_name_only_present_tools_and_parameters() {
         for mode in modes() {
             let source = SqliteSource::new(
-                &source::Config {
-                    backend: source::Backend::Sqlite,
-                    database: Some(":memory:".into()),
-                    ..source::Config::default()
+                &database::Config {
+                    backend: database::Backend::Sqlite,
+                    name: Some(":memory:".into()),
+                    ..database::Config::default()
                 },
                 Privacy::default(),
                 mode,

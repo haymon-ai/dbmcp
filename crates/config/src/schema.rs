@@ -350,7 +350,7 @@ pub(crate) mod tests {
     fn sections_are_strict_and_nullable() {
         let document = document();
         for section in std::iter::once(&document)
-            .chain(["source", "http", "privacy", "ssh"].map(|key| &document["properties"][key]))
+            .chain(["database", "http", "privacy", "ssh"].map(|key| &document["properties"][key]))
         {
             assert_eq!(section["additionalProperties"], false);
             assert_eq!(types(section), ["object", "null"]);
@@ -438,12 +438,12 @@ pub(crate) mod tests {
     #[test]
     fn unknown_keys_point_at_the_key() {
         assert_eq!(
-            check("source:\n  hots: s3cret\nextra: 1\n"),
+            check("database:\n  hots: s3cret\nextra: 1\n"),
             [
-                "f.yaml:2:3: source.hots: unknown field; expected one of backend, host, port, user, password, \
-                 database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
+                "f.yaml:2:3: database.hots: unknown field; expected one of backend, host, port, user, password, \
+                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
                  connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
-                "f.yaml:3:1: extra: unknown field; expected one of transport, log_level, source, http, privacy, ssh, \
+                "f.yaml:3:1: extra: unknown field; expected one of transport, log_level, database, http, privacy, ssh, \
                  telemetry, sources",
             ]
         );
@@ -453,7 +453,7 @@ pub(crate) mod tests {
     fn sources_entries_hold_source_privacy_and_ssh() {
         assert!(
             check(
-                "sources:\n  sales:\n    source:\n      host: a\n    privacy:\n      mode: rules\n    ssh:\n      host: b\n  hr:\n  ops: {}\n"
+                "sources:\n  sales:\n    database:\n      host: a\n    privacy:\n      mode: rules\n    ssh:\n      host: b\n  hr:\n  ops: {}\n"
             )
             .is_empty()
         );
@@ -471,12 +471,14 @@ pub(crate) mod tests {
     #[test]
     fn sources_entries_refuse_root_only_settings() {
         assert_eq!(
-            check("sources:\n  hr:\n    transport: http\n    privacy:\n      model: /m\n    source:\n      hots: a\n"),
+            check(
+                "sources:\n  hr:\n    transport: http\n    privacy:\n      model: /m\n    database:\n      hots: a\n"
+            ),
             [
-                "f.yaml:3:5: sources.hr.transport: unknown field; expected one of source, privacy, ssh",
+                "f.yaml:3:5: sources.hr.transport: unknown field; expected one of database, privacy, ssh",
                 "f.yaml:5:14: sources.hr.privacy.model: allowed at the root only",
-                "f.yaml:7:7: sources.hr.source.hots: unknown field; expected one of backend, host, port, user, password, \
-                 database, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
+                "f.yaml:7:7: sources.hr.database.hots: unknown field; expected one of backend, host, port, user, password, \
+                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
                  connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
             ]
         );
@@ -503,7 +505,7 @@ pub(crate) mod tests {
             ]
         );
         assert!(check("").is_empty());
-        assert!(check("transport:\nsource:\nssh: ~\n").is_empty());
+        assert!(check("transport:\ndatabase:\nssh: ~\n").is_empty());
     }
 
     #[test]
@@ -513,14 +515,14 @@ pub(crate) mod tests {
             ["f.yaml:2:1: <root>: YAML tag !x is not supported"]
         );
         assert_eq!(
-            check("source: !reset\n  host: a\nhttp:\n  allowed_origins: !reset []\n"),
-            ["f.yaml:2:3: source: YAML tag !reset is not supported"]
+            check("database: !reset\n  host: a\nhttp:\n  allowed_origins: !reset []\n"),
+            ["f.yaml:2:3: database: YAML tag !reset is not supported"]
         );
     }
 
     #[test]
     fn setting_values_are_not_checked() {
-        assert!(check("transport: 1\nsource:\n  port: -5\n  host: [a]\n").is_empty());
+        assert!(check("transport: 1\ndatabase:\n  port: -5\n  host: [a]\n").is_empty());
         assert!(check("privacy:\n  rules: [1]\n").is_empty());
         assert!(check("privacy:\n  rules: {Bad: 1}\n").is_empty());
     }

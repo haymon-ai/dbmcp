@@ -2,7 +2,7 @@
 
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
-use dbmcp_types::{Config, source};
+use dbmcp_types::{Config, database};
 
 /// Validates every section and the rules spanning sections.
 ///
@@ -16,12 +16,12 @@ use dbmcp_types::{Config, source};
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     for (index, entry) in config.sources.iter().enumerate() {
-        let mut own = super::source(&entry.source).err().unwrap_or_default();
+        let mut own = super::database(&entry.database).err().unwrap_or_default();
         if let Some(section) = &entry.ssh {
-            if entry.source.backend == source::Backend::Sqlite {
+            if entry.database.backend == database::Backend::Sqlite {
                 own.push(
                     Diagnostic::new(ConfigError::SshSqliteUnsupported)
-                        .involving(&[registry::SSH_HOST, registry::SOURCE_BACKEND]),
+                        .involving(&[registry::SSH_HOST, registry::DB_BACKEND]),
                 );
             }
             own.extend(super::ssh(section).err().into_iter().flatten());
@@ -50,27 +50,27 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::validate::database::tests::database_config;
     use crate::validate::http::tests::config_with_host;
-    use crate::validate::source::tests::source_config;
     use crate::validate::ssh::tests::ssh_config;
     use dbmcp_types::{Source, Transport, http, ssh, telemetry};
 
-    fn mysql() -> source::Config {
-        source::Config {
+    fn mysql() -> database::Config {
+        database::Config {
             port: 3306,
             user: "root".into(),
             password: Some("secret".into()),
-            ..source::Config::default()
+            ..database::Config::default()
         }
     }
 
     /// A stdio config serving one source.
-    fn serving(source: source::Config, ssh: Option<ssh::Config>) -> Config {
+    fn serving(database: database::Config, ssh: Option<ssh::Config>) -> Config {
         Config {
             transport: Transport::Stdio,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.into(),
-                source,
+                database,
                 privacy: None,
                 ssh,
             }],
@@ -79,10 +79,10 @@ mod tests {
         }
     }
 
-    fn sqlite() -> source::Config {
-        source::Config {
-            database: Some("x.db".into()),
-            ..source_config(source::Backend::Sqlite)
+    fn sqlite() -> database::Config {
+        database::Config {
+            name: Some("x.db".into()),
+            ..database_config(database::Backend::Sqlite)
         }
     }
 
@@ -101,7 +101,7 @@ mod tests {
         };
         assert_matches!(diagnostic.error, ConfigError::SshSqliteUnsupported);
         let involved: Vec<&str> = diagnostic.involved.iter().map(|(setting, _)| setting.path).collect();
-        assert_eq!(involved, ["ssh.host", "source.backend"]);
+        assert_eq!(involved, ["ssh.host", "database.backend"]);
     }
 
     #[test]
@@ -112,13 +112,7 @@ mod tests {
 
     #[test]
     fn source_rules_run() {
-        let config = serving(
-            source::Config {
-                database: None,
-                ..sqlite()
-            },
-            None,
-        );
+        let config = serving(database::Config { name: None, ..sqlite() }, None);
         let errors = super::config(&config).expect_err("sqlite without name must fail");
         assert_matches!(errors[0].error, ConfigError::MissingSqliteDatabase, "{errors:?}");
     }
@@ -157,7 +151,7 @@ mod tests {
         };
         let entry = |id: &str, ssh| Source {
             id: id.into(),
-            source: mysql(),
+            database: mysql(),
             privacy: None,
             ssh,
         };
@@ -196,9 +190,9 @@ mod tests {
             keepalive_interval: Duration::ZERO,
             local_port: None,
         };
-        let source = source::Config {
+        let database = database::Config {
             password: Some("hunter2-db-password".into()),
-            ..source::Config::default()
+            ..database::Config::default()
         };
         let config = Config {
             transport: Transport::Http,
@@ -210,7 +204,7 @@ mod tests {
                 auth_token: Some("hunter2-token".into()),
                 allow_unauthenticated: false,
             }),
-            ..serving(source, Some(ssh))
+            ..serving(database, Some(ssh))
         };
         let debug = format!("{config:?}");
         assert!(!debug.contains("hunter2"), "secret leaked: {debug}");

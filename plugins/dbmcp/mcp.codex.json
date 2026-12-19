@@ -6,12 +6,12 @@
       "env_vars": [
         "DBMCP_CONFIG_FILE",
         "DBMCP_ENV_FILE",
-        "DBMCP_SOURCE_BACKEND",
-        "DBMCP_SOURCE_HOST",
-        "DBMCP_SOURCE_PORT",
-        "DBMCP_SOURCE_USER",
-        "DBMCP_SOURCE_PASSWORD",
-        "DBMCP_SOURCE_DATABASE",
+        "DBMCP_DB_BACKEND",
+        "DBMCP_DB_HOST",
+        "DBMCP_DB_PORT",
+        "DBMCP_DB_USER",
+        "DBMCP_DB_PASSWORD",
+        "DBMCP_DB_NAME",
         "DBMCP_TELEMETRY_MODE"
       ],
       "env": {

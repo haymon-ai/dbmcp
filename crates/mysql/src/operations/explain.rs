@@ -6,7 +6,7 @@ use dbmcp_source::truncate::{Finished, caps, finish};
 use dbmcp_source::types::{ExplainRequest, ExplainResponse};
 use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
-use dbmcp_types::{privacy, source};
+use dbmcp_types::{database, privacy};
 
 use crate::MysqlSource;
 use crate::error::ToolError;
@@ -57,7 +57,7 @@ impl MysqlSource {
         validate_explain(&query, self.dialect, analyze)?;
 
         // The planner cannot parse MariaDB's `ANALYZE` statement, so it cannot tell ruled relations apart.
-        if analyze && self.config.backend == source::Backend::Mariadb && self.privacy.ruled().is_some() {
+        if analyze && self.config.backend == database::Backend::Mariadb && self.privacy.ruled().is_some() {
             return Err(ToolError::Statement(
                 RuleBlocked::new(
                     "column policy: ANALYZE is denied on MariaDB while column rules exist; explain without ANALYZE",

@@ -84,59 +84,59 @@
   ],
   "environmentVariables": [
     {
-      "name": "DBMCP_SOURCE_BACKEND",
+      "name": "DBMCP_DB_BACKEND",
       "description": "Database backend (mysql, mariadb, postgres, sqlite)",
       "isRequired": true
     },
     {
-      "name": "DBMCP_SOURCE_HOST",
+      "name": "DBMCP_DB_HOST",
       "description": "Database host, as seen from the SSH server when tunnelling (default: 127.0.0.1)"
     },
     {
-      "name": "DBMCP_SOURCE_PORT",
+      "name": "DBMCP_DB_PORT",
       "description": "Database port (default: backend-dependent)"
     },
     {
-      "name": "DBMCP_SOURCE_USER",
+      "name": "DBMCP_DB_USER",
       "description": "Database user (default: backend-dependent)"
     },
     {
-      "name": "DBMCP_SOURCE_PASSWORD",
+      "name": "DBMCP_DB_PASSWORD",
       "description": "Database password",
       "isSecret": true
     },
     {
-      "name": "DBMCP_SOURCE_DATABASE",
+      "name": "DBMCP_DB_NAME",
       "description": "Database name or SQLite file path"
     },
     {
-      "name": "DBMCP_SOURCE_CHARSET",
+      "name": "DBMCP_DB_CHARSET",
       "description": "Character set (MySQL/MariaDB only)"
     },
     {
-      "name": "DBMCP_SOURCE_SSL",
+      "name": "DBMCP_DB_SSL",
       "description": "Enable SSL for database connection",
       "format": "boolean",
       "default": "false"
     },
     {
-      "name": "DBMCP_SOURCE_SSL_CA",
+      "name": "DBMCP_DB_SSL_CA",
       "description": "Path to CA certificate",
       "format": "filepath"
     },
     {
-      "name": "DBMCP_SOURCE_SSL_CERT",
+      "name": "DBMCP_DB_SSL_CERT",
       "description": "Path to client certificate",
       "format": "filepath"
     },
     {
-      "name": "DBMCP_SOURCE_SSL_KEY",
+      "name": "DBMCP_DB_SSL_KEY",
       "description": "Path to client key",
       "format": "filepath",
       "isSecret": true
     },
     {
-      "name": "DBMCP_SOURCE_SSL_VERIFY_CERT",
+      "name": "DBMCP_DB_SSL_VERIFY_CERT",
       "description": "Verify server certificate",
       "format": "boolean",
       "default": "true"
@@ -193,42 +193,42 @@
       "format": "number"
     },
     {
-      "name": "DBMCP_SOURCE_READONLY",
+      "name": "DBMCP_DB_READONLY",
       "description": "Enable read-only mode",
       "format": "boolean",
       "default": "true"
     },
     {
-      "name": "DBMCP_SOURCE_MAX_POOL_SIZE",
+      "name": "DBMCP_DB_MAX_POOL_SIZE",
       "description": "Maximum connection pool size",
       "format": "number",
       "default": "5"
     },
     {
-      "name": "DBMCP_SOURCE_CONNECTION_TIMEOUT",
+      "name": "DBMCP_DB_CONNECTION_TIMEOUT",
       "description": "Connection timeout in seconds",
       "format": "number"
     },
     {
-      "name": "DBMCP_SOURCE_QUERY_TIMEOUT",
+      "name": "DBMCP_DB_QUERY_TIMEOUT",
       "description": "Query execution timeout in seconds",
       "format": "number",
       "default": "30"
     },
     {
-      "name": "DBMCP_SOURCE_PAGE_SIZE",
+      "name": "DBMCP_DB_PAGE_SIZE",
       "description": "Maximum items returned in a single paginated tool response (1-500)",
       "format": "number",
       "default": "100"
     },
     {
-      "name": "DBMCP_SOURCE_MAX_CELL_CHARS",
+      "name": "DBMCP_DB_MAX_CELL_CHARS",
       "description": "Maximum characters per string value in query tool rows (0 disables)",
       "format": "number",
       "default": "4096"
     },
     {
-      "name": "DBMCP_SOURCE_MAX_RESPONSE_CHARS",
+      "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
       "description": "Maximum characters of one query tool text result (0 disables)",
       "format": "number",
       "default": "32000"

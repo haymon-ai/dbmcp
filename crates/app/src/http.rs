@@ -195,18 +195,18 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
-    use dbmcp_types::{Source, source};
+    use dbmcp_types::{Source, database};
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
 
     use crate::metrics::Metrics;
 
-    fn sqlite_memory_db_config() -> source::Config {
-        source::Config {
-            backend: source::Backend::Sqlite,
-            database: Some(":memory:".into()),
-            ..source::Config::default()
+    fn sqlite_memory_db_config() -> database::Config {
+        database::Config {
+            backend: database::Backend::Sqlite,
+            name: Some(":memory:".into()),
+            ..database::Config::default()
         }
     }
 
@@ -231,7 +231,7 @@ mod tests {
         };
         let source = Source {
             id: Source::DEFAULT_ID.to_owned(),
-            source: sqlite_memory_db_config(),
+            database: sqlite_memory_db_config(),
             privacy: None,
             ssh: None,
         };

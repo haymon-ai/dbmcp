@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dbmcp_types::Transport;
+use dbmcp_types::database::Backend;
 use dbmcp_types::privacy::Gate;
-use dbmcp_types::source::Backend;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, ObservableCounter};
 

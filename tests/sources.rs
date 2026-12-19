@@ -80,13 +80,13 @@ async fn rows(client: &RunningService<RoleClient, ()>, tool: &str, query: &str) 
 async fn seed(dir: &Path, sources: &[(&str, &str, &[&str])]) {
     let mut entries = String::new();
     for (id, file, _) in sources {
-        write!(entries, "  {id}:\n    source:\n      database: {file}\n").expect("write to a String");
+        write!(entries, "  {id}:\n    database:\n      name: {file}\n").expect("write to a String");
     }
     let seeding = dir.join("seed");
     std::fs::create_dir_all(&seeding).expect("seed dir");
     let config = config(
         &seeding,
-        &format!("source:\n  backend: sqlite\n  readonly: false\nprivacy:\n  mode: none\nsources:\n{entries}"),
+        &format!("database:\n  backend: sqlite\n  readonly: false\nprivacy:\n  mode: none\nsources:\n{entries}"),
     );
     let client = connect(&config).await;
     for (id, _, statements) in sources {
@@ -122,7 +122,7 @@ async fn each_tool_reaches_its_own_source() {
     let config = config(
         dir.path(),
         &format!(
-            "source:\n  backend: sqlite\nsources:\n  sales:\n    source:\n      database: {sales}\n  hr:\n    source:\n      database: {hr}\n"
+            "database:\n  backend: sqlite\nsources:\n  sales:\n    database:\n      name: {sales}\n  hr:\n    database:\n      name: {hr}\n"
         ),
     );
 
@@ -188,11 +188,11 @@ async fn privacy_stays_with_its_source() {
     let config = config(
         dir.path(),
         &format!(
-            "source:\n  backend: sqlite\n  readonly: false\nsources:\n\
-             \x20 sales:\n    source:\n      database: {}\n    privacy:\n      key: {KEY_SALES}\n      rules:\n\
+            "database:\n  backend: sqlite\n  readonly: false\nsources:\n\
+             \x20 sales:\n    database:\n      name: {}\n    privacy:\n      key: {KEY_SALES}\n      rules:\n\
              \x20       emails:\n          columns: [\"users.*\"]\n          entity: EMAIL_ADDRESS\n\
-             \x20 hr:\n    source:\n      database: {}\n    privacy:\n      key: {KEY_HR}\n\
-             \x20 ops:\n    source:\n      database: {}\n    privacy:\n      mode: none\n",
+             \x20 hr:\n    database:\n      name: {}\n    privacy:\n      key: {KEY_HR}\n\
+             \x20 ops:\n    database:\n      name: {}\n    privacy:\n      mode: none\n",
             files[0], files[1], files[2]
         ),
     );
@@ -229,7 +229,7 @@ async fn one_source_down_fails_readiness_only() {
     let config = config(
         dir.path(),
         &format!(
-            "sources:\n  local:\n    source:\n      backend: sqlite\n      database: {local}\n  pg:\n    source:\n      backend: postgres\n"
+            "sources:\n  local:\n    database:\n      backend: sqlite\n      name: {local}\n  pg:\n    database:\n      backend: postgres\n"
         ),
     );
     // The root template points `pg` at a closed port.

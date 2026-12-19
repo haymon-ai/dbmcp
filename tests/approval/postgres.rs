@@ -8,40 +8,40 @@ use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
-use dbmcp_types::source;
+use dbmcp_types::database;
 use std::sync::Arc;
 
-/// Builds the source with the mode `serve` derives from its config and `privacy`.
-fn new_source(source: &source::Config, privacy: Privacy) -> PostgresSource {
+/// Builds the source with the mode `serve` derives from `database` and `privacy`.
+fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
     let mode = Mode {
-        readonly: source.readonly,
-        pinned: source.database.is_some(),
+        readonly: database.readonly,
+        pinned: database.name.is_some(),
         rules: privacy.ruled().is_some(),
         masking: privacy.masks(),
-        timeout: Timeout::offered(source.query_timeout, source.max_query_timeout),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
-    PostgresSource::new(source, privacy, mode, Arc::default())
+    PostgresSource::new(database, privacy, mode, Arc::default())
 }
 
-/// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT` environment variables.
+/// Creates a `PostgreSQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
 ///
 /// `pinned` sets `database` to `"app"`; otherwise it stays `None`.
 fn server(readonly: bool, pinned: bool) -> Server {
     common::new_server(new_source(&job(readonly, pinned), Privacy::default()))
 }
 
-/// The job's database config from `DBMCP_SOURCE_HOST` and `DBMCP_SOURCE_PORT`.
-fn job(readonly: bool, pinned: bool) -> source::Config {
-    source::Config {
-        backend: source::Backend::Postgres,
-        host: std::env::var("DBMCP_SOURCE_HOST").expect("DBMCP_SOURCE_HOST must be set"),
-        port: std::env::var("DBMCP_SOURCE_PORT")
-            .expect("DBMCP_SOURCE_PORT must be set")
+/// The job's database config from `DBMCP_DB_HOST` and `DBMCP_DB_PORT`.
+fn job(readonly: bool, pinned: bool) -> database::Config {
+    database::Config {
+        backend: database::Backend::Postgres,
+        host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
+        port: std::env::var("DBMCP_DB_PORT")
+            .expect("DBMCP_DB_PORT must be set")
             .parse()
-            .expect("DBMCP_SOURCE_PORT must be a valid port number"),
-        database: pinned.then(|| "app".into()),
+            .expect("DBMCP_DB_PORT must be a valid port number"),
+        name: pinned.then(|| "app".into()),
         readonly,
-        ..source::Config::default()
+        ..database::Config::default()
     }
 }
 

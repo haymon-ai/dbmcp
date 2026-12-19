@@ -47,13 +47,13 @@ mod tests {
 
     #[test]
     fn display_names_the_input() {
-        assert_eq!(Source::Env("DBMCP_SOURCE_PORT").to_string(), "DBMCP_SOURCE_PORT");
+        assert_eq!(Source::Env("DBMCP_DB_PORT").to_string(), "DBMCP_DB_PORT");
         let env_file = Source::EnvFile {
-            name: "DBMCP_SOURCE_PORT",
+            name: "DBMCP_DB_PORT",
             path: "/etc/dbmcp.env".into(),
             line: 3,
         };
-        assert_eq!(env_file.to_string(), "DBMCP_SOURCE_PORT in /etc/dbmcp.env:3");
+        assert_eq!(env_file.to_string(), "DBMCP_DB_PORT in /etc/dbmcp.env:3");
         let file = Source::File {
             path: "/etc/dbmcp.yaml".into(),
             line: 12,

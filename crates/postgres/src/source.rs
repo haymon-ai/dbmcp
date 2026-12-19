@@ -10,7 +10,7 @@ use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
 use dbmcp_sql::support::Check;
 use dbmcp_truncate::Window;
-use dbmcp_types::source;
+use dbmcp_types::database;
 
 use crate::connection::PostgresConnection;
 use crate::error::ToolError;
@@ -21,7 +21,7 @@ use crate::error::ToolError;
 /// and the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct PostgresSource {
-    pub(crate) config: source::Config,
+    pub(crate) config: database::Config,
     pub(crate) connection: PostgresConnection,
     pub(crate) privacy: Privacy,
     pub(crate) mode: Mode,
@@ -43,10 +43,10 @@ impl PostgresSource {
     /// Constructs the `PostgresConnection` (which builds the
     /// lazy default pool and the per-database pool cache). No network I/O happens here.
     #[must_use]
-    pub fn new(source: &source::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
+    pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {
-            config: source.clone(),
-            connection: PostgresConnection::new(source, check),
+            config: database.clone(),
+            connection: PostgresConnection::new(database, check),
             privacy,
             mode,
         }

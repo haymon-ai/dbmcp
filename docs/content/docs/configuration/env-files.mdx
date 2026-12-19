@@ -7,15 +7,15 @@ Each env file named by `--env-file` / `DBMCP_ENV_FILE` uses this format:
 
 ```bash
 # Comments start with #
-DBMCP_SOURCE_BACKEND=postgres
-DBMCP_SOURCE_HOST: db.internal            # KEY: VAL also works
-export DBMCP_SOURCE_USER=app              # optional export prefix
+DBMCP_DB_BACKEND=postgres
+DBMCP_DB_HOST: db.internal            # KEY: VAL also works
+export DBMCP_DB_USER=app              # optional export prefix
 DB_PASSWORD='p@ss #not a comment'     # single quotes are literal
 GREETING="line one\nline two"         # double quotes support escapes
 CERT="-----BEGIN CERTIFICATE-----
 ...
 -----END CERTIFICATE-----"            # quoted values may span lines
-DBMCP_SOURCE_DATABASE=${APP_DB:-myapp}        # ${} expands from process env, then earlier keys
+DBMCP_DB_NAME=${APP_DB:-myapp}        # ${} expands from process env, then earlier keys
 DBMCP_CONFIG_FILE=/srv/dbmcp.yaml     # may name the config files
 ```
 

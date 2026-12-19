@@ -195,25 +195,25 @@ mod tests {
 
     #[test]
     fn parses_nested_mapping_with_locations() {
-        let root = parse("source:\n  port: 5432\n  host: db\n").expect("valid yaml");
-        let source = map(&root)["source"];
-        let port = map(source)["port"];
+        let root = parse("database:\n  port: 5432\n  host: db\n").expect("valid yaml");
+        let database = map(&root)["database"];
+        let port = map(database)["port"];
         assert_eq!(port.value, Node::Int(5432));
         assert_eq!(port.referenced.line(), 2);
         assert_eq!(port.referenced.column(), 9);
-        assert_eq!(map(source)["host"].value, Node::Str("db".into()));
+        assert_eq!(map(database)["host"].value, Node::Str("db".into()));
     }
 
     #[test]
     fn mapping_keys_keep_their_location() {
-        let root = parse("source:\n  port: 5432\n").expect("valid yaml");
+        let root = parse("database:\n  port: 5432\n").expect("valid yaml");
         let Node::Map(top) = &root.value else {
             panic!("expected mapping");
         };
-        let Node::Map(source) = &top["source"].1.value else {
+        let Node::Map(database) = &top["database"].1.value else {
             panic!("expected mapping");
         };
-        let (key, _) = &source["port"];
+        let (key, _) = &database["port"];
         assert_eq!((key.line(), key.column()), (2, 3));
     }
 
@@ -284,15 +284,15 @@ mod tests {
 
     #[test]
     fn tagged_keys_make_their_entry_unsupported_at_the_key() {
-        let root = parse("!x source:\n  !y host: a\n  !!str port: 1\n").expect("valid yaml");
+        let root = parse("!x database:\n  !y host: a\n  !!str port: 1\n").expect("valid yaml");
         let root = map(&root);
-        let source = root["source"];
-        assert_eq!(source.value, Node::Unsupported("!x".into()));
-        assert_eq!((source.referenced.line(), source.referenced.column()), (1, 4));
-        let root = parse("source:\n  !y host: a\n  !!str port: 1\n").expect("valid yaml");
-        let source = map(&root)["source"];
-        assert_eq!(map(source)["host"].value, Node::Unsupported("!y".into()));
-        assert_eq!(map(source)["port"].value, Node::Int(1));
+        let database = root["database"];
+        assert_eq!(database.value, Node::Unsupported("!x".into()));
+        assert_eq!((database.referenced.line(), database.referenced.column()), (1, 4));
+        let root = parse("database:\n  !y host: a\n  !!str port: 1\n").expect("valid yaml");
+        let database = map(&root)["database"];
+        assert_eq!(map(database)["host"].value, Node::Unsupported("!y".into()));
+        assert_eq!(map(database)["port"].value, Node::Int(1));
     }
 
     #[test]

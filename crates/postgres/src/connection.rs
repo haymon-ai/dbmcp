@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use dbmcp_sql::Connection;
 use dbmcp_sql::support::{Check, Line, Report, Variant};
-use dbmcp_types::source;
+use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
@@ -40,7 +40,7 @@ const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 /// Owns every `PgPool` the source uses and the logic that builds them.
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
-    config: source::Config,
+    config: database::Config,
     pools: Cache<String, PgPool>,
     check: Arc<Check>,
 }
@@ -58,7 +58,7 @@ impl PostgresConnection {
     ///
     /// Does **not** establish a database connection. All pools — including
     /// the default — are created lazily on first request via [`pool`](Self::pool).
-    pub(crate) fn new(config: &source::Config, check: Arc<Check>) -> Self {
+    pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!(
             "PostgreSQL lazy connection pool created (max size: {})",
             config.max_pool_size
@@ -76,7 +76,7 @@ impl PostgresConnection {
     /// Returns the configured default database name, or the username as fallback.
     pub(crate) fn default_database_name(&self) -> &str {
         self.config
-            .database
+            .name
             .as_deref()
             .filter(|n| !n.is_empty())
             .unwrap_or(&self.config.user)
@@ -162,7 +162,7 @@ impl Connection for PostgresConnection {
 /// [`Connection`] method. Also warns once
 /// when the server is outside Supported; that check never fails the
 /// connection.
-fn create_lazy_pool(config: &source::Config, database: &str, check: Arc<Check>) -> PgPool {
+fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>) -> PgPool {
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
         .port(config.port)
@@ -198,9 +198,9 @@ fn create_lazy_pool(config: &source::Config, database: &str, check: Arc<Check>) 
 
     let mut pool_ops = sqlx::pool::PoolOptions::new()
         .max_connections(config.max_pool_size)
-        .min_connections(source::Config::DEFAULT_MIN_CONNECTIONS)
-        .idle_timeout(Duration::from_secs(source::Config::DEFAULT_IDLE_TIMEOUT_SECS))
-        .max_lifetime(Duration::from_secs(source::Config::DEFAULT_MAX_LIFETIME_SECS));
+        .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
+        .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
+        .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
 
     if let Some(timeout) = config.connection_timeout {
         pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
@@ -230,7 +230,7 @@ fn create_lazy_pool(config: &source::Config, database: &str, check: Arc<Check>) 
 }
 
 /// Reads the server version for [`Check::report`].
-async fn check_version(conn: &mut sqlx::PgConnection, backend: source::Backend, check: &Check) {
+async fn check_version(conn: &mut sqlx::PgConnection, backend: database::Backend, check: &Check) {
     if check.settled() {
         return;
     }
@@ -457,15 +457,15 @@ mod tests {
         }
     }
 
-    fn base_config() -> source::Config {
-        source::Config {
-            backend: source::Backend::Postgres,
+    fn base_config() -> database::Config {
+        database::Config {
+            backend: database::Backend::Postgres,
             host: "pg.example.com".into(),
             port: 5433,
             user: "pgadmin".into(),
             password: Some("pgpass".into()),
-            database: Some("mydb".into()),
-            ..source::Config::default()
+            name: Some("mydb".into()),
+            ..database::Config::default()
         }
     }
 
@@ -484,8 +484,8 @@ mod tests {
     #[tokio::test]
     async fn defaults_db_to_username_when_name_missing() {
         let connection = PostgresConnection::new(
-            &source::Config {
-                database: None,
+            &database::Config {
+                name: None,
                 ..base_config()
             },
             Arc::default(),

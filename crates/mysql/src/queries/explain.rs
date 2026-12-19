@@ -1,6 +1,6 @@
 //! `EXPLAIN` / `ANALYZE` statement builder for `explain`.
 
-use dbmcp_types::source;
+use dbmcp_types::database;
 
 /// Prefix of a `MariaDB` plan request that also runs the statement.
 ///
@@ -17,9 +17,9 @@ const PLAN: &str = "EXPLAIN FORMAT=JSON";
 ///
 /// The plan request runs `query` when `analyze` is set.
 #[must_use]
-pub(crate) fn statement(query: &str, analyze: bool, backend: source::Backend) -> String {
+pub(crate) fn statement(query: &str, analyze: bool, backend: database::Backend) -> String {
     let prefix = match (analyze, backend) {
-        (true, source::Backend::Mariadb) => ANALYZE_MARIADB,
+        (true, database::Backend::Mariadb) => ANALYZE_MARIADB,
         (true, _) => ANALYZE,
         (false, _) => PLAN,
     };

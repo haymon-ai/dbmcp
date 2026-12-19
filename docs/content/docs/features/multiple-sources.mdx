@@ -5,28 +5,28 @@ description: Serve several databases from one dbmcp process
 
 One <Dbmcp /> process can serve several databases. Each one is a **source**: it keeps its own backend, [read-only mode](/security/read-only), [privacy settings](/privacy) and [SSH tunnel](/features/ssh-tunnel), and the model reaches it through its own tools.
 
-Without `sources:`, <Dbmcp /> serves one source from the root `source`, `privacy` and `ssh` sections.
+Without `sources:`, <Dbmcp /> serves one source from the root `database`, `privacy` and `ssh` sections.
 
 ## Declaring sources
 
-List the sources under `sources:` in a [config file](/configuration/config-files), keyed by id. Each entry takes the `source`, `privacy` and `ssh` sections:
+List the sources under `sources:` in a [config file](/configuration/config-files), keyed by id. Each entry takes the `database`, `privacy` and `ssh` sections:
 
 ```yaml
 sources:
   shop:
-    source:
+    database:
       backend: mysql
       host: shop-db.internal
       user: reader
       password: ${SHOP_DB_PASSWORD}
-      database: shop
+      name: shop
   crm:
-    source:
+    database:
       backend: postgres
       host: 10.0.0.12
       user: crm_app
       password: ${CRM_DB_PASSWORD}
-      database: crm
+      name: crm
       readonly: false
     ssh:
       host: bastion.example.com
@@ -37,33 +37,33 @@ sources:
 - **Ids** are 1 to 32 characters of `a-z`, `0-9` and `-`, starting and ending with a letter or digit. `default` is an ordinary id. A bad id stops startup at its `file:line`.
 - **Order** is the order of the file: tools and server instructions list the sources in it.
 - **At least one** entry: `sources: {}` stops startup.
-- **The root is a template.** With `sources:`, the root `source`, `privacy` and `ssh` sections are never served on their own; they only fill the entries (see below).
+- **The root is a template.** With `sources:`, the root `database`, `privacy` and `ssh` sections are never served on their own; they only fill the entries (see below).
 - Entries are YAML only: no env var sets a value inside an entry. `transport`, `http`, `telemetry` and `log_level` stay at the root; inside an entry they are an error.
 
-Several config files layer per setting as usual: a later file can set `sources.crm.source.password` and keep everything else. A key under `sources:` declares its source even when its value is empty (`hr:` or `hr: {}`).
+Several config files layer per setting as usual: a later file can set `sources.crm.database.password` and keep everything else. A key under `sources:` declares its source even when its value is empty (`hr:` or `hr: {}`).
 
 ## Shared settings
 
-Every setting an entry leaves unset takes the root's value, from any layer: the root `source`, `privacy` and `ssh` sections, the `DBMCP_*` env vars, env files, and defaults. Put what every source shares at the root and what differs in the entries:
+Every setting an entry leaves unset takes the root's value, from any layer: the root `database`, `privacy` and `ssh` sections, the `DBMCP_*` env vars, env files, and defaults. Put what every source shares at the root and what differs in the entries:
 
 ```yaml
-source:
+database:
   user: reader          # every source connects as reader
 privacy:
   mode: rules           # and masks by its rules
 sources:
   shop:
-    source:
+    database:
       backend: mysql
-      database: shop
+      name: shop
   crm:
-    source:
+    database:
       backend: postgres
-      database: crm
+      name: crm
       user: crm_app     # crm alone connects as crm_app
 ```
 
-- **An entry value wins** over the root from any layer. An env var is a default, not a lock: `DBMCP_SOURCE_READONLY=true` does not override an entry's `readonly: false`.
+- **An entry value wins** over the root from any layer. An env var is a default, not a lock: `DBMCP_DB_READONLY=true` does not override an entry's `readonly: false`.
 - **No opt-out.** An entry cannot unset an inherited value: a `null` in an entry is a no-op, as everywhere else. Keep a setting out of the root when only some sources want it.
 - **Lists replace**: an entry's `privacy.categories` replaces the root's list.
 - **`privacy.rules` is one setting**: an entry that sets rules replaces the root's rules whole. Copy a root rule into the entry to keep it. See [column rules](/privacy/rules).
@@ -79,13 +79,13 @@ Write an entry's secrets as [`${VAR}`](/configuration/interpolation) and set the
 ```yaml
 sources:
   shop:
-    source:
+    database:
       password: ${SHOP_DB_PASSWORD}
     privacy:
       key: ${SHOP_PRIVACY_KEY}
 ```
 
-> **Warning**: root secrets fill every source that sets none of its own, also a source on another host. A `DBMCP_SOURCE_PASSWORD` or root `source.password` is sent to every database that sets no `password`; the same holds for `ssh.password`, `ssh.key` and `privacy.key`. Give each source its own secret when the sources do not share one.
+> **Warning**: root secrets fill every source that sets none of its own, also a source on another host. A `DBMCP_DB_PASSWORD` or root `database.password` is sent to every database that sets no `password`; the same holds for `ssh.password`, `ssh.key` and `privacy.key`. Give each source its own secret when the sources do not share one.
 
 An unset `privacy.key` draws one random key per process, shared by every source: the same value gets the same `hash` token in every source. A source with its own `privacy.key` gets its own tokens.
 
@@ -93,7 +93,7 @@ An unset `privacy.key` draws one random key per process, shared by every source:
 
 With one source, the tools keep their names: `read`, `objects`, `explain`, `write`.
 
-With two or more, every tool name starts with its source id and `_`, the first source included: `shop_read`, `shop_objects`, `crm_read`, `crm_write`. Each tool's title ends with ` (id)` and its description starts with the source and its backend. Each source offers only its own tools: `write` only on a writable source, the `database` parameter only on a source without a pinned `source.database`.
+With two or more, every tool name starts with its source id and `_`, the first source included: `shop_read`, `shop_objects`, `crm_read`, `crm_write`. Each tool's title ends with ` (id)` and its description starts with the source and its backend. Each source offers only its own tools: `write` only on a writable source, the `database` parameter only on a source without a pinned `database.name`.
 
 > **Warning**: adding a second source renames every tool. Allow rules and prompts that name a tool must follow: in Claude Code, `mcp__dbmcp__read` becomes `mcp__dbmcp__shop_read`. Allow `mcp__dbmcp__*` for every source, or `mcp__dbmcp__shop_*` for one.
 
