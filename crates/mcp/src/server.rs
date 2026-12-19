@@ -169,7 +169,7 @@ fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-/// Server instructions: the only mount's own, else [`Instructions`].
+/// Server instructions: the only mount's own, else shared rules and one line per mount.
 fn instructions(mounts: &[Route]) -> String {
     if let [only] = mounts {
         return only.source.instructions();
@@ -179,9 +179,6 @@ fn instructions(mounts: &[Route]) -> String {
         .expect("instructions template renders")
 }
 
-/// Instructions for two or more mounts: shared rules and one line per mount.
-///
-/// A rule about a mode is left out when no mount has that mode.
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
 struct Instructions<'a> {
