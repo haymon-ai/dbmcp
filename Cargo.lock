@@ -1090,6 +1090,7 @@ dependencies = [
  "dbmcp-source",
  "http",
  "rmcp",
+ "sailfish",
  "schemars",
  "serde",
  "serde_json",
