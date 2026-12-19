@@ -7,13 +7,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_sql::Connection;
 use dbmcp_sql::support::{Check, Report, Variant};
+use dbmcp_sql::{Connection, Dialect};
 use dbmcp_types::database;
 use moka::future::Cache;
 use secrecy::ExposeSecret;
+use sqlparser::ast::{Delete, Insert, Statement};
+use sqlparser::parser::Parser;
 use sqlx::ConnectOptions;
-use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlSslMode};
+use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlQueryResult, MySqlSslMode};
 use tracing::{debug, info};
 
 use crate::flavour::{self, BackendMismatch};
@@ -235,6 +237,37 @@ impl Connection for MysqlConnection {
 
     async fn kill(conn: &mut sqlx::MySqlConnection, id: u64) -> Result<(), sqlx::Error> {
         queries::session::kill(conn, id).await
+    }
+
+    /// Reports the rows a `RETURNING` write returned as its affected rows.
+    ///
+    /// Applies to `INSERT`, `REPLACE` and `DELETE … RETURNING`.
+    ///
+    /// `MariaDB` ends a result set without affected rows or insert id, so such
+    /// a statement reports no insert id. Other statements, and SQL whose
+    /// statements do not pair one to one with its results (a `CALL`,
+    /// unparsable SQL), report what the server sent.
+    fn counts(sql: &str, results: &[(MySqlQueryResult, u64)]) -> (u64, Option<u64>) {
+        let statements = Parser::parse_sql(Dialect::Mariadb.parser(), sql)
+            .ok()
+            .filter(|statements| statements.len() == results.len())
+            .unwrap_or_default();
+        let rows_affected = results
+            .iter()
+            .enumerate()
+            .map(|(index, (result, rows))| match statements.get(index) {
+                Some(
+                    Statement::Insert(Insert { returning: Some(_), .. })
+                    | Statement::Delete(Delete { returning: Some(_), .. }),
+                ) => *rows,
+                _ => result.rows_affected(),
+            })
+            .sum();
+        let last_insert_id = results
+            .iter()
+            .rev()
+            .find_map(|(result, _)| Some(result.last_insert_id()).filter(|id| *id != 0));
+        (rows_affected, last_insert_id)
     }
 
     /// Checks the session's `sql_mode` and client charset, see [`lexical`].

@@ -89,12 +89,12 @@ impl Connection for SqliteConnection {
     /// upsert that only updated. An `INSERT` after another statement reports
     /// its rowid only when it differs from that statement's. Unparsable SQL
     /// reports `0`.
-    fn counts(sql: &str, results: &[SqliteQueryResult]) -> (u64, Option<u64>) {
+    fn counts(sql: &str, results: &[(SqliteQueryResult, u64)]) -> (u64, Option<u64>) {
         let statements = Parser::parse_sql(Dialect::Sqlite.parser(), sql).unwrap_or_default();
         let mut rows_affected = 0;
         let mut last_insert_id = None;
         let mut before = None;
-        for (statement, result) in statements.iter().zip(results) {
+        for (statement, (result, _)) in statements.iter().zip(results) {
             let rowid = result.last_insert_rowid();
             match statement {
                 Statement::Insert(_) if result.rows_affected() > 0 => {
@@ -573,5 +573,13 @@ mod tests {
             .expect("insert returning");
         assert_eq!(rows, vec![serde_json::json!({"a": 7})]);
         assert_eq!((rows_affected, last_insert_id), (1, Some(1)));
+    }
+
+    #[tokio::test]
+    async fn execute_json_counts_update_and_delete_returning() {
+        let connection = memory_with_table().await;
+        counts(&connection, "INSERT INTO t (a) VALUES (1), (2)").await;
+        assert_eq!(counts(&connection, "UPDATE t SET a = 5 RETURNING id").await, (2, None));
+        assert_eq!(counts(&connection, "DELETE FROM t RETURNING id").await, (2, None));
     }
 }

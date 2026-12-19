@@ -254,10 +254,14 @@ where
                 let sql = query.0.clone();
                 let mut stream = conn.fetch_many(query);
                 let mut results = Vec::new();
+                let mut rows = 0;
                 while let Some(item) = stream.try_next().await? {
                     match item {
-                        Either::Left(result) => results.push(result),
-                        Either::Right(row) => sink(row.to_object()),
+                        Either::Left(result) => results.push((result, std::mem::take(&mut rows))),
+                        Either::Right(row) => {
+                            rows += 1;
+                            sink(row.to_object());
+                        }
                     }
                 }
                 Ok(Self::counts(sql.as_str(), &results))
@@ -285,10 +289,12 @@ where
         let mut stream = conn.fetch_many(query);
         let mut names = None;
         let mut results = Vec::new();
+        let mut rows = 0;
         while let Some(item) = stream.try_next().await? {
             match item {
-                Either::Left(result) => results.push(result),
+                Either::Left(result) => results.push((result, std::mem::take(&mut rows))),
                 Either::Right(row) => {
+                    rows += 1;
                     let (row_names, values): (Vec<String>, Vec<Value>) = row.to_entries().into_iter().unzip();
                     if names.is_none() {
                         first(&row, &row_names)?;
@@ -304,12 +310,13 @@ where
 
     /// Folds per-statement results of `sql` into affected rows and the last insert id.
     ///
+    /// Each result comes with the number of rows its statement returned.
     /// The default sums [`QueryResult::rows_affected`] and keeps the last
     /// [`QueryResult::last_insert_id`]. Backends whose results do not
     /// describe their own statement override it.
-    fn counts(_sql: &str, results: &[<Self::DB as sqlx::Database>::QueryResult]) -> (u64, Option<u64>) {
-        let rows_affected = results.iter().map(QueryResult::rows_affected).sum();
-        let last_insert_id = results.iter().rev().find_map(QueryResult::last_insert_id);
+    fn counts(_sql: &str, results: &[(<Self::DB as sqlx::Database>::QueryResult, u64)]) -> (u64, Option<u64>) {
+        let rows_affected = results.iter().map(|(result, _)| result.rows_affected()).sum();
+        let last_insert_id = results.iter().rev().find_map(|(result, _)| result.last_insert_id());
         (rows_affected, last_insert_id)
     }
 

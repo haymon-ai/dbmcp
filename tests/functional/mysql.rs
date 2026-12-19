@@ -5529,8 +5529,7 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
         .await
         .expect("cleanup");
     let response = response.expect("write_query");
-    // `rows_affected` is not asserted: MariaDB reports 0 for `… RETURNING`
-    // (known bug, out of scope here).
+    assert_eq!(response.rows_affected, 3);
     assert_eq!(response.rows.len(), 1);
     assert!(response.truncation.truncated);
     assert_eq!(response.truncation.rows_omitted, Some(2));
@@ -6506,7 +6505,7 @@ async fn column_rules_redact_returning_rows() {
                 .write(WriteRequest { query: query.into() }, None)
                 .await
                 .expect(query);
-            assert_eq!(response.rows.len(), 1, "{query}");
+            assert_eq!((response.rows.len(), response.rows_affected), (1, 1), "{query}");
             assert!(
                 is_email_token(&response.rows[0]["email"]),
                 "{query}: {}",
@@ -7024,6 +7023,36 @@ async fn write_query_returning_keys_follow_returning_order() {
         .await
         .expect("clean up");
     assert_eq!(keys(&response.rows[0]), ["name", "id", "email"]);
+}
+
+#[tokio::test]
+async fn write_query_returning_reports_rows_affected() {
+    if database_backend() != database::Backend::Mariadb {
+        eprintln!("skip: MySQL has no RETURNING");
+        return;
+    }
+    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
+    let write = async |query: &str| {
+        source
+            .write(WriteRequest { query: query.into() }, Some("app".into()))
+            .await
+            .expect(query)
+    };
+    let insert = write(
+        "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
+         RETURNING id",
+    )
+    .await;
+    let id = &insert.rows[0]["id"];
+    let replace = write(&format!(
+        "REPLACE INTO users (id, name, email) VALUES ({id}, 'Ret', 'returning1@test.com') RETURNING id"
+    ))
+    .await;
+    let delete = write("DELETE FROM users WHERE email LIKE 'returning_@test.com' RETURNING id").await;
+    // MariaDB reports no insert id for a statement that returns rows.
+    assert_eq!((insert.rows_affected, insert.last_insert_id), (2, None));
+    assert_eq!(replace.rows_affected, 1);
+    assert_eq!(delete.rows_affected, 2);
 }
 
 #[tokio::test]

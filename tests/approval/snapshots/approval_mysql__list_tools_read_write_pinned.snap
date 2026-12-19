@@ -260,7 +260,7 @@ expression: tools
   {
     "name": "write",
     "title": "Write",
-    "description": "Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or SHOW use `read`. For plans use `explain`.\n\nLimits:\n- One statement per call.\n- USE is refused.\n\nResults: `rowsAffected` (UPDATE counts matched rows, changed or not), `lastInsertId` for an AUTO_INCREMENT insert (the first id of a multi-row insert), and the rows of a RETURNING clause on MariaDB. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
+    "description": "Run one SQL statement that changes data or schema (INSERT, UPDATE, DELETE, CREATE, ALTER, DROP) and return the affected count.\n\nFor SELECT or SHOW use `read`. For plans use `explain`.\n\nLimits:\n- One statement per call.\n- USE is refused.\n\nResults: `rowsAffected` (UPDATE counts matched rows, changed or not), `lastInsertId` for an AUTO_INCREMENT insert (the first id of a multi-row insert; absent with RETURNING), and the rows of a RETURNING clause on MariaDB. No follow-up SELECT is needed to confirm the write. When `truncated` is true, follow `hint`.",
     "inputSchema": {
       "type": "object",
       "properties": {
