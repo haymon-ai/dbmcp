@@ -244,7 +244,7 @@ mod tests {
     use dbmcp_miniglob::Segment;
 
     use super::*;
-    use crate::{Cascade, CascadeAction, CatalogColumn, Family, Member, Process, Relation};
+    use crate::{Cascade, CascadeAction, CatalogColumn, Family, Member, Relation};
     use crate::{LineageClass, Unfit};
 
     /// A visible column with every write fact `true`.
@@ -468,12 +468,10 @@ mod tests {
     /// Plans `analyzed` under [`ruled`] and redacts one `PostgreSQL` plan holding a `Filter`.
     async fn explain_output(analyzed: &Analyzed) -> Vec<serde_json::Value> {
         let config = ruled();
-        let redactor = dbmcp_privacy::Redactor::from_config(
-            Some(&config),
-            &Process::from_configs([&config]).expect("process state"),
-        )
-        .expect("builds")
-        .expect("configured");
+        let redactor = dbmcp_privacy::Redactor::from_configs([Some(&config)])
+            .expect("builds")
+            .remove(0)
+            .expect("configured");
         let plan = serde_json::json!([{"Plan": {"Node Type": "Seq Scan", "Filter": "(b = 'x')"}}]);
         analyzed
             .plan(&config)

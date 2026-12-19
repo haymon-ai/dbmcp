@@ -59,12 +59,12 @@ impl Report {
 
     /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
-        let (class, id, problem) = match kind {
-            ErrorKind::Ssh { id, error } => ("SSH tunnel", id, ssh(error)),
-            ErrorKind::Privacy { id, error } => ("privacy", id, privacy(error, config)),
+        let (class, problem) = match kind {
+            ErrorKind::Ssh { id, error } => ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error))),
+            ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
             _ => return None,
         };
-        Some(Self::stated(class, format!("{}{problem}", named(id.as_deref()))))
+        Some(Self::stated(class, problem))
     }
 
     /// Renders the client's message, folding `home` and its canonical path to `~`.
@@ -135,7 +135,6 @@ fn privacy(error: &RedactorInitError, config: &Config) -> String {
             None => format!("NER model load failed; {SEE_LOG}"),
         },
         RedactorInitError::Rng(_) => format!("failed to generate a random privacy key; {SEE_LOG}"),
-        RedactorInitError::Unshared => error.to_string(),
     }
 }
 
@@ -283,7 +282,7 @@ mod tests {
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
-            let report = Report::init(&ErrorKind::Privacy { id: None, error }, config).expect("an init failure");
+            let report = Report::init(&ErrorKind::Privacy(error), config).expect("an init failure");
             assert_eq!(report.class, "privacy");
             report.problems.concat()
         };
@@ -308,17 +307,11 @@ mod tests {
             id: Some("crm".into()),
             error: Box::new(SshError::MissingCredentials),
         };
-        let privacy = ErrorKind::Privacy {
-            id: Some("crm".into()),
-            error: RedactorInitError::Unshared,
-        };
-        for (kind, cause) in [
-            (ssh, SshError::MissingCredentials.to_string()),
-            (privacy, RedactorInitError::Unshared.to_string()),
-        ] {
-            let report = Report::init(&kind, &config).expect("an init failure");
-            assert_eq!(report.problems, [format!("source `crm`: {cause}")]);
-        }
+        let report = Report::init(&ssh, &config).expect("an init failure");
+        assert_eq!(
+            report.problems,
+            [format!("source `crm`: {}", SshError::MissingCredentials)]
+        );
     }
 
     #[test]

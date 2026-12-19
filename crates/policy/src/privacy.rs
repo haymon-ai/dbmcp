@@ -1,14 +1,14 @@
 //! The privacy state a backend runs with, built once at startup.
 //!
-//! [`Privacy::from_config`] is the only fallible step.
+//! [`Privacy::from_configs`] is the only fallible step.
 
-use dbmcp_privacy::{Process, RedactionError, Redactor, RedactorInitError};
+use dbmcp_privacy::{RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
 use serde_json::Value;
 
 use crate::Ruled;
 
-/// The redactor and column rules of one process; the default (mode `none`) holds neither.
+/// The redactor and column rules of one source; the default (mode `none`) holds neither.
 #[derive(Clone, Default)]
 pub struct Privacy(State);
 
@@ -22,18 +22,33 @@ enum State {
 }
 
 impl Privacy {
-    /// Builds the redactor and keeps the section when it has column rules.
+    /// Builds every source's privacy from its section, in order, keeping a section with column rules.
+    ///
+    /// The redactors share one random key and load each NER model once
+    /// ([`Redactor::from_configs`]).
     ///
     /// # Errors
     ///
-    /// Returns the [`RedactorInitError`] of [`Redactor::from_config`]: startup
+    /// Returns the [`RedactorInitError`] of [`Redactor::from_configs`]: startup
     /// must abort, since the redactor never runs degraded.
-    pub fn from_config(config: Option<&privacy::Config>, process: &Process) -> Result<Self, RedactorInitError> {
-        Ok(Self(match (Redactor::from_config(config, process)?, config) {
-            (None, _) => State::Off,
-            (Some(redactor), Some(config)) if !config.rules.is_empty() => State::Ruled(redactor, config.clone()),
-            (Some(redactor), _) => State::Redact(redactor),
-        }))
+    pub fn from_configs<'a>(
+        configs: impl IntoIterator<Item = Option<&'a privacy::Config>>,
+    ) -> Result<Vec<Self>, RedactorInitError> {
+        let configs: Vec<Option<&privacy::Config>> = configs.into_iter().collect();
+        let redactors = Redactor::from_configs(configs.iter().copied())?;
+        Ok(redactors
+            .into_iter()
+            .zip(configs)
+            .map(|(redactor, config)| {
+                Self(match (redactor, config) {
+                    (None, _) => State::Off,
+                    (Some(redactor), Some(config)) if !config.rules.is_empty() => {
+                        State::Ruled(redactor, config.clone())
+                    }
+                    (Some(redactor), _) => State::Redact(redactor),
+                })
+            })
+            .collect())
     }
 
     /// Returns the column rules and their redactor when rules exist.
@@ -109,7 +124,7 @@ mod tests {
     use serde_json::json;
 
     use super::Privacy;
-    use crate::{Process, RedactorInitError};
+    use crate::RedactorInitError;
 
     /// One `mask` rule on `main.public.users.ssn`.
     fn ruled() -> privacy::Config {
@@ -130,7 +145,7 @@ mod tests {
     }
 
     fn build(config: Option<&privacy::Config>) -> Result<Privacy, RedactorInitError> {
-        Privacy::from_config(config, &Process::from_configs(config)?)
+        Ok(Privacy::from_configs([config])?.remove(0))
     }
 
     #[test]

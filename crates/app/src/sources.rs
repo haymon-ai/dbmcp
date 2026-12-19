@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
-use dbmcp_policy::{Privacy, Process};
+use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
@@ -24,16 +24,15 @@ use crate::error::ErrorKind;
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Privacy`] if the privacy state or a redactor cannot be
+/// Returns [`ErrorKind::Privacy`] if the shared privacy state cannot be
 /// built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
 pub(crate) async fn build(
     configured: &[Source],
 ) -> Result<(Vec<Mount>, Vec<TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
     let named = configured.len() > 1;
     let id = |source: &Source| named.then(|| source.id.as_str().into());
-    let process = Process::from_configs(configured.iter().filter_map(|source| source.privacy.as_ref()))
-        .map_err(|error| ErrorKind::Privacy { id: None, error })?;
-    let mut privacies = Vec::with_capacity(configured.len());
+    let privacies =
+        Privacy::from_configs(configured.iter().map(|source| source.privacy.as_ref())).map_err(ErrorKind::Privacy)?;
     for source in configured {
         if source.database.readonly {
             const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
@@ -43,9 +42,6 @@ pub(crate) async fn build(
                 info!("{READ_ONLY}");
             }
         }
-        let privacy = Privacy::from_config(source.privacy.as_ref(), &process)
-            .map_err(|error| ErrorKind::Privacy { id: id(source), error })?;
-        privacies.push(privacy);
     }
     let mut mounts = Vec::with_capacity(configured.len());
     let mut tunnels = Vec::new();
