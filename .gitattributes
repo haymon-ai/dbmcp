@@ -1,3 +1,6 @@
 # Key fixtures must keep LF endings on Windows checkouts.
 crates/ssh/testdata/** -text
 tests/ssh/** -text
+
+# Sailfish templates render verbatim; keep LF so instructions match on Windows.
+crates/*/templates/** text eol=lf
