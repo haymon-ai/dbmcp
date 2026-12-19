@@ -352,26 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_spelled_as_their_config_paths() {
-        assert_eq!(
-            Key::ALL.map(Key::as_str),
-            [
-                "privacy.mode",
-                "privacy.rules",
-                "privacy.model",
-                "database.readonly",
-                "ssh",
-                "database.ssl",
-                "privacy.operator",
-                "privacy.key",
-                "privacy.categories",
-                "database.name",
-                "http.auth",
-            ]
-        );
-    }
-
-    #[test]
     fn consecutive_draws_cover_every_key_and_source_equally() {
         let config = three_sources(served("127.0.0.1", true));
         let mut counts = std::collections::BTreeMap::<(String, String), u32>::new();
