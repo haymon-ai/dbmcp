@@ -28,7 +28,7 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// The shared privacy state failed to initialise (e.g. fail-closed NER model load).
+    /// Privacy failed to initialise (NER model load or random key).
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_policy::RedactorInitError),
 }

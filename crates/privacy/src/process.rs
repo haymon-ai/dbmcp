@@ -9,7 +9,7 @@ use secrecy::{ExposeSecret as _, SecretBox};
 use crate::RedactorInitError;
 use crate::redact::ner_model;
 
-/// The random `hash` key and the NER models every redactor of one process shares.
+/// The random key and NER models shared by one `Redactor::from_configs` call.
 #[derive(Debug)]
 pub(crate) struct Process {
     key: Option<SecretBox<[u8; privacy::Config::MIN_KEY_BYTES]>>,
@@ -17,24 +17,17 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Draws the random key and loads the NER models the redactors of `configs` need.
-    ///
-    /// The key is drawn when some config sets no `key`; each model path a
-    /// config runs is loaded once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RedactorInitError::Ner`] when a model fails to load, and
-    /// [`RedactorInitError::Rng`] when the random key cannot be drawn.
-    pub(crate) fn from_configs(configs: &[&privacy::Config]) -> Result<Self, RedactorInitError> {
-        let mut models: Vec<(PathBuf, Arc<dbmcp_ner::Model>)> = Vec::new();
-        for path in configs.iter().filter_map(|config| ner_model(config)) {
+    /// Draws the random key if some config has none, and loads each NER model path once.
+    pub(crate) fn from_configs(configs: &[Option<&privacy::Config>]) -> Result<Self, RedactorInitError> {
+        let configs = || configs.iter().flatten();
+        let mut models = Vec::new();
+        for path in configs().filter_map(|config| ner_model(config)) {
             if models.iter().all(|(loaded, _)| loaded != path) {
                 let model = crate::ner::load_model(path).map_err(|e| RedactorInitError::Ner(e.to_string()))?;
                 models.push((path.to_path_buf(), model));
             }
         }
-        let key = if configs.iter().any(|config| config.key.is_none()) {
+        let key = if configs().any(|config| config.key.is_none()) {
             Some(random_key()?)
         } else {
             None
@@ -42,11 +35,7 @@ impl Process {
         Ok(Self { key, models })
     }
 
-    /// Returns the model loaded from `path`.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the process was not built from a config running `path`.
+    /// The model loaded from `path`; panics unless built from a config running it.
     pub(crate) fn model(&self, path: &Path) -> &Arc<dbmcp_ner::Model> {
         self.models
             .iter()
@@ -55,11 +44,7 @@ impl Process {
             .expect("process built from this config")
     }
 
-    /// Returns the random key.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the process was not built from a config without a `key`.
+    /// The random key; panics unless built from a config without `key`.
     pub(crate) fn key(&self) -> &[u8] {
         self.key
             .as_ref()

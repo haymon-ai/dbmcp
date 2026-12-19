@@ -304,7 +304,7 @@ mod tests {
             key: Some(KEY.to_string().into()),
             ..privacy::Config::default()
         };
-        Redactor::from_configs([Some(&config)])
+        Redactor::from_configs(&[Some(&config)])
             .expect("builds")
             .remove(0)
             .expect("enabled")
@@ -318,7 +318,7 @@ mod tests {
             mode: privacy::Mode::Rules,
             ..privacy::Config::default()
         };
-        let redactor = Redactor::from_configs([Some(&config)])
+        let redactor = Redactor::from_configs(&[Some(&config)])
             .expect("builds")
             .remove(0)
             .expect("rules");

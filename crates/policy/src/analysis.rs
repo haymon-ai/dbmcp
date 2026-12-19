@@ -468,7 +468,7 @@ mod tests {
     /// Plans `analyzed` under [`ruled`] and redacts one `PostgreSQL` plan holding a `Filter`.
     async fn explain_output(analyzed: &Analyzed) -> Vec<serde_json::Value> {
         let config = ruled();
-        let redactor = dbmcp_privacy::Redactor::from_configs([Some(&config)])
+        let redactor = dbmcp_privacy::Redactor::from_configs(&[Some(&config)])
             .expect("builds")
             .remove(0)
             .expect("configured");

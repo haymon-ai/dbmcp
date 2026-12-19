@@ -139,29 +139,23 @@ impl Redactor {
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
     ///
-    /// The redactors share one process state: a config without `key` hashes
-    /// under one random key drawn for the call, and each NER model path is
-    /// loaded once. Column rules hash under a key derived from the `hash` key
-    /// for rules only, so their tokens never equal global detection's.
+    /// The redactors share one random key (for configs without `key`) and
+    /// load each NER model path once. Column rules hash under a key derived
+    /// from it, so their tokens never equal global detection's.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::Ner`] when a model fails to load, and
+    /// Returns [`RedactorInitError::Ner`] when a model fails to load, or
     /// [`RedactorInitError::Rng`] when the random key cannot be drawn.
-    /// Startup must abort: the redactor never runs degraded.
-    pub fn from_configs<'a>(
-        configs: impl IntoIterator<Item = Option<&'a privacy::Config>>,
-    ) -> Result<Vec<Option<Self>>, RedactorInitError> {
-        let configs: Vec<Option<&privacy::Config>> = configs.into_iter().collect();
-        let set: Vec<&privacy::Config> = configs.iter().copied().flatten().collect();
-        let process = Process::from_configs(&set)?;
+    pub fn from_configs(configs: &[Option<&privacy::Config>]) -> Result<Vec<Option<Self>>, RedactorInitError> {
+        let process = Process::from_configs(configs)?;
         Ok(configs
-            .into_iter()
+            .iter()
             .map(|cfg| cfg.map(|cfg| Self::with_process(cfg, &process)))
             .collect())
     }
 
-    /// Builds the redactor of `cfg` over `process`, which was built from `cfg`.
+    /// Builds `cfg`'s redactor; `process` must be built from `cfg`.
     fn with_process(cfg: &privacy::Config, process: &Process) -> Self {
         let key = match &cfg.key {
             Some(key) => key.expose_secret().as_bytes(),
@@ -650,7 +644,8 @@ mod tests {
 
     /// Builds the redactors of `cfgs` in one call, sharing one process state.
     fn build_all(cfgs: &[&privacy::Config]) -> Vec<Redactor> {
-        Redactor::from_configs(cfgs.iter().copied().map(Some))
+        let cfgs: Vec<_> = cfgs.iter().copied().map(Some).collect();
+        Redactor::from_configs(&cfgs)
             .expect("config ok")
             .into_iter()
             .map(|redactor| redactor.expect("redactor present"))
@@ -1274,7 +1269,7 @@ mod tests {
 
     #[test]
     fn from_config_disabled_is_none() {
-        assert!(Redactor::from_configs([None]).expect("ok").remove(0).is_none());
+        assert!(Redactor::from_configs(&[None]).expect("ok").remove(0).is_none());
     }
 
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -1449,7 +1444,7 @@ mod tests {
             model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
             ..privacy::Config::default()
         };
-        let err = Redactor::from_configs([Some(&cfg)]).expect_err("unreadable model must fail closed");
+        let err = Redactor::from_configs(&[Some(&cfg)]).expect_err("unreadable model must fail closed");
         assert_matches!(err, RedactorInitError::Ner(_));
     }
 
@@ -1471,7 +1466,7 @@ mod tests {
     }
 
     #[test]
-    fn every_model_path_loads() {
+    fn a_second_model_path_is_loaded_too() {
         let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
             eprintln!("PRIVACY_TEST_MODEL unset; skipping model path test");
             return;
@@ -1484,7 +1479,7 @@ mod tests {
             model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
             ..privacy::Config::default()
         };
-        let err = Redactor::from_configs([Some(&loaded), Some(&other)]).expect_err("second path loads too");
+        let err = Redactor::from_configs(&[Some(&loaded), Some(&other)]).expect_err("second path loads too");
         assert_matches!(err, RedactorInitError::Ner(_));
     }
 

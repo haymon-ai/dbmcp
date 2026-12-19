@@ -24,8 +24,7 @@ use crate::error::ErrorKind;
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Privacy`] if the shared privacy state cannot be
-/// built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
+/// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
 pub(crate) async fn build(
     configured: &[Source],
 ) -> Result<(Vec<Mount>, Vec<TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
@@ -33,7 +32,10 @@ pub(crate) async fn build(
     let id = |source: &Source| named.then(|| source.id.as_str().into());
     let privacies =
         Privacy::from_configs(configured.iter().map(|source| source.privacy.as_ref())).map_err(ErrorKind::Privacy)?;
-    for source in configured {
+    let mut mounts = Vec::with_capacity(configured.len());
+    let mut tunnels = Vec::new();
+    let mut checks = Vec::with_capacity(configured.len());
+    for (source, privacy) in configured.iter().zip(privacies) {
         if source.database.readonly {
             const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
             if named {
@@ -42,11 +44,6 @@ pub(crate) async fn build(
                 info!("{READ_ONLY}");
             }
         }
-    }
-    let mut mounts = Vec::with_capacity(configured.len());
-    let mut tunnels = Vec::new();
-    let mut checks = Vec::with_capacity(configured.len());
-    for (source, privacy) in configured.iter().zip(privacies) {
         let tunnel = match &source.ssh {
             None => None,
             Some(ssh) => Some(

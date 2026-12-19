@@ -83,7 +83,7 @@ fn bench_redact_shapes(c: &mut Criterion) {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    let redactor = Redactor::from_configs([Some(&config)])
+    let redactor = Redactor::from_configs(&[Some(&config)])
         .expect("replace needs no key or model")
         .remove(0)
         .expect("pii is enabled");

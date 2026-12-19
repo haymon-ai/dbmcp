@@ -78,7 +78,7 @@ fn redactor(operator: privacy::Operator) -> Redactor {
         key: Some(SecretString::from("0123456789abcdef0123456789abcdef".to_string())),
         ..privacy::Config::default()
     };
-    Redactor::from_configs([Some(&config)])
+    Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
         .remove(0)
         .expect("redaction enabled")

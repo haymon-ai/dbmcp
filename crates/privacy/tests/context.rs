@@ -180,7 +180,7 @@ async fn redact(column: &str, value: &str) -> String {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    let redactor = Redactor::from_configs([Some(&config)])
+    let redactor = Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
         .remove(0)
         .expect("redaction enabled");
@@ -229,7 +229,7 @@ fn replacer() -> Redactor {
         operator: privacy::Operator::Replace,
         ..privacy::Config::default()
     };
-    Redactor::from_configs([Some(&config)])
+    Redactor::from_configs(&[Some(&config)])
         .expect("redactor builds")
         .remove(0)
         .expect("redaction enabled")

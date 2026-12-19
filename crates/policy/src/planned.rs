@@ -213,7 +213,7 @@ mod tests {
 
     /// The redactor `config` builds.
     fn redactor(config: &privacy::Config) -> Redactor {
-        Redactor::from_configs([Some(config)])
+        Redactor::from_configs(&[Some(config)])
             .expect("builds")
             .remove(0)
             .expect("configured")

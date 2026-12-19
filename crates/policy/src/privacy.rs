@@ -22,20 +22,16 @@ enum State {
 }
 
 impl Privacy {
-    /// Builds every source's privacy from its section, in order, keeping a section with column rules.
-    ///
-    /// The redactors share one random key and load each NER model once
-    /// ([`Redactor::from_configs`]).
+    /// Builds every source's privacy, in order; a section with column rules is kept.
     ///
     /// # Errors
     ///
-    /// Returns the [`RedactorInitError`] of [`Redactor::from_configs`]: startup
-    /// must abort, since the redactor never runs degraded.
+    /// Returns the [`RedactorInitError`] of [`Redactor::from_configs`].
     pub fn from_configs<'a>(
         configs: impl IntoIterator<Item = Option<&'a privacy::Config>>,
     ) -> Result<Vec<Self>, RedactorInitError> {
         let configs: Vec<Option<&privacy::Config>> = configs.into_iter().collect();
-        let redactors = Redactor::from_configs(configs.iter().copied())?;
+        let redactors = Redactor::from_configs(&configs)?;
         Ok(redactors
             .into_iter()
             .zip(configs)
