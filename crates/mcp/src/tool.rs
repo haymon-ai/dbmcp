@@ -203,8 +203,7 @@ impl<S: Source> ToolManager<S> {
     ///
     /// Each text block of the tool's results, error messages included, is
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
-    /// is unchanged. Error messages pass through [`Source::redact`], except
-    /// refusals without appended context.
+    /// is unchanged. Error messages pass through [`Source::redact`].
     #[must_use]
     pub fn register<T, P>(self, mode: Mode) -> Self
     where
@@ -378,8 +377,7 @@ fn measure(result: &CallToolResult) -> (usize, bool) {
 ///
 /// A cancel while the tool runs ends the call as [`Outcome::Cancelled`]. A
 /// cancel while its error message is redacted keeps the tool's outcome and
-/// gate, and returns the cancel message. A refusal skips redaction unless an
-/// [`ErrorContext`] adds text to it.
+/// gate, and returns the cancel message.
 async fn call<S, T, P>(
     source: &S,
     params: P,
@@ -407,21 +405,18 @@ where
     };
     let outcome = outcome(&error);
     let gate = gate(&error, outcome).map(str::to_owned);
-    let message = match context.and_then(|context| (context.0)(outcome)) {
-        Some(context) => format!("{} ({context})", error.message),
-        // A refusal holds no database text: dbmcp's own words, the caller's SQL and catalog names.
-        None if outcome == Outcome::Refused => {
-            return (
-                outcome,
-                gate,
-                CallToolResult::error(vec![ContentBlock::text(error.message)]),
-            );
-        }
-        None => error.message.into_owned(),
+    let (message, redact) = match context.and_then(|context| (context.0)(outcome)) {
+        Some(context) => (format!("{} ({context})", error.message), true),
+        // Refusals hold no database text.
+        None => (error.message.into_owned(), outcome != Outcome::Refused),
     };
-    let text = tokio::select! {
-        redacted = source.redact(&message) => redacted,
-        () = cancel.cancelled() => CANCELLED.to_owned(),
+    let text = if redact {
+        tokio::select! {
+            redacted = source.redact(&message) => redacted,
+            () = cancel.cancelled() => CANCELLED.to_owned(),
+        }
+    } else {
+        message
     };
     (outcome, gate, CallToolResult::error(vec![ContentBlock::text(text)]))
 }

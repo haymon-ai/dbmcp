@@ -5,8 +5,7 @@
 pub enum ErrorKind {
     /// dbmcp refused the statement before or instead of running it.
     ///
-    /// The message holds no database text, only dbmcp's own words, the
-    /// caller's SQL, and catalog names; tool routing returns it unredacted.
+    /// The message holds no database text; tool routing returns it unredacted.
     Refused,
     /// The database reported an error, or its detail was withheld.
     DbError,
@@ -42,15 +41,13 @@ pub enum SqlError {
 
     /// Dangerous function (file access, large objects, sequences, extensions) blocked.
     ///
-    /// Holds the function name from the caller's SQL. Refused: it must hold no database
-    /// text, since tool routing returns it unredacted.
+    /// Holds the function name from the caller's SQL.
     #[error("Operation forbidden: {0}() is not allowed for security reasons")]
     DangerousFunctionBlocked(String),
 
     /// Name after a dot that PostgreSQL may run as a function call (attribute notation).
     ///
-    /// Holds the name from the caller's SQL. Refused: it must hold no database text,
-    /// since tool routing returns it unredacted.
+    /// Holds the name from the caller's SQL.
     #[error(
         "Operation forbidden: .{name} may call {name}() through attribute notation, which is not allowed \
          for security reasons. If {name} is a column, select it without a qualifier; if it is a field of a \
@@ -102,8 +99,7 @@ pub enum SqlError {
 
     /// A session setting makes the server read quotes or escapes unlike the parser.
     ///
-    /// Holds the setting, such as `sql_mode NO_BACKSLASH_ESCAPES is set`. Refused: it
-    /// must hold no database text, since tool routing returns it unredacted.
+    /// Holds the setting, such as `sql_mode NO_BACKSLASH_ESCAPES is set`.
     #[error(
         "Query blocked: {0}, so the server reads quotes and escapes differently from the validator; \
          turn the setting off for dbmcp's connections (server, database, or user default, or database.charset)"
@@ -129,8 +125,7 @@ pub enum SqlError {
     /// dbmcp's own parser rejected the SQL before any database saw it.
     ///
     /// Renders like [`SqlError::Query`]; only the classification differs. Holds
-    /// only dbmcp's parser message, never a database error: as a refusal, it is
-    /// returned unredacted. A database error is [`SqlError::Query`].
+    /// only dbmcp's parser message, never a database error.
     #[error("Database error: {0}")]
     Parse(String),
 
@@ -152,8 +147,7 @@ impl SqlError {
     #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         match self {
-            // Tool routing returns refusals unredacted: a variant belongs here only
-            // when its text holds no database text.
+            // Refusals skip redaction: list a variant here only if its text holds no database text.
             Self::ReadonlyViolation
             | Self::LoadFileBlocked
             | Self::DangerousFunctionBlocked(_)

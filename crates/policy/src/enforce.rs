@@ -45,7 +45,7 @@ pub struct RuleBlocked {
 impl RuleBlocked {
     /// Blocks a statement for `reason` at `gate`.
     ///
-    /// `reason` must hold no database text: as a refusal, it is returned unredacted.
+    /// `reason` must hold no database text (refusals are not redacted).
     #[must_use]
     pub fn new(reason: impl Into<String>, gate: Gate) -> Self {
         Self {
