@@ -2,6 +2,40 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.26.0](https://github.com/haymon-ai/dbmcp/compare/6cfb4ff4350c417af0e76e794dea01d7ebe72d3f..v0.26.0) - 2026-12-19
+
+#### 💥 Breaking Changes
+- (**privacy**) `dbmcp_privacy::recognizers`, `validators` and `pattern` are private. `Recognizer` moves to `dbmcp_privacy::Recognizer` and keeps only its reads (`name`, `supported_entities`, `category`, `context`, `analyze`); its builder, `RecognizerError` and `Pattern::regex` are gone from the public interface. - ([add13a3](https://github.com/haymon-ai/dbmcp/commit/add13a33da2f292fd9acef0a0207418099b3678f))
+#### 🚀 Features
+- (**config**) rename source back to database (#687) - ([b9513c4](https://github.com/haymon-ai/dbmcp/commit/b9513c4c6d06cf59866d05704b9c0bbd3ab5e8a3)) - [@athopen](https://github.com/athopen)
+- (**config**) serve several sources from one process (#684) - ([faf6712](https://github.com/haymon-ai/dbmcp/commit/faf671254b73038adefc9d8d095dbac9b5e3cc0e)) - [@athopen](https://github.com/athopen)
+- (**helm**) document and test several sources (#685) - ([5cac7d5](https://github.com/haymon-ai/dbmcp/commit/5cac7d53e1c29c4d6cbccd4ba47574a68f881e63)) - [@athopen](https://github.com/athopen)
+- (**mcp**) prefix tool names and merge instructions across sources (#677) - ([9c005a4](https://github.com/haymon-ai/dbmcp/commit/9c005a4ba4be487245ab7cf04396bcd6b100a6f6)) - [@athopen](https://github.com/athopen)
+- (**plugin**) add sources in setup and rules per source in privacy (#686) - ([e368e29](https://github.com/haymon-ai/dbmcp/commit/e368e29881bcab3fe1241b1f01897cbe8ad3c711)) - [@athopen](https://github.com/athopen)
+- (**telemetry**) move db.system.name onto points and count sources (#683) - ([db10e40](https://github.com/haymon-ai/dbmcp/commit/db10e40120f240c0d86335bd9a986c1d773165f1)) - [@athopen](https://github.com/athopen)
+#### 🐛 Bug Fixes
+- (**mcp**) return refusal messages without redaction (#696) - ([888e311](https://github.com/haymon-ai/dbmcp/commit/888e311a97b963def63791644bb409a76df36316)) - [@athopen](https://github.com/athopen)
+- (**mysql**) count the rows a RETURNING write returned on MariaDB (#694) - ([3eb2c63](https://github.com/haymon-ai/dbmcp/commit/3eb2c63ab44d60264914639313478e0259d2fa9a)) - [@athopen](https://github.com/athopen)
+- (**plugin**) add a rule for every source to entries with their own rules (#690) - ([eaa3d99](https://github.com/haymon-ai/dbmcp/commit/eaa3d999a3581157fc3378971df172903b88da4b)) - [@athopen](https://github.com/athopen)
+- (**privacy**) detect national phone numbers next to a phone keyword (#675) - ([0295971](https://github.com/haymon-ai/dbmcp/commit/029597142504d1170978531d0d42682e6204ea93)) - [@athopen](https://github.com/athopen)
+#### 📚 Documentation
+- regenerate the privacy GIF with the read tool (#688) - ([5a53bab](https://github.com/haymon-ai/dbmcp/commit/5a53bab5185e61e9dd46598d2bdecca768f01c72)) - [@athopen](https://github.com/athopen)
+#### 🚜 Refactoring
+- (**app**) build, probe and shut down every configured source (#680) - ([74e3df2](https://github.com/haymon-ai/dbmcp/commit/74e3df2d2baca664d03f9a84c35abd69d3302b1d)) - [@athopen](https://github.com/athopen)
+- (**app**) build the configured source in its own module (#672) - ([5b29e97](https://github.com/haymon-ai/dbmcp/commit/5b29e97009d1e1f1c6e6e836fdc79bc3ddf0d68b)) - [@athopen](https://github.com/athopen)
+- (**mcp**) render merged server instructions from a template (#695) - ([2f1a583](https://github.com/haymon-ai/dbmcp/commit/2f1a5838bbcc132f8314e5243a21f3e8cdad4fb5)) - [@athopen](https://github.com/athopen)
+- (**mcp**) front the source with a non-generic Server and Mount (#676) - ([3bc94b4](https://github.com/haymon-ai/dbmcp/commit/3bc94b4f000a3b8bfb384cc871ea994bb05c98d4)) - [@athopen](https://github.com/athopen)
+- (**privacy**) build every source's privacy in one call (#697) - ([825d0ae](https://github.com/haymon-ai/dbmcp/commit/825d0ae9c7237d0020f8a923acc8d324f0ca2b00)) - [@athopen](https://github.com/athopen)
+- (**privacy**) draw one random key and load the NER model once per process (#679) - ([36b59f2](https://github.com/haymon-ai/dbmcp/commit/36b59f2da85fc82ee6f3afe4a5519515d80ec11e)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**privacy**) make the recognizer catalog private (#678) - ([add13a3](https://github.com/haymon-ai/dbmcp/commit/add13a33da2f292fd9acef0a0207418099b3678f)) - [@athopen](https://github.com/athopen)
+- (**sql**) settle the version check per source (#682) - ([472b079](https://github.com/haymon-ai/dbmcp/commit/472b079b0127aef3d9499ac5509b049ba7610c15)) - [@athopen](https://github.com/athopen)
+- (**types**) fold rule lookup names inside Rules (#689) - ([56dc061](https://github.com/haymon-ai/dbmcp/commit/56dc0615c8a25dd862516532366292aab7a274cf)) - [@athopen](https://github.com/athopen)
+- hold the sources in a list (#674) - ([4910a62](https://github.com/haymon-ai/dbmcp/commit/4910a62315a8fe2a1d1d6c8cc33a85ba4ab85df6)) - [@athopen](https://github.com/athopen)
+- drop the unused Source::mode (#671) - ([7f0081b](https://github.com/haymon-ai/dbmcp/commit/7f0081b1c91ad4f94b964936386ce0b38bb6956c)) - [@athopen](https://github.com/athopen)
+- drop the RuleBlocked conversion into ToolError (#669) - ([6cfb4ff](https://github.com/haymon-ai/dbmcp/commit/6cfb4ff4350c417af0e76e794dea01d7ebe72d3f)) - [@athopen](https://github.com/athopen)
+
+- - -
+
 ## [v0.25.0](https://github.com/haymon-ai/dbmcp/compare/a581db2f286f0915477ef226a6c2ab6776c2b956..v0.25.0) - 2026-12-16
 
 #### 💥 Breaking Changes
