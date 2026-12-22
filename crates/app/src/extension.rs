@@ -44,19 +44,16 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
-    /// The JSON Schema of the root sections [`Extension::Config`] owns.
     fn schema(&self) -> serde_json::Value;
 
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    /// Passes the sections kept by [`Plugged::check`] to [`Extension::init`].
     fn init(&mut self, global: &Arc<Config>) -> Result<(), String>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
 }
 
-/// Boxes `extension` for the app.
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
         extension,

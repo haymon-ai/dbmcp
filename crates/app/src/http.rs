@@ -95,8 +95,7 @@ pub(crate) async fn serve(
 /// [`probe`] routes sit beside the MCP service, outside bearer auth and
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
-/// are answered without authentication. `extensions` wrap `/mcp` (see
-/// [`Extension::route`](crate::Extension::route)).
+/// are answered without authentication.
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,
@@ -229,12 +228,8 @@ mod tests {
         router_with(origins, None, &[]).await
     }
 
-    async fn router_with_token() -> axum::Router {
-        router_with_extensions(&[]).await
-    }
-
     /// A router with the default origins and [`TEST_TOKEN`].
-    async fn router_with_extensions(extensions: &[Box<dyn Plugged>]) -> axum::Router {
+    async fn router_with_token(extensions: &[Box<dyn Plugged>]) -> axum::Router {
         router_with(
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
@@ -449,7 +444,7 @@ mod tests {
     }
 
     async fn assert_unauthorized(request: Request<Body>) {
-        let response = router_with_token().await.oneshot(request).await.expect("oneshot");
+        let response = router_with_token(&[]).await.oneshot(request).await.expect("oneshot");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
@@ -496,7 +491,7 @@ mod tests {
                 .header(header::AUTHORIZATION, format!("{scheme} {TEST_TOKEN}"))
                 .body(Body::from(INITIALIZE))
                 .expect("build request");
-            let (status, body) = send(router_with_token().await, request).await;
+            let (status, body) = send(router_with_token(&[]).await, request).await;
             assert_eq!(status, StatusCode::OK, "scheme={scheme} body={body}");
         }
     }
@@ -512,14 +507,14 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream")
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let (status, body) = send(router_with_token().await, request).await;
+        let (status, body) = send(router_with_token(&[]).await, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
         assert_eq!(body, "Forbidden: Host header is not allowed");
     }
 
     #[tokio::test]
     async fn token_cors_preflight_skips_auth() {
-        let response = router_with_token()
+        let response = router_with_token(&[])
             .await
             .oneshot(preflight("http://localhost"))
             .await
@@ -538,7 +533,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_200_without_token() {
-        let (status, body) = send(router_with_token().await, probe("/healthz", "localhost")).await;
+        let (status, body) = send(router_with_token(&[]).await, probe("/healthz", "localhost")).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
         assert_eq!(body, "ok");
     }
@@ -546,12 +541,11 @@ mod tests {
     #[tokio::test]
     async fn probes_skip_host_validation() {
         for uri in ["/healthz", "/readyz"] {
-            let (status, body) = send(router_with_token().await, probe(uri, "evil.example")).await;
+            let (status, body) = send(router_with_token(&[]).await, probe(uri, "evil.example")).await;
             assert_eq!(status, StatusCode::OK, "uri={uri} body={body}");
         }
     }
 
-    /// Serves `/metadata` beside `/mcp`.
     #[derive(Debug)]
     struct Metadata;
 
@@ -565,14 +559,13 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_skips_the_bearer_check() {
-        let router = router_with_extensions(&[plug(Metadata)]).await;
+        let router = router_with_token(&[plug(Metadata)]).await;
 
         let (status, body) = send(router, probe("/metadata", "localhost")).await;
 
         assert_eq!((status, body.as_str()), (StatusCode::OK, "metadata"));
     }
 
-    /// Appends its name to `x-order` on every `/mcp` response.
     #[derive(Debug)]
     struct Tag(&'static str);
 
@@ -594,7 +587,7 @@ mod tests {
 
     #[tokio::test]
     async fn extensions_wrap_the_bearer_check_last_plugged_outermost() {
-        let router = router_with_extensions(&[plug(Tag("first")), plug(Tag("second"))]).await;
+        let router = router_with_token(&[plug(Tag("first")), plug(Tag("second"))]).await;
 
         let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let response = router.clone().oneshot(request).await.expect("oneshot");

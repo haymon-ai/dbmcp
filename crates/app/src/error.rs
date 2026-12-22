@@ -28,15 +28,14 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// An extension refused its sections or its start; `problems` are value-free.
+    /// An extension refused its sections (`invalid settings`) or its `init`
+    /// (`extension`); `problems` are value-free, and `transport` and the load
+    /// `warnings` feed the failed-start answer.
     #[error("{class}: {}", problems.join("; "))]
     Extension {
-        /// `invalid settings` for refused sections, `extension` for a refused `init`.
         class: &'static str,
         problems: Vec<String>,
-        /// For the failed-start answer.
         transport: dbmcp_types::Transport,
-        /// The load warnings, for the failed-start answer.
         warnings: Vec<String>,
     },
 

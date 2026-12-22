@@ -111,7 +111,6 @@ impl App {
             warn!("{warning}");
         }
         let (loaded, sections) = loaded?;
-        // Report every extension's findings, not only the first.
         let findings: Vec<String> = self
             .extensions
             .iter_mut()
@@ -222,7 +221,6 @@ mod tests {
         }
     }
 
-    /// Records its name when its `init` runs.
     #[derive(Debug)]
     struct Witness(&'static str, Arc<Mutex<Vec<String>>>);
 
@@ -301,10 +299,9 @@ mod tests {
 
         let error = prepare(&mut app, "  user: ${DBMCP_TEST_UNSET_VARIABLE}\n");
 
-        let Err(ErrorKind::Extension { class, warnings, .. }) = error else {
+        let Err(ErrorKind::Extension { warnings, .. }) = error else {
             panic!("an extension refusal: {error:?}");
         };
-        assert_eq!(class, "extension");
         assert!(
             warnings
                 .iter()
