@@ -10,7 +10,7 @@ use tracing::warn;
 
 use crate::answer::{self, Answer};
 use crate::error::ErrorKind;
-use crate::extension::{Extension, Plugged};
+use crate::extension::{self, Extension, Plugged};
 use crate::{lifecycle, logging};
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -37,7 +37,7 @@ pub struct App {
     #[builder(start_fn)]
     pub(crate) version: &'static str,
 
-    /// The extensions in plug-in order; none for the dbmcp binary.
+    /// In plug-in order.
     #[builder(field)]
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
@@ -49,12 +49,9 @@ pub struct App {
 }
 
 impl<S: builder::State> AppBuilder<S> {
-    /// Plugs `extension` into the process; call it once per extension.
-    ///
-    /// The extension owns root sections of the config files and gets them
-    /// once the config is loaded. Extensions are initialised in plug-in order.
+    /// Plugs in `extension`; call it once per extension.
     pub fn extension(mut self, extension: impl Extension) -> Self {
-        self.extensions.push(Box::new(extension));
+        self.extensions.push(extension::plug(extension));
         self
     }
 }
@@ -94,15 +91,13 @@ impl App {
         }
     }
 
-    /// Prepares the process, then serves.
     async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
         let config = self.prepare(options)?;
         lifecycle::serve(&self, &config).await
     }
 
-    /// Loads the config with every extension's sections, starts tracing, then
-    /// initialises the extensions.
-    fn prepare(&mut self, options: &LoadOptions) -> Result<Config, ErrorKind> {
+    /// Loads the config, starts tracing, then checks and initialises the extensions.
+    fn prepare(&mut self, options: &LoadOptions) -> Result<Arc<Config>, ErrorKind> {
         let fragments: Vec<_> = self.extensions.iter().map(|extension| extension.fragment()).collect();
         let loaded = load_with(options, &fragments);
         // The log level is a setting, so logging starts once loading is done;
@@ -116,10 +111,10 @@ impl App {
             warn!("{warning}");
         }
         let (loaded, sections) = loaded?;
-        // Every extension's findings at once, as the loader reports every setting.
+        // Report every extension's findings, not only the first.
         let findings: Vec<String> = self
             .extensions
-            .iter()
+            .iter_mut()
             .filter_map(|extension| extension.check(&sections).err())
             .collect();
         let transport = loaded.config.transport;
@@ -127,11 +122,11 @@ impl App {
         if !findings.is_empty() {
             return Err(refused(findings.join("; ")));
         }
-        let server = Arc::new(loaded.config);
+        let global = Arc::new(loaded.config);
         for extension in &mut self.extensions {
-            extension.init(&server, &sections).map_err(refused)?;
+            extension.init(&global).map_err(refused)?;
         }
-        Ok(Arc::unwrap_or_clone(server))
+        Ok(global)
     }
 }
 
@@ -182,7 +177,6 @@ mod tests {
         }
     }
 
-    /// Never reached when [`Farewell`] is refused.
     #[derive(Debug)]
     struct Parting;
 
@@ -190,7 +184,6 @@ mod tests {
         type Config = Farewell;
     }
 
-    /// Records the greeting text its `init` gets.
     #[derive(Debug, Default)]
     struct Greeter {
         seen: Arc<Mutex<Vec<String>>>,
@@ -210,7 +203,6 @@ mod tests {
         }
     }
 
-    /// Owns no sections and refuses to start.
     #[derive(Debug)]
     struct Refuser;
 
@@ -222,23 +214,21 @@ mod tests {
         }
     }
 
-    /// Owns no sections; records that its `init` ran.
+    /// Records its name when its `init` runs.
     #[derive(Debug)]
-    struct Witness {
-        seen: Arc<Mutex<Vec<String>>>,
-    }
+    struct Witness(&'static str, Arc<Mutex<Vec<String>>>);
 
     impl Extension for Witness {
         type Config = ();
 
         fn init(&mut self, _: ExtensionInit<()>) -> Result<(), String> {
-            self.seen.lock().expect("lock").push("witness".to_owned());
+            self.1.lock().expect("lock").push(self.0.to_owned());
             Ok(())
         }
     }
 
-    /// Prepares `app` from one config file holding `yaml` beside an in-memory SQLite source.
-    fn prepare(app: &mut App, yaml: &str) -> Result<Config, ErrorKind> {
+    /// Prepares `app` from `yaml` beside an in-memory SQLite source.
+    fn prepare(app: &mut App, yaml: &str) -> Result<Arc<Config>, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
@@ -284,20 +274,16 @@ mod tests {
 
     #[test]
     fn a_refused_init_fails_the_start_in_plug_in_order() {
-        let before = Greeter::default();
-        let after = Witness {
-            seen: Arc::clone(&before.seen),
-        };
-        let seen = Arc::clone(&before.seen);
-        let mut app = app().extension(before).extension(Refuser).extension(after).build();
+        let seen = Arc::default();
+        let mut app = app()
+            .extension(Witness("first", Arc::clone(&seen)))
+            .extension(Refuser)
+            .extension(Witness("last", Arc::clone(&seen)))
+            .build();
 
-        let error = prepare(&mut app, "greeting:\n  text: hello\n").expect_err("refused");
+        let error = prepare(&mut app, "").expect_err("refused");
 
         assert_eq!(error.to_string(), "extension: refuser: needs the http transport");
-        assert_eq!(
-            *seen.lock().expect("lock"),
-            ["hello"],
-            "only the extension plugged in first initialises"
-        );
+        assert_eq!(*seen.lock().expect("lock"), ["first"]);
     }
 }

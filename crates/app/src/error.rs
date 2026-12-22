@@ -28,11 +28,11 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// An extension refused its sections; the reason is its own, value-free.
+    /// An extension refused to start; `reason` is value-free.
     #[error("extension: {reason}")]
     Extension {
         reason: String,
-        /// The transport the loaded config selects.
+        /// For the failed-start answer.
         transport: dbmcp_types::Transport,
     },
 

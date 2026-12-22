@@ -95,8 +95,8 @@ pub(crate) async fn serve(
 /// [`probe`] routes sit beside the MCP service, outside bearer auth and
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
-/// are answered without authentication. `extensions` wrap `/mcp` in plug-in
-/// order outside the bearer check and may add routes beside it.
+/// are answered without authentication. `extensions` wrap `/mcp` (see
+/// [`Extension::route`](crate::Extension::route)).
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,
@@ -120,7 +120,7 @@ fn build_http_router(
         ));
     }
     for extension in extensions {
-        mcp = extension.layer(mcp);
+        mcp = extension.route(mcp);
     }
     probes.merge(mcp).layer(build_cors_layer(http_config))
 }
@@ -212,6 +212,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::Extension;
+    use crate::extension::plug;
     use crate::metrics::Metrics;
 
     fn sqlite_memory_db_config() -> database::Config {
@@ -225,18 +226,24 @@ mod tests {
     const TEST_TOKEN: &str = "test-token-123";
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
-        router_with(origins, None).await
+        router_with(origins, None, &[]).await
     }
 
     async fn router_with_token() -> axum::Router {
-        router_with(http::Config::default_allowed_origins(), Some(TEST_TOKEN.into())).await
+        router_with_extensions(&[]).await
     }
 
-    async fn router_with(origins: Vec<String>, auth_token: Option<String>) -> axum::Router {
-        router_with_extensions(origins, auth_token, &[]).await
+    /// A router with the default origins and [`TEST_TOKEN`].
+    async fn router_with_extensions(extensions: &[Box<dyn Plugged>]) -> axum::Router {
+        router_with(
+            http::Config::default_allowed_origins(),
+            Some(TEST_TOKEN.into()),
+            extensions,
+        )
+        .await
     }
 
-    async fn router_with_extensions(
+    async fn router_with(
         origins: Vec<String>,
         auth_token: Option<String>,
         extensions: &[Box<dyn Plugged>],
@@ -558,13 +565,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_skips_the_bearer_check() {
-        let extensions: [Box<dyn Plugged>; 1] = [Box::new(Metadata)];
-        let router = router_with_extensions(
-            http::Config::default_allowed_origins(),
-            Some(TEST_TOKEN.into()),
-            &extensions,
-        )
-        .await;
+        let router = router_with_extensions(&[plug(Metadata)]).await;
 
         let (status, body) = send(router, probe("/metadata", "localhost")).await;
 
@@ -593,13 +594,7 @@ mod tests {
 
     #[tokio::test]
     async fn extensions_wrap_the_bearer_check_last_plugged_outermost() {
-        let extensions: [Box<dyn Plugged>; 2] = [Box::new(Tag("first")), Box::new(Tag("second"))];
-        let router = router_with_extensions(
-            http::Config::default_allowed_origins(),
-            Some(TEST_TOKEN.into()),
-            &extensions,
-        )
-        .await;
+        let router = router_with_extensions(&[plug(Tag("first")), plug(Tag("second"))]).await;
 
         let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let response = router.clone().oneshot(request).await.expect("oneshot");

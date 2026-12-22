@@ -38,8 +38,7 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for a config load failure or an extension's refusal;
-    /// `None` for any other error.
+    /// Builds the report for a config or extension failure; `None` otherwise.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
         match kind {
             ErrorKind::Config(error) => Some(Self {
