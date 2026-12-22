@@ -2,12 +2,13 @@
 //!
 //! The schema is hand-written in `assets/dbmcp.schema.json` and embedded in
 //! the binary. Editors use all of it; the loader uses only its structure.
-//! [`validate`] strips the value keywords (`type`, `enum`, `minimum`,
+//! [`compile`] strips the value keywords (`type`, `enum`, `minimum`,
 //! `maximum`, `minLength`, `items`, `additionalProperties`, `propertyNames`)
 //! from every setting, then checks the file's keys and
 //! the shape of the root and each section, `sources:` entries included.
 //! Setting values are checked by their [`Kind`] instead, entry ids by the loader. Errors are rendered here, value-free; `boon`'s own
-//! messages echo values and are never shown.
+//! messages echo values and are never shown. A caller's sections
+//! ([`crate::sections`]) keep their value keywords.
 //!
 //! [`Kind`]: crate::registry::Kind
 
@@ -45,37 +46,97 @@ const VALUE_KEYWORDS: [&str; 8] = [
     "propertyNames",
 ];
 
-/// Validates the structure of the config file at `file` against the config schema.
+/// Validates the structure of the config file at `file` against `schema`.
 ///
 /// Returns one error per unknown key, at the key, and per root or section
 /// that is not a mapping or null, or carries an unsupported YAML tag, at its
-/// value. Tags on settings are rejected by their [`Kind`] instead. Empty when
-/// valid.
-///
-/// # Panics
-///
-/// Panics when the embedded schema does not compile, which its tests rule out.
-pub(crate) fn validate(root: &SpannedNode, file: &Path) -> Vec<InputError> {
-    let (schemas, index) = &*COMPILED;
+/// value. Tags on settings are rejected by their [`Kind`] instead; tags in a
+/// caller's sections here. Empty when valid.
+pub(crate) fn validate(root: &SpannedNode, file: &Path, schema: &Compiled) -> Vec<InputError> {
     let mut errors = Vec::new();
-    if let Err(error) = schemas.validate(&to_json(&root.value), *index) {
+    if let Err(error) = schema.schemas.validate(&to_json(&root.value), schema.index) {
         collect(&error, root, file, &mut errors);
+    }
+    if let Node::Map(entries) = &root.value {
+        for section in &schema.sections {
+            if let Some((_, node)) = entries.get(section.as_str()) {
+                tagged(node, section.clone(), file, &mut errors);
+            }
+        }
     }
     errors
 }
 
-/// The embedded schema without its value keywords, compiled on first use.
-static COMPILED: LazyLock<(Schemas, SchemaIndex)> = LazyLock::new(compile);
+/// Reports tagged values inside a caller's section, unless the schema already did.
+///
+/// The schema sees a tagged value as its tag, which a string field accepts.
+fn tagged(node: &SpannedNode, path: String, file: &Path, errors: &mut Vec<InputError>) {
+    match &node.value {
+        Node::Unsupported(tag) if !errors.iter().any(|error| error.path == path) => {
+            errors.push(file_error(file, node.referenced, path, unsupported_tag(tag)));
+        }
+        Node::Map(entries) => {
+            for (key, (_, child)) in entries {
+                tagged(child, format!("{path}.{key}"), file, errors);
+            }
+        }
+        Node::Seq(items) => {
+            for (index, item) in items.iter().enumerate() {
+                tagged(item, format!("{path}.{index}"), file, errors);
+            }
+        }
+        _ => {}
+    }
+}
 
-/// Compiles the embedded schema without its value keywords.
-fn compile() -> (Schemas, SchemaIndex) {
+/// An error at `location` in `file`.
+fn file_error(file: &Path, location: serde_saphyr::Location, path: String, reason: String) -> InputError {
+    InputError {
+        from: Source::File {
+            path: file.to_path_buf(),
+            line: location.line(),
+            column: location.column(),
+        },
+        path,
+        reason,
+    }
+}
+
+/// The config schema compiled for validation, with a caller's root sections.
+pub(crate) struct Compiled {
+    schemas: Schemas,
+    index: SchemaIndex,
+    /// The caller's root sections; empty for the dbmcp schema alone.
+    pub(crate) sections: Vec<String>,
+}
+
+/// The dbmcp schema alone, compiled on first use.
+pub(crate) static CORE: LazyLock<Compiled> = LazyLock::new(|| compile(&Map::new()));
+
+/// Compiles the embedded schema without its value keywords, plus `sections`.
+///
+/// `sections` are a caller's root properties, value keywords kept.
+///
+/// # Panics
+///
+/// Panics when a section shadows a dbmcp section.
+pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
     let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
     strip_values(&mut document);
+    let properties = document["properties"].as_object_mut().expect("root properties");
+    for (key, property) in sections {
+        assert!(!properties.contains_key(key), "section {key} shadows a dbmcp section");
+        properties.insert(key.clone(), property.clone());
+    }
     let mut compiler = Compiler::new();
     compiler.add_resource(URL, document).expect("schema URL is absolute");
     let mut schemas = Schemas::new();
-    let index = compiler.compile(URL, &mut schemas).expect("embedded schema compiles");
-    (schemas, index)
+    let index = compiler.compile(URL, &mut schemas).expect("config schema compiles");
+    Compiled {
+        schemas,
+        index,
+        sections: sections.keys().cloned().collect(),
+    }
 }
 
 /// Removes [`VALUE_KEYWORDS`] from every leaf property: one without `properties`.
@@ -103,20 +164,15 @@ fn strip_values(schema: &mut Value) {
     }
 }
 
-/// Converts the YAML tree to JSON for validation.
-///
-/// Only the shape of the root and sections is checked, so any number
-/// stands in for a float; errors name the YAML node's own type. An
-/// unsupported tagged node stands in as its tag, which no root or section
-/// accepts; [`reason`] reports the tag.
-fn to_json(node: &Node) -> Value {
+/// Converts the YAML tree to JSON; an unsupported tag stands in as its tag text.
+pub(crate) fn to_json(node: &Node) -> Value {
     match node {
         Node::Null => Value::Null,
         Node::Unsupported(tag) => Value::String(tag.clone()),
         Node::Bool(value) => Value::Bool(*value),
         Node::Int(value) => Value::from(*value),
         Node::UInt(value) => Value::from(*value),
-        Node::Float(_) => Value::from(0),
+        Node::Float(value) => Value::from(*value),
         Node::Str(value) => Value::String(value.clone()),
         Node::Seq(items) => Value::Array(items.iter().map(|item| to_json(&item.value)).collect()),
         Node::Map(entries) => Value::Object(
@@ -137,34 +193,36 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
         return;
     }
     let mut node = root;
-    let mut keys = Vec::new();
+    let mut owned: Vec<String> = Vec::new();
     for token in &error.instance_location.tokens {
         let child = match (&node.value, token) {
             (Node::Map(entries), InstanceToken::Prop(key)) => {
-                keys.push(key.as_ref());
+                owned.push(key.to_string());
                 entries.get(key.as_ref()).map(|(_, value)| value)
+            }
+            // Only a caller's sections keep `items`.
+            (Node::Seq(items), InstanceToken::Item(index)) => {
+                owned.push(index.to_string());
+                items.get(*index)
             }
             _ => None,
         };
         node = child.expect("instance location points into a mapping");
     }
-    let mut push = |location: serde_saphyr::Location, path: String, reason: String| {
-        errors.push(InputError {
-            from: Source::File {
-                path: file.to_path_buf(),
-                line: location.line(),
-                column: location.column(),
-            },
-            path,
-            reason,
-        });
-    };
+    let keys: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let mut push = |location, path, reason| errors.push(file_error(file, location, path, reason));
     match &error.kind {
         ErrorKind::AdditionalProperties { got } => {
             let Node::Map(entries) = &node.value else {
                 unreachable!("additionalProperties applies to mappings");
             };
-            let reason = format!("unknown field; expected one of {}", expected_keys(&keys).join(", "));
+            let expected = expected_keys(&keys);
+            // A caller's sections are not in the setting table.
+            let reason = if expected.is_empty() {
+                "unknown field".to_owned()
+            } else {
+                format!("unknown field; expected one of {}", expected.join(", "))
+            };
             for key in got {
                 let (location, _) = entries[key.as_ref()];
                 let child = keys.iter().copied().chain([key.as_ref()]).collect::<Vec<_>>().join(".");
@@ -427,12 +485,41 @@ pub(crate) mod tests {
 
     fn check(yaml: &str) -> Vec<String> {
         let root = node::parse(yaml).expect("valid yaml");
-        let mut errors: Vec<String> = validate(&root, Path::new("f.yaml"))
+        let mut errors: Vec<String> = validate(&root, Path::new("f.yaml"), &CORE)
             .iter()
             .map(ToString::to_string)
             .collect();
         errors.sort();
         errors
+    }
+
+    #[test]
+    fn section_errors_inside_list_items_are_located() {
+        let sections = serde_json::json!({ "ext": {
+            "type": "object",
+            "properties": { "items": { "type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "name": { "type": "array" } },
+            } } },
+        } });
+        let root = node::parse("ext:\n  items:\n    - name: s3cret\n      nmae: x\n").expect("valid yaml");
+        let mut errors: Vec<String> = validate(
+            &root,
+            Path::new("f.yaml"),
+            &compile(sections.as_object().expect("an object")),
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        errors.sort();
+        assert_eq!(
+            errors,
+            [
+                "f.yaml:3:13: ext.items.0.name: expected sequence, found string",
+                "f.yaml:4:7: ext.items.0.nmae: unknown field",
+            ]
+        );
     }
 
     #[test]

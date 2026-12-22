@@ -16,6 +16,7 @@ dbmcp-types = { workspace = true }
 http = { workspace = true }
 indexmap = { workspace = true }
 percent-encoding = { workspace = true }
+schemars = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }

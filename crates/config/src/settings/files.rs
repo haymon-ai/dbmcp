@@ -14,13 +14,14 @@
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::Lookup;
+use serde_json::{Map, Value};
 use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
 use crate::node::{self, Node, SpannedNode};
 use crate::registry::Raw;
-use crate::schema;
+use crate::schema::{self, Compiled};
 use crate::source::Source;
 
 /// The interpolated config files in list order, plus the stopping file's structure errors.
@@ -43,6 +44,7 @@ impl ConfigFiles {
     pub(super) fn read(
         files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
         lookup: Lookup<'_>,
+        schema: &Compiled,
         warnings: &mut Vec<String>,
     ) -> Result<Self, LoadErrorKind> {
         let mut parsed = Vec::new();
@@ -72,7 +74,7 @@ impl ConfigFiles {
                     path,
                 });
             }
-            structure = schema::validate(&tree, &path);
+            structure = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));
             if !structure.is_empty() {
                 break;
@@ -133,9 +135,44 @@ impl ConfigFiles {
         entries
     }
 
+    /// Merges the root `sections` of every file in list order: later wins per key, lists replace, null is a no-op.
+    pub(super) fn merged(&self, sections: &[String]) -> Map<String, Value> {
+        let mut merged = Map::new();
+        for (_, root) in &self.files {
+            for section in sections {
+                if let Some(node) = leaf(root, section) {
+                    merge_into(&mut merged, section, &node.value);
+                }
+            }
+        }
+        merged
+    }
+
     /// Returns the list position of the first config file read from `path`.
     pub(super) fn position(&self, path: &Path) -> Option<usize> {
         self.files.iter().position(|(file, _)| file == path)
+    }
+}
+
+/// Merges `node` into `map[key]`: mappings per key, null a no-op, anything else replaces.
+fn merge_into(map: &mut Map<String, Value>, key: &str, node: &Node) {
+    match node {
+        Node::Null => {}
+        Node::Map(entries) => {
+            let slot = map.entry(key).or_insert_with(|| Value::Object(Map::new()));
+            if !slot.is_object() {
+                *slot = Value::Object(Map::new());
+            }
+            let Value::Object(inner) = slot else {
+                unreachable!("made an object above");
+            };
+            for (child, (_, value)) in entries {
+                merge_into(inner, child, &value.value);
+            }
+        }
+        node => {
+            map.insert(key.to_owned(), schema::to_json(node));
+        }
     }
 }
 
@@ -150,6 +187,7 @@ fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::CORE;
 
     /// Returns the path of the picked file `name`.
     fn path(name: &str) -> PathBuf {
@@ -174,7 +212,7 @@ mod tests {
 
         fn read(&self) -> ConfigFiles {
             let picked = self.files.clone().into_iter().map(Ok);
-            ConfigFiles::read(picked, &|_| None, &mut Vec::new()).expect("readable config files")
+            ConfigFiles::read(picked, &|_| None, &CORE, &mut Vec::new()).expect("readable config files")
         }
     }
 
