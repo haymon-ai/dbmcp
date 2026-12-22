@@ -44,7 +44,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
-    fn fragment(&self) -> serde_json::Value;
+    /// The JSON Schema of the root sections [`Extension::Config`] owns.
+    fn schema(&self) -> serde_json::Value;
 
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
@@ -70,7 +71,7 @@ struct Plug<T: Extension> {
 }
 
 impl<T: Extension> Plugged for Plug<T> {
-    fn fragment(&self) -> serde_json::Value {
+    fn schema(&self) -> serde_json::Value {
         fragment::<T::Config>()
     }
 

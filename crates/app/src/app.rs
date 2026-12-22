@@ -98,8 +98,8 @@ impl App {
 
     /// Loads the config, starts tracing, then checks and initialises the extensions.
     fn prepare(&mut self, options: &LoadOptions) -> Result<Arc<Config>, ErrorKind> {
-        let fragments: Vec<_> = self.extensions.iter().map(|extension| extension.fragment()).collect();
-        let loaded = load_with(options, &fragments);
+        let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
+        let loaded = load_with(options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
         let (log_level, warnings) = match &loaded {
