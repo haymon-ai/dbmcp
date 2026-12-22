@@ -303,6 +303,26 @@ mod tests {
         );
     }
 
+    /// `schema::to_json` relies on this: `serde_json` turns a non-finite float into `null`.
+    #[test]
+    fn non_finite_floats_are_rejected() {
+        for text in [
+            "a: .nan\n",
+            "a: -.inf\n",
+            "a: +.INF\n",
+            "a: 1e999\n",
+            "a: !!float .nan\n",
+            "a: [.inf]\n",
+            ".inf\n",
+        ] {
+            assert!(parse(text).is_err(), "{text:?}");
+        }
+        assert_eq!(
+            map(&parse("a: 1.5\n").expect("valid yaml"))["a"].value,
+            Node::Float(1.5)
+        );
+    }
+
     #[test]
     fn syntax_error_has_location() {
         let error = parse("a: [1, 2\n").expect_err("unterminated flow sequence");
