@@ -5,9 +5,7 @@
 //! [`load`], its inputs ([`LoadOptions`], [`home_dir`]), and its outcome
 //! ([`Loaded`], [`LoadError`]).
 //!
-//! [`load_with`] also reads root sections a caller owns (a [`Configuration`])
-//! from the same files and returns them as [`Sections`]; [`load`] knows none
-//! and rejects them as unknown fields.
+//! [`load_with`] also returns root [`Sections`] a caller owns.
 //!
 //! Settings resolve with this precedence: non-empty process env > the
 //! last env file's value, if non-empty > the last config file's value >

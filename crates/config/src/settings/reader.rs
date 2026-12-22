@@ -36,6 +36,7 @@ use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
 use crate::options::LoadOptions;
 use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, Raw, SETTINGS, Setting, TRANSPORT, Value};
+use crate::schema::Compiled;
 use crate::source::Source;
 
 impl InputError {
@@ -58,8 +59,6 @@ pub(crate) struct Settings {
     sources: HashMap<&'static str, Source>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(String, Settings)>,
-    /// The caller's root sections, merged over every config file; empty without a fragment.
-    pub(crate) sections: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -151,7 +150,8 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
     })
 }
 
-/// Reads every source named by `options` and returns each setting's winner.
+/// Reads every source named by `options` and returns each setting's winner,
+/// plus `schema`'s caller sections merged over every config file.
 ///
 /// Warnings of the files read go to `warnings`, even on failure, and the
 /// transport known so far to `transport` (see [`crate::LoadError::transport`]).
@@ -162,10 +162,10 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
 /// else [`LoadErrorKind::Settings`] with every [`InputError`].
 pub(crate) fn read(
     options: &LoadOptions,
-    fragment: Option<&serde_json::Value>,
+    schema: &Compiled,
     warnings: &mut Vec<String>,
     transport: &mut Option<Transport>,
-) -> Result<Settings, LoadErrorKind> {
+) -> Result<(Settings, serde_json::Map<String, serde_json::Value>), LoadErrorKind> {
     let working_dir = options.working_dir.as_path();
     let env_list =
         layers::non_empty(&options.environment, ENV_FILE_VAR).map(|list| (list, ENV_FILE_VAR.to_owned(), working_dir));
@@ -187,7 +187,7 @@ pub(crate) fn read(
         // A list from an env file resolves against that file's directory.
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
-    let files = ConfigFiles::read(config_files, &|name| layers.var(name), fragment, warnings)?;
+    let files = ConfigFiles::read(config_files, &|name| layers.var(name), schema, warnings)?;
     let mut settings = check(&files, &layers, home).map_err(|(errors, partial_transport)| {
         // A structure error stops reading at its file; later files are unknown.
         if files.structure().is_empty() {
@@ -196,16 +196,7 @@ pub(crate) fn read(
         LoadErrorKind::Settings(errors)
     })?;
     settings.fill();
-    if let Some(fragment) = fragment {
-        let sections: Vec<&str> = fragment["properties"]
-            .as_object()
-            .expect("fragment properties")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        settings.sections = files.merged(&sections);
-    }
-    Ok(settings)
+    Ok((settings, files.merged(&schema.sections)))
 }
 
 /// Checks every source's values and returns each setting's winner.
@@ -280,6 +271,7 @@ mod tests {
 
     use super::*;
     use crate::registry;
+    use crate::schema::CORE;
 
     /// Inputs for [`check`]; the files are written to a scratch directory.
     struct Inputs {
@@ -349,8 +341,8 @@ mod tests {
                 fs::write(self.yaml_path(), yaml).expect("write config file");
                 options.config_files.push("dbmcp.yaml".into());
             }
-            match read(&options, None, &mut Vec::new(), &mut None) {
-                Ok(settings) => Ok(settings),
+            match read(&options, &CORE, &mut Vec::new(), &mut None) {
+                Ok((settings, _)) => Ok(settings),
                 Err(LoadErrorKind::Settings(errors)) => Err(errors),
                 Err(error) => panic!("readable inputs: {error}"),
             }

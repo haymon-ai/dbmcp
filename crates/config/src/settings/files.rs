@@ -14,13 +14,14 @@
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::Lookup;
+use serde_json::{Map, Value};
 use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
 use crate::node::{self, Node, SpannedNode};
 use crate::registry::Raw;
-use crate::schema;
+use crate::schema::{self, Compiled};
 use crate::source::Source;
 
 /// The interpolated config files in list order, plus the stopping file's structure errors.
@@ -43,7 +44,7 @@ impl ConfigFiles {
     pub(super) fn read(
         files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
         lookup: Lookup<'_>,
-        fragment: Option<&serde_json::Value>,
+        schema: &Compiled,
         warnings: &mut Vec<String>,
     ) -> Result<Self, LoadErrorKind> {
         let mut parsed = Vec::new();
@@ -73,7 +74,7 @@ impl ConfigFiles {
                     path,
                 });
             }
-            structure = schema::validate(&tree, &path, fragment);
+            structure = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));
             if !structure.is_empty() {
                 break;
@@ -134,21 +135,16 @@ impl ConfigFiles {
         entries
     }
 
-    /// Merges the root `sections` of every file, in list order, into one JSON object.
-    ///
-    /// The YAML rules of the community settings, per key at any depth: a
-    /// later file wins, lists replace, null is a no-op.
-    pub(super) fn merged(&self, sections: &[&str]) -> serde_json::Map<String, serde_json::Value> {
-        let mut merged = serde_json::Map::new();
+    /// Merges the root `sections` of every file in list order: later wins per key, lists replace, null is a no-op.
+    pub(super) fn merged(&self, sections: &[String]) -> Map<String, Value> {
+        let mut merged = Map::new();
         for (_, root) in &self.files {
             for section in sections {
                 if let Some(node) = leaf(root, section) {
-                    let slot = merged.entry(*section).or_insert(serde_json::Value::Null);
-                    merge(slot, &node.value);
+                    merge_into(&mut merged, section, &node.value);
                 }
             }
         }
-        merged.retain(|_, value| !value.is_null());
         merged
     }
 
@@ -158,20 +154,24 @@ impl ConfigFiles {
     }
 }
 
-/// Merges `node` into `slot`: mappings per key, null a no-op, anything else replaces.
-fn merge(slot: &mut serde_json::Value, node: &Node) {
-    match (slot, node) {
-        (_, Node::Null) => {}
-        (serde_json::Value::Object(map), Node::Map(entries)) => {
-            for (key, (_, value)) in entries {
-                merge(map.entry(key.as_str()).or_insert(serde_json::Value::Null), &value.value);
+/// Merges `node` into `map[key]`: mappings per key, null a no-op, anything else replaces.
+fn merge_into(map: &mut Map<String, Value>, key: &str, node: &Node) {
+    match node {
+        Node::Null => {}
+        Node::Map(entries) => {
+            let slot = map.entry(key).or_insert_with(|| Value::Object(Map::new()));
+            if !slot.is_object() {
+                *slot = Value::Object(Map::new());
+            }
+            let Value::Object(inner) = slot else {
+                unreachable!("made an object above");
+            };
+            for (child, (_, value)) in entries {
+                merge_into(inner, child, &value.value);
             }
         }
-        (slot, node) => {
-            *slot = node::to_value(node);
-            if let serde_json::Value::Object(map) = slot {
-                map.retain(|_, value| !value.is_null());
-            }
+        node => {
+            map.insert(key.to_owned(), schema::to_json(node));
         }
     }
 }
@@ -187,6 +187,7 @@ fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::CORE;
 
     /// Returns the path of the picked file `name`.
     fn path(name: &str) -> PathBuf {
@@ -211,7 +212,7 @@ mod tests {
 
         fn read(&self) -> ConfigFiles {
             let picked = self.files.clone().into_iter().map(Ok);
-            ConfigFiles::read(picked, &|_| None, None, &mut Vec::new()).expect("readable config files")
+            ConfigFiles::read(picked, &|_| None, &CORE, &mut Vec::new()).expect("readable config files")
         }
     }
 

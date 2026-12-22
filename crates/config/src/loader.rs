@@ -29,6 +29,7 @@ use crate::error::{ConfigError, Diagnostic, LoadError, LoadErrorKind, duplicates
 use crate::options::LoadOptions;
 use crate::registry::{self, Kind, SETTINGS, Setting, Value};
 use crate::rules::{self, Rule};
+use crate::schema::{self, Compiled};
 use crate::settings::{self, Settings};
 use crate::source::Source;
 use crate::validate;
@@ -54,18 +55,18 @@ pub struct Loaded {
 /// interpolation fails, a config file does not match the config schema,
 /// any source's value fails its setting's checks, or validation fails.
 pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
-    load_inner(options, None).map(|(loaded, _)| loaded)
+    load_inner(options, &schema::CORE).map(|(loaded, _)| loaded)
 }
 
-/// [`load`] with `fragment`'s root sections in the schema; returns them merged over every config file.
+/// [`load`] against `schema`; also returns its caller sections merged over every config file.
 pub(crate) fn load_inner(
     options: &LoadOptions,
-    fragment: Option<&serde_json::Value>,
+    schema: &Compiled,
 ) -> Result<(Loaded, serde_json::Map<String, serde_json::Value>), LoadError> {
     let mut warnings = Vec::new();
     let mut transport = None;
-    let mut settings = match settings::read(options, fragment, &mut warnings, &mut transport) {
-        Ok(settings) => settings,
+    let (settings, sections) = match settings::read(options, schema, &mut warnings, &mut transport) {
+        Ok(read) => read,
         Err(kind) => {
             return Err(LoadError {
                 warnings,
@@ -83,7 +84,6 @@ pub(crate) fn load_inner(
     match resolver.build() {
         Ok((config, log_level)) => {
             warnings.extend(resolver.telemetry_warning());
-            let sections = std::mem::take(&mut settings.sections);
             Ok((
                 Loaded {
                     config,

@@ -1,22 +1,10 @@
-//! Root config sections a caller of the loader owns, beside the dbmcp settings.
+//! Root config sections a caller owns, beside the dbmcp settings.
 //!
-//! A [`Configuration`] is a serde type whose fields are extra root sections
-//! (`auth:`, ...). Its JSON Schema fragment is derived from the type
-//! ([`fragment`]), never written by hand. A build may bring several; their
-//! sections must not overlap, nor name a dbmcp section.
-//!
-//! [`load_with`] runs the loader with every fragment merged into the config
-//! schema, so unknown keys and wrong types in those sections fail with the
-//! same value-free errors as dbmcp settings. The sections merge over every
-//! config file by the YAML rules of the dbmcp settings (later file wins per
-//! key, lists replace, null is a no-op) and come back as [`Sections`]; each
-//! owner takes its own with [`Sections::take`]. Required fields are checked
-//! there, after the merge, since one file may set only some keys.
-//!
-//! `${}` interpolation yields text, so it works in string fields only: unlike
-//! dbmcp settings, a section's integer or boolean field takes no
-//! `${PORT}` or `"true"`, and YAML 1.1 booleans (`yes`, `no`) stay strings. [`load`](crate::load) knows no fragment, so `auth:`
-//! there stays an unknown field. Sections are YAML only: no env var sets them.
+//! A [`Configuration`] derives its schema [`fragment`]. [`load_with`] checks
+//! the sections with the dbmcp schema, merges them over every config file
+//! like dbmcp settings, and returns [`Sections`] for each owner to
+//! [`Sections::take`]. YAML only; `${}` yields text, so only string fields
+//! interpolate.
 
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
@@ -26,21 +14,15 @@ use serde_json::{Map, Value};
 use crate::error::LoadError;
 use crate::loader::{Loaded, load_inner};
 use crate::options::LoadOptions;
+use crate::schema;
 
-/// Root config sections a caller owns: a struct whose fields are the sections.
+/// Root sections a caller owns: a struct whose fields are the sections.
 ///
-/// Derive `Deserialize` and `JsonSchema` (with `#[serde(deny_unknown_fields)]`),
-/// then `impl Configuration for AuthConfig {}`, overriding
-/// [`Configuration::validate`] where the schema cannot state a rule. `()`
-/// owns no sections.
+/// Derive `Deserialize` and `JsonSchema` with `#[serde(deny_unknown_fields)]`.
 pub trait Configuration: DeserializeOwned + JsonSchema {
-    /// Checks the config must pass beyond its schema: values that depend on
-    /// each other, or rules JSON Schema cannot state. Pushes one value-free
-    /// `section.key: reason` per problem; never a value.
+    /// Checks rules the schema cannot state; pushes one value-free `section.key: reason` per problem.
     ///
-    /// Runs in [`Sections::take`], after the schema and serde accepted the
-    /// sections. Not reflected in the schema, so prefer a schema rule
-    /// (`#[schemars(range(..))]`) where one exists. The default finds none.
+    /// Runs in [`Sections::take`]. The default finds none.
     fn validate(&self, errors: &mut Vec<String>) {
         let _ = errors;
     }
@@ -49,20 +31,15 @@ pub trait Configuration: DeserializeOwned + JsonSchema {
 /// No sections, for a caller without config.
 impl Configuration for () {}
 
-/// The root sections `E` owns, as `{"properties": {"<section>": {...}, ...}}`.
+/// The root sections `E` owns, as `{"properties": {...}}`.
 ///
-/// Derived with schemars (draft 2020-12, every subschema inlined), so the
-/// loader merges it like the dbmcp schema and renders its errors
-/// value-free. `required` is left out: one file may set only some keys, so
-/// [`Sections::take`] checks required fields after the merge. `()` gives
-/// `{"properties": {}}`.
+/// Leaves out `required`: one file may set only some keys, so
+/// [`Sections::take`] checks required fields after the merge.
 ///
 /// # Panics
 ///
-/// Panics when the derive produced a shape the loader cannot read: `$ref`,
-/// `anyOf`, `oneOf` or `allOf` (a recursive type, an untagged or documented
-/// enum), or an object with fields that accepts unknown keys (a missing
-/// `#[serde(deny_unknown_fields)]`).
+/// Panics on `$ref`, `anyOf`, `oneOf` or `allOf`, or on an object without
+/// `#[serde(deny_unknown_fields)]`.
 #[must_use]
 pub fn fragment<E: Configuration>() -> Value {
     let root = SchemaSettings::draft2020_12()
@@ -75,15 +52,14 @@ pub fn fragment<E: Configuration>() -> Value {
         .unwrap_or_else(|| Value::Object(Map::new()));
     if let Value::Object(sections) = &mut properties {
         for section in sections.values_mut() {
-            subschemas(section, &mut flatten);
+            subschemas(section, &mut check_section);
         }
     }
     serde_json::json!({ "properties": properties })
 }
 
-/// Panics on keywords the loader cannot read and on objects open to unknown
-/// keys; drops `required`, which [`Sections::take`] checks after the merge.
-fn flatten(schema: &mut Map<String, Value>) {
+/// Panics on shapes the loader cannot read; drops `required`.
+fn check_section(schema: &mut Map<String, Value>) {
     for keyword in ["$ref", "anyOf", "oneOf", "allOf"] {
         assert!(!schema.contains_key(keyword), "section schema uses {keyword}");
     }
@@ -122,7 +98,7 @@ fn subschemas(schema: &mut Value, visit: &mut impl FnMut(&mut Map<String, Value>
     }
 }
 
-/// Every caller's root sections, merged over every config file, before each takes its own.
+/// Every caller's root sections, merged over every config file.
 ///
 /// `Debug` shows the section names only: values may be secrets.
 #[derive(Default)]
@@ -135,15 +111,11 @@ impl std::fmt::Debug for Sections {
 }
 
 impl Sections {
-    /// Deserializes `E` from the sections its [`fragment`] names, then runs [`Configuration::validate`].
-    ///
-    /// The loader checked types and unknown keys already, so deserializing
-    /// fails only where the serde type is stricter than its schema.
+    /// Deserializes `E` from its sections, then runs [`Configuration::validate`].
     ///
     /// # Errors
     ///
-    /// A value-free reason: a key name at most, never a value; every
-    /// [`Configuration::validate`] finding, joined by `; `.
+    /// A value-free reason, or every [`Configuration::validate`] finding joined by `; `.
     ///
     /// # Panics
     ///
@@ -151,7 +123,7 @@ impl Sections {
     pub fn take<E: Configuration>(&self) -> Result<E, String> {
         let fragment = fragment::<E>();
         let keys = fragment["properties"].as_object().expect("fragment properties");
-        // `()` owns no sections, and unit deserializes from null only.
+        // `()` deserializes from null only.
         let own = if keys.is_empty() {
             Value::Null
         } else {
@@ -161,8 +133,15 @@ impl Sections {
                     .collect(),
             )
         };
-        let config: E =
-            serde_json::from_value(own).map_err(|error| format!("invalid settings: {}", value_free(&error)))?;
+        let config: E = serde_json::from_value(own).map_err(|error| {
+            let message = error.to_string();
+            // A missing field names a key, never a value.
+            if message.starts_with("missing field") {
+                format!("invalid settings: {message}")
+            } else {
+                "invalid settings: a value does not match its type".to_owned()
+            }
+        })?;
         let mut errors = Vec::new();
         config.validate(&mut errors);
         if errors.is_empty() {
@@ -175,8 +154,6 @@ impl Sections {
 
 /// Loads the dbmcp configuration and every fragment's sections from the same files.
 ///
-/// With no fragments it is [`load`](crate::load) with empty [`Sections`].
-///
 /// # Errors
 ///
 /// Returns every [`load`](crate::load) error, the sections' schema errors among the settings errors.
@@ -186,36 +163,22 @@ impl Sections {
 /// Panics when a fragment has no `properties`, or names a dbmcp section or a
 /// section of another fragment.
 pub fn load_with(options: &LoadOptions, fragments: &[Value]) -> Result<(Loaded, Sections), LoadError> {
-    if fragments.is_empty() {
-        return load_inner(options, None).map(|(loaded, _)| (loaded, Sections::default()));
-    }
-    let fragment = combine(fragments);
-    let (loaded, sections) = load_inner(options, Some(&fragment))?;
+    let (loaded, sections) = load_inner(options, &schema::compile(&combine(fragments)))?;
     Ok((loaded, Sections(sections)))
 }
 
-/// Joins `fragments` into one `{"properties": {...}}`; sections must not overlap.
-fn combine(fragments: &[Value]) -> Value {
-    let mut properties = Map::new();
+/// Joins the sections of `fragments`; they must not overlap.
+fn combine(fragments: &[Value]) -> Map<String, Value> {
+    let mut sections = Map::new();
     for fragment in fragments {
         for (key, property) in fragment["properties"].as_object().expect("fragment properties") {
             assert!(
-                properties.insert(key.clone(), property.clone()).is_none(),
+                sections.insert(key.clone(), property.clone()).is_none(),
                 "section {key} is named by two fragments"
             );
         }
     }
-    serde_json::json!({ "properties": properties })
-}
-
-/// Keeps serde's message only when it names a key, never a value.
-fn value_free(error: &serde_json::Error) -> String {
-    let message = error.to_string();
-    if message.starts_with("missing field") || message.starts_with("unknown field") {
-        message.split(", expected").next().unwrap_or_default().to_owned()
-    } else {
-        "a value does not match its type".to_owned()
-    }
+    sections
 }
 
 #[cfg(test)]
@@ -228,7 +191,6 @@ mod tests {
     use super::*;
     use crate::load;
 
-    /// The `one:` section.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     struct One {
@@ -283,7 +245,6 @@ mod tests {
 
     impl Configuration for Either {}
 
-    /// An `auth:` section with nested keys and a list.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     struct Auth {
@@ -300,8 +261,7 @@ mod tests {
 
     impl Configuration for Auth {}
 
-    /// A section whose fields are required, a float with a range, and a
-    /// field named like a schema keyword.
+    /// Required fields, a ranged float, and a field named `properties`.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     struct Strict {
@@ -400,9 +360,7 @@ mod tests {
     #[test]
     fn fragments_combine() {
         assert_eq!(
-            combine(&[fragment::<One>(), fragment::<Two>()])["properties"]
-                .as_object()
-                .expect("properties")
+            combine(&[fragment::<One>(), fragment::<Two>()])
                 .keys()
                 .collect::<Vec<_>>(),
             ["one", "two"]
