@@ -73,11 +73,13 @@ fn stdin_is_terminal() -> bool {
 
 /// Whether the failed start selected the HTTP transport.
 ///
-/// A failed load names the transport its sources select, as far as it got;
-/// for an earlier failure only the raw process env is known.
+/// A failed load names the transport its sources select, as far as it got,
+/// and an extension's refusal the loaded one; for an earlier failure only the
+/// raw process env is known.
 fn http_selected(kind: &ErrorKind) -> bool {
     match kind {
         ErrorKind::Config(error) => error.transport == Some(Transport::Http),
+        ErrorKind::Extension { transport, .. } => *transport == Transport::Http,
         _ => http_in_env(),
     }
 }
@@ -125,6 +127,14 @@ mod tests {
         ErrorKind::Config(dbmcp_config::load(&options).expect_err("bad port"))
     }
 
+    /// An extension's refusal after a load that selected `transport`.
+    fn extension(transport: Transport) -> ErrorKind {
+        ErrorKind::Extension {
+            reason: "auth: needs the http transport".to_owned(),
+            transport,
+        }
+    }
+
     fn ssh() -> ErrorKind {
         ErrorKind::Ssh {
             id: None,
@@ -148,6 +158,8 @@ mod tests {
         let cases = [
             ("load, stdio", load_error(Transport::Stdio), None, true, true),
             ("load, http", load_error(Transport::Http), None, true, false),
+            ("extension, stdio", extension(Transport::Stdio), None, true, true),
+            ("extension, http", extension(Transport::Http), None, true, false),
             ("ssh, answered by serve", ssh(), None, false, false),
             ("privacy, answered by serve", privacy(), None, false, false),
             ("ssh, stdio", ssh(), Some(&stdio), true, true),

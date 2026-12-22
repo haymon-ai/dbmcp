@@ -28,6 +28,14 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
+    /// An extension refused its sections; the reason is its own, value-free.
+    #[error("extension: {reason}")]
+    Extension {
+        reason: String,
+        /// The transport the loaded config selects.
+        transport: dbmcp_types::Transport,
+    },
+
     /// Privacy failed to initialise (NER model load or random key).
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_policy::RedactorInitError),

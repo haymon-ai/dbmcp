@@ -38,14 +38,18 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for a config load failure; `None` for any other error.
+    /// Builds the report for a config load failure or an extension's refusal;
+    /// `None` for any other error.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
-        let ErrorKind::Config(error) = kind else { return None };
-        Some(Self {
-            class: error.class(),
-            problems: error.problems(),
-            warnings: error.warnings.clone(),
-        })
+        match kind {
+            ErrorKind::Config(error) => Some(Self {
+                class: error.class(),
+                problems: error.problems(),
+                warnings: error.warnings.clone(),
+            }),
+            ErrorKind::Extension { reason, .. } => Some(Self::stated("invalid settings", reason.clone())),
+            _ => None,
+        }
     }
 
     /// Builds the report for a failure the caller already classified.
