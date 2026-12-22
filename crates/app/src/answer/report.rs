@@ -38,14 +38,26 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for a config load failure; `None` for any other error.
+    /// Builds the report for a config or extension failure; `None` otherwise.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
-        let ErrorKind::Config(error) = kind else { return None };
-        Some(Self {
-            class: error.class(),
-            problems: error.problems(),
-            warnings: error.warnings.clone(),
-        })
+        match kind {
+            ErrorKind::Config(error) => Some(Self {
+                class: error.class(),
+                problems: error.problems(),
+                warnings: error.warnings.clone(),
+            }),
+            ErrorKind::Extension {
+                class,
+                problems,
+                warnings,
+                ..
+            } => Some(Self {
+                class: (*class).to_owned(),
+                problems: problems.clone(),
+                warnings: warnings.clone(),
+            }),
+            _ => None,
+        }
     }
 
     /// Builds the report for a failure the caller already classified.
@@ -328,6 +340,25 @@ mod tests {
         report.warnings = vec!["/home/me/f.yaml: the \"X\" variable is not set".into()];
         let message = report.render(Some(Path::new("/home/me")));
         assert!(message.contains("\nwarnings:\n  - ~/f.yaml: the \"X\" variable is not set"));
+    }
+
+    #[test]
+    fn an_extension_refusal_keeps_its_class_and_the_warnings() {
+        let kind = ErrorKind::Extension {
+            class: "extension",
+            problems: vec!["auth: needs the http transport".into()],
+            transport: dbmcp_types::Transport::Stdio,
+            warnings: vec!["f.yaml:2:13: auth.audience: the \"AUDIENCE\" variable is not set".into()],
+        };
+        let message = Report::early(&kind).expect("an early failure").render(None);
+        assert!(
+            message.starts_with("dbmcp could not start: extension: auth: needs the http transport\n"),
+            "{message}"
+        );
+        assert!(
+            message.contains("\nwarnings:\n  - f.yaml:2:13: auth.audience"),
+            "{message}"
+        );
     }
 
     #[test]

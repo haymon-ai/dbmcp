@@ -73,7 +73,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server, http_config, signal).await
+            http::serve(&server, http_config, &app.extensions, signal).await
         }
     };
 
@@ -112,7 +112,9 @@ const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
         Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
         Err(ErrorKind::Bind(_)) => ExitReason::Bind,
         Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_)) => ExitReason::Other,
+        Err(ErrorKind::Io(_) | ErrorKind::Task(_) | ErrorKind::Config(_) | ErrorKind::Extension { .. }) => {
+            ExitReason::Other
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 mod answer;
 mod app;
 mod error;
+mod extension;
 mod http;
 mod lifecycle;
 mod logging;
@@ -12,3 +13,4 @@ mod sources;
 mod stdio;
 
 pub use app::{App, AppBuilder};
+pub use extension::{Extension, ExtensionInit};

@@ -24,6 +24,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
 
 use crate::error::ErrorKind;
+use crate::extension::Plugged;
 use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
 
@@ -41,10 +42,11 @@ use crate::probe;
 pub(crate) async fn serve(
     server: &Server,
     config: &http::Config,
+    extensions: &[Box<dyn Plugged>],
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, &cancel_token);
+    let router = build_http_router(config, server, extensions, &cancel_token);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -94,7 +96,12 @@ pub(crate) async fn serve(
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
-fn build_http_router(http_config: &http::Config, server: &Server, cancel_token: &CancellationToken) -> axum::Router {
+fn build_http_router(
+    http_config: &http::Config,
+    server: &Server,
+    extensions: &[Box<dyn Plugged>],
+    cancel_token: &CancellationToken,
+) -> axum::Router {
     let pinged = server.clone();
     let probes = probe::router(
         move || -> probe::PingFuture {
@@ -110,6 +117,9 @@ fn build_http_router(http_config: &http::Config, server: &Server, cancel_token: 
             BearerAuth::new(token.expose_secret()),
             require_bearer,
         ));
+    }
+    for extension in extensions {
+        mcp = extension.route(mcp);
     }
     probes.merge(mcp).layer(build_cors_layer(http_config))
 }
@@ -200,6 +210,8 @@ mod tests {
     use secrecy::SecretString;
     use tower::ServiceExt;
 
+    use crate::Extension;
+    use crate::extension::plug;
     use crate::metrics::Metrics;
 
     fn sqlite_memory_db_config() -> database::Config {
@@ -213,14 +225,24 @@ mod tests {
     const TEST_TOKEN: &str = "test-token-123";
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
-        router_with(origins, None).await
+        router_with(origins, None, &[]).await
     }
 
-    async fn router_with_token() -> axum::Router {
-        router_with(http::Config::default_allowed_origins(), Some(TEST_TOKEN.into())).await
+    /// A router with the default origins and [`TEST_TOKEN`].
+    async fn router_with_token(extensions: &[Box<dyn Plugged>]) -> axum::Router {
+        router_with(
+            http::Config::default_allowed_origins(),
+            Some(TEST_TOKEN.into()),
+            extensions,
+        )
+        .await
     }
 
-    async fn router_with(origins: Vec<String>, auth_token: Option<String>) -> axum::Router {
+    async fn router_with(
+        origins: Vec<String>,
+        auth_token: Option<String>,
+        extensions: &[Box<dyn Plugged>],
+    ) -> axum::Router {
         let http_config = http::Config {
             host: http::Config::DEFAULT_HOST.into(),
             port: http::Config::DEFAULT_PORT,
@@ -238,7 +260,7 @@ mod tests {
         let (mounts, _, _) = crate::sources::build(&[source]).await.expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let cancel = CancellationToken::new();
-        build_http_router(&http_config, &server, &cancel)
+        build_http_router(&http_config, &server, extensions, &cancel)
     }
 
     async fn send(router: axum::Router, request: Request<Body>) -> (StatusCode, String) {
@@ -422,7 +444,7 @@ mod tests {
     }
 
     async fn assert_unauthorized(request: Request<Body>) {
-        let response = router_with_token().await.oneshot(request).await.expect("oneshot");
+        let response = router_with_token(&[]).await.oneshot(request).await.expect("oneshot");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
@@ -469,7 +491,7 @@ mod tests {
                 .header(header::AUTHORIZATION, format!("{scheme} {TEST_TOKEN}"))
                 .body(Body::from(INITIALIZE))
                 .expect("build request");
-            let (status, body) = send(router_with_token().await, request).await;
+            let (status, body) = send(router_with_token(&[]).await, request).await;
             assert_eq!(status, StatusCode::OK, "scheme={scheme} body={body}");
         }
     }
@@ -485,14 +507,14 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream")
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let (status, body) = send(router_with_token().await, request).await;
+        let (status, body) = send(router_with_token(&[]).await, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
         assert_eq!(body, "Forbidden: Host header is not allowed");
     }
 
     #[tokio::test]
     async fn token_cors_preflight_skips_auth() {
-        let response = router_with_token()
+        let response = router_with_token(&[])
             .await
             .oneshot(preflight("http://localhost"))
             .await
@@ -511,7 +533,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_200_without_token() {
-        let (status, body) = send(router_with_token().await, probe("/healthz", "localhost")).await;
+        let (status, body) = send(router_with_token(&[]).await, probe("/healthz", "localhost")).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
         assert_eq!(body, "ok");
     }
@@ -519,8 +541,67 @@ mod tests {
     #[tokio::test]
     async fn probes_skip_host_validation() {
         for uri in ["/healthz", "/readyz"] {
-            let (status, body) = send(router_with_token().await, probe(uri, "evil.example")).await;
+            let (status, body) = send(router_with_token(&[]).await, probe(uri, "evil.example")).await;
             assert_eq!(status, StatusCode::OK, "uri={uri} body={body}");
         }
+    }
+
+    #[derive(Debug)]
+    struct Metadata;
+
+    impl Extension for Metadata {
+        type Config = ();
+
+        fn route(&self, router: axum::Router) -> axum::Router {
+            router.route("/metadata", axum::routing::get(|| async { "metadata" }))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_extension_route_skips_the_bearer_check() {
+        let router = router_with_token(&[plug(Metadata)]).await;
+
+        let (status, body) = send(router, probe("/metadata", "localhost")).await;
+
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "metadata"));
+    }
+
+    #[derive(Debug)]
+    struct Tag(&'static str);
+
+    impl Extension for Tag {
+        type Config = ();
+
+        fn route(&self, router: axum::Router) -> axum::Router {
+            let name = HeaderValue::from_static(self.0);
+            router.layer(axum::middleware::from_fn(move |request: Request<Body>, next: Next| {
+                let name = name.clone();
+                async move {
+                    let mut response = next.run(request).await;
+                    response.headers_mut().append("x-order", name);
+                    response
+                }
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn extensions_wrap_the_bearer_check_last_plugged_outermost() {
+        let router = router_with_token(&[plug(Tag("first")), plug(Tag("second"))]).await;
+
+        let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
+        let response = router.clone().oneshot(request).await.expect("oneshot");
+        let order: Vec<_> = response.headers().get_all("x-order").iter().collect();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(order, ["first", "second"]);
+
+        let preflight = router.oneshot(preflight("http://localhost")).await.expect("oneshot");
+
+        assert!(preflight.status().is_success(), "status={}", preflight.status());
+        assert!(
+            preflight.headers().get("x-order").is_none(),
+            "CORS answers preflights first"
+        );
     }
 }

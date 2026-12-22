@@ -1,0 +1,91 @@
+//! [`Extension`]: what a build plugs into [`App`](crate::App).
+
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use dbmcp_config::{Configuration, Sections, fragment};
+use dbmcp_types::Config;
+
+/// What [`Extension::init`] gets; owned, so an extension may keep any part.
+#[non_exhaustive]
+#[derive(Debug)]
+pub struct ExtensionInit<T> {
+    /// The extension's own sections, validated.
+    pub config: T,
+    /// The loaded dbmcp config.
+    pub global: Arc<Config>,
+}
+
+/// A plug-in for [`App`](crate::App); every hook defaults to a no-op.
+pub trait Extension: Debug + Send + Sync + 'static {
+    /// The root sections the extension owns; `()` for none.
+    type Config: Configuration + Debug + Send + Sync + 'static;
+
+    /// Called once the config is loaded, in plug-in order.
+    ///
+    /// # Errors
+    ///
+    /// A value-free reason the start fails with.
+    fn init(&mut self, init: ExtensionInit<Self::Config>) -> Result<(), String> {
+        let _ = init;
+        Ok(())
+    }
+
+    /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
+    /// the last extension plugged in is outermost.
+    ///
+    /// Added routes skip the bearer check and the `Host`/`Origin` check (DNS
+    /// rebinding protection), so they must check `Host` themselves before
+    /// they serve anything not meant for every caller.
+    fn route(&self, router: axum::Router) -> axum::Router {
+        router
+    }
+}
+
+/// The app's object-safe view of an [`Extension`].
+pub(crate) trait Plugged: Debug + Send + Sync {
+    fn schema(&self) -> serde_json::Value;
+
+    /// Takes and keeps the extension's sections.
+    fn check(&mut self, sections: &Sections) -> Result<(), String>;
+
+    fn init(&mut self, global: &Arc<Config>) -> Result<(), String>;
+
+    fn route(&self, router: axum::Router) -> axum::Router;
+}
+
+pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
+    Box::new(Plug {
+        extension,
+        config: None,
+    })
+}
+
+#[derive(Debug)]
+struct Plug<T: Extension> {
+    extension: T,
+    config: Option<T::Config>,
+}
+
+impl<T: Extension> Plugged for Plug<T> {
+    fn schema(&self) -> serde_json::Value {
+        fragment::<T::Config>()
+    }
+
+    fn check(&mut self, sections: &Sections) -> Result<(), String> {
+        self.config = Some(sections.take::<T::Config>()?);
+        Ok(())
+    }
+
+    fn init(&mut self, global: &Arc<Config>) -> Result<(), String> {
+        let config = self.config.take().expect("check runs before init");
+        self.extension.init(ExtensionInit {
+            config,
+            global: Arc::clone(global),
+        })
+    }
+
+    fn route(&self, router: axum::Router) -> axum::Router {
+        self.extension.route(router)
+    }
+}
