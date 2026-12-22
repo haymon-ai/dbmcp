@@ -128,8 +128,10 @@ mod tests {
 
     fn extension(transport: Transport) -> ErrorKind {
         ErrorKind::Extension {
-            reason: "auth: needs the http transport".to_owned(),
+            class: "extension",
+            problems: vec!["auth: needs the http transport".to_owned()],
             transport,
+            warnings: Vec::new(),
         }
     }
 

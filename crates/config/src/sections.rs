@@ -115,7 +115,8 @@ impl Sections {
     ///
     /// # Errors
     ///
-    /// A value-free reason, or every [`Configuration::validate`] finding joined by `; `.
+    /// A value-free reason led by `E`'s section names, or every
+    /// [`Configuration::validate`] finding joined by `; `.
     ///
     /// # Panics
     ///
@@ -134,12 +135,13 @@ impl Sections {
             )
         };
         let config: E = serde_json::from_value(own).map_err(|error| {
+            let names = keys.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
             let message = error.to_string();
             // A missing field names a key, never a value.
             if message.starts_with("missing field") {
-                format!("invalid settings: {message}")
+                format!("{names}: {message}")
             } else {
-                "invalid settings: a value does not match its type".to_owned()
+                format!("{names}: a value does not match its type")
             }
         })?;
         let mut errors = Vec::new();
@@ -318,7 +320,7 @@ mod tests {
         let error = sections(serde_json::json!({ "two": "s3cret" }))
             .take::<Two>()
             .expect_err("a string is no u8");
-        assert_eq!(error, "invalid settings: a value does not match its type");
+        assert_eq!(error, "two: a value does not match its type");
     }
 
     #[test]
@@ -442,7 +444,7 @@ mod tests {
         let (_dir, options) = options(&[("a.yaml", "strict:\n  issuer: a\n")]);
         let (_, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
         let error = sections.take::<Strict>().expect_err("audience is missing");
-        assert_eq!(error, "invalid settings: missing field `audience`");
+        assert_eq!(error, "strict: missing field `audience`");
     }
 
     #[test]

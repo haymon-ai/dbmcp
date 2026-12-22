@@ -28,12 +28,16 @@ pub(crate) enum ErrorKind {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// An extension refused to start; `reason` is value-free.
-    #[error("extension: {reason}")]
+    /// An extension refused its sections or its start; `problems` are value-free.
+    #[error("{class}: {}", problems.join("; "))]
     Extension {
-        reason: String,
+        /// `invalid settings` for refused sections, `extension` for a refused `init`.
+        class: &'static str,
+        problems: Vec<String>,
         /// For the failed-start answer.
         transport: dbmcp_types::Transport,
+        /// The load warnings, for the failed-start answer.
+        warnings: Vec<String>,
     },
 
     /// Privacy failed to initialise (NER model load or random key).

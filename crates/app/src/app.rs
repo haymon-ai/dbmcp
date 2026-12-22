@@ -118,13 +118,21 @@ impl App {
             .filter_map(|extension| extension.check(&sections).err())
             .collect();
         let transport = loaded.config.transport;
-        let refused = |reason| ErrorKind::Extension { reason, transport };
+        let warnings = loaded.warnings;
+        let refused = |class, problems| ErrorKind::Extension {
+            class,
+            problems,
+            transport,
+            warnings: warnings.clone(),
+        };
         if !findings.is_empty() {
-            return Err(refused(findings.join("; ")));
+            return Err(refused("invalid settings", findings));
         }
         let global = Arc::new(loaded.config);
         for extension in &mut self.extensions {
-            extension.init(&global).map_err(refused)?;
+            extension
+                .init(&global)
+                .map_err(|reason| refused("extension", vec![reason]))?;
         }
         Ok(global)
     }
@@ -267,7 +275,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "extension: greeting.text: must not be empty; farewell: must not be zero"
+            "invalid settings: greeting.text: must not be empty; farewell: must not be zero"
         );
         assert!(seen.lock().expect("lock").is_empty(), "no extension initialises");
     }
@@ -285,5 +293,23 @@ mod tests {
 
         assert_eq!(error.to_string(), "extension: refuser: needs the http transport");
         assert_eq!(*seen.lock().expect("lock"), ["first"]);
+    }
+
+    #[test]
+    fn a_refused_extension_keeps_the_load_warnings() {
+        let mut app = app().extension(Refuser).build();
+
+        let error = prepare(&mut app, "  user: ${DBMCP_TEST_UNSET_VARIABLE}\n");
+
+        let Err(ErrorKind::Extension { class, warnings, .. }) = error else {
+            panic!("an extension refusal: {error:?}");
+        };
+        assert_eq!(class, "extension");
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("DBMCP_TEST_UNSET_VARIABLE")),
+            "{warnings:?}"
+        );
     }
 }
