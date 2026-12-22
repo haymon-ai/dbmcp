@@ -58,6 +58,8 @@ pub(crate) struct Settings {
     sources: HashMap<&'static str, Source>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(String, Settings)>,
+    /// The caller's root sections, merged over every config file; empty without a fragment.
+    pub(crate) sections: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -160,6 +162,7 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
 /// else [`LoadErrorKind::Settings`] with every [`InputError`].
 pub(crate) fn read(
     options: &LoadOptions,
+    fragment: Option<&serde_json::Value>,
     warnings: &mut Vec<String>,
     transport: &mut Option<Transport>,
 ) -> Result<Settings, LoadErrorKind> {
@@ -184,7 +187,7 @@ pub(crate) fn read(
         // A list from an env file resolves against that file's directory.
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
-    let files = ConfigFiles::read(config_files, &|name| layers.var(name), warnings)?;
+    let files = ConfigFiles::read(config_files, &|name| layers.var(name), fragment, warnings)?;
     let mut settings = check(&files, &layers, home).map_err(|(errors, partial_transport)| {
         // A structure error stops reading at its file; later files are unknown.
         if files.structure().is_empty() {
@@ -193,6 +196,15 @@ pub(crate) fn read(
         LoadErrorKind::Settings(errors)
     })?;
     settings.fill();
+    if let Some(fragment) = fragment {
+        let sections: Vec<&str> = fragment["properties"]
+            .as_object()
+            .expect("fragment properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        settings.sections = files.merged(&sections);
+    }
     Ok(settings)
 }
 
@@ -337,7 +349,7 @@ mod tests {
                 fs::write(self.yaml_path(), yaml).expect("write config file");
                 options.config_files.push("dbmcp.yaml".into());
             }
-            match read(&options, &mut Vec::new(), &mut None) {
+            match read(&options, None, &mut Vec::new(), &mut None) {
                 Ok(settings) => Ok(settings),
                 Err(LoadErrorKind::Settings(errors)) => Err(errors),
                 Err(error) => panic!("readable inputs: {error}"),

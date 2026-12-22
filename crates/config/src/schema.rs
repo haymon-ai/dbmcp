@@ -55,13 +55,54 @@ const VALUE_KEYWORDS: [&str; 8] = [
 /// # Panics
 ///
 /// Panics when the embedded schema does not compile, which its tests rule out.
-pub(crate) fn validate(root: &SpannedNode, file: &Path) -> Vec<InputError> {
-    let (schemas, index) = &*COMPILED;
+///
+/// `fragment` adds a caller's root sections (`{"properties": {"auth": {...}}}`).
+/// Its value keywords are kept, so their values are checked too; the
+/// errors stay value-free.
+pub(crate) fn validate(root: &SpannedNode, file: &Path, fragment: Option<&Value>) -> Vec<InputError> {
     let mut errors = Vec::new();
-    if let Err(error) = schemas.validate(&to_json(&root.value), *index) {
+    let instance = to_json(&root.value);
+    let compiled;
+    let (schemas, index) = match fragment {
+        None => &*COMPILED,
+        Some(fragment) => {
+            compiled = compile_with(fragment);
+            &compiled
+        }
+    };
+    if let Err(error) = schemas.validate(&instance, *index) {
         collect(&error, root, file, &mut errors);
     }
     errors
+}
+
+/// Compiles the stripped core schema with `fragment`'s root properties added.
+///
+/// Compiled per call: a start loads the config once.
+fn compile_with(fragment: &Value) -> (Schemas, SchemaIndex) {
+    let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
+    strip_values(&mut document);
+    merge(&mut document, fragment);
+    let mut compiler = Compiler::new();
+    compiler.add_resource(URL, document).expect("schema URL is absolute");
+    let mut schemas = Schemas::new();
+    let index = compiler
+        .compile(URL, &mut schemas)
+        .expect("schema with the fragment compiles");
+    (schemas, index)
+}
+
+/// Adds `fragment`'s root properties to `document`'s.
+///
+/// # Panics
+///
+/// Panics when a fragment section shadows a dbmcp section.
+fn merge(document: &mut Value, fragment: &Value) {
+    let properties = document["properties"].as_object_mut().expect("root properties");
+    for (key, property) in fragment["properties"].as_object().expect("fragment properties") {
+        assert!(!properties.contains_key(key), "section {key} shadows a dbmcp section");
+        properties.insert(key.clone(), property.clone());
+    }
 }
 
 /// The embedded schema without its value keywords, compiled on first use.
@@ -137,12 +178,18 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
         return;
     }
     let mut node = root;
-    let mut keys = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
     for token in &error.instance_location.tokens {
         let child = match (&node.value, token) {
             (Node::Map(entries), InstanceToken::Prop(key)) => {
-                keys.push(key.as_ref());
+                keys.push(key.to_string());
                 entries.get(key.as_ref()).map(|(_, value)| value)
+            }
+            // Fragments keep their value keywords, so errors can sit
+            // inside list items (`auth.users.alice.0`).
+            (Node::Seq(items), InstanceToken::Item(index)) => {
+                keys.push(index.to_string());
+                items.get(*index)
             }
             _ => None,
         };
@@ -164,10 +211,21 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
             let Node::Map(entries) = &node.value else {
                 unreachable!("additionalProperties applies to mappings");
             };
-            let reason = format!("unknown field; expected one of {}", expected_keys(&keys).join(", "));
+            let expected = expected_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+            // A caller's sections are not in the setting table.
+            let reason = if expected.is_empty() {
+                "unknown field".to_owned()
+            } else {
+                format!("unknown field; expected one of {}", expected.join(", "))
+            };
             for key in got {
                 let (location, _) = entries[key.as_ref()];
-                let child = keys.iter().copied().chain([key.as_ref()]).collect::<Vec<_>>().join(".");
+                let child = keys
+                    .iter()
+                    .map(String::as_str)
+                    .chain([key.as_ref()])
+                    .collect::<Vec<_>>()
+                    .join(".");
                 push(location, child, reason.clone());
             }
         }
@@ -427,12 +485,37 @@ pub(crate) mod tests {
 
     fn check(yaml: &str) -> Vec<String> {
         let root = node::parse(yaml).expect("valid yaml");
-        let mut errors: Vec<String> = validate(&root, Path::new("f.yaml"))
+        let mut errors: Vec<String> = validate(&root, Path::new("f.yaml"), None)
             .iter()
             .map(ToString::to_string)
             .collect();
         errors.sort();
         errors
+    }
+
+    #[test]
+    fn fragment_errors_inside_list_items_are_located() {
+        let fragment = serde_json::json!({ "properties": { "ext": {
+            "type": "object",
+            "properties": { "items": { "type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "name": { "type": "array" } },
+            } } },
+        } } });
+        let root = node::parse("ext:\n  items:\n    - name: s3cret\n      nmae: x\n").expect("valid yaml");
+        let mut errors: Vec<String> = validate(&root, Path::new("f.yaml"), Some(&fragment))
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        errors.sort();
+        assert_eq!(
+            errors,
+            [
+                "f.yaml:3:13: ext.items.0.name: expected sequence, found string",
+                "f.yaml:4:7: ext.items.0.nmae: unknown field",
+            ]
+        );
     }
 
     #[test]

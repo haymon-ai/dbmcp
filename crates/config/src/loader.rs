@@ -54,9 +54,17 @@ pub struct Loaded {
 /// interpolation fails, a config file does not match the config schema,
 /// any source's value fails its setting's checks, or validation fails.
 pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
+    load_inner(options, None).map(|(loaded, _)| loaded)
+}
+
+/// [`load`] with `fragment`'s root sections in the schema; returns them merged over every config file.
+pub(crate) fn load_inner(
+    options: &LoadOptions,
+    fragment: Option<&serde_json::Value>,
+) -> Result<(Loaded, serde_json::Map<String, serde_json::Value>), LoadError> {
     let mut warnings = Vec::new();
     let mut transport = None;
-    let settings = match settings::read(options, &mut warnings, &mut transport) {
+    let mut settings = match settings::read(options, fragment, &mut warnings, &mut transport) {
         Ok(settings) => settings,
         Err(kind) => {
             return Err(LoadError {
@@ -75,11 +83,15 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, LoadError> {
     match resolver.build() {
         Ok((config, log_level)) => {
             warnings.extend(resolver.telemetry_warning());
-            Ok(Loaded {
-                config,
-                log_level,
-                warnings,
-            })
+            let sections = std::mem::take(&mut settings.sections);
+            Ok((
+                Loaded {
+                    config,
+                    log_level,
+                    warnings,
+                },
+                sections,
+            ))
         }
         Err(mut diagnostics) => {
             for diagnostic in &mut diagnostics {

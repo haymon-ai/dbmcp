@@ -85,6 +85,28 @@ const CORE_TAGS: [&str; 7] = [
     "tag:yaml.org,2002:map",
 ];
 
+/// Converts a tree to JSON, for a caller's root sections.
+///
+/// A node with an unsupported tag becomes `null`; the schema check reports it first.
+pub(crate) fn to_value(node: &Node) -> serde_json::Value {
+    use serde_json::Value;
+    match node {
+        Node::Null | Node::Unsupported(_) => Value::Null,
+        Node::Bool(value) => Value::Bool(*value),
+        Node::Int(value) => Value::from(*value),
+        Node::UInt(value) => Value::from(*value),
+        Node::Float(value) => Value::from(*value),
+        Node::Str(value) => Value::String(value.clone()),
+        Node::Seq(items) => Value::Array(items.iter().map(|item| to_value(&item.value)).collect()),
+        Node::Map(entries) => Value::Object(
+            entries
+                .iter()
+                .map(|(key, (_, value))| (key.clone(), to_value(&value.value)))
+                .collect(),
+        ),
+    }
+}
+
 /// Reports whether `tag` is a YAML type tag such as `!!binary`, never a user's text.
 pub(crate) fn is_type_tag(tag: &str) -> bool {
     tag.strip_prefix("tag:yaml.org,2002:")

@@ -1066,6 +1066,7 @@ dependencies = [
  "http",
  "indexmap",
  "percent-encoding",
+ "schemars",
  "secrecy",
  "serde",
  "serde-saphyr",
