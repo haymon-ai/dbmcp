@@ -73,7 +73,51 @@ pub(crate) fn validate(root: &SpannedNode, file: &Path, fragment: Option<&Value>
     if let Err(error) = schemas.validate(&instance, *index) {
         collect(&error, root, file, &mut errors);
     }
+    if let (Some(fragment), Node::Map(entries)) = (fragment, &root.value) {
+        let reported: HashSet<String> = errors.iter().map(|error| error.path.clone()).collect();
+        for section in fragment["properties"].as_object().expect("fragment properties").keys() {
+            if let Some((_, node)) = entries.get(section.as_str()) {
+                unreadable(node, section.clone(), file, &reported, &mut errors);
+            }
+        }
+    }
     errors
+}
+
+/// Reports tagged values inside a caller's section.
+///
+/// The schema sees a tagged value as its tag, which a string field accepts;
+/// it must not reach the caller. Paths the schema already reported are skipped.
+fn unreadable(node: &SpannedNode, path: String, file: &Path, reported: &HashSet<String>, errors: &mut Vec<InputError>) {
+    let reason = match &node.value {
+        Node::Unsupported(tag) => Some(unsupported_tag(tag)),
+        Node::Map(entries) => {
+            for (key, (_, child)) in entries {
+                unreadable(child, format!("{path}.{key}"), file, reported, errors);
+            }
+            None
+        }
+        Node::Seq(items) => {
+            for (index, item) in items.iter().enumerate() {
+                unreadable(item, format!("{path}.{index}"), file, reported, errors);
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(reason) = reason
+        && !reported.contains(&path)
+    {
+        errors.push(InputError {
+            from: Source::File {
+                path: file.to_path_buf(),
+                line: node.referenced.line(),
+                column: node.referenced.column(),
+            },
+            path,
+            reason,
+        });
+    }
 }
 
 /// Compiles the stripped core schema with `fragment`'s root properties added.
@@ -146,10 +190,11 @@ fn strip_values(schema: &mut Value) {
 
 /// Converts the YAML tree to JSON for validation.
 ///
-/// Only the shape of the root and sections is checked, so any number
-/// stands in for a float; errors name the YAML node's own type. An
-/// unsupported tagged node stands in as its tag, which no root or section
-/// accepts; [`reason`] reports the tag.
+/// Floats keep their value, for the value keywords of a caller's sections
+/// (the parser refuses non-finite ones).
+/// Errors name the YAML node's own type. An unsupported tagged node stands
+/// in as its tag, which no root or section accepts; [`reason`] reports the
+/// tag.
 fn to_json(node: &Node) -> Value {
     match node {
         Node::Null => Value::Null,
@@ -157,7 +202,7 @@ fn to_json(node: &Node) -> Value {
         Node::Bool(value) => Value::Bool(*value),
         Node::Int(value) => Value::from(*value),
         Node::UInt(value) => Value::from(*value),
-        Node::Float(_) => Value::from(0),
+        Node::Float(value) => serde_json::Number::from_f64(*value).map_or_else(|| Value::from(0), Value::Number),
         Node::Str(value) => Value::String(value.clone()),
         Node::Seq(items) => Value::Array(items.iter().map(|item| to_json(&item.value)).collect()),
         Node::Map(entries) => Value::Object(

@@ -7,11 +7,15 @@
 //!
 //! [`load_with`] runs the loader with every fragment merged into the config
 //! schema, so unknown keys and wrong types in those sections fail with the
-//! same value-free errors as dbmcp settings. The sections are
-//! `${}`-interpolated, merge over every config file by the YAML rules of the
-//! dbmcp settings (later file wins per key, lists replace, null is a no-op),
-//! and come back as [`Sections`]; each owner takes its own with
-//! [`Sections::take`]. [`load`](crate::load) knows no fragment, so `auth:`
+//! same value-free errors as dbmcp settings. The sections merge over every
+//! config file by the YAML rules of the dbmcp settings (later file wins per
+//! key, lists replace, null is a no-op) and come back as [`Sections`]; each
+//! owner takes its own with [`Sections::take`]. Required fields are checked
+//! there, after the merge, since one file may set only some keys.
+//!
+//! `${}` interpolation yields text, so it works in string fields only: unlike
+//! dbmcp settings, a section's integer or boolean field takes no
+//! `${PORT}` or `"true"`, and YAML 1.1 booleans (`yes`, `no`) stay strings. [`load`](crate::load) knows no fragment, so `auth:`
 //! there stays an unknown field. Sections are YAML only: no env var sets them.
 
 use schemars::JsonSchema;
@@ -49,7 +53,9 @@ impl Configuration for () {}
 ///
 /// Derived with schemars (draft 2020-12, every subschema inlined), so the
 /// loader merges it like the dbmcp schema and renders its errors
-/// value-free. `()` gives `{"properties": {}}`.
+/// value-free. `required` is left out: one file may set only some keys, so
+/// [`Sections::take`] checks required fields after the merge. `()` gives
+/// `{"properties": {}}`.
 ///
 /// # Panics
 ///
@@ -63,38 +69,70 @@ pub fn fragment<E: Configuration>() -> Value {
         .with(|settings| settings.inline_subschemas = true)
         .into_generator()
         .into_root_schema_for::<E>();
-    let properties = root
+    let mut properties = root
         .get("properties")
         .cloned()
         .unwrap_or_else(|| Value::Object(Map::new()));
-    assert_flat(&properties);
+    if let Value::Object(sections) = &mut properties {
+        for section in sections.values_mut() {
+            subschemas(section, &mut flatten);
+        }
+    }
     serde_json::json!({ "properties": properties })
 }
 
-/// Panics on keywords the loader cannot read and on objects open to unknown keys.
-fn assert_flat(schema: &Value) {
-    match schema {
-        Value::Object(map) => {
-            for keyword in ["$ref", "anyOf", "oneOf", "allOf"] {
-                assert!(!map.contains_key(keyword), "section schema uses {keyword}");
+/// Panics on keywords the loader cannot read and on objects open to unknown
+/// keys; drops `required`, which [`Sections::take`] checks after the merge.
+fn flatten(schema: &mut Map<String, Value>) {
+    for keyword in ["$ref", "anyOf", "oneOf", "allOf"] {
+        assert!(!schema.contains_key(keyword), "section schema uses {keyword}");
+    }
+    if schema.get("properties").is_some_and(Value::is_object) {
+        assert_eq!(
+            schema.get("additionalProperties"),
+            Some(&Value::Bool(false)),
+            "section object without #[serde(deny_unknown_fields)]"
+        );
+    }
+    schema.shift_remove("required");
+}
+
+/// Calls `visit` on `schema` and each subschema in it, never on field names or values.
+fn subschemas(schema: &mut Value, visit: &mut impl FnMut(&mut Map<String, Value>)) {
+    let Value::Object(map) = schema else {
+        return;
+    };
+    visit(map);
+    for keyword in ["properties", "patternProperties"] {
+        if let Some(Value::Object(fields)) = map.get_mut(keyword) {
+            for field in fields.values_mut() {
+                subschemas(field, visit);
             }
-            if map.get("properties").is_some_and(Value::is_object) {
-                assert_eq!(
-                    map.get("additionalProperties"),
-                    Some(&Value::Bool(false)),
-                    "section object without #[serde(deny_unknown_fields)]"
-                );
-            }
-            map.values().for_each(assert_flat);
         }
-        Value::Array(items) => items.iter().for_each(assert_flat),
-        _ => {}
+    }
+    for keyword in ["items", "additionalProperties", "propertyNames", "contains", "not"] {
+        if let Some(subschema) = map.get_mut(keyword) {
+            subschemas(subschema, visit);
+        }
+    }
+    if let Some(Value::Array(items)) = map.get_mut("prefixItems") {
+        for item in items {
+            subschemas(item, visit);
+        }
     }
 }
 
 /// Every caller's root sections, merged over every config file, before each takes its own.
-#[derive(Debug, Default)]
+///
+/// `Debug` shows the section names only: values may be secrets.
+#[derive(Default)]
 pub struct Sections(Map<String, Value>);
+
+impl std::fmt::Debug for Sections {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
 
 impl Sections {
     /// Deserializes `E` from the sections its [`fragment`] names, then runs [`Configuration::validate`].
@@ -262,6 +300,30 @@ mod tests {
 
     impl Configuration for Auth {}
 
+    /// A section whose fields are required, a float with a range, and a
+    /// field named like a schema keyword.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        strict: Option<StrictSection>,
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct StrictSection {
+        issuer: String,
+        audience: String,
+        #[expect(dead_code, reason = "only its schema range is checked")]
+        #[serde(default)]
+        #[schemars(range(min = 0.5, max = 1.0))]
+        ratio: Option<f64>,
+        #[expect(dead_code, reason = "only its derived schema is read")]
+        #[serde(default)]
+        properties: Option<Vec<String>>,
+    }
+
+    impl Configuration for Strict {}
+
     /// A scratch directory holding the config files `files`, in list order.
     fn options(files: &[(&str, &str)]) -> (TempDir, LoadOptions) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -400,5 +462,75 @@ mod tests {
     fn shadowing_a_dbmcp_section_panics() {
         let (_dir, options) = options(&[("dbmcp.yaml", "")]);
         let _ = load_with(&options, &[serde_json::json!({ "properties": { "http": {} } })]);
+    }
+
+    #[test]
+    fn required_fields_may_come_from_different_files() {
+        let (_dir, options) = options(&[
+            ("a.yaml", "strict:\n  issuer: a\n  audience: a\n"),
+            ("b.yaml", "strict:\n  audience: b\n"),
+        ]);
+        let (_, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
+        let strict = sections
+            .take::<Strict>()
+            .expect("strict")
+            .strict
+            .expect("strict: is set");
+        assert_eq!((strict.issuer.as_str(), strict.audience.as_str()), ("a", "b"));
+    }
+
+    #[test]
+    fn a_required_field_missing_after_the_merge_is_refused_by_take() {
+        let (_dir, options) = options(&[("a.yaml", "strict:\n  issuer: a\n")]);
+        let (_, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
+        let error = sections.take::<Strict>().expect_err("audience is missing");
+        assert_eq!(error, "invalid settings: missing field `audience`");
+    }
+
+    #[test]
+    fn floats_are_checked_by_their_range() {
+        let ratio = |ratio: &str| {
+            let yaml = format!("strict:\n  issuer: a\n  audience: a\n  ratio: {ratio}\n");
+            let (_dir, options) = options(&[("dbmcp.yaml", &yaml)]);
+            load_with(&options, &[fragment::<Strict>()])
+                .map(drop)
+                .map_err(|error| error.to_string())
+        };
+        ratio("0.9").expect("in range");
+        let error = ratio("50.0").expect_err("above the maximum");
+        assert!(
+            error.contains("strict.ratio: does not match the config schema (maximum)"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn tagged_values_in_sections_are_refused() {
+        let (_dir, options) = options(&[
+            ("a.yaml", "auth:\n  issuer: a\n"),
+            ("b.yaml", "auth:\n  issuer: !reset\n  groups: [!x y]\n"),
+        ]);
+        let error = load_with(&options, &[fragment::<Auth>()])
+            .expect_err("tags are refused")
+            .to_string();
+        assert!(
+            error.contains("auth.issuer: YAML tag !reset is not supported"),
+            "{error}"
+        );
+        assert!(error.contains("auth.groups.0: YAML tag !x is not supported"), "{error}");
+    }
+
+    #[test]
+    fn fields_named_like_schema_keywords_are_fields() {
+        let fragment = fragment::<Strict>();
+        let fields = &fragment["properties"]["strict"]["properties"];
+        assert!(fields["properties"].is_object(), "{fragment}");
+        assert!(fragment["properties"]["strict"].get("required").is_none(), "{fragment}");
+    }
+
+    #[test]
+    fn debug_shows_section_names_only() {
+        let sections = sections(serde_json::json!({ "auth": { "secret": "s3cret" } }));
+        assert_eq!(format!("{sections:?}"), r#"{"auth"}"#);
     }
 }

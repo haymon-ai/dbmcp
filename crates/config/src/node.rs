@@ -87,7 +87,8 @@ const CORE_TAGS: [&str; 7] = [
 
 /// Converts a tree to JSON, for a caller's root sections.
 ///
-/// A node with an unsupported tag becomes `null`; the schema check reports it first.
+/// A node with an unsupported tag becomes `null`; the schema check refuses
+/// it inside a caller's sections first.
 pub(crate) fn to_value(node: &Node) -> serde_json::Value {
     use serde_json::Value;
     match node {
