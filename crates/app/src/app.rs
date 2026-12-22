@@ -27,6 +27,7 @@ use crate::{lifecycle, logging};
 /// }
 /// ```
 #[derive(Builder, Debug)]
+#[builder(state_mod = builder)]
 pub struct App {
     /// For `--help`, `--version` and `serverInfo`.
     #[builder(start_fn)]
@@ -47,7 +48,7 @@ pub struct App {
     pub(crate) homepage: &'static str,
 }
 
-impl<S: app_builder::State> AppBuilder<S> {
+impl<S: builder::State> AppBuilder<S> {
     /// Plugs `extension` into the process; call it once per extension.
     ///
     /// The extension owns root sections of the config files and gets them
@@ -249,7 +250,7 @@ mod tests {
         })
     }
 
-    fn app() -> AppBuilder<app_builder::SetDescription<app_builder::SetHomepage>> {
+    fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {
         App::builder("dbmcp", "0.0.0")
             .homepage("https://example.invalid")
             .description("test")
