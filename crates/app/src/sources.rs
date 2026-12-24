@@ -44,7 +44,7 @@ pub(crate) async fn build(
 /// Builds one source's mount, SSH tunnel and version check.
 ///
 /// Its privacy is built from `process` before its tunnel starts; a `running`
-/// tunnel started from the same settings is used instead of a new one. When
+/// tunnel with the same settings is used instead of starting one. When
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. The tunnel must outlive the mount.

@@ -53,10 +53,6 @@ The `Origin` and `Host` allowlists remain enforced alongside the token. They sto
 
 The [health probes](/features/health-probes) `/healthz` and `/readyz` answer without a token and ignore the allowlists. They reveal only whether the server and its database are up.
 
-## Settings that need a restart
-
-`transport` and every `http.*` setting take effect at start only: a [hot reload](/configuration/hot-reload) that changes one is refused.
-
 ## Shutdown
 
 <Dbmcp /> shuts down when stdin closes (`stdio` only) or on `SIGINT`, `SIGTERM`, or `SIGHUP`. A signal ignored when <Dbmcp /> started (e.g. under `nohup`) stays ignored. On Windows it shuts down on Ctrl-C, Ctrl-Break, closing the console window, logoff, or system shutdown. The same signal again during shutdown (e.g. Ctrl-C pressed twice) exits at once, skipping the rest; a different signal, such as the `SIGTERM` a client sends shortly after `SIGINT`, is ignored.

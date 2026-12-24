@@ -23,51 +23,44 @@ use crate::metrics::Metrics;
 use crate::sources;
 
 /// How often [`Reloader::watch`] reads the config and env files.
-pub(crate) const INTERVAL: Duration = Duration::from_secs(2);
+const INTERVAL: Duration = Duration::from_secs(2);
 
-/// What the start loaded, and how: the reloader loads the same way and compares.
+/// What the last load read, and how to load again.
 pub(crate) struct Start {
     pub(crate) options: LoadOptions,
-    /// The extensions' schema fragments.
     pub(crate) fragments: Vec<serde_json::Value>,
-    pub(crate) loaded: Loaded,
+    pub(crate) config: Arc<Config>,
+    pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
-    /// The contents of `loaded.files`, read right after the load.
     pub(crate) watched: Watched,
 }
 
 /// Reloads the config with the start options and swaps in the sources that changed.
 pub(crate) struct Reloader {
-    options: LoadOptions,
-    fragments: Vec<serde_json::Value>,
-    config: Config,
-    log_level: LogLevel,
-    sections: Sections,
-    watched: Watched,
+    start: Start,
     process: Arc<Process>,
     server: Server,
     metrics: Metrics,
-    /// Kept until the pools that connect through them close; a rebuilt source may share one.
+    /// Held until their pools close; a rebuilt source may share one.
     tunnels: BTreeMap<String, Arc<TunnelHandle>>,
-    /// Sources replaced or removed: each closes once its calls end, then its tunnels drop.
+    /// Replaced sources closing, then dropping their tunnels.
     closing: JoinSet<()>,
 }
 
-/// The source ids a reload added, rebuilt, kept and removed, in config order.
+/// Source ids per outcome, in config order.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Reloaded {
-    pub(crate) added: Vec<String>,
-    pub(crate) changed: Vec<String>,
-    pub(crate) kept: Vec<String>,
-    pub(crate) removed: Vec<String>,
+struct Reloaded {
+    added: Vec<String>,
+    changed: Vec<String>,
+    kept: Vec<String>,
+    removed: Vec<String>,
 }
 
 /// Why a reload left the running sources as they were.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum Refused {
+enum Refused {
     #[error(transparent)]
     Load(#[from] LoadError),
-    /// The changed settings that only a restart applies; names only.
     #[error("{} changed; only a restart applies it", .0.join(", "))]
     Restart(Vec<&'static str>),
     #[error("{}{error}", named(id.as_deref()))]
@@ -75,7 +68,6 @@ pub(crate) enum Refused {
         id: Option<Box<str>>,
         error: Box<dbmcp_ssh::SshError>,
     },
-    /// A tunnel to start binds a fixed local port that a running tunnel still holds.
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
@@ -95,7 +87,7 @@ impl From<ErrorKind> for Refused {
 }
 
 impl Reloader {
-    /// Takes over the sources `start` built, and the `tunnels` their pools connect through.
+    /// Takes over `start`'s sources and their `tunnels`.
     pub(crate) fn new(
         start: Start,
         process: Arc<Process>,
@@ -103,20 +95,8 @@ impl Reloader {
         metrics: Metrics,
         tunnels: BTreeMap<String, Arc<TunnelHandle>>,
     ) -> Self {
-        let Start {
-            options,
-            fragments,
-            loaded,
-            sections,
-            watched,
-        } = start;
         Self {
-            options,
-            fragments,
-            config: loaded.config,
-            log_level: loaded.log_level,
-            sections,
-            watched,
+            start,
             process,
             server,
             metrics,
@@ -125,17 +105,14 @@ impl Reloader {
         }
     }
 
-    /// Waits until the sources reloads replaced or removed have closed and dropped their tunnels.
-    ///
-    /// Unbounded: the caller times it out.
+    /// Waits for replaced sources to close. Unbounded: the caller times it out.
     pub(crate) async fn closed(&mut self) {
         while self.closing.join_next().await.is_some() {}
     }
 
-    /// Reloads every [`INTERVAL`] in which a file the last load read changed, until `stop`.
+    /// Reloads on each [`INTERVAL`] a watched file changed, until `stop`.
     ///
-    /// A refused reload keeps the running sources until the next edit.
-    /// Returns the reloader, whose tunnels must outlive the server's pools.
+    /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -144,16 +121,13 @@ impl Reloader {
                 () = stop.cancelled() => return self,
                 _ = ticks.tick() => {}
             }
-            if !self.watched.changed() {
+            let Some(seen) = self.start.watched.changed() else {
                 continue;
-            }
-            // A reload stopped midway drops the sources it built and has not mounted.
-            let reloaded = tokio::select! {
-                () = stop.cancelled() => None,
-                reloaded = self.reload() => Some(reloaded),
             };
-            let Some(reloaded) = reloaded else {
-                return self;
+            self.start.watched = seen;
+            let reloaded = tokio::select! {
+                () = stop.cancelled() => return self,
+                reloaded = self.reload() => reloaded,
             };
             match reloaded {
                 Ok(reloaded) => info!(
@@ -167,31 +141,12 @@ impl Reloader {
         }
     }
 
-    /// Loads the config again and swaps in the sources that changed.
+    /// Loads the config again and swaps in the changed sources, all or nothing.
     ///
-    /// All or nothing: every changed source builds before the swap. A rebuilt
-    /// source reuses a running SSH tunnel with the same settings. Replaced and
-    /// removed sources close once their calls end, then their tunnels stop.
-    ///
-    /// The watched files are read before the load, so an edit made while it
-    /// runs is seen at the next tick; a refused reload keeps that reading too.
-    ///
-    /// # Errors
-    ///
-    /// [`Refused`] when the load fails, a restart-only setting changed, or a source fails to build.
-    pub(crate) async fn reload(&mut self) -> Result<Reloaded, Refused> {
-        let seen = self.watched.again();
-        let reloaded = self.swap(&seen).await;
-        if reloaded.is_err() {
-            self.watched = seen;
-        }
-        reloaded
-    }
-
-    /// [`reload`](Self::reload) once the files' contents before the load are `seen`.
-    async fn swap(&mut self, seen: &Watched) -> Result<Reloaded, Refused> {
-        let (loaded, sections) = load_with(&self.options, &self.fragments)?;
-        let watched = seen.follow(&loaded.files);
+    /// On error the watched contents read before the load stay, so an edit
+    /// made during it is seen at the next tick.
+    async fn reload(&mut self) -> Result<Reloaded, Refused> {
+        let (loaded, sections) = load_with(&self.start.options, &self.start.fragments)?;
         for warning in &loaded.warnings {
             warn!("{warning}");
         }
@@ -200,15 +155,15 @@ impl Reloader {
             return Err(Refused::Restart(restart));
         }
 
-        let old = &self.config.sources;
+        let old = &self.start.config.sources;
         let new = &loaded.config.sources;
-        let named = new.len() > 1;
         // Errors and log lines name a source only beside others.
+        let named = new.len() > 1;
         let regrouped = named != (old.len() > 1);
         let kept = |running: &Source, source: &Source| {
             !regrouped && running.id == source.id && fingerprint(running) == fingerprint(source)
         };
-        // The tunnels of the running sources about to be replaced or removed.
+        // Tunnels of replaced or removed sources.
         let mut reusable: Vec<([u8; 32], Arc<TunnelHandle>)> = old
             .iter()
             .filter(|running| !new.iter().any(|source| kept(running, source)))
@@ -223,30 +178,24 @@ impl Reloader {
             let reused = tunnel(source)
                 .and_then(|settings| reusable.iter().position(|(running, _)| *running == settings))
                 .map(|at| reusable.swap_remove(at).1);
-            steps.push((source, Step::Build(reused)));
-        }
-        // A running tunnel holds its port until its source's calls end.
-        for (source, step) in &steps {
-            if let Step::Build(None) = step
+            if reused.is_none()
                 && let Some(port) = source.ssh.as_ref().and_then(|ssh| ssh.local_port)
                 && self.tunnels.values().any(|running| running.local_addr().port() == port)
             {
                 let id = named.then(|| source.id.as_str().into());
                 return Err(Refused::Port { id, port });
             }
+            steps.push((source, Step::Build(reused)));
         }
 
         let mut reloaded = Reloaded::default();
         let mut slots = Vec::with_capacity(new.len());
         let mut built = Vec::new();
         for (source, step) in steps {
-            let reused = match step {
-                Step::Keep => {
-                    slots.push(Slot::Keep(source.id.clone()));
-                    reloaded.kept.push(source.id.clone());
-                    continue;
-                }
-                Step::Build(reused) => reused,
+            let Step::Build(reused) = step else {
+                slots.push(Slot::Keep(source.id.clone()));
+                reloaded.kept.push(source.id.clone());
+                continue;
             };
             let (mount, tunnel, check) = sources::source(&self.process, source, named, reused).await?;
             slots.push(Slot::Mount(mount));
@@ -274,22 +223,21 @@ impl Reloader {
             self.metrics.insert(source.id.clone(), source.database.backend, check);
         }
         while self.closing.try_join_next().is_some() {}
-        // The pools connect through the tunnels: those stop after the pools close.
         self.closing.spawn(async move {
             removed.close().await;
             drop(tunnels);
         });
 
-        self.config = loaded.config;
-        self.log_level = loaded.log_level;
-        self.sections = sections;
-        self.watched = watched;
+        self.start.watched = self.start.watched.follow(&loaded.files);
+        self.start.config = Arc::new(loaded.config);
+        self.start.log_level = loaded.log_level;
+        self.start.sections = sections;
         Ok(reloaded)
     }
 
-    /// The settings `loaded` and `sections` change that only a restart applies.
+    /// Restart-only settings that differ in `loaded` and `sections`.
     fn restart_only(&self, loaded: &Loaded, sections: &Sections) -> Vec<&'static str> {
-        let (old, new) = (&self.config, &loaded.config);
+        let (old, new) = (&*self.start.config, &loaded.config);
         let changes = [
             ("transport", old.transport != new.transport),
             (
@@ -300,9 +248,9 @@ impl Reloader {
                 "telemetry",
                 digest(&old.telemetry, headers(old)) != digest(&new.telemetry, headers(new)),
             ),
-            ("log_level", self.log_level != loaded.log_level),
+            ("log_level", self.start.log_level != loaded.log_level),
             ("hot_reload", old.hot_reload != new.hot_reload),
-            ("extension sections", self.sections != *sections),
+            ("extension sections", self.start.sections != *sections),
         ];
         changes
             .into_iter()
@@ -311,15 +259,13 @@ impl Reloader {
     }
 }
 
-/// What a reload does with one source of the new config.
+/// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
 enum Step {
-    /// Keeps the running source.
     Keep,
-    /// Builds it, through this running tunnel when it has one with the same settings.
     Build(Option<Arc<TunnelHandle>>),
 }
 
-/// The contents of the files a load read, to tell when one changes.
+/// SHA-256 of each file a load read; `None` when unreadable.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Watched(Vec<(PathBuf, Option<[u8; 32]>)>);
 
@@ -329,20 +275,21 @@ impl Watched {
         Self(files.iter().map(|path| (path.clone(), contents(path))).collect())
     }
 
-    /// Whether a file's bytes changed since read, or it can no longer be read.
+    /// Whether no file is watched.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The files' contents now, if any changed or became unreadable.
     ///
     /// Compares contents, not timestamps: a same-size edit within one
     /// timestamp tick still counts.
-    fn changed(&self) -> bool {
-        self.0.iter().any(|(path, noted)| contents(path) != *noted)
+    fn changed(&self) -> Option<Self> {
+        let now = Self(self.0.iter().map(|(path, _)| (path.clone(), contents(path))).collect());
+        (now != *self).then_some(now)
     }
 
-    /// Reads what the same files hold now.
-    fn again(&self) -> Self {
-        Self(self.0.iter().map(|(path, _)| (path.clone(), contents(path))).collect())
-    }
-
-    /// `files` with the contents read here for the ones read before, read now for the others.
+    /// `files`, reusing the contents already read here.
     fn follow(&self, files: &[PathBuf]) -> Self {
         let read = |path: &PathBuf| {
             self.0
@@ -354,17 +301,15 @@ impl Watched {
     }
 }
 
-/// A SHA-256 of `path`'s bytes; `None` when it cannot be read.
 fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
 }
 
-/// `config`'s HTTP bearer token.
 fn auth_token(config: &Config) -> Option<&SecretString> {
     config.http.as_ref().and_then(|http| http.auth_token.as_ref())
 }
 
-/// The values of `config`'s telemetry headers, in key order.
+/// Telemetry header values, in key order.
 fn headers(config: &Config) -> Vec<Option<&SecretString>> {
     match &config.telemetry {
         Ok(telemetry::Config {
@@ -375,8 +320,8 @@ fn headers(config: &Config) -> Vec<Option<&SecretString>> {
     }
 }
 
-/// A SHA-256 over `configured`'s settings, its secrets included; equal settings hash equal.
-pub(crate) fn fingerprint(configured: &Source) -> [u8; 32] {
+/// SHA-256 over `configured`'s settings and secrets.
+fn fingerprint(configured: &Source) -> [u8; 32] {
     let ssh = configured.ssh.as_ref();
     digest(
         configured,
@@ -389,7 +334,7 @@ pub(crate) fn fingerprint(configured: &Source) -> [u8; 32] {
     )
 }
 
-/// A SHA-256 over what `configured`'s SSH tunnel starts from; `None` without one.
+/// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
 fn tunnel(configured: &Source) -> Option<[u8; 32]> {
     let ssh = configured.ssh.as_ref()?;
     let database = &configured.database;
@@ -399,7 +344,7 @@ fn tunnel(configured: &Source) -> Option<[u8; 32]> {
     ))
 }
 
-/// A SHA-256 over `value`'s `Debug`, which hides secrets, and the `secrets` themselves.
+/// SHA-256 over `value`'s `Debug`, which hides secrets, plus the `secrets`.
 fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a SecretString>>) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(format!("{value:?}"));
@@ -419,18 +364,15 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
-    use dbmcp_config::{LoadOptions, load_with};
+    use dbmcp_config::{LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
-    use dbmcp_policy::Process;
-    use dbmcp_types::http;
+    use dbmcp_policy::{Process, RedactorInitError};
+    use dbmcp_types::{Source, database, http, privacy, ssh};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tempfile::TempDir;
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
-
-    use dbmcp_policy::RedactorInitError;
-    use dbmcp_types::{Source, database, privacy, ssh};
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, fingerprint};
     use crate::metrics::Metrics;
@@ -453,23 +395,13 @@ mod tests {
                 ..LoadOptions::default()
             };
             let (loaded, sections) = load_with(&options, &[]).expect("config loads");
+            let configured = &loaded.config.sources;
             let process = Arc::new(
-                Process::new(
-                    loaded
-                        .config
-                        .sources
-                        .iter()
-                        .filter_map(|source| source.privacy.as_ref()),
-                )
-                .expect("process builds"),
+                Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
             );
-            let (mounts, tunnels, checks) = sources::build(&process, &loaded.config.sources)
-                .await
-                .expect("sources build");
+            let (mounts, tunnels, checks) = sources::build(&process, configured).await.expect("sources build");
             let metrics = Metrics::new(
-                loaded
-                    .config
-                    .sources
+                configured
                     .iter()
                     .zip(checks)
                     .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
@@ -479,15 +411,19 @@ mod tests {
                 options,
                 fragments: Vec::new(),
                 watched: Watched::new(&loaded.files),
-                loaded,
+                config: Arc::new(loaded.config),
+                log_level: loaded.log_level,
                 sections,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
             Self { dir, server, reloader }
         }
 
-        async fn reload(&mut self, yaml: &str) -> Result<Reloaded, super::Refused> {
+        async fn reload(&mut self, yaml: &str) -> Result<Reloaded, Refused> {
             std::fs::write(self.dir.path().join("dbmcp.yaml"), yaml).expect("write config");
+            if let Some(seen) = self.reloader.start.watched.changed() {
+                self.reloader.start.watched = seen;
+            }
             self.reloader.reload().await
         }
 
@@ -628,16 +564,16 @@ mod tests {
             format!("database:\n  backend: sqlite\n  name: ':memory:'\nprivacy:\n  rules:\n{rules}"),
         )
         .expect("write config");
-        let load = || {
-            dbmcp_config::load(&dbmcp_config::LoadOptions {
+        let config = || {
+            load(&LoadOptions {
                 config_files: vec!["dbmcp.yaml".into()],
                 working_dir: dir.path().to_path_buf(),
-                ..dbmcp_config::LoadOptions::default()
+                ..LoadOptions::default()
             })
             .expect("config loads")
             .config
         };
-        let (first, second) = (load(), load());
+        let (first, second) = (config(), config());
 
         assert_eq!(fingerprint(&first.sources[0]), fingerprint(&second.sources[0]));
     }
@@ -788,16 +724,16 @@ mod tests {
         let path = dir.path().join("dbmcp.yaml");
         std::fs::write(&path, "abcd").expect("write");
         let watched = Watched::new(std::slice::from_ref(&path));
-        assert!(!watched.changed(), "nothing changed yet");
+        assert!(watched.changed().is_none(), "nothing changed yet");
 
         std::fs::write(&path, "abcd").expect("rewrite");
-        assert!(!watched.changed(), "the same bytes again are no change");
+        assert!(watched.changed().is_none(), "the same bytes again are no change");
 
         std::fs::write(&path, "abce").expect("edit");
-        assert!(watched.changed(), "a same-size edit is a change");
+        assert!(watched.changed().is_some(), "a same-size edit is a change");
 
         std::fs::remove_file(&path).expect("remove");
-        assert!(watched.changed(), "a removed file is a change");
+        assert!(watched.changed().is_some(), "a removed file is a change");
     }
 
     #[test]
@@ -811,9 +747,15 @@ mod tests {
         std::fs::write(&new, "first read").expect("write");
         let followed = seen.follow(&[old.clone(), new.clone()]);
 
-        assert!(followed.changed(), "the edit during the load is still a change");
+        assert!(
+            followed.changed().is_some(),
+            "the edit during the load is still a change"
+        );
         std::fs::write(&old, "before").expect("undo");
-        assert!(!followed.changed(), "a file first read by the load is read after it");
+        assert!(
+            followed.changed().is_none(),
+            "a file first read by the load is read after it"
+        );
     }
 
     /// `sources:` YAML for a PostgreSQL source `sales` through an SSH tunnel on

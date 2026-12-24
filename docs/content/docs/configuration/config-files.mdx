@@ -57,7 +57,7 @@ Paths are resolved as follows:
 - Relative paths from a flag or a process env var resolve against the current working directory. A `DBMCP_CONFIG_FILE` read from an env file resolves against that env file's directory.
 - A named file that is missing, is a directory, or cannot be read is a hard error. An empty file is valid and sets nothing.
 
-While <Dbmcp /> runs, an edit to a file it read applies without a restart; see [Hot reload](/configuration/hot-reload).
+Edits apply while <Dbmcp /> runs; see [Hot reload](/configuration/hot-reload).
 
 <Callout title="No auto-discovery">
 `dbmcp` never looks for files on its own: there is no `dbmcp.yaml` lookup and no automatic `.env` pickup, neither in the working directory nor beside the config file. A file is read only when `--config-file`, `--env-file`, `DBMCP_CONFIG_FILE`, or `DBMCP_ENV_FILE` names it.

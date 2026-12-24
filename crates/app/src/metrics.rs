@@ -8,7 +8,6 @@ use dbmcp_sql::support::Check;
 use dbmcp_telemetry::Server;
 use dbmcp_types::database::Backend;
 
-/// Each source id's backend and version check.
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
 
 /// Records every tool call and client handshake in `dbmcp-telemetry`.

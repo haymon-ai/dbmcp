@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bon::Builder;
 use dbmcp_config::{LoadOptions, load_with};
-use dbmcp_types::{Config, LogLevel};
+use dbmcp_types::LogLevel;
 use tracing::warn;
 
 use crate::answer::{self, Answer};
@@ -93,12 +93,12 @@ impl App {
     }
 
     async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
-        let (config, start) = self.prepare(options)?;
-        lifecycle::serve(&self, &config, start).await
+        let start = self.prepare(options)?;
+        lifecycle::serve(&self, start).await
     }
 
     /// Loads the config, starts tracing, then checks and initialises the extensions.
-    fn prepare(&mut self, options: &LoadOptions) -> Result<(Arc<Config>, Start), ErrorKind> {
+    fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let loaded = load_with(options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
@@ -112,7 +112,7 @@ impl App {
             warn!("{warning}");
         }
         let (loaded, sections) = loaded?;
-        // Read before anything slow, so an edit made since the load is seen.
+        // Read now, so an edit made after the load is seen.
         let watched = Watched::new(&loaded.files);
         let findings: Vec<String> = self
             .extensions
@@ -120,7 +120,7 @@ impl App {
             .filter_map(|extension| extension.check(&sections).err())
             .collect();
         let transport = loaded.config.transport;
-        let warnings = loaded.warnings.clone();
+        let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Extension {
             class,
             problems,
@@ -130,20 +130,20 @@ impl App {
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
         }
-        let global = Arc::new(loaded.config.clone());
+        let config = Arc::new(loaded.config);
         for extension in &mut self.extensions {
             extension
-                .init(&global)
+                .init(&config)
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
-        let start = Start {
+        Ok(Start {
             options: options.clone(),
             fragments: schemas,
-            watched,
-            loaded,
+            config,
+            log_level: loaded.log_level,
             sections,
-        };
-        Ok((global, start))
+            watched,
+        })
     }
 }
 
@@ -153,6 +153,7 @@ mod tests {
     use std::sync::Mutex;
 
     use dbmcp_config::Configuration;
+    use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
     use tempfile::TempDir;
@@ -254,7 +255,7 @@ mod tests {
             working_dir: dir.path().to_path_buf(),
             ..LoadOptions::default()
         })
-        .map(|(config, _)| config)
+        .map(|start| start.config)
     }
 
     fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {

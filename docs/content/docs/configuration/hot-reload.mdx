@@ -7,7 +7,7 @@ description: Apply edits to dbmcp's config files and env files without a restart
 
 ## What happens on an edit
 
-- **Every 2 seconds** <Dbmcp /> reads each file it loaded at start, named by `--config-file`, `--env-file`, `DBMCP_CONFIG_FILE` or `DBMCP_ENV_FILE`, and compares its contents. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. Without config files or env files there is nothing to watch.
+- **Every 2 seconds** <Dbmcp /> compares the contents of each config and env file it loaded. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. Without config files or env files there is nothing to watch.
 - **The configuration loads as it did at start**, with the same checks and the process environment <Dbmcp /> started with. Changing a process environment variable still needs a restart.
 - **Only the sources whose settings changed are rebuilt.** An unchanged source keeps its connections. An added source is served, a removed one is no longer served. Tool calls already running finish on the source they began on; then its connections close and its [SSH tunnel](/features/ssh-tunnel) stops. A rebuilt source whose `ssh` settings and database `host` and `port` did not change keeps its running tunnel.
 - **Going from one source to two or more, or back, renames every tool** (see [Tool names](/features/multiple-sources#tool-names)).
@@ -23,11 +23,11 @@ An edit to any of these refuses the whole reload: nothing changes, and a warning
 | [`telemetry.*`](/configuration/telemetry) | Telemetry starts once per process. |
 | [`log_level`](/configuration#logging) | Logging starts once per process. |
 | `hot_reload` | Turning hot reload off or on applies at the next start. |
-| [`privacy.model`](/privacy) | NER models load once at start. A reload that needs a model that was not loaded at start, such as a new path or a source switched to `full` with a model, is refused. |
+| [`privacy.model`](/privacy) | NER models load once at start; a reload needing a model not loaded then is refused. |
 
 ## When a reload is refused
 
-If the files fail to load (a syntax error, an invalid value, a half-written file), a source fails to start (its SSH tunnel cannot connect, or it needs a new tunnel on an `ssh.local_port` that a running tunnel still holds), or a setting that needs a restart changed, <Dbmcp /> logs a warning and keeps serving the sources it had. It tries again after the next edit of a watched file.
+If the files fail to load (a syntax error, an invalid value, a half-written file), a source fails to start (its SSH tunnel cannot connect, or it needs a new tunnel on an `ssh.local_port` that a running tunnel still holds), <Dbmcp /> logs a warning and keeps serving the sources it had. It tries again after the next edit of a watched file.
 
 ## Turning it off
 

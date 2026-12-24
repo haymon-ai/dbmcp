@@ -28,7 +28,7 @@ pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 ///
 /// A connection still running a statement is waited for; cancelled tool
 /// calls usually release theirs first.
-pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Unbudgeted teardown after the last step: drops, runtime shutdown, exit.
 const HEADROOM: Duration = Duration::from_millis(500);
@@ -44,10 +44,9 @@ const _: () =
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-///
-/// With `hot_reload` on, edits to the files `start` read swap in the changed sources while serving.
-pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<(), ErrorKind> {
-    let telemetry = dbmcp_telemetry::start(config);
+pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
+    let config = Arc::clone(&start.config);
+    let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
     if let Some(notice) = telemetry.notice() {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
@@ -55,11 +54,11 @@ pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<()
 
     let process = match Process::new(config.sources.iter().filter_map(|source| source.privacy.as_ref())) {
         Ok(process) => Arc::new(process),
-        Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
+        Err(error) => return fail(&config, telemetry, ErrorKind::Privacy(error)).await,
     };
     let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
         Ok(built) => built,
-        Err(error) => return fail(config, telemetry, error).await,
+        Err(error) => return fail(&config, telemetry, error).await,
     };
     let metrics = Metrics::new(
         config
@@ -71,18 +70,17 @@ pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<()
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let watching = config.hot_reload && !start.loaded.files.is_empty();
+    let watching = config.hot_reload && !start.watched.is_empty();
     let mut server = Server::new(info, metrics.clone(), mounts);
     if watching {
         server = server.enable_tool_list_changed();
     }
     let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
     let stop = CancellationToken::new();
-    let reloader = if watching {
-        Ok(tokio::spawn(reloader.watch(stop.clone())))
-    } else {
-        Err(reloader)
-    };
+    let watch = tokio::spawn({
+        let stop = stop.clone();
+        async move { if watching { reloader.watch(stop).await } else { reloader } }
+    });
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -99,10 +97,7 @@ pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<()
     };
 
     stop.cancel();
-    let mut reloader = match reloader {
-        Ok(watch) => watch.await.ok(),
-        Err(reloader) => Some(reloader),
-    };
+    let mut reloader = watch.await.ok();
     let close = async {
         // Sources a reload replaced may still be closing.
         let replaced = async {
@@ -212,9 +207,13 @@ mod tests {
 
     /// Starts `sources` over HTTP and returns how the start failed.
     async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
+        use std::sync::Arc;
         use std::time::Duration;
 
-        use dbmcp_types::{Config, Transport, http, telemetry};
+        use dbmcp_config::{LoadOptions, Sections};
+        use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
+
+        use crate::reload::{Start, Watched};
 
         let app = crate::App::builder("dbmcp", "0.0.0")
             .description("test")
@@ -234,19 +233,15 @@ mod tests {
             telemetry: Err(telemetry::Off::Mode),
             hot_reload: false,
         };
-        let start = crate::reload::Start {
-            options: dbmcp_config::LoadOptions::default(),
+        let start = Start {
+            options: LoadOptions::default(),
             fragments: Vec::new(),
-            loaded: dbmcp_config::Loaded {
-                config: config.clone(),
-                log_level: dbmcp_types::LogLevel::default(),
-                warnings: Vec::new(),
-                files: Vec::new(),
-            },
-            sections: dbmcp_config::Sections::default(),
-            watched: crate::reload::Watched::new(&[]),
+            config: Arc::new(config),
+            log_level: LogLevel::default(),
+            sections: Sections::default(),
+            watched: Watched::new(&[]),
         };
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, &config, start))
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
             .await
             .expect("fails before serving")
             .expect_err("the start fails")
