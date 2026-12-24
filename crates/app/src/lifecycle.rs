@@ -45,7 +45,7 @@ const _: () =
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
-    let config = Arc::clone(&start.config);
+    let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
     if let Some(notice) = telemetry.notice() {
@@ -212,6 +212,7 @@ mod tests {
 
         use dbmcp_config::{LoadOptions, Sections};
         use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
+        use tokio::sync::watch;
 
         use crate::reload::{Start, Watched};
 
@@ -236,7 +237,7 @@ mod tests {
         let start = Start {
             options: LoadOptions::default(),
             fragments: Vec::new(),
-            config: Arc::new(config),
+            live: watch::Sender::new(Arc::new(config)),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),

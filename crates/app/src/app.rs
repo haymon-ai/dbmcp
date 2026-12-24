@@ -6,6 +6,7 @@ use std::sync::Arc;
 use bon::Builder;
 use dbmcp_config::{LoadOptions, load_with};
 use dbmcp_types::LogLevel;
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::answer::{self, Answer};
@@ -130,16 +131,16 @@ impl App {
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
         }
-        let config = Arc::new(loaded.config);
+        let live = watch::Sender::new(Arc::new(loaded.config));
         for extension in &mut self.extensions {
             extension
-                .init(&config)
+                .init(live.subscribe())
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
         Ok(Start {
             options: options.clone(),
             fragments: schemas,
-            config,
+            live,
             log_level: loaded.log_level,
             sections,
             watched,
@@ -244,8 +245,22 @@ mod tests {
         }
     }
 
+    /// Keeps its live receiver.
+    #[derive(Debug, Default)]
+    struct Listener(Arc<Mutex<Option<watch::Receiver<Arc<Config>>>>>);
+
+    impl Extension for Listener {
+        type Config = ();
+
+        fn init(&mut self, init: ExtensionInit<()>) -> Result<(), String> {
+            *self.0.lock().expect("lock") = Some(init.live);
+            Ok(())
+        }
+    }
+
     /// Prepares `app` from `yaml` beside an in-memory SQLite source.
-    fn prepare(app: &mut App, yaml: &str) -> Result<Arc<Config>, ErrorKind> {
+    /// Returns the live config's sender.
+    fn prepare(app: &mut App, yaml: &str) -> Result<watch::Sender<Arc<Config>>, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
@@ -255,7 +270,7 @@ mod tests {
             working_dir: dir.path().to_path_buf(),
             ..LoadOptions::default()
         })
-        .map(|start| start.config)
+        .map(|start| start.live)
     }
 
     fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {
@@ -273,6 +288,18 @@ mod tests {
         prepare(&mut app, "greeting:\n  text: hello\n").expect("prepares");
 
         assert_eq!(*seen.lock().expect("lock"), ["hello"]);
+    }
+
+    #[test]
+    fn an_extension_gets_the_live_config() {
+        let listener = Listener::default();
+        let live = Arc::clone(&listener.0);
+        let mut app = app().extension(listener).build();
+
+        let sender = prepare(&mut app, "").expect("prepares");
+
+        let live = live.lock().expect("lock").take().expect("init ran");
+        assert!(live.same_channel(&sender.subscribe()));
     }
 
     #[test]

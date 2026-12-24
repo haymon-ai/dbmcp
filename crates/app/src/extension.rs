@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use dbmcp_config::{Configuration, Sections, fragment};
 use dbmcp_types::Config;
+use tokio::sync::watch;
 
 /// What [`Extension::init`] gets; owned, so an extension may keep any part.
 #[non_exhaustive]
@@ -12,8 +13,10 @@ use dbmcp_types::Config;
 pub struct ExtensionInit<T> {
     /// The extension's own sections, validated.
     pub config: T,
-    /// The loaded dbmcp config.
+    /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
+    /// The dbmcp config, updated on each applied hot reload; extension sections stay restart-only.
+    pub live: watch::Receiver<Arc<Config>>,
 }
 
 /// A plug-in for [`App`](crate::App); every hook defaults to a no-op.
@@ -49,7 +52,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    fn init(&mut self, global: &Arc<Config>) -> Result<(), String>;
+    fn init(&mut self, live: watch::Receiver<Arc<Config>>) -> Result<(), String>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
 }
@@ -77,12 +80,10 @@ impl<T: Extension> Plugged for Plug<T> {
         Ok(())
     }
 
-    fn init(&mut self, global: &Arc<Config>) -> Result<(), String> {
+    fn init(&mut self, live: watch::Receiver<Arc<Config>>) -> Result<(), String> {
         let config = self.config.take().expect("check runs before init");
-        self.extension.init(ExtensionInit {
-            config,
-            global: Arc::clone(global),
-        })
+        let global = Arc::clone(&live.borrow());
+        self.extension.init(ExtensionInit { config, global, live })
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {
