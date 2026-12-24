@@ -30,7 +30,7 @@ use crate::options::LoadOptions;
 use crate::registry::{self, Kind, SETTINGS, Setting, Value};
 use crate::rules::{self, Rule};
 use crate::schema::{self, Compiled};
-use crate::settings::{self, Settings};
+use crate::settings::{self, Read, Settings};
 use crate::source::Source;
 use crate::validate;
 use dbmcp_types::{Config, LogLevel, Transport, database, http, privacy, ssh, telemetry};
@@ -44,6 +44,8 @@ pub struct Loaded {
     pub log_level: LogLevel,
     /// Load-time warnings, to emit once logging is set up.
     pub warnings: Vec<String>,
+    /// The env files, then the config files, read, each in read order.
+    pub files: Vec<PathBuf>,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -65,7 +67,11 @@ pub(crate) fn load_inner(
 ) -> Result<(Loaded, serde_json::Map<String, serde_json::Value>), LoadError> {
     let mut warnings = Vec::new();
     let mut transport = None;
-    let (settings, sections) = match settings::read(options, schema, &mut warnings, &mut transport) {
+    let Read {
+        settings,
+        files,
+        sections,
+    } = match settings::read(options, schema, &mut warnings, &mut transport) {
         Ok(read) => read,
         Err(kind) => {
             return Err(LoadError {
@@ -89,6 +95,7 @@ pub(crate) fn load_inner(
                     config,
                     log_level,
                     warnings,
+                    files,
                 },
                 sections,
             ))
@@ -1074,6 +1081,19 @@ mod tests {
         let fixture = Fixture::new().env_file("conf/.env", "DBMCP_CONFIG_FILE=dbmcp.yaml\n");
         fixture.write("conf/dbmcp.yaml", "transport: http\n");
         assert_eq!(fixture.ok().config.transport, Transport::Http);
+    }
+
+    #[test]
+    fn loaded_lists_the_env_files_then_the_config_files_it_read() {
+        let fixture = Fixture::new().env_file("conf/.env", "DBMCP_CONFIG_FILE=dbmcp.yaml\n");
+        fixture.write("conf/dbmcp.yaml", "transport: http\n");
+        let conf = fixture.dir.path().join("conf");
+        assert_eq!(fixture.ok().files, [conf.join(".env"), conf.join("dbmcp.yaml")]);
+    }
+
+    #[test]
+    fn loaded_lists_no_files_when_none_are_named() {
+        assert!(Fixture::new().ok().files.is_empty());
     }
 
     #[test]

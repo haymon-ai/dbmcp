@@ -148,6 +148,11 @@ impl ConfigFiles {
         merged
     }
 
+    /// Returns the path of every config file read, in list order.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|(path, _)| path.as_path())
+    }
+
     /// Returns the list position of the first config file read from `path`.
     pub(super) fn position(&self, path: &Path) -> Option<usize> {
         self.files.iter().position(|(file, _)| file == path)
