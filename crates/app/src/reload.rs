@@ -13,6 +13,7 @@ use dbmcp_ssh::TunnelHandle;
 use dbmcp_types::{Config, LogLevel, Source, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -29,7 +30,7 @@ const INTERVAL: Duration = Duration::from_secs(2);
 pub(crate) struct Start {
     pub(crate) options: LoadOptions,
     pub(crate) fragments: Vec<serde_json::Value>,
-    pub(crate) config: Arc<Config>,
+    pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
@@ -155,7 +156,8 @@ impl Reloader {
             return Err(Refused::Restart(restart));
         }
 
-        let old = &self.start.config.sources;
+        let old = self.start.live.borrow().clone();
+        let old = &old.sources;
         let new = &loaded.config.sources;
         // Errors and log lines name a source only beside others.
         let named = new.len() > 1;
@@ -229,7 +231,7 @@ impl Reloader {
         });
 
         self.start.watched = self.start.watched.follow(&loaded.files);
-        self.start.config = Arc::new(loaded.config);
+        self.start.live.send_replace(Arc::new(loaded.config));
         self.start.log_level = loaded.log_level;
         self.start.sections = sections;
         Ok(reloaded)
@@ -237,7 +239,8 @@ impl Reloader {
 
     /// Restart-only settings that differ in `loaded` and `sections`.
     fn restart_only(&self, loaded: &Loaded, sections: &Sections) -> Vec<&'static str> {
-        let (old, new) = (&*self.start.config, &loaded.config);
+        let old = self.start.live.borrow();
+        let (old, new) = (&**old, &loaded.config);
         let changes = [
             ("transport", old.transport != new.transport),
             (
@@ -371,6 +374,7 @@ mod tests {
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tempfile::TempDir;
+    use tokio::sync::watch;
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
@@ -411,7 +415,7 @@ mod tests {
                 options,
                 fragments: Vec::new(),
                 watched: Watched::new(&loaded.files),
-                config: Arc::new(loaded.config),
+                live: watch::Sender::new(Arc::new(loaded.config)),
                 log_level: loaded.log_level,
                 sections,
             };
@@ -669,6 +673,36 @@ mod tests {
             .await
             .expect("the fixed file applies");
         assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn extensions_see_applied_reloads_only() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        let mut live = fixture.reloader.start.live.subscribe();
+        let model = fixture.dir.path().join("ner");
+        std::fs::create_dir(&model).expect("model dir");
+        let needs_model = format!(
+            "privacy:\n  mode: full\n  model: {}\n{}",
+            model.display(),
+            sqlite(&["sales", "crm", "hr"])
+        );
+
+        fixture
+            .reload(&sqlite(&["sales", "crm"]))
+            .await
+            .expect("reload applies");
+        assert!(live.has_changed().expect("sender alive"));
+        let ids_seen = live
+            .borrow_and_update()
+            .sources
+            .iter()
+            .map(|source| source.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids_seen, ids(&["sales", "crm"]));
+
+        // Fails after the load, while building a source.
+        fixture.reload(&needs_model).await.expect_err("a source fails to build");
+        assert!(!live.has_changed().expect("sender alive"), "nothing sent");
     }
 
     #[tokio::test]
