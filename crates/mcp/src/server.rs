@@ -23,13 +23,13 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Cloneable MCP server over its mounted sources.
 ///
-/// Clones share the route table, and see every swap [`Server::remount`] makes.
+/// Clones share the snapshot, and see every swap [`Server::remount`] makes.
 #[derive(Clone)]
 pub struct Server {
     info: Arc<Implementation>,
     observer: Arc<dyn CallObserver>,
     /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
-    table: Arc<RwLock<Arc<Table>>>,
+    snapshot: Arc<RwLock<Arc<Snapshot>>>,
 }
 
 impl fmt::Debug for Server {
@@ -55,7 +55,7 @@ impl Server {
         Self {
             info: Arc::new(info),
             observer: Arc::new(observer),
-            table: Arc::new(RwLock::new(Arc::new(Table::new(routes)))),
+            snapshot: Arc::new(RwLock::new(Arc::new(Snapshot::new(routes)))),
         }
     }
 
@@ -71,10 +71,10 @@ impl Server {
     ///
     /// [`RemountError`] when the slots would not make a valid server; nothing changes.
     pub fn remount(&self, slots: Vec<Slot>) -> Result<Removed, RemountError> {
-        let mut table = self.table.write().unwrap_or_else(PoisonError::into_inner);
+        let mut current = self.snapshot.write().unwrap_or_else(PoisonError::into_inner);
         let ids: Vec<&str> = slots.iter().map(Slot::id).collect();
         check(&ids)?;
-        let removed = table
+        let removed = current
             .routes
             .iter()
             .filter(|route| {
@@ -85,12 +85,12 @@ impl Server {
             .cloned()
             .collect();
         let prefixed = slots.len() > 1;
-        let renamed = prefixed != (table.routes.len() > 1);
+        let renamed = prefixed != (current.routes.len() > 1);
         let routes = slots
             .into_iter()
             .map(|slot| match slot {
                 Slot::Keep(id) => {
-                    let Some(route) = table.routes.iter().find(|route| *route.id == *id) else {
+                    let Some(route) = current.routes.iter().find(|route| *route.id == *id) else {
                         return Err(RemountError::NotMounted(id.into()));
                     };
                     let mut route = route.clone();
@@ -102,18 +102,18 @@ impl Server {
                 Slot::Mount(mount) => Ok(mount.route(prefixed)),
             })
             .collect::<Result<_, _>>()?;
-        let old = std::mem::replace(&mut *table, Arc::new(Table::new(routes)));
-        // Unlock before the old table, and maybe a last source, drops.
-        drop(table);
+        let old = std::mem::replace(&mut *current, Arc::new(Snapshot::new(routes)));
+        // Unlock before the old snapshot, and maybe a last source, drops.
+        drop(current);
         drop(old);
         Ok(Removed { routes: removed })
     }
 
     /// Returns `true` when every mounted source's default database answers a trivial query; pinged concurrently.
     pub async fn ping(&self) -> bool {
-        let table = self.snapshot();
+        let snapshot = self.current();
         let mut pings = JoinSet::new();
-        for route in &table.routes {
+        for route in &snapshot.routes {
             let source = Arc::clone(&route.source);
             pings.spawn(async move { source.ping().await });
         }
@@ -122,18 +122,18 @@ impl Server {
 
     /// Closes every mounted source's pools concurrently. Idempotent.
     pub async fn shutdown(&self) {
-        let table = self.snapshot();
+        let snapshot = self.current();
         let mut closes = JoinSet::new();
-        for route in &table.routes {
+        for route in &snapshot.routes {
             let source = Arc::clone(&route.source);
             closes.spawn(async move { source.shutdown().await });
         }
         closes.join_all().await;
     }
 
-    fn snapshot(&self) -> Arc<Table> {
-        let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(&table)
+    fn current(&self) -> Arc<Snapshot> {
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&snapshot)
     }
 }
 
@@ -199,12 +199,12 @@ impl Removed {
 }
 
 /// The routes a [`Server`] serves, and their merged instructions.
-struct Table {
+struct Snapshot {
     routes: Box<[Route]>,
     instructions: Arc<str>,
 }
 
-impl Table {
+impl Snapshot {
     fn new(routes: Box<[Route]>) -> Self {
         Self {
             instructions: instructions(&routes).into(),
@@ -248,11 +248,11 @@ fn check(ids: &[&str]) -> Result<(), RemountError> {
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        let table = self.snapshot();
+        let snapshot = self.current();
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
-            .with_instructions(&*table.instructions)
+            .with_instructions(&*snapshot.instructions)
     }
 
     async fn call_tool(
@@ -262,8 +262,8 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         // Subscribed under the read lock, so no call joins a route after a swap removed it.
         let (route, _in_flight) = {
-            let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
-            let Some((route, _)) = table.route(&request.name) else {
+            let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+            let Some((route, _)) = snapshot.route(&request.name) else {
                 return Err(ErrorData::invalid_params("tool not found", None));
             };
             (route.clone(), route.in_flight.subscribe())
@@ -287,13 +287,13 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let table = self.snapshot();
-        let tools = table.routes.iter().flat_map(|route| route.source.list()).collect();
+        let snapshot = self.current();
+        let tools = snapshot.routes.iter().flat_map(|route| route.source.list()).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.snapshot().route(name).map(|(_, tool)| tool.clone())
+        self.current().route(name).map(|(_, tool)| tool.clone())
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
@@ -305,7 +305,7 @@ impl ServerHandler for Server {
 
 /// Whether `id` may prefix tool names: 1 to 32 ASCII letters, digits or `-`.
 ///
-/// No `_`, so [`Table::route`] splits a name at its first `_`; the cap keeps
+/// No `_`, so [`Snapshot::route`] splits a name at its first `_`; the cap keeps
 /// `{id}_{name}` within client limits on tool names (64 characters at most).
 fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
