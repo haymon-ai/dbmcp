@@ -28,10 +28,7 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub struct Server {
     info: Arc<Implementation>,
     observer: Arc<dyn CallObserver>,
-    /// The routes being served; [`Server::remount`] replaces them.
-    ///
-    /// A poisoned lock is recovered: the table changes only by one assignment
-    /// after everything else, so a panic cannot leave it half swapped.
+    /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
     table: Arc<RwLock<Arc<Table>>>,
 }
 
@@ -52,9 +49,7 @@ impl Server {
     /// or one has an id outside `[A-Za-z0-9-]{1,32}`.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
         let ids: Vec<&str> = mounts.iter().map(|mount| &*mount.id).collect();
-        if let Err(error) = check(&ids) {
-            panic!("{error}");
-        }
+        check(&ids).unwrap_or_else(|error| panic!("{error}"));
         let prefixed = mounts.len() > 1;
         let routes = mounts.into_iter().map(|mount| mount.route(prefixed)).collect();
         Self {
@@ -66,27 +61,19 @@ impl Server {
 
     /// Serves `slots` in place of the running sources, in slot order.
     ///
-    /// Slot order is route order: it orders the tool list and the merged
-    /// instructions, as [`Server::new`]'s list does. One slot names its tools
-    /// bare; two or more name each `{id}_{name}`. A [`Slot::Keep`] reuses the
-    /// running source and its pools, renaming its tools when the swap crosses
-    /// between one and many sources. Swaps are serialized.
+    /// Tools are named as by [`Server::new`]. A [`Slot::Keep`] reuses the
+    /// running source and its pools. Swaps are serialized; only sessions
+    /// initialized afterwards see the new instructions.
     ///
-    /// Clients read the instructions at `initialize`, so only sessions started
-    /// after the swap see the new text.
-    ///
-    /// Returns the sources the swap removed, to [close](Removed::close) once
-    /// their calls finish.
+    /// Returns the removed sources, to [close](Removed::close).
     ///
     /// # Errors
     ///
-    /// Refuses the swap with a [`RemountError`] when the slots would not make
-    /// a valid server. A refused swap changes nothing; `slots` are dropped.
+    /// [`RemountError`] when the slots would not make a valid server; nothing changes.
     pub fn remount(&self, slots: Vec<Slot>) -> Result<Removed, RemountError> {
         let mut table = self.table.write().unwrap_or_else(PoisonError::into_inner);
         let ids: Vec<&str> = slots.iter().map(Slot::id).collect();
         check(&ids)?;
-        let running = |id: &str| table.routes.iter().find(|route| &*route.id == id);
         let removed = table
             .routes
             .iter()
@@ -103,22 +90,20 @@ impl Server {
             .into_iter()
             .map(|slot| match slot {
                 Slot::Keep(id) => {
-                    let Some(route) = running(&id) else {
+                    let Some(route) = table.routes.iter().find(|route| *route.id == *id) else {
                         return Err(RemountError::NotMounted(id.into()));
                     };
-                    Ok(if renamed {
-                        Route {
-                            source: route.source.rename(prefixed.then_some(&*route.id)),
-                            ..route.clone()
-                        }
-                    } else {
-                        route.clone()
-                    })
+                    let mut route = route.clone();
+                    if renamed {
+                        route.source = route.source.rename(prefixed.then_some(&*route.id));
+                    }
+                    Ok(route)
                 }
                 Slot::Mount(mount) => Ok(mount.route(prefixed)),
             })
             .collect::<Result<_, _>>()?;
         let old = std::mem::replace(&mut *table, Arc::new(Table::new(routes)));
+        // Unlock before the old table, and maybe a last source, drops.
         drop(table);
         drop(old);
         Ok(Removed { routes: removed })
@@ -146,7 +131,6 @@ impl Server {
         closes.join_all().await;
     }
 
-    /// The table being served now.
     fn snapshot(&self) -> Arc<Table> {
         let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&table)
@@ -171,28 +155,22 @@ impl Slot {
     }
 }
 
-/// Why [`Server::remount`] refused a swap; names at most a source id.
+/// Why [`Server::remount`] refused a swap.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RemountError {
-    /// No slots: a server needs a source.
     #[error("a server fronts at least one source")]
     Empty,
-    /// Among two or more slots, an id that cannot prefix tool names.
     #[error("mount id {0:?} is not [A-Za-z0-9-]{{1,32}}")]
     InvalidId(Arc<str>),
-    /// Among two or more slots, an id given twice.
     #[error("mount id {0:?} is used twice")]
     DuplicateId(Arc<str>),
-    /// A [`Slot::Keep`] naming no running source.
     #[error("no mounted source has id {0:?}")]
     NotMounted(Arc<str>),
 }
 
-/// The sources a [`Server::remount`] removed, still open.
-///
-/// Dropping it without [`close`](Removed::close) closes their pools
-/// ungracefully, once the last call using them ends.
+/// The sources a [`Server::remount`] removed, still open; dropping it without
+/// [`close`](Removed::close) closes them ungracefully.
 #[must_use = "close the removed sources"]
 pub struct Removed {
     routes: Vec<Route>,
@@ -205,12 +183,9 @@ impl fmt::Debug for Removed {
 }
 
 impl Removed {
-    /// Waits for the calls still running on the removed sources, then shuts
-    /// each down; concurrently.
+    /// Waits for calls still running on the removed sources, then shuts them down.
     ///
-    /// Not bounded here: the caller times it out, and closes these pools
-    /// before it drops the tunnels they run through. Work a call spawns onto
-    /// another task is not waited for.
+    /// Unbounded: the caller times it out. Work a call spawns onto another task is not awaited.
     pub async fn close(self) {
         let mut closes = JoinSet::new();
         for route in self.routes {
@@ -222,9 +197,6 @@ impl Removed {
         closes.join_all().await;
     }
 }
-
-/// Held by a call for as long as it runs on its route.
-struct InFlight(#[expect(dead_code, reason = "held for its drop")] watch::Receiver<()>);
 
 /// The routes a [`Server`] serves, and their merged instructions.
 struct Table {
@@ -255,8 +227,7 @@ impl Table {
     }
 }
 
-/// Refuses `ids` unless they make a server: one at least; with two or more,
-/// each a [valid](valid_id) id, none twice.
+/// Whether `ids` make a server: one at least; with two or more, [valid](valid_id) and distinct.
 fn check(ids: &[&str]) -> Result<(), RemountError> {
     if ids.is_empty() {
         return Err(RemountError::Empty);
@@ -295,7 +266,7 @@ impl ServerHandler for Server {
             let Some((route, _)) = table.route(&request.name) else {
                 return Err(ErrorData::invalid_params("tool not found", None));
             };
-            (route.clone(), InFlight(route.in_flight.subscribe()))
+            (route.clone(), route.in_flight.subscribe())
         };
         if let Some(error_context) = &route.error_context {
             context.extensions.insert(error_context.clone());
@@ -382,7 +353,6 @@ impl Mount {
         }
     }
 
-    /// Builds this mount's route: tools named for its id, or bare.
     fn route(self, prefixed: bool) -> Route {
         Route {
             source: (self.build)(prefixed.then_some(&*self.id)),
@@ -406,7 +376,7 @@ struct Route {
     id: Arc<str>,
     source: Arc<dyn Mounted>,
     error_context: Option<ErrorContext>,
-    /// Closed once no call holds an [`InFlight`] on this route.
+    /// Closed once no running call holds a receiver.
     in_flight: watch::Sender<()>,
 }
 
@@ -435,7 +405,6 @@ struct Erased<S> {
 }
 
 impl<S: Features> Erased<S> {
-    /// `source` with its tools named for the given id, or bare given `None`.
     fn build(source: Arc<S>, id: Option<&str>) -> Arc<dyn Mounted> {
         let tools = match id {
             None => ToolManager::new(),
@@ -955,7 +924,6 @@ mod tests {
         assert_eq!(recorder.handshakes.load(Ordering::SeqCst), 1);
     }
 
-    /// A fixture whose pools report closing through `closed`.
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {
         Fixture {
             closed: Arc::clone(closed),
@@ -1048,8 +1016,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_remount_changes_nothing() {
-        /// Slots, whether the refusal is the expected variant, its message.
-        type Case = (Vec<Slot>, fn(&RemountError) -> bool, &'static str);
         let (sales, crm) = (Arc::default(), Arc::default());
         let server = Server::new(
             info(),
@@ -1059,38 +1025,20 @@ mod tests {
         let before = (names(&server).await, server.get_info().instructions);
         let mount = |id: &str| Slot::Mount(Mount::new(id, Fixture::default()));
         let keep = |id: &str| Slot::Keep(id.into());
-        let cases: [Case; 5] = [
-            (
-                Vec::new(),
-                |error| matches!(error, RemountError::Empty),
-                "a server fronts at least one source",
-            ),
+        let cases: [(Vec<Slot>, &str); 5] = [
+            (Vec::new(), "a server fronts at least one source"),
             (
                 vec![mount("my_db"), keep("sales")],
-                |error| matches!(error, RemountError::InvalidId(_)),
                 "mount id \"my_db\" is not [A-Za-z0-9-]{1,32}",
             ),
-            (
-                vec![keep("sales"), mount("sales")],
-                |error| matches!(error, RemountError::DuplicateId(_)),
-                "mount id \"sales\" is used twice",
-            ),
-            (
-                vec![keep("crm"), keep("crm")],
-                |error| matches!(error, RemountError::DuplicateId(_)),
-                "mount id \"crm\" is used twice",
-            ),
-            (
-                vec![keep("hr")],
-                |error| matches!(error, RemountError::NotMounted(_)),
-                "no mounted source has id \"hr\"",
-            ),
+            (vec![keep("sales"), mount("sales")], "mount id \"sales\" is used twice"),
+            (vec![keep("crm"), keep("crm")], "mount id \"crm\" is used twice"),
+            (vec![keep("hr")], "no mounted source has id \"hr\""),
         ];
 
-        for (slots, variant, message) in cases {
+        for (slots, message) in cases {
             let error = server.remount(slots).expect_err(message);
 
-            assert!(variant(&error), "{message}: {error:?}");
             assert_eq!(error.to_string(), message);
             assert_eq!(
                 (names(&server).await, server.get_info().instructions),
@@ -1105,7 +1053,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_in_flight_finishes_on_its_source_before_close() {
         let gate = Arc::new(tokio::sync::Notify::new());
-        let closed = Arc::new(AtomicBool::new(false));
+        let closed = Arc::default();
         let gated = Fixture {
             gate: Some(Arc::clone(&gate)),
             ..watched(&closed)
