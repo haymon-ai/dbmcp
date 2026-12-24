@@ -18,8 +18,8 @@ use crate::error::ErrorKind;
 
 /// Builds every source's mount, version check and SSH tunnel, in config order.
 ///
-/// Each source is built by [`source`] in turn; the first failure stops the
-/// build. Tunnels come back keyed by source id and must outlive the mounts.
+/// The first failure stops the build. Tunnels come back keyed by source id
+/// and must outlive the mounts.
 ///
 /// # Errors
 ///
@@ -119,8 +119,6 @@ fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Optio
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
@@ -130,7 +128,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::{Process, TunnelHandle, build};
+    use super::{Process, build};
     use crate::metrics::Metrics;
 
     /// `database`, `privacy` and `ssh` under the default id.
@@ -205,8 +203,7 @@ mod tests {
             .await
             .expect("sources build");
 
-        let by_id: &BTreeMap<String, TunnelHandle> = &tunnels;
-        assert!(by_id.is_empty());
+        assert!(tunnels.is_empty());
     }
 
     #[tokio::test]
