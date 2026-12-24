@@ -21,9 +21,7 @@ use crate::tool::{ErrorContext, Features, Routed, ToolManager};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Cloneable MCP server over its mounted sources.
-///
-/// Clones share the snapshot, and see every swap [`Server::remount`] makes.
+/// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
 #[derive(Clone)]
 pub struct Server {
     info: Arc<Implementation>,
@@ -60,22 +58,19 @@ impl Server {
 
     /// Serves `slots` in place of the running sources, in slot order.
     ///
-    /// Tools are named as by [`Server::new`]. A [`Slot::Keep`] reuses the
-    /// running source and its pools. Swaps are serialized; only sessions
-    /// initialized afterwards see the new instructions.
-    ///
-    /// Returns the removed sources, to [close](Removed::close).
+    /// Swaps are serialized; only sessions initialized afterwards see the new
+    /// instructions. Returns the removed sources, to [close](Removed::close).
     ///
     /// # Errors
     ///
     /// [`RemountError`] when the slots would not make a valid server; nothing changes.
     pub fn remount(&self, slots: Vec<Slot>) -> Result<Removed, RemountError> {
         let mut current = self.snapshot.write().unwrap_or_else(PoisonError::into_inner);
-        // On refusal the guard, a local, drops before `slots`, a parameter.
+        // A refused `slots` drops after the guard: locals drop before parameters.
         check(&slots, &current.routes)?;
         let (next, removed) = Snapshot::build(slots, &current.routes);
         let old = std::mem::replace(&mut *current, Arc::new(next));
-        // Unlock before the old snapshot, and maybe a last source, drops.
+        // Unlock first: the old snapshot may hold a source's last reference.
         drop(current);
         drop(old);
         Ok(Removed { routes: removed })
@@ -112,7 +107,7 @@ impl Server {
 /// What [`Server::remount`] makes of one source, in route order.
 #[derive(Debug)]
 pub enum Slot {
-    /// Keeps the running source with this id, and its pools.
+    /// Keeps the running source with this id, and its pools and calls in flight.
     Keep(String),
     /// Mounts a new source; one under a running id replaces it.
     Mount(Mount),
@@ -177,40 +172,33 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    /// The snapshot `slots` make of the `running` routes, and the running routes it leaves out.
-    ///
-    /// One slot names its tools bare; two or more name each `{id}_{name}`.
-    /// `slots` must have passed [`check`] against `running`.
+    /// The snapshot `slots`, passed by [`check`], make of `running`, and the running routes it drops.
     fn build(slots: Vec<Slot>, running: &[Route]) -> (Self, Vec<Route>) {
-        let removed = running
-            .iter()
-            .filter(|route| {
-                !slots
-                    .iter()
-                    .any(|slot| matches!(slot, Slot::Keep(id) if *id == *route.id))
-            })
-            .cloned()
-            .collect();
+        let mut left = running.to_vec();
         let prefixed = slots.len() > 1;
+        let renamed = prefixed != (running.len() > 1);
         let routes: Box<[Route]> = slots
             .into_iter()
-            .map(|slot| {
-                let route = match slot {
-                    Slot::Keep(id) => running
+            .map(|slot| match slot {
+                Slot::Keep(id) => {
+                    let at = left
                         .iter()
-                        .find(|route| *route.id == *id)
-                        .expect("check found every kept id")
-                        .clone(),
-                    Slot::Mount(mount) => mount.route(),
-                };
-                route.named(prefixed)
+                        .position(|route| *route.id == *id)
+                        .expect("check found every kept id");
+                    let mut route = left.swap_remove(at);
+                    if renamed {
+                        route.source = route.source.rename(prefixed.then_some(&*route.id));
+                    }
+                    route
+                }
+                Slot::Mount(mount) => mount.route(prefixed),
             })
             .collect();
         let snapshot = Self {
             instructions: instructions(&routes).into(),
             routes,
         };
-        (snapshot, removed)
+        (snapshot, left)
     }
 
     /// The route offering tool `name`, and the tool.
@@ -228,28 +216,24 @@ impl Snapshot {
     }
 }
 
-/// Whether `slots` make a server over the `running` routes: one slot at least;
-/// with two or more, ids [valid](valid_id) and distinct; every kept id running.
+/// Refuses `slots` that would not make a server over `running`.
+///
+/// Borrows `slots`, so [`Server::remount`] drops refused ones after unlocking.
 fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
     if slots.is_empty() {
         return Err(RemountError::Empty);
     }
-    if slots.len() > 1 {
-        let mut seen = std::collections::HashSet::new();
-        for id in slots.iter().map(Slot::id) {
-            if !valid_id(id) {
-                return Err(RemountError::InvalidId(id.into()));
-            }
-            if !seen.insert(id) {
-                return Err(RemountError::DuplicateId(id.into()));
-            }
-        }
-    }
+    let mut seen = std::collections::HashSet::new();
     for slot in slots {
-        if let Slot::Keep(id) = slot
-            && !running.iter().any(|route| *route.id == **id)
-        {
-            return Err(RemountError::NotMounted(id.as_str().into()));
+        let id = slot.id();
+        if slots.len() > 1 && !valid_id(id) {
+            return Err(RemountError::InvalidId(id.into()));
+        }
+        if !seen.insert(id) {
+            return Err(RemountError::DuplicateId(id.into()));
+        }
+        if matches!(slot, Slot::Keep(_)) && !running.iter().any(|route| *route.id == *id) {
+            return Err(RemountError::NotMounted(id.into()));
         }
     }
     Ok(())
@@ -336,11 +320,13 @@ struct Instructions<'a> {
     mounts: &'a [Route],
 }
 
+/// Builds a source's tools, named for the given id or bare given `None`.
+type Build = dyn FnOnce(Option<&str>) -> Arc<dyn Mounted> + Send;
+
 /// One source to be served by a [`Server`], under its id.
 pub struct Mount {
     id: Arc<str>,
-    /// Its tools named bare.
-    source: Arc<dyn Mounted>,
+    build: Box<Build>,
     error_context: Option<ErrorContext>,
 }
 
@@ -351,20 +337,20 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Mounts `source` under `id`.
+    /// Mounts `source` under `id`; the [`Server`] builds its tools.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
+        let source = Arc::new(source);
         Self {
             id: id.into(),
-            source: Erased::build(Arc::new(source), None),
+            build: Box::new(move |id| Erased::build(source, id)),
             error_context: None,
         }
     }
 
-    fn route(self) -> Route {
+    fn route(self, prefixed: bool) -> Route {
         Route {
+            source: (self.build)(prefixed.then_some(&*self.id)),
             id: self.id,
-            source: self.source,
-            prefixed: false,
             error_context: self.error_context,
             in_flight: watch::Sender::new(()),
         }
@@ -383,24 +369,9 @@ impl Mount {
 struct Route {
     id: Arc<str>,
     source: Arc<dyn Mounted>,
-    /// Whether `source` names its tools `{id}_{name}`.
-    prefixed: bool,
     error_context: Option<ErrorContext>,
-    /// Closed once no running call holds a receiver.
+    /// Each running call holds a receiver; [`Removed::close`] waits until none do.
     in_flight: watch::Sender<()>,
-}
-
-impl Route {
-    /// This route with its tools named `{id}_{name}` when `prefixed`, else bare.
-    ///
-    /// A rename keeps the source, its pools and its calls in flight.
-    fn named(mut self, prefixed: bool) -> Self {
-        if self.prefixed != prefixed {
-            self.source = self.source.rename(prefixed.then_some(&*self.id));
-            self.prefixed = prefixed;
-        }
-        self
-    }
 }
 
 /// A source with its tools, its type erased.
@@ -631,8 +602,20 @@ mod tests {
     }
 
     fn echo(text: &str) -> CallToolRequestParams {
+        named("echo", text)
+    }
+
+    fn named(name: &str, text: &str) -> CallToolRequestParams {
         let arguments = serde_json::json!({ "text": text });
-        CallToolRequestParams::new("echo").with_arguments(arguments.as_object().expect("object").clone())
+        CallToolRequestParams::new(name.to_owned()).with_arguments(arguments.as_object().expect("object").clone())
+    }
+
+    /// What a completed call echoed.
+    fn echoed(called: CallToolResponse) -> Option<serde_json::Value> {
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        result.structured_content
     }
 
     /// Observer keeping each call's source and tool, and counting handshakes.
@@ -760,9 +743,10 @@ mod tests {
         let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
         let (context, _running) = request();
 
-        let mut params = echo("hi");
-        params.name = "default_echo".into();
-        let error = server.call_tool(params, context).await.expect_err("not routed");
+        let error = server
+            .call_tool(named("default_echo", "hi"), context)
+            .await
+            .expect_err("not routed");
 
         assert_eq!(error, ErrorData::invalid_params("tool not found", None));
         assert!(server.get_tool("default_echo").is_none());
@@ -804,18 +788,16 @@ mod tests {
             ],
         );
         let (context, _running) = request();
-        let named = |name: &str| {
-            let mut params = echo("hi");
-            params.name = name.to_owned().into();
-            params
-        };
 
         let called = server
-            .call_tool(named("crm_echo"), context.clone())
+            .call_tool(named("crm_echo", "hi"), context.clone())
             .await
             .expect("routes");
         for name in ["echo", "nope_echo", "crm_nope", "crm"] {
-            let error = server.call_tool(named(name), context.clone()).await.expect_err(name);
+            let error = server
+                .call_tool(named(name, "hi"), context.clone())
+                .await
+                .expect_err(name);
             assert_eq!(error, ErrorData::invalid_params("tool not found", None), "{name}");
             assert!(server.get_tool(name).is_none(), "{name}");
         }
@@ -1005,13 +987,11 @@ mod tests {
         removed.close().await;
 
         assert!(old.load(Ordering::SeqCst), "the replaced source closed");
-        let mut params = echo("hi");
-        params.name = "crm_echo".into();
-        let called = server.call_tool(params, context).await.expect("routes");
-        let CallToolResponse::Complete(result) = called else {
-            panic!("a completed call");
-        };
-        assert_eq!(result.structured_content, Some(serde_json::json!({ "echoed": "hi" })));
+        let called = server
+            .call_tool(named("crm_echo", "hi"), context)
+            .await
+            .expect("routes");
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
         assert!(!new.load(Ordering::SeqCst), "the new source serves");
     }
 
@@ -1114,10 +1094,7 @@ mod tests {
             .await
             .expect("close ends once the call does");
 
-        let CallToolResponse::Complete(result) = called else {
-            panic!("a completed call");
-        };
-        assert_eq!(result.structured_content, Some(serde_json::json!({ "echoed": "hi" })));
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
         assert!(closed.load(Ordering::SeqCst), "the source closed after its call");
     }
 
@@ -1155,10 +1132,7 @@ mod tests {
             .expect("call ends")
             .expect("routes");
 
-        let CallToolResponse::Complete(result) = called else {
-            panic!("a completed call");
-        };
-        assert_eq!(result.structured_content, Some(serde_json::json!({ "echoed": "hi" })));
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
         assert_eq!(names(&server).await, ["sales_echo", "crm_echo"]);
         assert!(!closed.load(Ordering::SeqCst), "the kept source stays open");
     }
