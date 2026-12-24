@@ -1,5 +1,6 @@
 //! [`build`]: builds every configured source's [`Mount`], SSH tunnel and version [`Check`].
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
@@ -17,11 +18,8 @@ use crate::error::ErrorKind;
 
 /// Builds every source's mount, version check and SSH tunnel, in config order.
 ///
-/// Each source's privacy is built from `process` before its tunnel starts;
-/// the first failure stops the build. Beside other sources, a source's
-/// errors, start lines and warnings carry its id. While a tunnel fails, its
-/// connection errors gain a `(SSH tunnel: <cause>)` suffix. The tunnels must
-/// outlive the mounts.
+/// Each source is built by [`source`] in turn; the first failure stops the
+/// build. Tunnels come back keyed by source id and must outlive the mounts.
 ///
 /// # Errors
 ///
@@ -29,39 +27,59 @@ use crate::error::ErrorKind;
 pub(crate) async fn build(
     process: &Process,
     configured: &[Source],
-) -> Result<(Vec<Mount>, Vec<TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
+) -> Result<(Vec<Mount>, BTreeMap<String, TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
     let named = configured.len() > 1;
-    let id = |source: &Source| named.then(|| source.id.as_str().into());
     let mut mounts = Vec::with_capacity(configured.len());
-    let mut tunnels = Vec::new();
+    let mut tunnels = BTreeMap::new();
     let mut checks = Vec::with_capacity(configured.len());
-    for source in configured {
-        let privacy = Privacy::new(process, source.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
-        if source.database.readonly {
-            const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
-            if named {
-                info!(source = %source.id, "{READ_ONLY}");
-            } else {
-                info!("{READ_ONLY}");
-            }
-        }
-        let tunnel = match &source.ssh {
-            None => None,
-            Some(ssh) => Some(
-                Tunnel::start(ssh, &source.database.host, source.database.port)
-                    .await
-                    .map_err(|error| ErrorKind::Ssh {
-                        id: id(source),
-                        error: Box::new(error),
-                    })?,
-            ),
-        };
-        let check = Arc::new(Check::new(id(source)));
-        mounts.push(mount(source, privacy, Arc::clone(&check), tunnel.as_ref()));
-        tunnels.extend(tunnel);
+    for configured in configured {
+        let (mount, tunnel, check) = source(process, configured, named).await?;
+        mounts.push(mount);
+        tunnels.extend(tunnel.map(|tunnel| (configured.id.clone(), tunnel)));
         checks.push(check);
     }
     Ok((mounts, tunnels, checks))
+}
+
+/// Builds one source's mount, SSH tunnel and version check.
+///
+/// Its privacy is built from `process` before its tunnel starts. When
+/// `named` (beside other sources), its errors, start lines and warnings
+/// carry its id. While its tunnel fails, its connection errors gain a
+/// `(SSH tunnel: <cause>)` suffix. The tunnel must outlive the mount.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
+async fn source(
+    process: &Process,
+    configured: &Source,
+    named: bool,
+) -> Result<(Mount, Option<TunnelHandle>, Arc<Check>), ErrorKind> {
+    let id = named.then(|| configured.id.as_str().into());
+    let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
+    if configured.database.readonly {
+        const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
+        if named {
+            info!(source = %configured.id, "{READ_ONLY}");
+        } else {
+            info!("{READ_ONLY}");
+        }
+    }
+    let tunnel = match &configured.ssh {
+        None => None,
+        Some(ssh) => Some(
+            Tunnel::start(ssh, &configured.database.host, configured.database.port)
+                .await
+                .map_err(|error| ErrorKind::Ssh {
+                    id: id.clone(),
+                    error: Box::new(error),
+                })?,
+        ),
+    };
+    let check = Arc::new(Check::new(id));
+    let mount = mount(configured, privacy, Arc::clone(&check), tunnel.as_ref());
+    Ok((mount, tunnel, check))
 }
 
 /// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
@@ -101,6 +119,8 @@ fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Optio
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
@@ -110,7 +130,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::{Process, build};
+    use super::{Process, TunnelHandle, build};
     use crate::metrics::Metrics;
 
     /// `database`, `privacy` and `ssh` under the default id.
@@ -174,6 +194,19 @@ mod tests {
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         assert!(server.ping().await);
         assert!(checks.iter().all(|check| check.observed().is_some()));
+    }
+
+    #[tokio::test]
+    async fn sources_without_ssh_build_no_tunnels() {
+        let mut replica = configured(sqlite_memory(), None, None);
+        replica.id = "replica".to_owned();
+        let process = Process::new([]).expect("process builds");
+        let (_, tunnels, _) = build(&process, &[configured(sqlite_memory(), None, None), replica])
+            .await
+            .expect("sources build");
+
+        let by_id: &BTreeMap<String, TunnelHandle> = &tunnels;
+        assert!(by_id.is_empty());
     }
 
     #[tokio::test]
