@@ -153,16 +153,13 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
 /// What [`read`] found in every source.
 #[derive(Debug)]
 pub(crate) struct Read {
-    /// Each setting's winner.
     pub(crate) settings: Settings,
-    /// The env files, then the config files, read.
     pub(crate) files: Vec<PathBuf>,
     /// The caller sections merged over every config file.
     pub(crate) sections: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Reads every source named by `options` and returns each setting's winner,
-/// plus `schema`'s caller sections merged over every config file.
+/// Reads every source named by `options` into a [`Read`].
 ///
 /// Warnings of the files read go to `warnings`, even on failure, and the
 /// transport known so far to `transport` (see [`crate::LoadError::transport`]).

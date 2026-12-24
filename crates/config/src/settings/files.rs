@@ -148,7 +148,7 @@ impl ConfigFiles {
         merged
     }
 
-    /// Returns the path of every config file read, in list order.
+    /// The config files read, in list order.
     pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|(path, _)| path.as_path())
     }

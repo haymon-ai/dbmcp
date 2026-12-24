@@ -44,7 +44,7 @@ pub struct Loaded {
     pub log_level: LogLevel,
     /// Load-time warnings, to emit once logging is set up.
     pub warnings: Vec<String>,
-    /// The env files, then the config files, read, each in read order.
+    /// The env files, then the config files, in the order read.
     pub files: Vec<PathBuf>,
 }
 
