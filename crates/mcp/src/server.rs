@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use dbmcp_source::Mode;
 use rmcp::handler::server::tool::ToolCallContext;
@@ -13,6 +13,7 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use sailfish::TemplateSimple;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::observer::CallObserver;
@@ -20,15 +21,13 @@ use crate::tool::{ErrorContext, Features, Routed, ToolManager};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Cloneable MCP server over its mounted sources.
-///
-/// Clones share each source's [`Arc`], and with it the connection pools.
+/// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
 #[derive(Clone)]
 pub struct Server {
     info: Arc<Implementation>,
-    instructions: Arc<str>,
     observer: Arc<dyn CallObserver>,
-    mounts: Arc<[Route]>,
+    /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
+    snapshot: Arc<RwLock<Arc<Snapshot>>>,
 }
 
 impl fmt::Debug for Server {
@@ -47,76 +46,206 @@ impl Server {
     /// Panics when `mounts` is empty, or when two or more mounts share an id
     /// or one has an id outside `[A-Za-z0-9-]{1,32}`.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
-        assert!(!mounts.is_empty(), "a server fronts at least one source");
-        let prefixed = mounts.len() > 1;
-        if prefixed {
-            let mut seen = std::collections::HashSet::new();
-            for mount in &mounts {
-                assert!(
-                    valid_id(&mount.id),
-                    "mount id {:?} is not [A-Za-z0-9-]{{1,32}}",
-                    mount.id
-                );
-                assert!(seen.insert(&*mount.id), "mount id {:?} is used twice", mount.id);
-            }
-        }
-        let mounts: Arc<[Route]> = mounts
-            .into_iter()
-            .map(|mount| Route {
-                source: (mount.build)(prefixed.then_some(&*mount.id)),
-                id: mount.id,
-                error_context: mount.error_context,
-            })
-            .collect();
+        let slots: Vec<Slot> = mounts.into_iter().map(Slot::Mount).collect();
+        check(&slots, &[]).unwrap_or_else(|error| panic!("{error}"));
+        let (snapshot, _) = Snapshot::build(slots, &[]);
         Self {
             info: Arc::new(info),
-            instructions: instructions(&mounts).into(),
             observer: Arc::new(observer),
-            mounts,
+            snapshot: Arc::new(RwLock::new(Arc::new(snapshot))),
         }
+    }
+
+    /// Serves `slots` in place of the running sources, in slot order.
+    ///
+    /// Swaps are serialized; only sessions initialized afterwards see the new
+    /// instructions. Returns the removed sources, to [close](Removed::close).
+    ///
+    /// # Errors
+    ///
+    /// [`RemountError`] when the slots would not make a valid server; nothing changes.
+    pub fn remount(&self, slots: Vec<Slot>) -> Result<Removed, RemountError> {
+        let mut current = self.snapshot.write().unwrap_or_else(PoisonError::into_inner);
+        // A refused `slots` drops after the guard: locals drop before parameters.
+        check(&slots, &current.routes)?;
+        let (next, removed) = Snapshot::build(slots, &current.routes);
+        let old = std::mem::replace(&mut *current, Arc::new(next));
+        // Unlock first: the old snapshot may hold a source's last reference.
+        drop(current);
+        drop(old);
+        Ok(Removed { routes: removed })
     }
 
     /// Returns `true` when every mounted source's default database answers a trivial query; pinged concurrently.
     pub async fn ping(&self) -> bool {
+        let snapshot = self.current();
         let mut pings = JoinSet::new();
-        for index in 0..self.mounts.len() {
-            let mounts = Arc::clone(&self.mounts);
-            pings.spawn(async move { mounts[index].source.ping().await });
+        for route in &snapshot.routes {
+            let source = Arc::clone(&route.source);
+            pings.spawn(async move { source.ping().await });
         }
         pings.join_all().await.into_iter().all(|answered| answered)
     }
 
     /// Closes every mounted source's pools concurrently. Idempotent.
     pub async fn shutdown(&self) {
+        let snapshot = self.current();
         let mut closes = JoinSet::new();
-        for index in 0..self.mounts.len() {
-            let mounts = Arc::clone(&self.mounts);
-            closes.spawn(async move { mounts[index].source.shutdown().await });
+        for route in &snapshot.routes {
+            let source = Arc::clone(&route.source);
+            closes.spawn(async move { source.shutdown().await });
         }
         closes.join_all().await;
     }
 
-    /// The mount offering tool `name`, and the tool.
+    fn current(&self) -> Arc<Snapshot> {
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&snapshot)
+    }
+}
+
+/// What [`Server::remount`] makes of one source, in route order.
+#[derive(Debug)]
+pub enum Slot {
+    /// Keeps the running source with this id, and its pools and calls in flight.
+    Keep(String),
+    /// Mounts a new source; one under a running id replaces it.
+    Mount(Mount),
+}
+
+impl Slot {
+    fn id(&self) -> &str {
+        match self {
+            Self::Keep(id) => id,
+            Self::Mount(mount) => &mount.id,
+        }
+    }
+}
+
+/// Why [`Server::remount`] refused a swap.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RemountError {
+    #[error("a server fronts at least one source")]
+    Empty,
+    #[error("mount id {0:?} is not [A-Za-z0-9-]{{1,32}}")]
+    InvalidId(Arc<str>),
+    #[error("mount id {0:?} is used twice")]
+    DuplicateId(Arc<str>),
+    #[error("no mounted source has id {0:?}")]
+    NotMounted(Arc<str>),
+}
+
+/// The sources a [`Server::remount`] removed, still open; dropping it without
+/// [`close`](Removed::close) closes them ungracefully.
+#[must_use = "close the removed sources"]
+pub struct Removed {
+    routes: Vec<Route>,
+}
+
+impl fmt::Debug for Removed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Removed").finish_non_exhaustive()
+    }
+}
+
+impl Removed {
+    /// Waits for calls still running on the removed sources, then shuts them down.
     ///
-    /// That is the only mount, else the one whose id precedes the name's first `_`.
+    /// Unbounded: the caller times it out. Work a call spawns onto another task is not awaited.
+    pub async fn close(self) {
+        let mut closes = JoinSet::new();
+        for route in self.routes {
+            closes.spawn(async move {
+                route.in_flight.closed().await;
+                route.source.shutdown().await;
+            });
+        }
+        closes.join_all().await;
+    }
+}
+
+/// The routes a [`Server`] serves, and their merged instructions.
+struct Snapshot {
+    routes: Box<[Route]>,
+    instructions: Arc<str>,
+}
+
+impl Snapshot {
+    /// The snapshot `slots`, passed by [`check`], make of `running`, and the running routes it drops.
+    fn build(slots: Vec<Slot>, running: &[Route]) -> (Self, Vec<Route>) {
+        let mut left = running.to_vec();
+        let prefixed = slots.len() > 1;
+        let renamed = prefixed != (running.len() > 1);
+        let routes: Box<[Route]> = slots
+            .into_iter()
+            .map(|slot| match slot {
+                Slot::Keep(id) => {
+                    let at = left
+                        .iter()
+                        .position(|route| *route.id == *id)
+                        .expect("check found every kept id");
+                    let mut route = left.swap_remove(at);
+                    if renamed {
+                        route.source = route.source.rename(prefixed.then_some(&*route.id));
+                    }
+                    route
+                }
+                Slot::Mount(mount) => mount.route(prefixed),
+            })
+            .collect();
+        let snapshot = Self {
+            instructions: instructions(&routes).into(),
+            routes,
+        };
+        (snapshot, left)
+    }
+
+    /// The route offering tool `name`, and the tool.
+    ///
+    /// That is the only route, else the one whose id precedes the name's first `_`.
     fn route(&self, name: &str) -> Option<(&Route, &Tool)> {
-        let route = match &*self.mounts {
+        let route = match &*self.routes {
             [only] => only,
-            mounts => {
+            routes => {
                 let (id, _) = name.split_once('_')?;
-                mounts.iter().find(|route| &*route.id == id)?
+                routes.iter().find(|route| &*route.id == id)?
             }
         };
         Some((route, route.source.get(name)?))
     }
 }
 
+/// Refuses `slots` that would not make a server over `running`.
+///
+/// Borrows `slots`, so [`Server::remount`] drops refused ones after unlocking.
+fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
+    if slots.is_empty() {
+        return Err(RemountError::Empty);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for slot in slots {
+        let id = slot.id();
+        if slots.len() > 1 && !valid_id(id) {
+            return Err(RemountError::InvalidId(id.into()));
+        }
+        if !seen.insert(id) {
+            return Err(RemountError::DuplicateId(id.into()));
+        }
+        if matches!(slot, Slot::Keep(_)) && !running.iter().any(|route| *route.id == *id) {
+            return Err(RemountError::NotMounted(id.into()));
+        }
+    }
+    Ok(())
+}
+
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
+        let snapshot = self.current();
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
-            .with_instructions(&*self.instructions)
+            .with_instructions(&*snapshot.instructions)
     }
 
     async fn call_tool(
@@ -124,8 +253,13 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let Some((route, _)) = self.route(&request.name) else {
-            return Err(ErrorData::invalid_params("tool not found", None));
+        // Subscribed under the read lock, so no call joins a route after a swap removed it.
+        let (route, _in_flight) = {
+            let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+            let Some((route, _)) = snapshot.route(&request.name) else {
+                return Err(ErrorData::invalid_params("tool not found", None));
+            };
+            (route.clone(), route.in_flight.subscribe())
         };
         if let Some(error_context) = &route.error_context {
             context.extensions.insert(error_context.clone());
@@ -146,12 +280,13 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = self.mounts.iter().flat_map(|route| route.source.list()).collect();
+        let snapshot = self.current();
+        let tools = snapshot.routes.iter().flat_map(|route| route.source.list()).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.route(name).map(|(_, tool)| tool.clone())
+        self.current().route(name).map(|(_, tool)| tool.clone())
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
@@ -163,7 +298,7 @@ impl ServerHandler for Server {
 
 /// Whether `id` may prefix tool names: 1 to 32 ASCII letters, digits or `-`.
 ///
-/// No `_`, so [`Server::route`] splits a name at its first `_`; the cap keeps
+/// No `_`, so [`Snapshot::route`] splits a name at its first `_`; the cap keeps
 /// `{id}_{name}` within client limits on tool names (64 characters at most).
 fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
@@ -185,7 +320,7 @@ struct Instructions<'a> {
     mounts: &'a [Route],
 }
 
-/// Builds a [`Mount`]'s source: named for the given id, or bare given `None`.
+/// Builds a source's tools, named for the given id or bare given `None`.
 type Build = dyn FnOnce(Option<&str>) -> Arc<dyn Mounted> + Send;
 
 /// One source to be served by a [`Server`], under its id.
@@ -202,21 +337,22 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Mounts `source` under `id`; [`Server::new`] builds its tools.
+    /// Mounts `source` under `id`; the [`Server`] builds its tools.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
+        let source = Arc::new(source);
         Self {
             id: id.into(),
-            build: Box::new(|id| {
-                let tools = match id {
-                    None => ToolManager::new(),
-                    Some(id) => ToolManager::named(id, S::BACKEND),
-                };
-                Arc::new(Erased {
-                    tools: source.tools(tools),
-                    source,
-                })
-            }),
+            build: Box::new(move |id| Erased::build(source, id)),
             error_context: None,
+        }
+    }
+
+    fn route(self, prefixed: bool) -> Route {
+        Route {
+            source: (self.build)(prefixed.then_some(&*self.id)),
+            id: self.id,
+            error_context: self.error_context,
+            in_flight: watch::Sender::new(()),
         }
     }
 
@@ -229,10 +365,13 @@ impl Mount {
 }
 
 /// A built [`Mount`], as the [`Server`] routes to it.
+#[derive(Clone)]
 struct Route {
     id: Arc<str>,
     source: Arc<dyn Mounted>,
     error_context: Option<ErrorContext>,
+    /// Each running call holds a receiver; [`Removed::close`] waits until none do.
+    in_flight: watch::Sender<()>,
 }
 
 /// A source with its tools, its type erased.
@@ -249,12 +388,27 @@ trait Mounted: Send + Sync + 'static {
     ) -> Boxed<'_, Result<CallToolResponse, ErrorData>>;
     fn ping(&self) -> Boxed<'_, bool>;
     fn shutdown(&self) -> Boxed<'_, ()>;
+    /// The same source with its tools named for the given id, or bare given `None`.
+    fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted>;
 }
 
 /// [`Mounted`] over source `S`.
 struct Erased<S> {
-    source: S,
+    source: Arc<S>,
     tools: ToolManager<S>,
+}
+
+impl<S: Features> Erased<S> {
+    fn build(source: Arc<S>, id: Option<&str>) -> Arc<dyn Mounted> {
+        let tools = match id {
+            None => ToolManager::new(),
+            Some(id) => ToolManager::named(id, S::BACKEND),
+        };
+        Arc::new(Self {
+            tools: source.tools(tools),
+            source,
+        })
+    }
 }
 
 impl<S: Features> Mounted for Erased<S> {
@@ -286,7 +440,7 @@ impl<S: Features> Mounted for Erased<S> {
         Box::pin(
             self.tools
                 .router
-                .call(ToolCallContext::new(&self.source, request, context)),
+                .call(ToolCallContext::new(&*self.source, request, context)),
         )
     }
 
@@ -296,6 +450,10 @@ impl<S: Features> Mounted for Erased<S> {
 
     fn shutdown(&self) -> Boxed<'_, ()> {
         Box::pin(self.source.shutdown())
+    }
+
+    fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted> {
+        Self::build(Arc::clone(&self.source), id)
     }
 }
 
@@ -323,6 +481,8 @@ mod tests {
         closed: Arc<AtomicBool>,
         /// Barrier `ping` and `shutdown` wait on.
         meet: Option<Arc<tokio::sync::Barrier>>,
+        /// Signal `echo` waits on before it returns.
+        gate: Option<Arc<tokio::sync::Notify>>,
     }
 
     impl Default for Fixture {
@@ -344,6 +504,7 @@ mod tests {
                 down: false,
                 closed: Arc::default(),
                 meet: None,
+                gate: None,
             }
         }
     }
@@ -419,7 +580,10 @@ mod tests {
     }
 
     impl ToolExecution<Fixture, Request> for Echo {
-        async fn invoke(_: &Fixture, request: Request) -> Result<Response, ErrorData> {
+        async fn invoke(fixture: &Fixture, request: Request) -> Result<Response, ErrorData> {
+            if let Some(gate) = &fixture.gate {
+                gate.notified().await;
+            }
             Ok(Response { echoed: request.text })
         }
     }
@@ -438,8 +602,20 @@ mod tests {
     }
 
     fn echo(text: &str) -> CallToolRequestParams {
+        named("echo", text)
+    }
+
+    fn named(name: &str, text: &str) -> CallToolRequestParams {
         let arguments = serde_json::json!({ "text": text });
-        CallToolRequestParams::new("echo").with_arguments(arguments.as_object().expect("object").clone())
+        CallToolRequestParams::new(name.to_owned()).with_arguments(arguments.as_object().expect("object").clone())
+    }
+
+    /// What a completed call echoed.
+    fn echoed(called: CallToolResponse) -> Option<serde_json::Value> {
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        result.structured_content
     }
 
     /// Observer keeping each call's source and tool, and counting handshakes.
@@ -567,9 +743,10 @@ mod tests {
         let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
         let (context, _running) = request();
 
-        let mut params = echo("hi");
-        params.name = "default_echo".into();
-        let error = server.call_tool(params, context).await.expect_err("not routed");
+        let error = server
+            .call_tool(named("default_echo", "hi"), context)
+            .await
+            .expect_err("not routed");
 
         assert_eq!(error, ErrorData::invalid_params("tool not found", None));
         assert!(server.get_tool("default_echo").is_none());
@@ -611,18 +788,16 @@ mod tests {
             ],
         );
         let (context, _running) = request();
-        let named = |name: &str| {
-            let mut params = echo("hi");
-            params.name = name.to_owned().into();
-            params
-        };
 
         let called = server
-            .call_tool(named("crm_echo"), context.clone())
+            .call_tool(named("crm_echo", "hi"), context.clone())
             .await
             .expect("routes");
         for name in ["echo", "nope_echo", "crm_nope", "crm"] {
-            let error = server.call_tool(named(name), context.clone()).await.expect_err(name);
+            let error = server
+                .call_tool(named(name, "hi"), context.clone())
+                .await
+                .expect_err(name);
             assert_eq!(error, ErrorData::invalid_params("tool not found", None), "{name}");
             assert!(server.get_tool(name).is_none(), "{name}");
         }
@@ -752,5 +927,235 @@ mod tests {
             [("default".to_owned(), "echo")]
         );
         assert_eq!(recorder.handshakes.load(Ordering::SeqCst), 1);
+    }
+
+    fn watched(closed: &Arc<AtomicBool>) -> Fixture {
+        Fixture {
+            closed: Arc::clone(closed),
+            ..Fixture::default()
+        }
+    }
+
+    async fn names(server: &Server) -> Vec<String> {
+        let (context, _running) = request();
+        let listed = server.list_tools(None, context).await.expect("lists");
+        listed.tools.iter().map(|tool| tool.name.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn remount_keeps_drops_and_adds_in_slot_order() {
+        let (sales, crm) = (Arc::default(), Arc::default());
+        let server = Server::new(
+            info(),
+            (),
+            vec![Mount::new("sales", watched(&sales)), Mount::new("crm", watched(&crm))],
+        );
+
+        let removed = server
+            .remount(vec![
+                Slot::Mount(Mount::new("hr", Fixture::default())),
+                Slot::Keep("sales".into()),
+            ])
+            .expect("remounts");
+
+        assert_eq!(names(&server).await, ["hr_echo", "sales_echo"]);
+        assert!(!crm.load(Ordering::SeqCst), "a dropped source closes only on close");
+        removed.close().await;
+        assert!(crm.load(Ordering::SeqCst), "the dropped source closed");
+        assert!(!sales.load(Ordering::SeqCst), "the kept source stays open");
+    }
+
+    #[tokio::test]
+    async fn a_replaced_id_closes_its_old_source() {
+        let (old, new) = (Arc::default(), Arc::default());
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", watched(&old)),
+            ],
+        );
+        let (context, _running) = request();
+
+        let removed = server
+            .remount(vec![
+                Slot::Keep("sales".into()),
+                Slot::Mount(Mount::new("crm", watched(&new))),
+            ])
+            .expect("remounts");
+        removed.close().await;
+
+        assert!(old.load(Ordering::SeqCst), "the replaced source closed");
+        let called = server
+            .call_tool(named("crm_echo", "hi"), context)
+            .await
+            .expect("routes");
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert!(!new.load(Ordering::SeqCst), "the new source serves");
+    }
+
+    #[tokio::test]
+    async fn a_keep_across_one_and_many_renames_without_closing() {
+        let sales = Arc::default();
+        let server = Server::new(info(), (), vec![Mount::new("sales", watched(&sales))]);
+
+        let grown = server
+            .remount(vec![
+                Slot::Keep("sales".into()),
+                Slot::Mount(Mount::new("crm", Fixture::default())),
+            ])
+            .expect("grows");
+        let grown_names = names(&server).await;
+        grown.close().await;
+        let shrunk = server.remount(vec![Slot::Keep("sales".into())]).expect("shrinks");
+        let shrunk_names = names(&server).await;
+        shrunk.close().await;
+
+        assert_eq!(grown_names, ["sales_echo", "crm_echo"]);
+        assert_eq!(shrunk_names, ["echo"]);
+        assert!(!sales.load(Ordering::SeqCst), "the kept source stays open");
+    }
+
+    #[tokio::test]
+    async fn a_refused_remount_changes_nothing() {
+        let (sales, crm) = (Arc::default(), Arc::default());
+        let server = Server::new(
+            info(),
+            (),
+            vec![Mount::new("sales", watched(&sales)), Mount::new("crm", watched(&crm))],
+        );
+        let before = (names(&server).await, server.get_info().instructions);
+        let mount = |id: &str| Slot::Mount(Mount::new(id, Fixture::default()));
+        let keep = |id: &str| Slot::Keep(id.into());
+        let cases: [(Vec<Slot>, &str); 5] = [
+            (Vec::new(), "a server fronts at least one source"),
+            (
+                vec![mount("my_db"), keep("sales")],
+                "mount id \"my_db\" is not [A-Za-z0-9-]{1,32}",
+            ),
+            (vec![keep("sales"), mount("sales")], "mount id \"sales\" is used twice"),
+            (vec![keep("crm"), keep("crm")], "mount id \"crm\" is used twice"),
+            (vec![keep("hr")], "no mounted source has id \"hr\""),
+        ];
+
+        for (slots, message) in cases {
+            let error = server.remount(slots).expect_err(message);
+
+            assert_eq!(error.to_string(), message);
+            assert_eq!(
+                (names(&server).await, server.get_info().instructions),
+                before,
+                "{message}"
+            );
+        }
+        assert!(!sales.load(Ordering::SeqCst), "sales stays open");
+        assert!(!crm.load(Ordering::SeqCst), "crm stays open");
+    }
+
+    #[tokio::test]
+    async fn a_call_in_flight_finishes_on_its_source_before_close() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let closed = Arc::default();
+        let gated = Fixture {
+            gate: Some(Arc::clone(&gate)),
+            ..watched(&closed)
+        };
+        let server = Server::new(info(), (), vec![Mount::new("default", gated)]);
+        let (context, _running) = request();
+        let blocked = std::time::Duration::from_millis(50);
+        let at_once = std::time::Duration::from_secs(5);
+
+        let call = server.call_tool(echo("hi"), context);
+        tokio::pin!(call);
+        assert!(
+            tokio::time::timeout(blocked, &mut call).await.is_err(),
+            "the call waits on its gate"
+        );
+        let removed = server
+            .remount(vec![Slot::Mount(Mount::new("default", Fixture::default()))])
+            .expect("remounts");
+        let close = removed.close();
+        tokio::pin!(close);
+        assert!(
+            tokio::time::timeout(blocked, &mut close).await.is_err(),
+            "close waits for the call"
+        );
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "the source stays open while its call runs"
+        );
+        gate.notify_one();
+        let called = tokio::time::timeout(at_once, call)
+            .await
+            .expect("call ends")
+            .expect("routes");
+        tokio::time::timeout(at_once, close)
+            .await
+            .expect("close ends once the call does");
+
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert!(closed.load(Ordering::SeqCst), "the source closed after its call");
+    }
+
+    #[tokio::test]
+    async fn a_call_in_flight_on_a_renamed_keep_finishes_under_its_old_name() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let closed = Arc::default();
+        let gated = Fixture {
+            gate: Some(Arc::clone(&gate)),
+            ..watched(&closed)
+        };
+        let server = Server::new(info(), (), vec![Mount::new("sales", gated)]);
+        let (context, _running) = request();
+        let blocked = std::time::Duration::from_millis(50);
+        let at_once = std::time::Duration::from_secs(5);
+
+        let call = server.call_tool(echo("hi"), context);
+        tokio::pin!(call);
+        assert!(
+            tokio::time::timeout(blocked, &mut call).await.is_err(),
+            "the call waits on its gate"
+        );
+        let removed = server
+            .remount(vec![
+                Slot::Keep("sales".into()),
+                Slot::Mount(Mount::new("crm", Fixture::default())),
+            ])
+            .expect("grows");
+        tokio::time::timeout(at_once, removed.close())
+            .await
+            .expect("nothing removed: close ends at once");
+        gate.notify_one();
+        let called = tokio::time::timeout(at_once, call)
+            .await
+            .expect("call ends")
+            .expect("routes");
+
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert_eq!(names(&server).await, ["sales_echo", "crm_echo"]);
+        assert!(!closed.load(Ordering::SeqCst), "the kept source stays open");
+    }
+
+    #[tokio::test]
+    async fn clones_and_instructions_follow_the_swap() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        );
+        let clone = server.clone();
+
+        server
+            .remount(vec![Slot::Keep("crm".into())])
+            .expect("remounts")
+            .close()
+            .await;
+
+        assert_eq!(names(&clone).await, ["echo"]);
+        assert_eq!(clone.get_info().instructions.as_deref(), Some(INSTRUCTIONS));
     }
 }
