@@ -1,16 +1,18 @@
 //! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
 use std::fmt;
+use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use dbmcp_source::Mode;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams,
-    ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, Implementation, InitializeRequestParams, InitializeResult,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
 };
-use rmcp::service::{NotificationContext, RequestContext};
+use rmcp::service::{NotificationContext, RequestContext, ServiceError, SubscriptionContext, SubscriptionSendError};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use sailfish::TemplateSimple;
 use tokio::sync::watch;
@@ -28,6 +30,10 @@ pub struct Server {
     observer: Arc<dyn CallObserver>,
     /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
+    list_changed: bool,
+    stateless: bool,
+    /// Signalled by [`Server::remount`] when the tool list changes.
+    tool_list: watch::Sender<()>,
 }
 
 impl fmt::Debug for Server {
@@ -53,13 +59,34 @@ impl Server {
             info: Arc::new(info),
             observer: Arc::new(observer),
             snapshot: Arc::new(RwLock::new(Arc::new(snapshot))),
+            list_changed: false,
+            stateless: false,
+            tool_list: watch::Sender::new(()),
         }
+    }
+
+    /// Advertises `tools.listChanged` and notifies legacy stdio sessions and
+    /// `subscriptions/listen` streams when a remount changes the tool list. Off by default.
+    #[must_use]
+    pub fn enable_tool_list_changed(mut self) -> Self {
+        self.list_changed = true;
+        self
+    }
+
+    /// Leaves `tools.listChanged` out of the legacy `initialize` result: a
+    /// stateless transport drops `initialized`, so those clients are never notified.
+    #[must_use]
+    pub fn stateless(mut self) -> Self {
+        self.stateless = true;
+        self
     }
 
     /// Serves `slots` in place of the running sources, in slot order.
     ///
     /// Swaps are serialized; only sessions initialized afterwards see the new
     /// instructions. Returns the removed sources, to [close](Removed::close).
+    ///
+    /// Signals [list-changed](Server::enable_tool_list_changed) subscribers when the tool list (order included) changes.
     ///
     /// # Errors
     ///
@@ -69,10 +96,13 @@ impl Server {
         // A refused `slots` drops after the guard: locals drop before parameters.
         check(&slots, &current.routes)?;
         let (next, removed) = Snapshot::build(slots, &current.routes);
-        let old = std::mem::replace(&mut *current, Arc::new(next));
+        let next = Arc::new(next);
+        let old = std::mem::replace(&mut *current, Arc::clone(&next));
         // Unlock first: the old snapshot may hold a source's last reference.
         drop(current);
+        let changed = self.tool_list.receiver_count() > 0 && old.tools() != next.tools();
         drop(old);
+        self.tool_list.send_if_modified(|()| changed);
         Ok(Removed { routes: removed })
     }
 
@@ -201,6 +231,11 @@ impl Snapshot {
         (snapshot, left)
     }
 
+    /// Every route's tools, in route order, as `tools/list` lists them.
+    fn tools(&self) -> Vec<Tool> {
+        self.routes.iter().flat_map(|route| route.source.list()).collect()
+    }
+
     /// The route offering tool `name`, and the tool.
     ///
     /// That is the only route, else the one whose id precedes the name's first `_`.
@@ -242,10 +277,29 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let snapshot = self.current();
-        let capabilities = ServerCapabilities::builder().enable_tools().build();
+        let mut capabilities = ServerCapabilities::builder().enable_tools().build();
+        if let Some(tools) = &mut capabilities.tools {
+            tools.list_changed = self.list_changed.then_some(true);
+        }
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
             .with_instructions(&*snapshot.instructions)
+    }
+
+    /// Negotiates as rmcp's default does; a [stateless](Server::stateless) server drops `tools.listChanged`.
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        context.peer.set_peer_info(request.clone());
+        let mut result = self.negotiate_initialize(&request)?;
+        if self.stateless
+            && let Some(tools) = &mut result.capabilities.tools
+        {
+            tools.list_changed = None;
+        }
+        Ok(result)
     }
 
     async fn call_tool(
@@ -273,26 +327,96 @@ impl ServerHandler for Server {
 
     /// Lists every mounted source's tools without cache hints.
     ///
-    /// The tool list depends on server config, so no hint is set: rmcp
-    /// fills the conservative `ttlMs: 0` / `cacheScope: private`.
+    /// The tool list depends on server config and changes on remount, so no
+    /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let snapshot = self.current();
-        let tools = snapshot.routes.iter().flat_map(|route| route.source.list()).collect();
-        Ok(ListToolsResult::with_all_items(tools))
+        Ok(ListToolsResult::with_all_items(self.current().tools()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         self.current().route(name).map(|(_, tool)| tool.clone())
     }
 
+    /// Accepts `tools_list_changed` once [opted in](Server::enable_tool_list_changed).
+    fn accepted_subscription_filter(&self, _requested: &SubscriptionFilter) -> Option<SubscriptionFilter> {
+        self.list_changed
+            .then(|| SubscriptionFilter::builder().tools_list_changed().build())
+    }
+
+    /// Sends `notifications/tools/list_changed` on each change until the stream ends.
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        if context.accepted().tools_list_changed != Some(true) {
+            context.cancelled().await;
+            return Ok(());
+        }
+        let mut changes = self.tool_list.subscribe();
+        let send = async {
+            while changes.changed().await.is_ok() {
+                let sent = notify(context.sink().notify_tool_list_changed(), |error| {
+                    matches!(
+                        error,
+                        SubscriptionSendError::SubscriptionClosed
+                            | SubscriptionSendError::Service(ServiceError::TransportClosed)
+                    )
+                });
+                if sent.await.is_break() {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            () = context.cancelled() => {}
+            () = send => {}
+        }
+        Ok(())
+    }
+
     /// Logs the handshake, as rmcp's default does, and tells the observer.
-    async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
+    ///
+    /// Opted in, also spawns this session's list-changed notifier.
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
         self.observer.on_initialized();
+        if self.list_changed {
+            let mut changes = self.tool_list.subscribe();
+            let peer = context.peer;
+            tokio::spawn(async move {
+                while changes.changed().await.is_ok() {
+                    let sent = notify(peer.notify_tool_list_changed(), |error| {
+                        matches!(error, ServiceError::TransportClosed)
+                    });
+                    if sent.await.is_break() {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// How long one `notifications/tools/list_changed` may take to send.
+const NOTIFY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Sends one tool-list notice in time; breaks once the subscriber is gone.
+async fn notify<E>(send: impl Future<Output = Result<(), E>>, closed: impl Fn(&E) -> bool) -> ControlFlow<()> {
+    match tokio::time::timeout(NOTIFY_TIMEOUT, send).await {
+        Ok(Ok(())) => ControlFlow::Continue(()),
+        Ok(Err(error)) if closed(&error) => {
+            tracing::debug!(reason = "closed", "tool list subscriber gone");
+            ControlFlow::Break(())
+        }
+        Ok(Err(_)) => {
+            tracing::warn!(reason = "send failed", "tool list change not sent");
+            ControlFlow::Continue(())
+        }
+        Err(_) => {
+            tracing::warn!(reason = "timed out", "tool list change not sent");
+            ControlFlow::Continue(())
+        }
     }
 }
 
@@ -463,11 +587,12 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use dbmcp_source::Source;
+    use rmcp::ServiceExt as _;
     use rmcp::model::{ContentBlock, NumberOrString, ToolAnnotations};
-    use rmcp::service::{RunningService, serve_directly};
+    use rmcp::service::{RunningService, ServerInitializeError, serve_directly};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
-    use tokio::io::AsyncWriteExt as _;
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
 
     use super::*;
     use crate::tool::{ToolDefinition, ToolExecution};
@@ -483,6 +608,18 @@ mod tests {
         meet: Option<Arc<tokio::sync::Barrier>>,
         /// Signal `echo` waits on before it returns.
         gate: Option<Arc<tokio::sync::Notify>>,
+        #[expect(dead_code, reason = "read only by its Drop")]
+        dropped: Probe,
+    }
+
+    /// Sets its flag when dropped.
+    #[derive(Default)]
+    struct Probe(Arc<AtomicBool>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
     }
 
     impl Default for Fixture {
@@ -505,6 +642,7 @@ mod tests {
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
+                dropped: Probe::default(),
             }
         }
     }
@@ -913,13 +1051,7 @@ mod tests {
             .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
             .await
             .expect("notification sent");
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while recorder.handshakes.load(Ordering::SeqCst) == 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("handshake observed");
+        eventually(|| recorder.handshakes.load(Ordering::SeqCst) > 0).await;
         running.cancel().await.expect("server stops");
 
         assert_eq!(
@@ -1157,5 +1289,318 @@ mod tests {
 
         assert_eq!(names(&clone).await, ["echo"]);
         assert_eq!(clone.get_info().instructions.as_deref(), Some(INSTRUCTIONS));
+    }
+
+    type Session = tokio::task::JoinHandle<Result<RunningService<RoleServer, Server>, ServerInitializeError>>;
+
+    /// Raw JSON-RPC client end of a served [`Server`], one message per line.
+    struct Wire {
+        writer: WriteHalf<DuplexStream>,
+        lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    }
+
+    impl Wire {
+        /// Serves `server` over a duplex pipe; the handle yields the service once a lifecycle starts.
+        fn serve(server: Server) -> (Self, Session) {
+            let (io, client) = tokio::io::duplex(4096);
+            let session = tokio::spawn(server.serve(io));
+            let (reader, writer) = tokio::io::split(client);
+            let lines = BufReader::new(reader).lines();
+            (Self { writer, lines }, session)
+        }
+
+        async fn send(&mut self, message: serde_json::Value) {
+            let mut line = message.to_string();
+            line.push('\n');
+            self.writer.write_all(line.as_bytes()).await.expect("message sent");
+        }
+
+        /// The next message the server writes.
+        async fn next(&mut self) -> serde_json::Value {
+            let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
+                .await
+                .expect("a message in time")
+                .expect("pipe readable")
+                .expect("pipe open");
+            serde_json::from_str(&line).expect("one JSON-RPC message")
+        }
+
+        /// Runs the classic `initialize` handshake.
+        async fn initialize(&mut self) -> serde_json::Value {
+            self.send(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "wire", "version": "0.0.1" },
+                },
+            }))
+            .await;
+            let response = self.next().await;
+            self.send(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+                .await;
+            response["result"].clone()
+        }
+    }
+
+    /// A 2026-07-28 request, its lifecycle inline in `_meta`.
+    fn inline(id: u64, method: &str, mut params: serde_json::Value) -> serde_json::Value {
+        params["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "wire", "version": "0.0.1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+    }
+
+    fn listen(id: u64) -> serde_json::Value {
+        inline(
+            id,
+            "subscriptions/listen",
+            serde_json::json!({ "notifications": { "toolsListChanged": true } }),
+        )
+    }
+
+    fn one() -> Server {
+        Server::new(info(), (), vec![Mount::new("default", Fixture::default())])
+    }
+
+    #[tokio::test]
+    async fn by_default_no_list_changed_is_advertised_and_listen_is_not_found() {
+        let (mut legacy, _legacy) = Wire::serve(one());
+        let (mut modern, _modern) = Wire::serve(one());
+
+        let initialized = legacy.initialize().await;
+        modern.send(listen(7)).await;
+        let listened = modern.next().await;
+
+        assert_eq!(initialized["capabilities"]["tools"], serde_json::json!({}));
+        assert_eq!(listened["id"], 7);
+        assert_eq!(listened["error"]["code"], -32601, "{listened}");
+    }
+
+    #[tokio::test]
+    async fn opted_in_both_lifecycles_advertise_list_changed() {
+        let (mut legacy, _legacy) = Wire::serve(one().enable_tool_list_changed());
+        let (mut modern, _modern) = Wire::serve(one().enable_tool_list_changed());
+
+        let initialized = legacy.initialize().await;
+        modern.send(inline(1, "server/discover", serde_json::json!({}))).await;
+        let discovered = modern.next().await;
+
+        assert_eq!(
+            initialized["capabilities"]["tools"]["listChanged"], true,
+            "{initialized}"
+        );
+        assert_eq!(
+            discovered["result"]["capabilities"]["tools"]["listChanged"], true,
+            "{discovered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stateless_drops_list_changed_from_legacy_initialize_only() {
+        let stateless = || one().enable_tool_list_changed().stateless();
+        let (mut legacy, _legacy) = Wire::serve(stateless());
+        let (mut modern, _modern) = Wire::serve(stateless());
+
+        let initialized = legacy.initialize().await;
+        modern.send(inline(1, "server/discover", serde_json::json!({}))).await;
+        let discovered = modern.next().await;
+
+        assert_eq!(
+            initialized["capabilities"]["tools"],
+            serde_json::json!({}),
+            "{initialized}"
+        );
+        assert_eq!(
+            discovered["result"]["capabilities"]["tools"]["listChanged"], true,
+            "{discovered}"
+        );
+    }
+
+    /// Yields until `condition` holds, for at most 5 s.
+    async fn eventually(condition: impl Fn() -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !condition() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("condition met in time");
+    }
+
+    /// Waits until `count` subscribers watch the server's tool list.
+    async fn subscribed(server: &Server, count: usize) {
+        eventually(|| server.tool_list.receiver_count() == count).await;
+    }
+
+    /// Remounts `server` with a second source, renaming every tool.
+    async fn grow(server: &Server) {
+        server
+            .remount(vec![
+                Slot::Keep("default".into()),
+                Slot::Mount(Mount::new("crm", Fixture::default())),
+            ])
+            .expect("grows")
+            .close()
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_legacy_session_is_told_when_a_remount_changes_the_tools() {
+        let server = one().enable_tool_list_changed();
+        let (mut wire, _session) = Wire::serve(server.clone());
+
+        wire.initialize().await;
+        subscribed(&server, 1).await;
+        grow(&server).await;
+        let notice = wire.next().await;
+
+        assert_eq!(
+            notice,
+            serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listen_stream_is_told_when_a_remount_changes_the_tools() {
+        let server = one().enable_tool_list_changed();
+        let (mut wire, _session) = Wire::serve(server.clone());
+
+        wire.send(listen(7)).await;
+        let acknowledged = wire.next().await;
+        subscribed(&server, 1).await;
+        grow(&server).await;
+        let notice = wire.next().await;
+
+        assert_eq!(
+            acknowledged["params"]["notifications"],
+            serde_json::json!({ "toolsListChanged": true }),
+            "{acknowledged}"
+        );
+        assert_eq!(notice["method"], "notifications/tools/list_changed", "{notice}");
+        assert_eq!(
+            notice["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 7,
+            "{notice}"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_change_is_signalled_without_a_tool_list_change_or_without_opting_in() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        )
+        .enable_tool_list_changed();
+        let changes = server.tool_list.subscribe();
+        let instructions = server.get_info().instructions;
+        let recorder = Recorder::default();
+        let off = Server::new(
+            info(),
+            recorder.clone(),
+            vec![Mount::new("default", Fixture::default())],
+        );
+        let (mut wire, _session) = Wire::serve(off.clone());
+
+        server.remount(Vec::new()).expect_err("refused");
+        server
+            .remount(vec![
+                Slot::Keep("sales".into()),
+                Slot::Mount(Mount::new("crm", Fixture::new(true, true, true))),
+            ])
+            .expect("remounts")
+            .close()
+            .await;
+        wire.initialize().await;
+        eventually(|| recorder.handshakes.load(Ordering::SeqCst) > 0).await;
+
+        assert_ne!(server.get_info().instructions, instructions, "instructions changed");
+        assert!(!changes.has_changed().expect("server alive"), "same tools: no signal");
+        assert_eq!(off.tool_list.receiver_count(), 0, "not opted in: no subscriber");
+    }
+
+    #[tokio::test]
+    async fn a_remount_that_only_reorders_the_tools_signals_a_change() {
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        )
+        .enable_tool_list_changed();
+        let changes = server.tool_list.subscribe();
+
+        server
+            .remount(vec![Slot::Keep("crm".into()), Slot::Keep("sales".into())])
+            .expect("reorders")
+            .close()
+            .await;
+
+        assert_eq!(names(&server).await, ["crm_echo", "sales_echo"]);
+        assert!(changes.has_changed().expect("server alive"), "new order: signalled");
+    }
+
+    #[tokio::test]
+    async fn a_closed_session_stops_watching_at_the_next_change() {
+        let server = one().enable_tool_list_changed();
+        let (mut wire, session) = Wire::serve(server.clone());
+        wire.initialize().await;
+        subscribed(&server, 1).await;
+        let running = session.await.expect("serve task").expect("initialized");
+
+        drop(wire);
+        running.waiting().await.expect("service ends");
+        grow(&server).await;
+
+        subscribed(&server, 0).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stdio_eof_with_an_open_listen_ends_the_session_after_the_drain() {
+        let server = one().enable_tool_list_changed();
+        let (mut wire, session) = Wire::serve(server.clone());
+        wire.send(listen(7)).await;
+        wire.next().await;
+        let running = session.await.expect("serve task").expect("inline lifecycle");
+        subscribed(&server, 1).await;
+        let eof = tokio::time::Instant::now();
+
+        drop(wire);
+        running.waiting().await.expect("service ends");
+
+        assert!(eof.elapsed() >= Duration::from_secs(5), "{:?}", eof.elapsed());
+        subscribed(&server, 0).await;
+    }
+
+    #[tokio::test]
+    async fn a_legacy_session_notifier_keeps_no_source_alive() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let probed = Fixture {
+            dropped: Probe(Arc::clone(&dropped)),
+            ..Fixture::default()
+        };
+        let server = Server::new(info(), (), vec![Mount::new("default", probed)]).enable_tool_list_changed();
+        let (mut wire, session) = Wire::serve(server.clone());
+        wire.initialize().await;
+        subscribed(&server, 1).await;
+        let running = session.await.expect("serve task").expect("initialized");
+
+        drop(wire);
+        running.waiting().await.expect("service ends");
+        drop(server);
+
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "the source dropped with the last server handle"
+        );
     }
 }

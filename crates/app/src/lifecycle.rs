@@ -73,7 +73,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server, http_config, &app.extensions, signal).await
+            http::serve(&server.clone().stateless(), http_config, &app.extensions, signal).await
         }
     };
 
