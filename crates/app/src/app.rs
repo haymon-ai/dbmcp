@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use bon::Builder;
 use dbmcp_config::{LoadOptions, load_with};
-use dbmcp_types::{Config, LogLevel};
+use dbmcp_types::LogLevel;
 use tracing::warn;
 
 use crate::answer::{self, Answer};
 use crate::error::ErrorKind;
 use crate::extension::{self, Extension, Plugged};
+use crate::reload::{Start, Watched};
 use crate::{lifecycle, logging};
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -92,12 +93,12 @@ impl App {
     }
 
     async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
-        let config = self.prepare(options)?;
-        lifecycle::serve(&self, &config).await
+        let start = self.prepare(options)?;
+        lifecycle::serve(&self, start).await
     }
 
     /// Loads the config, starts tracing, then checks and initialises the extensions.
-    fn prepare(&mut self, options: &LoadOptions) -> Result<Arc<Config>, ErrorKind> {
+    fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let loaded = load_with(options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
@@ -111,6 +112,8 @@ impl App {
             warn!("{warning}");
         }
         let (loaded, sections) = loaded?;
+        // Read now, so an edit made after the load is seen.
+        let watched = Watched::new(&loaded.files);
         let findings: Vec<String> = self
             .extensions
             .iter_mut()
@@ -127,13 +130,20 @@ impl App {
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
         }
-        let global = Arc::new(loaded.config);
+        let config = Arc::new(loaded.config);
         for extension in &mut self.extensions {
             extension
-                .init(&global)
+                .init(&config)
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
-        Ok(global)
+        Ok(Start {
+            options: options.clone(),
+            fragments: schemas,
+            config,
+            log_level: loaded.log_level,
+            sections,
+            watched,
+        })
     }
 }
 
@@ -143,6 +153,7 @@ mod tests {
     use std::sync::Mutex;
 
     use dbmcp_config::Configuration;
+    use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
     use tempfile::TempDir;
@@ -244,6 +255,7 @@ mod tests {
             working_dir: dir.path().to_path_buf(),
             ..LoadOptions::default()
         })
+        .map(|start| start.config)
     }
 
     fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {

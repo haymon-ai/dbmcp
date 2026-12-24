@@ -27,13 +27,13 @@ use crate::error::ErrorKind;
 pub(crate) async fn build(
     process: &Process,
     configured: &[Source],
-) -> Result<(Vec<Mount>, BTreeMap<String, TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
+) -> Result<(Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Vec<Arc<Check>>), ErrorKind> {
     let named = configured.len() > 1;
     let mut mounts = Vec::with_capacity(configured.len());
     let mut tunnels = BTreeMap::new();
     let mut checks = Vec::with_capacity(configured.len());
     for configured in configured {
-        let (mount, tunnel, check) = source(process, configured, named).await?;
+        let (mount, tunnel, check) = source(process, configured, named, None).await?;
         mounts.push(mount);
         tunnels.extend(tunnel.map(|tunnel| (configured.id.clone(), tunnel)));
         checks.push(check);
@@ -43,7 +43,8 @@ pub(crate) async fn build(
 
 /// Builds one source's mount, SSH tunnel and version check.
 ///
-/// Its privacy is built from `process` before its tunnel starts. When
+/// Its privacy is built from `process` before its tunnel starts; a `running`
+/// tunnel with the same settings is used instead of starting one. When
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. The tunnel must outlive the mount.
@@ -51,11 +52,12 @@ pub(crate) async fn build(
 /// # Errors
 ///
 /// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
-async fn source(
+pub(crate) async fn source(
     process: &Process,
     configured: &Source,
     named: bool,
-) -> Result<(Mount, Option<TunnelHandle>, Arc<Check>), ErrorKind> {
+    running: Option<Arc<TunnelHandle>>,
+) -> Result<(Mount, Option<Arc<TunnelHandle>>, Arc<Check>), ErrorKind> {
     let id = named.then(|| configured.id.as_str().into());
     let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
     if configured.database.readonly {
@@ -66,19 +68,20 @@ async fn source(
             info!("{READ_ONLY}");
         }
     }
-    let tunnel = match &configured.ssh {
-        None => None,
-        Some(ssh) => Some(
+    let tunnel = match (&configured.ssh, running) {
+        (None, _) => None,
+        (Some(_), Some(running)) => Some(running),
+        (Some(ssh), None) => Some(Arc::new(
             Tunnel::start(ssh, &configured.database.host, configured.database.port)
                 .await
                 .map_err(|error| ErrorKind::Ssh {
                     id: id.clone(),
                     error: Box::new(error),
                 })?,
-        ),
+        )),
     };
     let check = Arc::new(Check::new(id));
-    let mount = mount(configured, privacy, Arc::clone(&check), tunnel.as_ref());
+    let mount = mount(configured, privacy, Arc::clone(&check), tunnel.as_deref());
     Ok((mount, tunnel, check))
 }
 

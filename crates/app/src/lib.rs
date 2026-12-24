@@ -9,6 +9,7 @@ mod lifecycle;
 mod logging;
 mod metrics;
 mod probe;
+mod reload;
 mod sources;
 mod stdio;
 

@@ -292,6 +292,7 @@ mod tests {
             }],
             http: None,
             telemetry: Err(telemetry::Off::Mode),
+            hot_reload: false,
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
@@ -315,6 +316,7 @@ mod tests {
             sources: Vec::new(),
             http: None,
             telemetry: Err(telemetry::Off::Mode),
+            hot_reload: false,
         };
         let ssh = ErrorKind::Ssh {
             id: Some("crm".into()),

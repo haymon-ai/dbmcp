@@ -101,7 +101,7 @@ fn subschemas(schema: &mut Value, visit: &mut impl FnMut(&mut Map<String, Value>
 /// Every caller's root sections, merged over every config file.
 ///
 /// `Debug` shows the section names only: values may be secrets.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Sections(Map<String, Value>);
 
 impl std::fmt::Debug for Sections {

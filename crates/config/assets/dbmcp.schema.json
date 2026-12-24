@@ -38,6 +38,15 @@
       ],
       "default": "info"
     },
+    "hot_reload": {
+      "description": "Reload the sources when a config or env file that was read changes.",
+      "type": [
+        "boolean",
+        "string",
+        "null"
+      ],
+      "default": true
+    },
     "database": {
       "description": "Database connection and server behaviour.",
       "type": [

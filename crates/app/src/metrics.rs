@@ -1,45 +1,68 @@
 //! [`Metrics`]: the call observer feeding `dbmcp-telemetry`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
 use dbmcp_telemetry::Server;
 use dbmcp_types::database::Backend;
 
+type Sources = HashMap<String, (Backend, Arc<Check>)>;
+
 /// Records every tool call and client handshake in `dbmcp-telemetry`.
 ///
-/// A call to an unknown source id records nothing.
-#[derive(Debug)]
+/// A call to an unknown source id records nothing. Clones share their sources.
+#[derive(Clone, Debug)]
 pub(crate) struct Metrics {
-    sources: HashMap<String, (Backend, Arc<Check>)>,
+    sources: Arc<RwLock<Sources>>,
 }
 
 impl Metrics {
     /// Builds the observer from each source's id, backend and version check.
     pub(crate) fn new(sources: impl IntoIterator<Item = (String, (Backend, Arc<Check>))>) -> Self {
         Self {
-            sources: sources.into_iter().collect(),
+            sources: Arc::new(RwLock::new(sources.into_iter().collect())),
         }
     }
 
-    /// Source `id`'s backend and, once classified, its server.
-    fn source(&self, id: &str) -> Option<(Backend, Option<Server<'_>>)> {
-        let (backend, check) = self.sources.get(id)?;
-        let server = check.observed().map(|observed| Server {
-            line: observed.line.as_deref(),
-            tier: observed.tier,
-        });
-        Some((*backend, server))
+    /// Records source `id`'s calls under `backend` and `check` from now on.
+    pub(crate) fn insert(&self, id: String, backend: Backend, check: Arc<Check>) {
+        self.write().insert(id, (backend, check));
     }
+
+    /// Stops recording source `id`'s calls.
+    pub(crate) fn remove(&self, id: &str) {
+        self.write().remove(id);
+    }
+
+    /// Every lock holder swaps whole entries, so a poisoned map is still consistent.
+    fn write(&self) -> RwLockWriteGuard<'_, Sources> {
+        self.sources.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Source `id`'s backend and version check.
+    pub(crate) fn source(&self, id: &str) -> Option<(Backend, Arc<Check>)> {
+        let sources = self.sources.read().unwrap_or_else(PoisonError::into_inner);
+        let (backend, check) = sources.get(id)?;
+        Some((*backend, Arc::clone(check)))
+    }
+}
+
+/// The server `check` classified, once it has.
+fn server(check: &Check) -> Option<Server<'_>> {
+    check.observed().map(|observed| Server {
+        line: observed.line.as_deref(),
+        tier: observed.tier,
+    })
 }
 
 impl CallObserver for Metrics {
     fn on_call(&self, record: &CallRecord<'_>) {
-        let Some((backend, server)) = self.source(record.source) else {
+        let Some((backend, check)) = self.source(record.source) else {
             return;
         };
+        let server = server(&check);
         let tool = record.tool;
         if let Some(gate) = record.gate {
             dbmcp_telemetry::record_refusal(tool.into(), backend, gate);
@@ -70,7 +93,7 @@ mod tests {
     use dbmcp_sql::support::{Check, Line, Report};
     use dbmcp_types::database::Backend;
 
-    use super::Metrics;
+    use super::{Metrics, server};
 
     fn classified(check: &Check, backend: Backend, major: u32, minor: u32) {
         let report = Report::Classified {
@@ -91,13 +114,13 @@ mod tests {
             ("files".to_owned(), (Backend::Sqlite, files)),
         ]);
 
-        let (backend, server) = metrics.source("sales").expect("sales is known");
+        let (backend, check) = metrics.source("sales").expect("sales is known");
         assert_eq!(backend, Backend::Mariadb);
-        assert!(server.is_none(), "an unsettled check has no server");
+        assert!(server(&check).is_none(), "an unsettled check has no server");
 
-        let (backend, server) = metrics.source("files").expect("files is known");
+        let (backend, check) = metrics.source("files").expect("files is known");
         assert_eq!(backend, Backend::Sqlite);
-        let server = server.expect("files is classified");
+        let server = server(&check).expect("files is classified");
         assert_eq!((server.line, server.tier), (Some("3.54"), "supported"));
     }
 
