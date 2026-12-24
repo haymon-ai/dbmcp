@@ -242,6 +242,7 @@ mod tests {
     use dbmcp_sql_lineage::{RelationKind, SourceRef};
 
     use dbmcp_miniglob::Segment;
+    use dbmcp_privacy::{Process, Redactor};
 
     use super::*;
     use crate::{Cascade, CascadeAction, CatalogColumn, Family, Member, Relation};
@@ -468,10 +469,8 @@ mod tests {
     /// Plans `analyzed` under [`ruled`] and redacts one `PostgreSQL` plan holding a `Filter`.
     async fn explain_output(analyzed: &Analyzed) -> Vec<serde_json::Value> {
         let config = ruled();
-        let redactor = dbmcp_privacy::Redactor::from_configs(&[Some(&config)])
-            .expect("builds")
-            .remove(0)
-            .expect("configured");
+        let process = Process::new([&config]).expect("process builds");
+        let redactor = Redactor::new(&process, &config).expect("builds");
         let plan = serde_json::json!([{"Plan": {"Node Type": "Seq Scan", "Filter": "(b = 'x')"}}]);
         analyzed
             .plan(&config)

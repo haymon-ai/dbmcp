@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
@@ -17,25 +17,26 @@ use crate::error::ErrorKind;
 
 /// Builds every source's mount, version check and SSH tunnel, in config order.
 ///
-/// Every privacy is built before any tunnel starts; the first failure stops
-/// the build. Beside other sources, a source's errors, start lines and
-/// warnings carry its id. While a tunnel fails, its connection errors gain a
-/// `(SSH tunnel: <cause>)` suffix. The tunnels must outlive the mounts.
+/// Each source's privacy is built from `process` before its tunnel starts;
+/// the first failure stops the build. Beside other sources, a source's
+/// errors, start lines and warnings carry its id. While a tunnel fails, its
+/// connection errors gain a `(SSH tunnel: <cause>)` suffix. The tunnels must
+/// outlive the mounts.
 ///
 /// # Errors
 ///
 /// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
 pub(crate) async fn build(
+    process: &Process,
     configured: &[Source],
 ) -> Result<(Vec<Mount>, Vec<TunnelHandle>, Vec<Arc<Check>>), ErrorKind> {
     let named = configured.len() > 1;
     let id = |source: &Source| named.then(|| source.id.as_str().into());
-    let privacies =
-        Privacy::from_configs(configured.iter().map(|source| source.privacy.as_ref())).map_err(ErrorKind::Privacy)?;
     let mut mounts = Vec::with_capacity(configured.len());
     let mut tunnels = Vec::new();
     let mut checks = Vec::with_capacity(configured.len());
-    for (source, privacy) in configured.iter().zip(privacies) {
+    for source in configured {
+        let privacy = Privacy::new(process, source.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
         if source.database.readonly {
             const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
             if named {
@@ -109,7 +110,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::build;
+    use super::{Process, build};
     use crate::metrics::Metrics;
 
     /// `database`, `privacy` and `ssh` under the default id.
@@ -163,9 +164,10 @@ mod tests {
     async fn each_built_source_settles_its_own_version_check() {
         let mut replica = configured(sqlite_memory(), None, None);
         replica.id = "replica".to_owned();
-        let (mounts, _, checks) = build(&[configured(sqlite_memory(), None, None), replica])
-            .await
-            .expect("sources build");
+        let sources = [configured(sqlite_memory(), None, None), replica];
+        let process =
+            Process::new(sources.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds");
+        let (mounts, _, checks) = build(&process, &sources).await.expect("sources build");
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|check| !check.settled()));
 
@@ -176,9 +178,10 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let (mounts, _, _) = build(&[configured(sqlite_memory(), None, None)])
-            .await
-            .expect("source builds");
+        let sources = [configured(sqlite_memory(), None, None)];
+        let process =
+            Process::new(sources.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds");
+        let (mounts, _, _) = build(&process, &sources).await.expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 

@@ -11,7 +11,7 @@ mod probe;
 mod rows;
 
 use dbmcp_miniglob::{Segment, parse};
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::types::{ObjectKind, ObjectsRequest};
 use dbmcp_postgres::{PostgresSource, ToolError};
 use dbmcp_source::types::{Detail, ExplainRequest, ReadRequest, WriteRequest};
@@ -23,7 +23,8 @@ use serde_json::Value;
 use std::sync::Arc;
 
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
-    Privacy::from_configs([config]).expect("privacy builds").remove(0)
+    let process = Process::new(config).expect("process builds");
+    Privacy::new(&process, config).expect("privacy builds")
 }
 
 /// Builds the source with the mode `serve` derives from `database` and `privacy`.

@@ -260,6 +260,7 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
+    use crate::Process;
 
     const EMAIL: &str = "jane.doe@example.com";
     const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -304,10 +305,8 @@ mod tests {
             key: Some(KEY.to_string().into()),
             ..privacy::Config::default()
         };
-        Redactor::from_configs(&[Some(&config)])
-            .expect("builds")
-            .remove(0)
-            .expect("enabled")
+        let process = Process::new([&config]).expect("process builds");
+        Redactor::new(&process, &config).expect("builds")
     }
 
     const MASKED: Position = Position::Action(privacy::Operator::Mask, Entity::UsSsn);
@@ -318,10 +317,8 @@ mod tests {
             mode: privacy::Mode::Rules,
             ..privacy::Config::default()
         };
-        let redactor = Redactor::from_configs(&[Some(&config)])
-            .expect("builds")
-            .remove(0)
-            .expect("rules");
+        let process = Process::new([&config]).expect("process builds");
+        let redactor = Redactor::new(&process, &config).expect("builds");
         let values = redact(
             &redactor,
             vec![MASKED, Position::Global],

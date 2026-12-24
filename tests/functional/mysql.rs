@@ -14,7 +14,7 @@ mod rows;
 use dbmcp_miniglob::{Segment, parse};
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
-use dbmcp_policy::Privacy;
+use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest, WriteResponse};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::SqlError;
@@ -26,7 +26,8 @@ use std::assert_matches;
 use std::sync::Arc;
 
 fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
-    Privacy::from_configs([config]).expect("privacy builds").remove(0)
+    let process = Process::new(config).expect("process builds");
+    Privacy::new(&process, config).expect("privacy builds")
 }
 
 /// Builds the source with the mode `serve` derives from `database` and `privacy`.

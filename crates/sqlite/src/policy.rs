@@ -388,7 +388,7 @@ fn echoing(error: &sqlx::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dbmcp_miniglob::Segment;
-    use dbmcp_policy::{NamePart, Privacy, ShapeError, Unfit};
+    use dbmcp_policy::{NamePart, Privacy, Process, ShapeError, Unfit};
     use dbmcp_source::{Mode, Timeout};
     use dbmcp_sql::SqlError;
     use sqlx::{AssertSqlSafe, Connection as _};
@@ -473,6 +473,7 @@ mod tests {
 
     /// Builds a source on a fresh in-memory database holding [`SETUP`] when writable.
     async fn source(readonly: bool, privacy: privacy::Config) -> SqliteSource {
+        let process = Process::new([&privacy]).expect("process builds");
         let source = new_source(
             &database::Config {
                 backend: database::Backend::Sqlite,
@@ -480,9 +481,7 @@ mod tests {
                 readonly,
                 ..database::Config::default()
             },
-            Privacy::from_configs([Some(&privacy)])
-                .expect("privacy builds")
-                .remove(0),
+            Privacy::new(&process, Some(&privacy)).expect("privacy builds"),
         );
         if !readonly {
             sqlx::raw_sql(SETUP)
