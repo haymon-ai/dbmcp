@@ -96,7 +96,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = [
 percent-encoding = "2"
 prost = { version = "0.14", default-features = false, features = ["std"] }
 ring = "0.17"
-rmcp = { version = "3.12", default-features = false, features = [
+rmcp = { version = "3.17", default-features = false, features = [
     "server",
     "transport-io",
     "transport-streamable-http-server",
