@@ -99,12 +99,19 @@ pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<()
     };
 
     stop.cancel();
-    let reloader = match reloader {
+    let mut reloader = match reloader {
         Ok(watch) => watch.await.ok(),
         Err(reloader) => Some(reloader),
     };
     let close = async {
-        if tokio::time::timeout(CLOSE_TIMEOUT, server.shutdown()).await.is_ok() {
+        // Sources a reload replaced may still be closing.
+        let replaced = async {
+            if let Some(reloader) = &mut reloader {
+                reloader.closed().await;
+            }
+        };
+        let closed = async { tokio::join!(server.shutdown(), replaced) };
+        if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_ok() {
             info!("All connection pools closed.");
         } else {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
@@ -237,6 +244,7 @@ mod tests {
                 files: Vec::new(),
             },
             sections: dbmcp_config::Sections::default(),
+            watched: crate::reload::Watched::new(&[]),
         };
         tokio::time::timeout(Duration::from_secs(5), super::serve(&app, &config, start))
             .await

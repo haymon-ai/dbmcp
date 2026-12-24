@@ -11,7 +11,7 @@ use tracing::warn;
 use crate::answer::{self, Answer};
 use crate::error::ErrorKind;
 use crate::extension::{self, Extension, Plugged};
-use crate::reload::Start;
+use crate::reload::{Start, Watched};
 use crate::{lifecycle, logging};
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -112,6 +112,8 @@ impl App {
             warn!("{warning}");
         }
         let (loaded, sections) = loaded?;
+        // Read before anything slow, so an edit made since the load is seen.
+        let watched = Watched::new(&loaded.files);
         let findings: Vec<String> = self
             .extensions
             .iter_mut()
@@ -137,6 +139,7 @@ impl App {
         let start = Start {
             options: options.clone(),
             fragments: schemas,
+            watched,
             loaded,
             sections,
         };

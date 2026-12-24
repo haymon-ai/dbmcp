@@ -13,12 +13,12 @@ use dbmcp_ssh::TunnelHandle;
 use dbmcp_types::{Config, LogLevel, Source, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
+use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::error::{ErrorKind, named};
-use crate::lifecycle::CLOSE_TIMEOUT;
 use crate::metrics::Metrics;
 use crate::sources;
 
@@ -32,6 +32,8 @@ pub(crate) struct Start {
     pub(crate) fragments: Vec<serde_json::Value>,
     pub(crate) loaded: Loaded,
     pub(crate) sections: Sections,
+    /// The contents of `loaded.files`, read right after the load.
+    pub(crate) watched: Watched,
 }
 
 /// Reloads the config with the start options and swaps in the sources that changed.
@@ -45,8 +47,10 @@ pub(crate) struct Reloader {
     process: Arc<Process>,
     server: Server,
     metrics: Metrics,
-    /// Kept until the pools that connect through them close.
-    tunnels: BTreeMap<String, TunnelHandle>,
+    /// Kept until the pools that connect through them close; a rebuilt source may share one.
+    tunnels: BTreeMap<String, Arc<TunnelHandle>>,
+    /// Sources replaced or removed: each closes once its calls end, then its tunnels drop.
+    closing: JoinSet<()>,
 }
 
 /// The source ids a reload added, rebuilt, kept and removed, in config order.
@@ -71,6 +75,9 @@ pub(crate) enum Refused {
         id: Option<Box<str>>,
         error: Box<dbmcp_ssh::SshError>,
     },
+    /// A tunnel to start binds a fixed local port that a running tunnel still holds.
+    #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
+    Port { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
     Privacy(RedactorInitError),
     #[error(transparent)]
@@ -94,13 +101,14 @@ impl Reloader {
         process: Arc<Process>,
         server: Server,
         metrics: Metrics,
-        tunnels: BTreeMap<String, TunnelHandle>,
+        tunnels: BTreeMap<String, Arc<TunnelHandle>>,
     ) -> Self {
         let Start {
             options,
             fragments,
             loaded,
             sections,
+            watched,
         } = start;
         Self {
             options,
@@ -108,12 +116,20 @@ impl Reloader {
             config: loaded.config,
             log_level: loaded.log_level,
             sections,
-            watched: Watched::new(&loaded.files),
+            watched,
             process,
             server,
             metrics,
             tunnels,
+            closing: JoinSet::new(),
         }
+    }
+
+    /// Waits until the sources reloads replaced or removed have closed and dropped their tunnels.
+    ///
+    /// Unbounded: the caller times it out.
+    pub(crate) async fn closed(&mut self) {
+        while self.closing.join_next().await.is_some() {}
     }
 
     /// Reloads every [`INTERVAL`] in which a file the last load read changed, until `stop`.
@@ -131,7 +147,7 @@ impl Reloader {
             if !self.watched.changed() {
                 continue;
             }
-            // A reload stopped midway closes the pools it replaced ungracefully.
+            // A reload stopped midway drops the sources it built and has not mounted.
             let reloaded = tokio::select! {
                 () = stop.cancelled() => None,
                 reloaded = self.reload() => Some(reloaded),
@@ -146,24 +162,36 @@ impl Reloader {
                     removed = ?reloaded.removed,
                     "Config reloaded."
                 ),
-                Err(refused) => {
-                    warn!("config reload refused, keeping the running sources: {refused}");
-                    self.watched.note();
-                }
+                Err(refused) => warn!("config reload refused, keeping the running sources: {refused}"),
             }
         }
     }
 
     /// Loads the config again and swaps in the sources that changed.
     ///
-    /// All or nothing: every changed source builds before the swap. Removed
-    /// and replaced sources close within [`CLOSE_TIMEOUT`], then their tunnels.
+    /// All or nothing: every changed source builds before the swap. A rebuilt
+    /// source reuses a running SSH tunnel with the same settings. Replaced and
+    /// removed sources close once their calls end, then their tunnels stop.
+    ///
+    /// The watched files are read before the load, so an edit made while it
+    /// runs is seen at the next tick; a refused reload keeps that reading too.
     ///
     /// # Errors
     ///
     /// [`Refused`] when the load fails, a restart-only setting changed, or a source fails to build.
     pub(crate) async fn reload(&mut self) -> Result<Reloaded, Refused> {
+        let seen = self.watched.again();
+        let reloaded = self.swap(&seen).await;
+        if reloaded.is_err() {
+            self.watched = seen;
+        }
+        reloaded
+    }
+
+    /// [`reload`](Self::reload) once the files' contents before the load are `seen`.
+    async fn swap(&mut self, seen: &Watched) -> Result<Reloaded, Refused> {
         let (loaded, sections) = load_with(&self.options, &self.fragments)?;
+        let watched = seen.follow(&loaded.files);
         for warning in &loaded.warnings {
             warn!("{warning}");
         }
@@ -177,20 +205,53 @@ impl Reloader {
         let named = new.len() > 1;
         // Errors and log lines name a source only beside others.
         let regrouped = named != (old.len() > 1);
+        let kept = |running: &Source, source: &Source| {
+            !regrouped && running.id == source.id && fingerprint(running) == fingerprint(source)
+        };
+        // The tunnels of the running sources about to be replaced or removed.
+        let mut reusable: Vec<([u8; 32], Arc<TunnelHandle>)> = old
+            .iter()
+            .filter(|running| !new.iter().any(|source| kept(running, source)))
+            .filter_map(|running| Some((tunnel(running)?, Arc::clone(self.tunnels.get(&running.id)?))))
+            .collect();
+        let mut steps = Vec::with_capacity(new.len());
+        for source in new {
+            if old.iter().any(|running| kept(running, source)) {
+                steps.push((source, Step::Keep));
+                continue;
+            }
+            let reused = tunnel(source)
+                .and_then(|settings| reusable.iter().position(|(running, _)| *running == settings))
+                .map(|at| reusable.swap_remove(at).1);
+            steps.push((source, Step::Build(reused)));
+        }
+        // A running tunnel holds its port until its source's calls end.
+        for (source, step) in &steps {
+            if let Step::Build(None) = step
+                && let Some(port) = source.ssh.as_ref().and_then(|ssh| ssh.local_port)
+                && self.tunnels.values().any(|running| running.local_addr().port() == port)
+            {
+                let id = named.then(|| source.id.as_str().into());
+                return Err(Refused::Port { id, port });
+            }
+        }
+
         let mut reloaded = Reloaded::default();
         let mut slots = Vec::with_capacity(new.len());
         let mut built = Vec::new();
-        for source in new {
-            let running = old.iter().find(|running| running.id == source.id);
-            if let Some(running) = running.filter(|running| !regrouped && fingerprint(running) == fingerprint(source)) {
-                slots.push(Slot::Keep(running.id.clone()));
-                reloaded.kept.push(running.id.clone());
-                continue;
-            }
-            let (mount, tunnel, check) = sources::source(&self.process, source, named).await?;
+        for (source, step) in steps {
+            let reused = match step {
+                Step::Keep => {
+                    slots.push(Slot::Keep(source.id.clone()));
+                    reloaded.kept.push(source.id.clone());
+                    continue;
+                }
+                Step::Build(reused) => reused,
+            };
+            let (mount, tunnel, check) = sources::source(&self.process, source, named, reused).await?;
             slots.push(Slot::Mount(mount));
             built.push((source, tunnel, check));
-            if running.is_some() {
+            if old.iter().any(|running| running.id == source.id) {
                 reloaded.changed.push(source.id.clone());
             } else {
                 reloaded.added.push(source.id.clone());
@@ -203,24 +264,26 @@ impl Reloader {
             .collect();
 
         let removed = self.server.remount(slots).map_err(Refused::Remount)?;
-        let mut closing = Vec::new();
+        let mut tunnels = Vec::new();
         for id in reloaded.changed.iter().chain(&reloaded.removed) {
-            closing.extend(self.tunnels.remove(id));
+            tunnels.extend(self.tunnels.remove(id));
             self.metrics.remove(id);
         }
         for (source, tunnel, check) in built {
             self.tunnels.extend(tunnel.map(|tunnel| (source.id.clone(), tunnel)));
             self.metrics.insert(source.id.clone(), source.database.backend, check);
         }
-        if tokio::time::timeout(CLOSE_TIMEOUT, removed.close()).await.is_err() {
-            warn!("replaced connection pools still busy {CLOSE_TIMEOUT:?} after the reload; leaving them");
-        }
-        drop(closing);
+        while self.closing.try_join_next().is_some() {}
+        // The pools connect through the tunnels: those stop after the pools close.
+        self.closing.spawn(async move {
+            removed.close().await;
+            drop(tunnels);
+        });
 
         self.config = loaded.config;
         self.log_level = loaded.log_level;
         self.sections = sections;
-        self.watched = Watched::new(&loaded.files);
+        self.watched = watched;
         Ok(reloaded)
     }
 
@@ -248,16 +311,25 @@ impl Reloader {
     }
 }
 
+/// What a reload does with one source of the new config.
+enum Step {
+    /// Keeps the running source.
+    Keep,
+    /// Builds it, through this running tunnel when it has one with the same settings.
+    Build(Option<Arc<TunnelHandle>>),
+}
+
 /// The contents of the files a load read, to tell when one changes.
-struct Watched(Vec<(PathBuf, Option<[u8; 32]>)>);
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Watched(Vec<(PathBuf, Option<[u8; 32]>)>);
 
 impl Watched {
-    /// Notes what `files` hold now.
-    fn new(files: &[PathBuf]) -> Self {
+    /// Reads what `files` hold now.
+    pub(crate) fn new(files: &[PathBuf]) -> Self {
         Self(files.iter().map(|path| (path.clone(), contents(path))).collect())
     }
 
-    /// Whether a file's bytes changed since noted, or it can no longer be read.
+    /// Whether a file's bytes changed since read, or it can no longer be read.
     ///
     /// Compares contents, not timestamps: a same-size edit within one
     /// timestamp tick still counts.
@@ -265,11 +337,20 @@ impl Watched {
         self.0.iter().any(|(path, noted)| contents(path) != *noted)
     }
 
-    /// Notes what the files hold now.
-    fn note(&mut self) {
-        for (path, noted) in &mut self.0 {
-            *noted = contents(path);
-        }
+    /// Reads what the same files hold now.
+    fn again(&self) -> Self {
+        Self(self.0.iter().map(|(path, _)| (path.clone(), contents(path))).collect())
+    }
+
+    /// `files` with the contents read here for the ones read before, read now for the others.
+    fn follow(&self, files: &[PathBuf]) -> Self {
+        let read = |path: &PathBuf| {
+            self.0
+                .iter()
+                .find(|(seen, _)| seen == path)
+                .map_or_else(|| contents(path), |(_, noted)| *noted)
+        };
+        Self(files.iter().map(|path| (path.clone(), read(path))).collect())
     }
 }
 
@@ -306,6 +387,16 @@ pub(crate) fn fingerprint(configured: &Source) -> [u8; 32] {
             configured.privacy.as_ref().and_then(|privacy| privacy.key.as_ref()),
         ],
     )
+}
+
+/// A SHA-256 over what `configured`'s SSH tunnel starts from; `None` without one.
+fn tunnel(configured: &Source) -> Option<[u8; 32]> {
+    let ssh = configured.ssh.as_ref()?;
+    let database = &configured.database;
+    Some(digest(
+        &(ssh, &database.host, database.port),
+        [ssh.password.as_ref(), ssh.key_passphrase.as_ref()],
+    ))
 }
 
 /// A SHA-256 over `value`'s `Debug`, which hides secrets, and the `secrets` themselves.
@@ -387,6 +478,7 @@ mod tests {
             let start = Start {
                 options,
                 fragments: Vec::new(),
+                watched: Watched::new(&loaded.files),
                 loaded,
                 sections,
             };
@@ -706,6 +798,90 @@ mod tests {
 
         std::fs::remove_file(&path).expect("remove");
         assert!(watched.changed(), "a removed file is a change");
+    }
+
+    #[test]
+    fn a_reload_keeps_what_it_read_before_loading() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (old, new) = (dir.path().join("old.yaml"), dir.path().join("new.yaml"));
+        std::fs::write(&old, "before").expect("write");
+        let seen = Watched::new(std::slice::from_ref(&old));
+
+        std::fs::write(&old, "during").expect("edit during the load");
+        std::fs::write(&new, "first read").expect("write");
+        let followed = seen.follow(&[old.clone(), new.clone()]);
+
+        assert!(followed.changed(), "the edit during the load is still a change");
+        std::fs::write(&old, "before").expect("undo");
+        assert!(!followed.changed(), "a file first read by the load is read after it");
+    }
+
+    /// `sources:` YAML for a PostgreSQL source `sales` through an SSH tunnel on
+    /// `port` as `user`, beside SQLite sources `others`.
+    fn tunnelled(port: u16, user: &str, others: &[&str]) -> String {
+        let sales = format!(
+            "  sales:\n    database:\n      backend: postgres\n      host: db.internal\n    ssh:\n      \
+             host: bastion.invalid\n      user: {user}\n      password: secret\n      strict_host_key_checking: no\n      local_port: {port}\n"
+        );
+        let rest = sqlite(others).replacen("sources:\n", "", 1);
+        format!("sources:\n{sales}{rest}")
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port()
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_keeps_its_tunnel_on_a_fixed_port() {
+        let port = free_port();
+        let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
+
+        let reloaded = fixture
+            .reload(&tunnelled(port, "ops", &["crm"]))
+            .await
+            .expect("the tunnel is reused, not bound again");
+
+        assert_eq!(reloaded.changed, ids(&["sales"]));
+        assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_new_tunnel_on_a_port_still_held_is_refused() {
+        let port = free_port();
+        let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
+
+        let refused = fixture
+            .reload(&tunnelled(port, "admin", &[]))
+            .await
+            .expect_err("the port is still held");
+
+        assert!(
+            matches!(refused, Refused::Port { port: held, .. } if held == port),
+            "{refused:?}"
+        );
+        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+    }
+
+    #[tokio::test]
+    async fn a_removed_tunnel_stops_once_its_source_closed() {
+        let port = free_port();
+        let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
+
+        fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
+        assert!(fixture.reloader.tunnels.is_empty());
+        fixture.reloader.closed().await;
+
+        // The aborted accept loop lets go of its listener when next polled.
+        for _ in 0..100 {
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("port {port} still held after the removed source closed");
     }
 
     #[tokio::test(start_paused = true)]
