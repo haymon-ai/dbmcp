@@ -2,9 +2,8 @@
 //!
 //! Provides the [`tool`] definitions and routes, [`validate`] argument
 //! checks, the [`Features`] trait, the [`Server`] with its source
-//! [`Mount`]s (swapped by [`Server::remount`], which can notify clients
-//! of a changed tool list, see [`Server::enable_tool_list_changed`]) and
-//! the [`CallObserver`] that sees each routed call.
+//! [`Mount`]s (swapped by [`Server::remount`]) and the [`CallObserver`]
+//! that sees each routed call.
 
 mod observer;
 mod outcome;

@@ -30,11 +30,9 @@ pub struct Server {
     observer: Arc<dyn CallObserver>,
     /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
-    /// Advertise `tools.listChanged` and notify on a changed tool list.
     list_changed: bool,
-    /// Served statelessly: legacy-protocol clients cannot be pushed.
     stateless: bool,
-    /// Marked changed by each [`Server::remount`]; every subscriber holds a receiver.
+    /// Signalled by [`Server::remount`] when the tool list changes.
     tool_list: watch::Sender<()>,
 }
 
@@ -67,29 +65,16 @@ impl Server {
         }
     }
 
-    /// Advertises `tools.listChanged` and notifies clients when a remount changes the tool list.
-    ///
-    /// Off by default. On, legacy-protocol stdio sessions are notified
-    /// through their peer once `initialized`, and 2026-07-28
-    /// `subscriptions/listen` streams through their sink.
-    ///
-    /// - Each HTTP `listen` holds one response open; a proxy in front bounds them.
-    /// - A remount between the acknowledgment (or `initialized`) and the
-    ///   subscription is missed; the `ttlMs: 0` cache hint keeps the next
-    ///   `tools/list` fresh.
-    /// - On stdio, client EOF with a `listen` open ends the session only
-    ///   after rmcp's 5 s drain.
+    /// Advertises `tools.listChanged` and notifies legacy stdio sessions and
+    /// `subscriptions/listen` streams when a remount changes the tool list. Off by default.
     #[must_use]
     pub fn enable_tool_list_changed(mut self) -> Self {
         self.list_changed = true;
         self
     }
 
-    /// Leaves `tools.listChanged` out of the `initialize` result, for a stateless transport.
-    ///
-    /// Legacy-protocol HTTP clients are never pushed: the transport is
-    /// stateless and drops their `initialized`. `server/discover` and
-    /// `subscriptions/listen` stay as they are.
+    /// Leaves `tools.listChanged` out of the legacy `initialize` result: a
+    /// stateless transport drops `initialized`, so those clients are never notified.
     #[must_use]
     pub fn stateless(mut self) -> Self {
         self.stateless = true;
@@ -101,8 +86,7 @@ impl Server {
     /// Swaps are serialized; only sessions initialized afterwards see the new
     /// instructions. Returns the removed sources, to [close](Removed::close).
     ///
-    /// Before returning, signals [list-changed](Server::enable_tool_list_changed)
-    /// subscribers, only when the tool list clients see differs (order included).
+    /// Signals [list-changed](Server::enable_tool_list_changed) subscribers when the tool list (order included) changes.
     ///
     /// # Errors
     ///
@@ -116,7 +100,7 @@ impl Server {
         let old = std::mem::replace(&mut *current, Arc::clone(&next));
         // Unlock first: the old snapshot may hold a source's last reference.
         drop(current);
-        let changed = old.tools() != next.tools();
+        let changed = self.tool_list.receiver_count() > 0 && old.tools() != next.tools();
         drop(old);
         self.tool_list.send_if_modified(|()| changed);
         Ok(Removed { routes: removed })
@@ -293,14 +277,10 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let snapshot = self.current();
-        let capabilities = if self.list_changed {
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tool_list_changed()
-                .build()
-        } else {
-            ServerCapabilities::builder().enable_tools().build()
-        };
+        let mut capabilities = ServerCapabilities::builder().enable_tools().build();
+        if let Some(tools) = &mut capabilities.tools {
+            tools.list_changed = self.list_changed.then_some(true);
+        }
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::clone(&self.info))
             .with_instructions(&*snapshot.instructions)
@@ -348,8 +328,7 @@ impl ServerHandler for Server {
     /// Lists every mounted source's tools without cache hints.
     ///
     /// The tool list depends on server config and changes on remount, so no
-    /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope:
-    /// private`, and caching clients that do not `listen` never go stale.
+    /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -362,7 +341,7 @@ impl ServerHandler for Server {
         self.current().route(name).map(|(_, tool)| tool.clone())
     }
 
-    /// Accepts `tools_list_changed` once [opted in](Server::enable_tool_list_changed); else none.
+    /// Accepts `tools_list_changed` once [opted in](Server::enable_tool_list_changed).
     fn accepted_subscription_filter(&self, _requested: &SubscriptionFilter) -> Option<SubscriptionFilter> {
         self.list_changed
             .then(|| SubscriptionFilter::builder().tools_list_changed().build())
@@ -375,32 +354,30 @@ impl ServerHandler for Server {
             return Ok(());
         }
         let mut changes = self.tool_list.subscribe();
-        loop {
-            tokio::select! {
-                () = context.cancelled() => return Ok(()),
-                update = changes.changed() => {
-                    if update.is_err() {
-                        return Ok(());
-                    }
-                    let sent = notify(context.sink().notify_tool_list_changed(), |error| {
-                        matches!(
-                            error,
-                            SubscriptionSendError::SubscriptionClosed
-                                | SubscriptionSendError::Service(ServiceError::TransportClosed)
-                        )
-                    });
-                    if sent.await.is_break() {
-                        return Ok(());
-                    }
+        let send = async {
+            while changes.changed().await.is_ok() {
+                let sent = notify(context.sink().notify_tool_list_changed(), |error| {
+                    matches!(
+                        error,
+                        SubscriptionSendError::SubscriptionClosed
+                            | SubscriptionSendError::Service(ServiceError::TransportClosed)
+                    )
+                });
+                if sent.await.is_break() {
+                    break;
                 }
             }
+        };
+        tokio::select! {
+            () = context.cancelled() => {}
+            () = send => {}
         }
+        Ok(())
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
     ///
-    /// Opted in, it also spawns this session's notifier: a task holding only
-    /// the session's peer and a receiver, so it keeps no source alive.
+    /// Opted in, also spawns this session's list-changed notifier.
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
         self.observer.on_initialized();
@@ -425,8 +402,6 @@ impl ServerHandler for Server {
 const NOTIFY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Sends one tool-list notice in time; breaks once the subscriber is gone.
-///
-/// Logs are value-free: a fixed message and a static reason.
 async fn notify<E>(send: impl Future<Output = Result<(), E>>, closed: impl Fn(&E) -> bool) -> ControlFlow<()> {
     match tokio::time::timeout(NOTIFY_TIMEOUT, send).await {
         Ok(Ok(())) => ControlFlow::Continue(()),
@@ -633,12 +608,11 @@ mod tests {
         meet: Option<Arc<tokio::sync::Barrier>>,
         /// Signal `echo` waits on before it returns.
         gate: Option<Arc<tokio::sync::Notify>>,
-        /// Held for its `Drop`.
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
 
-    /// Sets its flag when dropped, with the [`Fixture`] holding it.
+    /// Sets its flag when dropped.
     #[derive(Default)]
     struct Probe(Arc<AtomicBool>);
 
@@ -1077,13 +1051,7 @@ mod tests {
             .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
             .await
             .expect("notification sent");
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while recorder.handshakes.load(Ordering::SeqCst) == 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("handshake observed");
+        eventually(|| recorder.handshakes.load(Ordering::SeqCst) > 0).await;
         running.cancel().await.expect("server stops");
 
         assert_eq!(
@@ -1349,7 +1317,7 @@ mod tests {
 
         /// The next message the server writes.
         async fn next(&mut self) -> serde_json::Value {
-            let line = tokio::time::timeout(std::time::Duration::from_secs(5), self.lines.next_line())
+            let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
                 .await
                 .expect("a message in time")
                 .expect("pipe readable")
@@ -1357,7 +1325,7 @@ mod tests {
             serde_json::from_str(&line).expect("one JSON-RPC message")
         }
 
-        /// Runs the classic `initialize` handshake; returns the result.
+        /// Runs the classic `initialize` handshake.
         async fn initialize(&mut self) -> serde_json::Value {
             self.send(serde_json::json!({
                 "jsonrpc": "2.0",
@@ -1453,15 +1421,20 @@ mod tests {
         );
     }
 
-    /// Waits until `count` subscribers watch the server's tool list.
-    async fn subscribed(server: &Server, count: usize) {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while server.tool_list.receiver_count() != count {
+    /// Yields until `condition` holds, for at most 5 s.
+    async fn eventually(condition: impl Fn() -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !condition() {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("subscribers in time");
+        .expect("condition met in time");
+    }
+
+    /// Waits until `count` subscribers watch the server's tool list.
+    async fn subscribed(server: &Server, count: usize) {
+        eventually(|| server.tool_list.receiver_count() == count).await;
     }
 
     /// Remounts `server` with a second source, renaming every tool.
@@ -1546,13 +1519,7 @@ mod tests {
             .close()
             .await;
         wire.initialize().await;
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while recorder.handshakes.load(Ordering::SeqCst) == 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("handshake observed");
+        eventually(|| recorder.handshakes.load(Ordering::SeqCst) > 0).await;
 
         assert_ne!(server.get_info().instructions, instructions, "instructions changed");
         assert!(!changes.has_changed().expect("server alive"), "same tools: no signal");
@@ -1610,11 +1577,7 @@ mod tests {
         drop(wire);
         running.waiting().await.expect("service ends");
 
-        assert!(
-            eof.elapsed() >= std::time::Duration::from_secs(5),
-            "{:?}",
-            eof.elapsed()
-        );
+        assert!(eof.elapsed() >= Duration::from_secs(5), "{:?}", eof.elapsed());
         subscribed(&server, 0).await;
     }
 
