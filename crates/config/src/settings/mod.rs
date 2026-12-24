@@ -5,4 +5,4 @@ mod layers;
 mod pick;
 mod reader;
 
-pub(crate) use reader::{Settings, read};
+pub(crate) use reader::{Read, Settings, read};

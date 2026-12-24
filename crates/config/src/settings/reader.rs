@@ -23,9 +23,9 @@
 //! [`files`]: super::files
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use dbmcp_env::Layers;
+use dbmcp_env::{EnvFile, Layers};
 use dbmcp_types::Transport;
 
 use super::files::ConfigFiles;
@@ -150,8 +150,16 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
     })
 }
 
-/// Reads every source named by `options` and returns each setting's winner,
-/// plus `schema`'s caller sections merged over every config file.
+/// What [`read`] found in every source.
+#[derive(Debug)]
+pub(crate) struct Read {
+    pub(crate) settings: Settings,
+    pub(crate) files: Vec<PathBuf>,
+    /// The caller sections merged over every config file.
+    pub(crate) sections: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Reads every source named by `options` into a [`Read`].
 ///
 /// Warnings of the files read go to `warnings`, even on failure, and the
 /// transport known so far to `transport` (see [`crate::LoadError::transport`]).
@@ -165,7 +173,7 @@ pub(crate) fn read(
     schema: &Compiled,
     warnings: &mut Vec<String>,
     transport: &mut Option<Transport>,
-) -> Result<(Settings, serde_json::Map<String, serde_json::Value>), LoadErrorKind> {
+) -> Result<Read, LoadErrorKind> {
     let working_dir = options.working_dir.as_path();
     let env_list =
         layers::non_empty(&options.environment, ENV_FILE_VAR).map(|list| (list, ENV_FILE_VAR.to_owned(), working_dir));
@@ -196,7 +204,17 @@ pub(crate) fn read(
         LoadErrorKind::Settings(errors)
     })?;
     settings.fill();
-    Ok((settings, files.merged(&schema.sections)))
+    Ok(Read {
+        settings,
+        files: layers
+            .files()
+            .iter()
+            .map(EnvFile::path)
+            .chain(files.paths())
+            .map(Path::to_path_buf)
+            .collect(),
+        sections: files.merged(&schema.sections),
+    })
 }
 
 /// Checks every source's values and returns each setting's winner.
@@ -265,7 +283,6 @@ fn valid_id(id: &str) -> bool {
 mod tests {
     use std::assert_matches;
     use std::fs;
-    use std::path::PathBuf;
 
     use tempfile::TempDir;
 
@@ -342,7 +359,7 @@ mod tests {
                 options.config_files.push("dbmcp.yaml".into());
             }
             match read(&options, &CORE, &mut Vec::new(), &mut None) {
-                Ok((settings, _)) => Ok(settings),
+                Ok(read) => Ok(read.settings),
                 Err(LoadErrorKind::Settings(errors)) => Err(errors),
                 Err(error) => panic!("readable inputs: {error}"),
             }
