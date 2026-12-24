@@ -205,6 +205,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
+    use dbmcp_policy::Process;
     use dbmcp_types::{Source, database};
     use rmcp::model::Implementation;
     use secrecy::SecretString;
@@ -257,7 +258,8 @@ mod tests {
             privacy: None,
             ssh: None,
         };
-        let (mounts, _, _) = crate::sources::build(&[source]).await.expect("source builds");
+        let process = Process::new([]).expect("process builds");
+        let (mounts, _, _) = crate::sources::build(&process, &[source]).await.expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, extensions, &cancel)

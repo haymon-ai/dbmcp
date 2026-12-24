@@ -4,6 +4,7 @@ use std::io::Write as _;
 use std::time::Duration;
 
 use dbmcp_mcp::Server;
+use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
 use rmcp::model::Implementation;
@@ -47,7 +48,11 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let (mounts, tunnels, checks) = match sources::build(&config.sources).await {
+    let process = match Process::new(config.sources.iter().filter_map(|source| source.privacy.as_ref())) {
+        Ok(process) => process,
+        Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
+    };
+    let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
         Ok(built) => built,
         Err(error) => return fail(config, telemetry, error).await,
     };

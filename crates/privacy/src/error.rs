@@ -46,7 +46,8 @@ pub enum RedactionError {
     Shape(#[from] ShapeError),
 }
 
-/// Error returned by [`Redactor::from_configs`](crate::Redactor::from_configs) when initialisation fails.
+/// Error returned by [`Process::new`](crate::Process::new) and
+/// [`Redactor::new`](crate::Redactor::new) when initialisation fails.
 ///
 /// Surfacing this aborts server startup — the redactor is fail-closed: it
 /// never starts in a degraded state.
@@ -58,6 +59,9 @@ pub enum RedactorInitError {
     /// The OS random source failed while drawing the fallback `hash` key.
     #[error("failed to generate a random privacy key: {0}")]
     Rng(getrandom::Error),
+    /// A config needs an NER model path its [`Process`](crate::Process) did not load.
+    #[error("the NER model was not loaded at start-up")]
+    ModelNotLoaded,
 }
 
 /// Why result cells do not fit a column plan.

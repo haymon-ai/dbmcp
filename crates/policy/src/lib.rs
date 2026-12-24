@@ -83,7 +83,7 @@ mod relation;
 #[cfg(test)]
 mod tests;
 
-pub use dbmcp_privacy::{RedactionError, RedactorInitError, ShapeError};
+pub use dbmcp_privacy::{Process, RedactionError, RedactorInitError, ShapeError};
 pub use dbmcp_sql_lineage::{
     Composite, CompositeField, NamePart, Origin, RelationId, RelationKind, SourceRef, StatementKind, Withheld,
     WrittenName,

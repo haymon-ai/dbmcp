@@ -107,14 +107,14 @@ impl Redactor {
     /// Builds a `Replace` redactor over `analyzer`.
     #[cfg(test)]
     pub(crate) fn with_analyzer(analyzer: Analyzer) -> Self {
-        Self::new(Some(analyzer), privacy::Operator::Replace, TEST_KEY)
+        Self::from_parts(Some(analyzer), privacy::Operator::Replace, TEST_KEY)
     }
 
     /// Builds a redactor whose `hash` operators derive from `key`.
     ///
     /// The analyzer runs the context-aware boost with its documented
     /// defaults and the `min_score_with_context` floor.
-    fn new(analyzer: Option<Analyzer>, global: privacy::Operator, key: &[u8]) -> Self {
+    fn from_parts(analyzer: Option<Analyzer>, global: privacy::Operator, key: &[u8]) -> Self {
         let settings = crate::context::ContextSettings::default();
         let min_score = settings.min_score_with_context;
         Self {
@@ -129,34 +129,24 @@ impl Redactor {
         }
     }
 
-    /// Resolves every source's [`privacy::Config`] to an optional [`Redactor`], in order.
+    /// Builds `cfg`'s redactor from the key and NER models `process` keeps.
     ///
-    /// A `None` config (mode `none`) yields `None`. Under `rules` a redactor
-    /// builds no analyzer: ruled columns are rewritten, global cells and error
-    /// text pass through. Under `full`, the redactor runs the context-aware confidence boost over every leaf and
-    /// drops candidates whose post-boost score falls below the
+    /// Under `rules` and `none` the redactor builds no analyzer: ruled
+    /// columns are rewritten, global cells and error text pass through.
+    /// Under `full`, the redactor runs the context-aware confidence boost over
+    /// every leaf and drops candidates whose post-boost score falls below the
     /// `min_score_with_context` floor — so weak-pattern recognizers (CVV,
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
     ///
-    /// The redactors share one random key (for configs without `key`) and
-    /// load each NER model path once. Column rules hash under a key derived
-    /// from it, so their tokens never equal global detection's.
+    /// Column rules hash under a key derived from the `hash` key, so their
+    /// tokens never equal global detection's.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::Ner`] when a model fails to load, or
-    /// [`RedactorInitError::Rng`] when the random key cannot be drawn.
-    pub fn from_configs(configs: &[Option<&privacy::Config>]) -> Result<Vec<Option<Self>>, RedactorInitError> {
-        let process = Process::from_configs(configs)?;
-        Ok(configs
-            .iter()
-            .map(|cfg| cfg.map(|cfg| Self::with_process(cfg, &process)))
-            .collect())
-    }
-
-    /// Builds `cfg`'s redactor; `process` must be built from `cfg`.
-    fn with_process(cfg: &privacy::Config, process: &Process) -> Self {
+    /// Returns [`RedactorInitError::ModelNotLoaded`] when `cfg` runs an NER
+    /// model `process` did not load.
+    pub fn new(process: &Process, cfg: &privacy::Config) -> Result<Self, RedactorInitError> {
         let key = match &cfg.key {
             Some(key) => key.expose_secret().as_bytes(),
             None => process.key(),
@@ -164,12 +154,12 @@ impl Redactor {
         let analyzer = match cfg.mode {
             privacy::Mode::Full => {
                 let mut analyzer = crate::Analyzer::from_config(cfg);
-                attach_ner(&mut analyzer, cfg, process);
+                attach_ner(&mut analyzer, cfg, process)?;
                 Some(analyzer)
             }
             privacy::Mode::Rules | privacy::Mode::None => None,
         };
-        Self::new(analyzer, cfg.operator, key)
+        Ok(Self::from_parts(analyzer, cfg.operator, key))
     }
 
     /// Returns global detection's operator `operator`; `hash` uses its key.
@@ -466,16 +456,17 @@ pub(crate) fn ner_model(cfg: &privacy::Config) -> Option<&std::path::Path> {
 }
 
 /// Attaches the process's NER model when `cfg` needs one.
-fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config, process: &Process) {
+fn attach_ner(analyzer: &mut Analyzer, cfg: &privacy::Config, process: &Process) -> Result<(), RedactorInitError> {
     let Some(path) = ner_model(cfg) else {
-        return;
+        return Ok(());
     };
     let allowed = allowed_ner_entities(cfg);
-    let model = process.model(path);
+    let model = process.model(path).ok_or(RedactorInitError::ModelNotLoaded)?;
     let threshold = crate::Score::from_static(privacy::Config::DEFAULT_NER_THRESHOLD);
     let mut engine = crate::ner::NerEngine::new(Arc::clone(model), threshold);
     engine.set_allowed(allowed);
     analyzer.attach_ner(Arc::new(engine));
+    Ok(())
 }
 
 /// Category each NER-emitted entity belongs to; `None` for ones NER never emits.
@@ -642,13 +633,11 @@ mod tests {
         build_all(&[cfg]).remove(0)
     }
 
-    /// Builds the redactors of `cfgs` in one call, sharing one process state.
+    /// Builds the redactors of `cfgs` from one shared [`Process`].
     fn build_all(cfgs: &[&privacy::Config]) -> Vec<Redactor> {
-        let cfgs: Vec<_> = cfgs.iter().copied().map(Some).collect();
-        Redactor::from_configs(&cfgs)
-            .expect("config ok")
-            .into_iter()
-            .map(|redactor| redactor.expect("redactor present"))
+        let process = Process::new(cfgs.iter().copied()).expect("process builds");
+        cfgs.iter()
+            .map(|cfg| Redactor::new(&process, cfg).expect("config ok"))
             .collect()
     }
 
@@ -872,7 +861,7 @@ mod tests {
 
     /// A default-analyzer redactor under global `operator` and the test key.
     fn under(operator: privacy::Operator) -> Redactor {
-        Redactor::new(Some(Analyzer::with_defaults()), operator, KEY.as_bytes())
+        Redactor::from_parts(Some(Analyzer::with_defaults()), operator, KEY.as_bytes())
     }
 
     /// Redacts one row holding `doc` under column `doc` and returns the cell.
@@ -1072,7 +1061,7 @@ mod tests {
 
     #[test]
     fn whole_leaf_match_redact_emits_empty_string() {
-        let r = Redactor::new(Some(Analyzer::with_defaults()), privacy::Operator::Redact, TEST_KEY);
+        let r = Redactor::from_parts(Some(Analyzer::with_defaults()), privacy::Operator::Redact, TEST_KEY);
         let mut rows = vec![json!({"v": "x@y.com"})];
         let _ = r.apply(&mut rows).expect("apply ok");
         // Whole-leaf match under `redact` → "" (Value::String, key preserved).
@@ -1083,7 +1072,7 @@ mod tests {
 
     #[test]
     fn whole_leaf_match_mask_matches_text_column() {
-        let r = Redactor::new(Some(Analyzer::with_defaults()), privacy::Operator::Mask, TEST_KEY);
+        let r = Redactor::from_parts(Some(Analyzer::with_defaults()), privacy::Operator::Mask, TEST_KEY);
         let mut json_rows = vec![json!({"v": "x@y.com"})];
         let mut text_rows = vec![Value::String("x@y.com".to_owned())];
         let _ = r.apply(&mut json_rows).expect("apply ok");
@@ -1093,7 +1082,7 @@ mod tests {
 
     #[test]
     fn whole_leaf_match_hash_matches_text_column() {
-        let r = Redactor::new(Some(Analyzer::with_defaults()), privacy::Operator::Hash, KEY.as_bytes());
+        let r = Redactor::from_parts(Some(Analyzer::with_defaults()), privacy::Operator::Hash, KEY.as_bytes());
         let mut json_rows = vec![json!({"v": "x@y.com"})];
         let mut text_rows = vec![Value::String("x@y.com".to_owned())];
         let _ = r.apply(&mut json_rows).expect("apply ok");
@@ -1267,11 +1256,6 @@ mod tests {
         assert_eq!(stats.total, 0);
     }
 
-    #[test]
-    fn from_config_disabled_is_none() {
-        assert!(Redactor::from_configs(&[None]).expect("ok").remove(0).is_none());
-    }
-
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";
 
     fn rr(entity: Entity, start: usize, end: usize, score: f32, detector: Detector) -> RecognizerResult {
@@ -1439,13 +1423,24 @@ mod tests {
     }
 
     #[test]
-    fn from_config_bad_model_path_fails_closed() {
+    fn process_bad_model_path_fails_closed() {
         let cfg = privacy::Config {
             model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
             ..privacy::Config::default()
         };
-        let err = Redactor::from_configs(&[Some(&cfg)]).expect_err("unreadable model must fail closed");
+        let err = Process::new([&cfg]).expect_err("unreadable model must fail closed");
         assert_matches!(err, RedactorInitError::Ner(_));
+    }
+
+    #[test]
+    fn a_model_the_process_did_not_load_is_refused() {
+        let process = Process::new([&privacy::Config::default()]).expect("process builds");
+        let cfg = privacy::Config {
+            model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
+            ..privacy::Config::default()
+        };
+        let err = Redactor::new(&process, &cfg).expect_err("an unloaded model is refused");
+        assert_matches!(err, RedactorInitError::ModelNotLoaded);
     }
 
     #[test]
@@ -1466,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_model_path_is_loaded_too() {
+    fn process_loads_a_second_model_path() {
         let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
             eprintln!("PRIVACY_TEST_MODEL unset; skipping model path test");
             return;
@@ -1479,12 +1474,12 @@ mod tests {
             model: Some(std::path::PathBuf::from("/nonexistent/model/dir")),
             ..privacy::Config::default()
         };
-        let err = Redactor::from_configs(&[Some(&loaded), Some(&other)]).expect_err("second path loads too");
+        let err = Process::new([&loaded, &other]).expect_err("second path loads too");
         assert_matches!(err, RedactorInitError::Ner(_));
     }
 
     #[test]
-    fn redactors_from_one_call_share_one_model() {
+    fn redactors_of_one_process_share_one_model() {
         fn model(r: &Redactor) -> &Arc<dbmcp_ner::Model> {
             r.analyzer
                 .as_deref()
@@ -1676,7 +1671,7 @@ mod tests {
     }
 
     #[test]
-    fn redactors_from_one_call_use_the_same_key() {
+    fn redactors_of_one_process_share_one_key() {
         let cfg = hash_config(None);
         let redactors = build_all(&[&cfg, &cfg]);
         let token = redactors[0].redact_text("x@y.com").expect("redacts");
@@ -1684,13 +1679,21 @@ mod tests {
         assert_eq!(
             redactors[1].redact_text("x@y.com").expect("redacts"),
             token,
-            "same key across redactors of one call"
+            "same key across redactors of one process"
         );
         assert_ne!(
             build(&cfg).redact_text("x@y.com").expect("redacts"),
             token,
-            "another call draws another key"
+            "another process draws another key"
         );
+    }
+
+    #[test]
+    fn process_draws_a_key_even_when_every_config_sets_one() {
+        let process = Process::new([&hash_config(Some(KEY))]).expect("process builds");
+        let redactor = Redactor::new(&process, &hash_config(None)).expect("redactor builds");
+        let token = redactor.redact_text("x@y.com").expect("redacts");
+        assert!(token.starts_with("<EMAIL_ADDRESS_"), "{token}");
     }
 
     #[test]

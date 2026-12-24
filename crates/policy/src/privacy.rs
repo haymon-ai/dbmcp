@@ -1,8 +1,8 @@
 //! The privacy state a backend runs with, built once at startup.
 //!
-//! [`Privacy::from_configs`] is the only fallible step.
+//! [`Privacy::new`] is the only fallible step.
 
-use dbmcp_privacy::{RedactionError, Redactor, RedactorInitError};
+use dbmcp_privacy::{Process, RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
 use serde_json::Value;
 
@@ -22,29 +22,21 @@ enum State {
 }
 
 impl Privacy {
-    /// Builds every source's privacy, in order; a section with column rules is kept.
+    /// Builds one source's privacy from `process`; `None` is off, a section with column rules is kept.
     ///
     /// # Errors
     ///
-    /// Returns the [`RedactorInitError`] of [`Redactor::from_configs`].
-    pub fn from_configs<'a>(
-        configs: impl IntoIterator<Item = Option<&'a privacy::Config>>,
-    ) -> Result<Vec<Self>, RedactorInitError> {
-        let configs: Vec<Option<&privacy::Config>> = configs.into_iter().collect();
-        let redactors = Redactor::from_configs(&configs)?;
-        Ok(redactors
-            .into_iter()
-            .zip(configs)
-            .map(|(redactor, config)| {
-                Self(match (redactor, config) {
-                    (None, _) => State::Off,
-                    (Some(redactor), Some(config)) if !config.rules.is_empty() => {
-                        State::Ruled(redactor, config.clone())
-                    }
-                    (Some(redactor), _) => State::Redact(redactor),
-                })
-            })
-            .collect())
+    /// Returns the [`RedactorInitError`] of [`Redactor::new`].
+    pub fn new(process: &Process, config: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
+        let Some(config) = config else {
+            return Ok(Self(State::Off));
+        };
+        let redactor = Redactor::new(process, config)?;
+        Ok(Self(if config.rules.is_empty() {
+            State::Redact(redactor)
+        } else {
+            State::Ruled(redactor, config.clone())
+        }))
     }
 
     /// Returns the column rules and their redactor when rules exist.
@@ -119,7 +111,7 @@ mod tests {
     use dbmcp_types::privacy;
     use serde_json::json;
 
-    use super::Privacy;
+    use super::{Privacy, Process};
     use crate::RedactorInitError;
 
     /// One `mask` rule on `main.public.users.ssn`.
@@ -141,7 +133,8 @@ mod tests {
     }
 
     fn build(config: Option<&privacy::Config>) -> Result<Privacy, RedactorInitError> {
-        Ok(Privacy::from_configs([config])?.remove(0))
+        let process = Process::new(config)?;
+        Privacy::new(&process, config)
     }
 
     #[test]

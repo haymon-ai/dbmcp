@@ -3,7 +3,7 @@
 //! Library-only crate. Regex/pattern recognition with optional checksum
 //! validation, plus four built-in operators (`Replace`, `Mask`, `Redact`,
 //! `Hash`). `Hash` emits a keyed token `<{TYPE}_{16 hex}>` (HMAC-SHA-256),
-//! and is what [`Redactor::from_configs`] uses by default. An optional ML/NER pass detects person, location, organization,
+//! and is what [`Redactor::new`] uses by default. An optional ML/NER pass detects person, location, organization,
 //! NRP, and facility spans (which entities depend on the model's labels); it
 //! is always compiled and enabled at runtime via `privacy::Config`. Inference runs
 //! locally via ONNX Runtime with no network. Wired into the MCP server's
@@ -49,6 +49,7 @@ pub use crate::context::ContextSettings;
 pub use crate::error::{NerError, RedactionError, RedactorInitError, ShapeError};
 pub use crate::ner::NerEngine;
 pub use crate::operators::{ChunkCount, Operator};
+pub use crate::process::Process;
 pub use crate::recognizers::Recognizer;
 pub use crate::redact::{RedactionStats, Redactor};
 pub use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
