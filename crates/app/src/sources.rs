@@ -164,10 +164,10 @@ mod tests {
     async fn each_built_source_settles_its_own_version_check() {
         let mut replica = configured(sqlite_memory(), None, None);
         replica.id = "replica".to_owned();
-        let sources = [configured(sqlite_memory(), None, None), replica];
-        let process =
-            Process::new(sources.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds");
-        let (mounts, _, checks) = build(&process, &sources).await.expect("sources build");
+        let process = Process::new([]).expect("process builds");
+        let (mounts, _, checks) = build(&process, &[configured(sqlite_memory(), None, None), replica])
+            .await
+            .expect("sources build");
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|check| !check.settled()));
 
@@ -178,10 +178,10 @@ mod tests {
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
-        let sources = [configured(sqlite_memory(), None, None)];
-        let process =
-            Process::new(sources.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds");
-        let (mounts, _, _) = build(&process, &sources).await.expect("source builds");
+        let process = Process::new([]).expect("process builds");
+        let (mounts, _, _) = build(&process, &[configured(sqlite_memory(), None, None)])
+            .await
+            .expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 

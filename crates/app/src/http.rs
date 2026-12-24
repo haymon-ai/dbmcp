@@ -258,10 +258,8 @@ mod tests {
             privacy: None,
             ssh: None,
         };
-        let sources = [source];
-        let process =
-            Process::new(sources.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds");
-        let (mounts, _, _) = crate::sources::build(&process, &sources).await.expect("source builds");
+        let process = Process::new([]).expect("process builds");
+        let (mounts, _, _) = crate::sources::build(&process, &[source]).await.expect("source builds");
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, extensions, &cancel)

@@ -139,9 +139,8 @@ impl Redactor {
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
     ///
-    /// Redactors built from one `process` share its random key (for configs
-    /// without `key`) and its loaded NER models. Column rules hash under a key
-    /// derived from it, so their tokens never equal global detection's.
+    /// Column rules hash under a key derived from the `hash` key, so their
+    /// tokens never equal global detection's.
     ///
     /// # Errors
     ///
@@ -1687,6 +1686,14 @@ mod tests {
             token,
             "another process draws another key"
         );
+    }
+
+    #[test]
+    fn process_draws_a_key_even_when_every_config_sets_one() {
+        let process = Process::new([&hash_config(Some(KEY))]).expect("process builds");
+        let redactor = Redactor::new(&process, &hash_config(None)).expect("redactor builds");
+        let token = redactor.redact_text("x@y.com").expect("redacts");
+        assert!(token.starts_with("<EMAIL_ADDRESS_"), "{token}");
     }
 
     #[test]

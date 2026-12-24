@@ -1,7 +1,6 @@
 //! The privacy state a backend runs with, built once at startup.
 //!
-//! Built from a [`Process`] the caller keeps; [`Privacy::new`] fails only
-//! with [`RedactorInitError::ModelNotLoaded`].
+//! [`Privacy::new`] is the only fallible step.
 
 use dbmcp_privacy::{Process, RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
@@ -23,14 +22,11 @@ enum State {
 }
 
 impl Privacy {
-    /// Builds one source's privacy from `process`; a section with column rules is kept.
-    ///
-    /// `None` (mode `none`) holds neither redactor nor rules.
+    /// Builds one source's privacy from `process`; `None` is off, a section with column rules is kept.
     ///
     /// # Errors
     ///
-    /// Returns [`RedactorInitError::ModelNotLoaded`] when `config` runs an NER
-    /// model `process` did not load.
+    /// Returns the [`RedactorInitError`] of [`Redactor::new`].
     pub fn new(process: &Process, config: Option<&privacy::Config>) -> Result<Self, RedactorInitError> {
         let Some(config) = config else {
             return Ok(Self(State::Off));
