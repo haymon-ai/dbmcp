@@ -423,6 +423,8 @@ const fn yaml_only(path: &'static str, kind: Kind) -> Setting {
 pub const TRANSPORT: Setting = setting("transport", "DBMCP_TRANSPORT", choice(&TRANSPORT_NAMES));
 /// `log_level` / `DBMCP_LOG_LEVEL`.
 pub const LOG_LEVEL: Setting = setting("log_level", "DBMCP_LOG_LEVEL", choice(&LOG_LEVEL_NAMES));
+/// `hot_reload` / `DBMCP_HOT_RELOAD`.
+pub const HOT_RELOAD: Setting = setting("hot_reload", "DBMCP_HOT_RELOAD", Kind::Bool);
 /// `database.backend` / `DBMCP_DB_BACKEND`.
 pub const DB_BACKEND: Setting = setting("database.backend", "DBMCP_DB_BACKEND", choice(&DB_BACKEND_NAMES));
 /// `database.host` / `DBMCP_DB_HOST`.
@@ -572,6 +574,7 @@ pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
 pub const SETTINGS: &[Setting] = &[
     TRANSPORT,
     LOG_LEVEL,
+    HOT_RELOAD,
     DB_BACKEND,
     DB_HOST,
     DB_PORT,
@@ -805,7 +808,7 @@ mod tests {
     #[test]
     fn every_config_field_has_a_setting() {
         // One row per leaf field of `Config` plus the top-level log level.
-        assert_eq!(SETTINGS.len(), 49);
+        assert_eq!(SETTINGS.len(), 50);
     }
 
     #[test]

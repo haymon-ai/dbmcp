@@ -4,19 +4,29 @@
 //! way the loader folded every key segment.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use dbmcp_miniglob::fold;
 
 use super::ColumnRule;
 
 /// Column rules in file order; the first match wins.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Rules {
     list: Vec<ColumnRule>,
     /// The first rule per all-exact key.
     exact: HashMap<[String; 4], usize>,
     /// Rules holding a pattern segment, in file order.
     patterns: Vec<usize>,
+}
+
+// The indexes derive from `list`; leaving the map out keeps the output stable.
+impl fmt::Debug for Rules {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Rules")
+            .field("list", &self.list)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Rules {

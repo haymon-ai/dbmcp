@@ -11,6 +11,7 @@ use tracing::warn;
 use crate::answer::{self, Answer};
 use crate::error::ErrorKind;
 use crate::extension::{self, Extension, Plugged};
+use crate::reload::Start;
 use crate::{lifecycle, logging};
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -92,12 +93,12 @@ impl App {
     }
 
     async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
-        let config = self.prepare(options)?;
-        lifecycle::serve(&self, &config).await
+        let (config, start) = self.prepare(options)?;
+        lifecycle::serve(&self, &config, start).await
     }
 
     /// Loads the config, starts tracing, then checks and initialises the extensions.
-    fn prepare(&mut self, options: &LoadOptions) -> Result<Arc<Config>, ErrorKind> {
+    fn prepare(&mut self, options: &LoadOptions) -> Result<(Arc<Config>, Start), ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let loaded = load_with(options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
@@ -117,7 +118,7 @@ impl App {
             .filter_map(|extension| extension.check(&sections).err())
             .collect();
         let transport = loaded.config.transport;
-        let warnings = loaded.warnings;
+        let warnings = loaded.warnings.clone();
         let refused = |class, problems| ErrorKind::Extension {
             class,
             problems,
@@ -127,13 +128,19 @@ impl App {
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
         }
-        let global = Arc::new(loaded.config);
+        let global = Arc::new(loaded.config.clone());
         for extension in &mut self.extensions {
             extension
                 .init(&global)
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
-        Ok(global)
+        let start = Start {
+            options: options.clone(),
+            fragments: schemas,
+            loaded,
+            sections,
+        };
+        Ok((global, start))
     }
 }
 
@@ -244,6 +251,7 @@ mod tests {
             working_dir: dir.path().to_path_buf(),
             ..LoadOptions::default()
         })
+        .map(|(config, _)| config)
     }
 
     fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {

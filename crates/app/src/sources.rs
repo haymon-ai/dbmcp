@@ -51,7 +51,7 @@ pub(crate) async fn build(
 /// # Errors
 ///
 /// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
-async fn source(
+pub(crate) async fn source(
     process: &Process,
     configured: &Source,
     named: bool,

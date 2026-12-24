@@ -1,6 +1,7 @@
 //! [`serve`]: builds every configured source and serves them until shutdown.
 
 use std::io::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_mcp::Server;
@@ -8,11 +9,13 @@ use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
 use rmcp::model::Implementation;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::answer::Answer;
 use crate::error::ErrorKind;
 use crate::metrics::Metrics;
+use crate::reload::{Reloader, Start};
 use crate::{App, http, sources, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -25,7 +28,7 @@ pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 ///
 /// A connection still running a statement is waited for; cancelled tool
 /// calls usually release theirs first.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Unbudgeted teardown after the last step: drops, runtime shutdown, exit.
 const HEADROOM: Duration = Duration::from_millis(500);
@@ -41,7 +44,9 @@ const _: () =
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
+///
+/// With `hot_reload` on, edits to the files `start` read swap in the changed sources while serving.
+pub(crate) async fn serve(app: &App, config: &Config, start: Start) -> Result<(), ErrorKind> {
     let telemetry = dbmcp_telemetry::start(config);
     // Bypass the subscriber so no log level hides the notice.
     if let Some(notice) = telemetry.notice() {
@@ -49,7 +54,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     }
 
     let process = match Process::new(config.sources.iter().filter_map(|source| source.privacy.as_ref())) {
-        Ok(process) => process,
+        Ok(process) => Arc::new(process),
         Err(error) => return fail(config, telemetry, ErrorKind::Privacy(error)).await,
     };
     let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
@@ -66,7 +71,18 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let server = Server::new(info, metrics, mounts);
+    let watching = config.hot_reload && !start.loaded.files.is_empty();
+    let mut server = Server::new(info, metrics.clone(), mounts);
+    if watching {
+        server = server.enable_tool_list_changed();
+    }
+    let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
+    let stop = CancellationToken::new();
+    let reloader = if watching {
+        Ok(tokio::spawn(reloader.watch(stop.clone())))
+    } else {
+        Err(reloader)
+    };
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -82,6 +98,11 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
         }
     };
 
+    stop.cancel();
+    let reloader = match reloader {
+        Ok(watch) => watch.await.ok(),
+        Err(reloader) => Some(reloader),
+    };
     let close = async {
         if tokio::time::timeout(CLOSE_TIMEOUT, server.shutdown()).await.is_ok() {
             info!("All connection pools closed.");
@@ -92,7 +113,7 @@ pub(crate) async fn serve(app: &App, config: &Config) -> Result<(), ErrorKind> {
     tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
     // Server before tunnels: the pools connect through them.
     drop(server);
-    drop(tunnels);
+    drop(reloader);
     result
 }
 
@@ -204,8 +225,20 @@ mod tests {
                 allow_unauthenticated: true,
             }),
             telemetry: Err(telemetry::Off::Mode),
+            hot_reload: false,
         };
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, &config))
+        let start = crate::reload::Start {
+            options: dbmcp_config::LoadOptions::default(),
+            fragments: Vec::new(),
+            loaded: dbmcp_config::Loaded {
+                config: config.clone(),
+                log_level: dbmcp_types::LogLevel::default(),
+                warnings: Vec::new(),
+                files: Vec::new(),
+            },
+            sections: dbmcp_config::Sections::default(),
+        };
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, &config, start))
             .await
             .expect("fails before serving")
             .expect_err("the start fails")

@@ -22,6 +22,9 @@ pub struct Config {
 
     /// Telemetry settings, or why telemetry resolved off.
     pub telemetry: Result<telemetry::Config, telemetry::Off>,
+
+    /// Whether edits to the config and env files apply while serving.
+    pub hot_reload: bool,
 }
 
 /// One source to serve: its connection, privacy, and SSH settings.

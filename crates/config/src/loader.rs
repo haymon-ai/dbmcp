@@ -229,6 +229,7 @@ impl Resolver<'_> {
             sources,
             http,
             telemetry,
+            hot_reload: self.bool(registry::HOT_RELOAD).unwrap_or(true),
         };
         let mut validated = validate::config(&config).err().unwrap_or_default();
         validated.extend(diagnostics);
@@ -997,6 +998,7 @@ mod tests {
             let resolved: Value = match setting.path {
                 "transport" => choice(choices::TRANSPORT, &plain.config.transport),
                 "log_level" => choice(choices::LOG_LEVEL, &plain.log_level),
+                "hot_reload" => plain.config.hot_reload.into(),
                 "database.backend" => choice(choices::DB_BACKEND, &db.backend),
                 "database.host" => db.host.clone().into(),
                 "database.ssl" => db.ssl.into(),
@@ -1038,7 +1040,7 @@ mod tests {
             assert_eq!(default, &resolved, "{}", setting.path);
             compared += 1;
         }
-        assert_eq!(compared, 24);
+        assert_eq!(compared, 25);
     }
 
     #[test]
@@ -1089,6 +1091,19 @@ mod tests {
         fixture.write("conf/dbmcp.yaml", "transport: http\n");
         let conf = fixture.dir.path().join("conf");
         assert_eq!(fixture.ok().files, [conf.join(".env"), conf.join("dbmcp.yaml")]);
+    }
+
+    #[test]
+    fn hot_reload_is_on_unless_turned_off() {
+        assert!(Fixture::new().ok().config.hot_reload);
+        assert!(
+            !Fixture::new()
+                .config("dbmcp.yaml", "hot_reload: false\n")
+                .ok()
+                .config
+                .hot_reload
+        );
+        assert!(!Fixture::new().env("DBMCP_HOT_RELOAD", "false").ok().config.hot_reload);
     }
 
     #[test]
@@ -2266,7 +2281,7 @@ mod tests {
         let error = Fixture::new().config("dbmcp.yaml", "pii:\n  enabled: true\n").err();
         assert!(
             error.contains(
-                "pii: unknown field; expected one of transport, log_level, database, http, privacy, ssh, telemetry"
+                "pii: unknown field; expected one of transport, log_level, hot_reload, database, http, privacy, ssh, telemetry"
             ),
             "{error}"
         );

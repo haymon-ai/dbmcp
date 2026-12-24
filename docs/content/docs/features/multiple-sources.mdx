@@ -95,7 +95,7 @@ With one source, the tools keep their names: `read`, `objects`, `explain`, `writ
 
 With two or more, every tool name starts with its source id and `_`, the first source included: `shop_read`, `shop_objects`, `crm_read`, `crm_write`. Each tool's title ends with ` (id)` and its description starts with the source and its backend. Each source offers only its own tools: `write` only on a writable source, the `database` parameter only on a source without a pinned `database.name`.
 
-> **Warning**: adding a second source renames every tool. Allow rules and prompts that name a tool must follow: in Claude Code, `mcp__dbmcp__read` becomes `mcp__dbmcp__shop_read`. Allow `mcp__dbmcp__*` for every source, or `mcp__dbmcp__shop_*` for one.
+> **Warning**: adding a second source renames every tool, also when it is added by a [hot reload](/configuration/hot-reload). Allow rules and prompts that name a tool must follow: in Claude Code, `mcp__dbmcp__read` becomes `mcp__dbmcp__shop_read`. Allow `mcp__dbmcp__*` for every source, or `mcp__dbmcp__shop_*` for one.
 
 Each source adds four or five tools and about 1,000 tokens of tool descriptions. Some clients cap the tool count: VS Code allows 128 tools including its built-ins, about 32 sources.
 

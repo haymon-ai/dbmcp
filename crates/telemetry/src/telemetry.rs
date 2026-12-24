@@ -588,6 +588,7 @@ mod tests {
             }],
             http: None,
             telemetry: Ok(collector::config(&collector.url())),
+            hot_reload: false,
         };
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
@@ -692,6 +693,7 @@ mod tests {
                 }],
                 http: None,
                 telemetry: Err(off),
+                hot_reload: false,
             };
             assert_eq!(start(&config).notice(), expected);
         }

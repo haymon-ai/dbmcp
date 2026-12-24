@@ -1,0 +1,38 @@
+---
+title: Hot reload
+description: Apply edits to dbmcp's config files and env files without a restart
+---
+
+<Dbmcp /> watches the config files and env files it read at start. When one changes, it loads the configuration again and swaps in the sources that changed while it keeps serving. Hot reload is on by default.
+
+## What happens on an edit
+
+- **Every 2 seconds** <Dbmcp /> reads each file it loaded at start, named by `--config-file`, `--env-file`, `DBMCP_CONFIG_FILE` or `DBMCP_ENV_FILE`, and compares its contents. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. Without config files or env files there is nothing to watch.
+- **The configuration loads as it did at start**, with the same checks and the process environment <Dbmcp /> started with. Changing a process environment variable still needs a restart.
+- **Only the sources whose settings changed are rebuilt.** An unchanged source keeps its connections. An added source is served, a removed one is no longer served. Tool calls already running finish on the source they began on; then its connections close and its [SSH tunnel](/features/ssh-tunnel) stops.
+- **Going from one source to two or more, or back, renames every tool** (see [Tool names](/features/multiple-sources#tool-names)).
+- **Clients hear about changed tools** through `notifications/tools/list_changed`: stdio sessions, and HTTP clients listening on `subscriptions/listen`. Other HTTP clients see the new tools on their next `tools/list`. Instructions change for sessions that start after the reload.
+
+## Settings that need a restart
+
+An edit to any of these refuses the whole reload: nothing changes, and a warning names the settings, never their values.
+
+| Settings | Why |
+|----------|-----|
+| [`transport`](/features/transports), [`http.*`](/features/transports#http-settings) | The listener is bound at start. |
+| [`telemetry.*`](/configuration/telemetry) | Telemetry starts once per process. |
+| [`log_level`](/configuration#logging) | Logging starts once per process. |
+| `hot_reload` | Turning hot reload off or on applies at the next start. |
+| [`privacy.model`](/privacy) | NER models load once at start. A reload that needs a model that was not loaded at start, such as a new path or a source switched to `full` with a model, is refused. |
+
+## When a reload is refused
+
+If the files fail to load (a syntax error, an invalid value, a half-written file), a source fails to start (its SSH tunnel cannot connect), or a setting that needs a restart changed, <Dbmcp /> logs a warning and keeps serving the sources it had. It tries again after the next edit of a watched file.
+
+## Turning it off
+
+```yaml
+hot_reload: false
+```
+
+or `DBMCP_HOT_RELOAD=false`. Anyone who can write a watched file can change the running server, `database.readonly` included, as they could before a restart. Keep the files writable only by those who may change the server.

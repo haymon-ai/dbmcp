@@ -48,3 +48,4 @@ DBMCP_ENV_FILE=/srv/dbmcp/base.env,/srv/dbmcp/local.env dbmcp
 - The last file that sets `DBMCP_CONFIG_FILE` names the config files.
 - Every non-empty `DBMCP_*` value in every file is checked, including values a later file overwrites.
 - Loading stops at the first file that cannot be read or parsed, reporting all of that file's errors. The same file may be listed twice; each problem is reported once.
+- An edit to an env file while <Dbmcp /> runs applies without a restart; see [Hot reload](/configuration/hot-reload).
