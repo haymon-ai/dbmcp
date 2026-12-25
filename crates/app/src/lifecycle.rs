@@ -54,11 +54,12 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
 
     let configured = Arc::clone(&config);
     let process =
-        blocking(move || Process::new(configured.sources.iter().filter_map(|source| source.privacy.as_ref())));
-    let process = match process.await {
-        Ok(process) => Arc::new(process),
-        Err(error) => return fail(&config, telemetry, ErrorKind::Privacy(error)).await,
-    };
+        match blocking(move || Process::new(configured.sources.iter().filter_map(|source| source.privacy.as_ref())))
+            .await
+        {
+            Ok(process) => Arc::new(process),
+            Err(error) => return fail(&config, telemetry, ErrorKind::Privacy(error)).await,
+        };
     let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
         Ok(built) => built,
         Err(error) => return fail(&config, telemetry, error).await,

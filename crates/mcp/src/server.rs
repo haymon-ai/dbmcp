@@ -36,7 +36,7 @@ pub struct Server {
     stateless: bool,
     /// Signalled by [`Server::remount`] when the tool list changes.
     tool_list: watch::Sender<()>,
-    /// Legacy sessions' list-changed notifiers, ended by [`Server::shutdown`].
+    /// Legacy sessions' list-changed notifiers and their stop, both ended by [`Server::shutdown`].
     notifiers: TaskTracker,
     stop: CancellationToken,
 }
@@ -124,8 +124,7 @@ impl Server {
         pings.join_all().await.into_iter().all(|answered| answered)
     }
 
-    /// Ends every legacy session's list-changed notifier and closes every
-    /// mounted source's pools, concurrently. Idempotent.
+    /// Ends the legacy notifiers and closes every source's pools, concurrently. Idempotent.
     pub async fn shutdown(&self) {
         self.stop.cancel();
         self.notifiers.close();
@@ -394,9 +393,8 @@ impl ServerHandler for Server {
         if self.list_changed {
             let mut changes = self.tool_list.subscribe();
             let peer = context.peer;
-            let stop = self.stop.clone();
-            self.notifiers.spawn(async move {
-                let send = async {
+            self.notifiers
+                .spawn(self.stop.clone().run_until_cancelled_owned(async move {
                     while changes.changed().await.is_ok() {
                         let sent = notify(peer.notify_tool_list_changed(), |error| {
                             matches!(error, ServiceError::TransportClosed)
@@ -405,12 +403,7 @@ impl ServerHandler for Server {
                             break;
                         }
                     }
-                };
-                tokio::select! {
-                    () = stop.cancelled() => {}
-                    () = send => {}
-                }
-            });
+                }));
         }
     }
 }

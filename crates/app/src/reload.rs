@@ -246,7 +246,7 @@ impl Reloader {
             .map(|running| running.id.clone())
             .collect();
 
-        // Read before the swap: no await may follow it, or a stop could leave it half applied.
+        // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
         self.swap(slots, built, &reloaded)?;
@@ -258,27 +258,21 @@ impl Reloader {
         Ok(reloaded)
     }
 
-    /// Swaps in `slots`, then meters the `built` sources and holds their tunnels.
-    ///
-    /// Replaced and removed sources close in the background, then drop their tunnels.
+    /// Swaps in `slots`; replaced and removed sources close in the background.
     fn swap(&mut self, slots: Vec<Slot>, built: Vec<Built<'_>>, reloaded: &Reloaded) -> Result<(), Refused> {
-        // An added source is metered before it serves, and a removed one until it is unmounted.
-        // A changed source shares its id with the mount it replaces, so calls around
-        // the swap may record under the other mount's check.
-        let added = |source: &Source| reloaded.added.contains(&source.id);
-        for (source, _, check) in built.iter().filter(|(source, ..)| added(source)) {
-            self.metrics
-                .insert(source.id.clone(), source.database.backend, Arc::clone(check));
-        }
-        let removed = match self.server.remount(slots) {
-            Ok(removed) => removed,
-            Err(error) => {
-                for id in &reloaded.added {
-                    self.metrics.remove(id);
-                }
-                return Err(Refused::Remount(error));
+        // Meter added sources before they serve; undo that if the remount fails.
+        for (source, _, check) in &built {
+            if reloaded.added.contains(&source.id) {
+                self.metrics
+                    .insert(source.id.clone(), source.database.backend, Arc::clone(check));
             }
-        };
+        }
+        let removed = self.server.remount(slots).map_err(|error| {
+            for id in &reloaded.added {
+                self.metrics.remove(id);
+            }
+            Refused::Remount(error)
+        })?;
         let mut tunnels = Vec::new();
         for id in reloaded.changed.iter().chain(&reloaded.removed) {
             tunnels.extend(self.tunnels.remove(id));
@@ -288,9 +282,7 @@ impl Reloader {
         }
         for (source, tunnel, check) in built {
             self.tunnels.extend(tunnel.map(|tunnel| (source.id.clone(), tunnel)));
-            if !reloaded.added.contains(&source.id) {
-                self.metrics.insert(source.id.clone(), source.database.backend, check);
-            }
+            self.metrics.insert(source.id.clone(), source.database.backend, check);
         }
         while self.closing.try_join_next().is_some() {}
         self.closing.spawn(async move {
@@ -326,7 +318,6 @@ impl Reloader {
     }
 }
 
-/// A source a reload built: its settings, tunnel and version check.
 type Built<'a> = (&'a Source, Option<Arc<TunnelHandle>>, Arc<Check>);
 
 /// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
@@ -359,11 +350,7 @@ impl Watched {
         (now != *self).then_some(now)
     }
 
-    /// `files`, reusing the contents already read here.
-    ///
-    /// Those were read before the load, so a file edited since then is
-    /// reloaded once more at the next tick, to the same result. Reading again
-    /// after the load instead would miss an edit made during it.
+    /// `files`, reusing the contents read before the load, so an edit during it reloads again.
     fn follow(&self, files: &[PathBuf]) -> Self {
         let read = |path: &PathBuf| {
             self.0
