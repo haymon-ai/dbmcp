@@ -192,8 +192,11 @@ mod tests {
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|check| !check.settled()));
 
-        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
-        assert!(server.ping().await);
+        // One server per mount: a server's ping is ready once any source answers.
+        for mount in mounts {
+            let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), vec![mount]);
+            assert!(server.ping().await);
+        }
         assert!(checks.iter().all(|check| check.observed().is_some()));
     }
 
