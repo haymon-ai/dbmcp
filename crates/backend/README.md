@@ -10,6 +10,5 @@ Code every SQL backend of [dbmcp](https://dbmcp.haymon.ai) shares — the privac
 ## What you get
 
 - `ToolError`: the error a tool call returns, and its MCP wire form
-- `testing` feature: checks the source crates' tests share
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

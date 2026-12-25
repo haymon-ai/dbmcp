@@ -1,4 +1,4 @@
-//! Checks the source crates' tests share, behind the `testing` feature.
+//! Checks the source crates' tests share.
 
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::{Mode, Timeout};
@@ -18,8 +18,7 @@ pub fn modes() -> impl Iterator<Item = Mode> {
 ///
 /// # Panics
 ///
-/// Panics when the instructions, the registered tools or their
-/// descriptions do not match `source.mode()`.
+/// On any mismatch.
 pub fn assert_texts_match_mode<S: Features>(source: &S) {
     let mode = source.mode();
     let instructions = source.instructions();
@@ -42,12 +41,8 @@ pub fn assert_texts_match_mode<S: Features>(source: &S) {
         &["explain", "objects", "read", "write"]
     };
     assert_eq!(registered, expected, "{mode:?}");
-    let mut texts = vec![instructions];
-    texts.extend(
-        tools
-            .iter()
-            .filter_map(|tool| tool.description.as_deref().map(str::to_owned)),
-    );
+    let mut texts = vec![instructions.as_str()];
+    texts.extend(tools.iter().filter_map(|tool| tool.description.as_deref()));
     let named = |word: &str| texts.iter().any(|text| text.contains(word));
     assert_eq!(named("`write`"), !mode.readonly, "{mode:?}");
     assert_eq!(
@@ -60,12 +55,11 @@ pub fn assert_texts_match_mode<S: Features>(source: &S) {
     assert!(named("`objects`"), "{mode:?}");
 }
 
-/// Asserts that the `objects`, `read`, `explain` and `write` descriptions name siblings with a prefix.
+/// Asserts that the four tool descriptions name siblings only with the prefix.
 ///
 /// # Panics
 ///
-/// Panics when a description names a sibling tool without the prefix, or
-/// when no description names `objects`, `read` or `explain` with it.
+/// On any mismatch.
 pub fn assert_prefix_reaches_siblings(mode: Mode, descriptions: [fn(Mode, &str) -> String; 4]) {
     let texts = descriptions.map(|description| description(mode, "sales_"));
     for text in &texts {

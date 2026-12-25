@@ -18,7 +18,6 @@ rmcp = { workspace = true }
 thiserror = { workspace = true }
 
 [features]
-# Checks the source crates' tests share.
 testing = ["dep:dbmcp-source"]
 
 [dev-dependencies]
