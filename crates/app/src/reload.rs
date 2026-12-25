@@ -1566,6 +1566,9 @@ mod tests {
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         for _ in 0..3 {
             tick(INTERVAL).await;
+            if log.text().contains(r#"outcome="applied""#) {
+                break;
+            }
         }
 
         let text = log.text();
