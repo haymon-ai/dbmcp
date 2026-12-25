@@ -2,21 +2,22 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::hash::{BuildHasher as _, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_sql::support::Check;
-use dbmcp_ssh::TunnelHandle;
+use dbmcp_ssh::{SshError, TunnelHandle};
 use dbmcp_types::{Config, LogLevel, Source, http, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -27,6 +28,9 @@ use crate::storage::Storage;
 
 /// How often [`Reloader::watch`] reads the config and env files.
 const INTERVAL: Duration = Duration::from_secs(2);
+
+/// The longest wait before a transient refusal is retried, before jitter.
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
@@ -50,6 +54,8 @@ pub(crate) struct Reloader {
     tunnels: BTreeMap<String, Arc<TunnelHandle>>,
     /// Replaced sources closing, then dropping their tunnels.
     closing: JoinSet<()>,
+    /// Tunnels of replaced sources, bound until those close.
+    draining: Vec<Weak<TunnelHandle>>,
 }
 
 /// Source ids per outcome, in config order.
@@ -75,6 +81,8 @@ enum Refused {
     },
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
+    #[error("{}ssh.local_port {port} is held by the SSH tunnel of a replaced source until it closes", named(id.as_deref()))]
+    Draining { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
     Privacy(RedactorInitError),
     #[error(transparent)]
@@ -82,6 +90,17 @@ enum Refused {
     /// The build's storage failed to load; value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
+}
+
+impl Refused {
+    /// Whether the same inputs may apply later: retried with backoff.
+    fn transient(&self) -> bool {
+        match self {
+            Self::Draining { .. } | Self::Storage(_) => true,
+            Self::Ssh { error, .. } => matches!(**error, SshError::Bind { .. }),
+            Self::Load(_) | Self::Restart(_) | Self::Port { .. } | Self::Privacy(_) | Self::Remount(_) => false,
+        }
+    }
 }
 
 impl From<ErrorKind> for Refused {
@@ -110,6 +129,7 @@ impl Reloader {
             metrics,
             tunnels,
             closing: JoinSet::new(),
+            draining: Vec::new(),
         }
     }
 
@@ -121,12 +141,15 @@ impl Reloader {
     /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
     /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
+    /// A transient refusal is retried with capped exponential backoff and jitter until it applies,
+    /// is refused for good, or a new change takes its place.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut pending: Option<Watched> = None;
+        let mut retry: Option<Retry> = None;
         loop {
             let storage = &mut self.start.storage;
             let fetch = tokio::select! {
@@ -142,7 +165,8 @@ impl Reloader {
                         continue;
                     }
                     self.start.watched = seen;
-                    false
+                    // A storage load still to retry runs with this reload.
+                    retry.take().is_some_and(|retry| retry.fetch)
                 }
                 changed = async { Some(storage.as_mut()?.changed().await) }, if storage.is_some() => {
                     if changed != Some(true) {
@@ -150,7 +174,11 @@ impl Reloader {
                         self.start.storage = None;
                         continue;
                     }
+                    retry = None;
                     true
+                }
+                () = tokio::time::sleep_until(retry.as_ref().map_or_else(Instant::now, |retry| retry.at)), if retry.is_some() => {
+                    retry.as_ref().is_some_and(|retry| retry.fetch)
                 }
             };
             let reloaded = tokio::select! {
@@ -158,13 +186,32 @@ impl Reloader {
                 reloaded = self.reload(fetch) => reloaded,
             };
             match reloaded {
-                Ok(reloaded) => info!(
+                Ok(reloaded) => {
+                    retry = None;
+                    info!(
                     added = ?reloaded.added,
                     changed = ?reloaded.changed,
                     removed = ?reloaded.removed,
                     "Config reloaded."
-                ),
-                Err(refused) => warn!("config reload refused, keeping the running sources: {refused}"),
+                    );
+                }
+                Err(refused) if refused.transient() => {
+                    let delay = retry.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
+                    let wait = jittered(delay);
+                    warn!(
+                        "config reload refused, keeping the running sources and retrying in {}s: {refused}",
+                        wait.as_secs()
+                    );
+                    retry = Some(Retry {
+                        at: Instant::now() + wait,
+                        delay,
+                        fetch,
+                    });
+                }
+                Err(refused) => {
+                    retry = None;
+                    warn!("config reload refused, keeping the running sources: {refused}");
+                }
             }
         }
     }
@@ -214,10 +261,20 @@ impl Reloader {
                 .map(|at| reusable.swap_remove(at).1);
             if reused.is_none()
                 && let Some(port) = source.ssh.as_ref().and_then(|ssh| ssh.local_port)
-                && self.tunnels.values().any(|running| running.local_addr().port() == port)
             {
-                let id = named.then(|| source.id.as_str().into());
-                return Err(Refused::Port { id, port });
+                let id = || named.then(|| source.id.as_str().into());
+                let holds = |tunnel: &TunnelHandle| tunnel.local_addr().port() == port;
+                if self.tunnels.values().any(|running| holds(running)) {
+                    return Err(Refused::Port { id: id(), port });
+                }
+                if self
+                    .draining
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .any(|closing| holds(&closing))
+                {
+                    return Err(Refused::Draining { id: id(), port });
+                }
             }
             steps.push((source, Step::Build(reused)));
         }
@@ -285,6 +342,8 @@ impl Reloader {
             self.metrics.insert(source.id.clone(), source.database.backend, check);
         }
         while self.closing.try_join_next().is_some() {}
+        self.draining.retain(|tunnel| tunnel.strong_count() > 0);
+        self.draining.extend(tunnels.iter().map(Arc::downgrade));
         self.closing.spawn(async move {
             removed.close().await;
             drop(tunnels);
@@ -316,6 +375,23 @@ impl Reloader {
             .filter_map(|(key, changed)| changed.then_some(key))
             .collect()
     }
+}
+
+/// A transient refusal's next attempt.
+#[derive(Clone, Copy)]
+struct Retry {
+    at: Instant,
+    /// The backoff before jitter; doubles per refusal up to [`RETRY_MAX`].
+    delay: Duration,
+    /// Whether the refused reload loaded the storage first.
+    fetch: bool,
+}
+
+/// `delay` plus up to a quarter more, so instances refused together do not retry together.
+fn jittered(delay: Duration) -> Duration {
+    let random = RandomState::new().hash_one(());
+    let fraction = f64::from(u32::try_from(random >> 32).unwrap_or(u32::MAX)) / f64::from(u32::MAX);
+    delay + (delay / 4).mul_f64(fraction)
 }
 
 type Built<'a> = (&'a Source, Option<Arc<TunnelHandle>>, Arc<Check>);
@@ -402,6 +478,7 @@ fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a S
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
@@ -890,6 +967,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_tunnel_on_the_port_of_a_closing_one_waits_for_it_to_close() {
+        let port = free_port();
+        let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
+        // Stands in for a call still running on the removed source.
+        let _draining = Arc::clone(&fixture.reloader.tunnels["sales"]);
+        fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
+
+        let refused = fixture
+            .reload(&tunnelled(port, "ops", &["crm"]))
+            .await
+            .expect_err("the removed tunnel has not closed yet");
+
+        assert!(
+            matches!(refused, Refused::Draining { port: held, .. } if held == port),
+            "{refused:?}"
+        );
+        assert!(refused.transient(), "retried once the tunnel closed");
+    }
+
+    #[tokio::test]
     async fn a_removed_tunnel_stops_once_its_source_closed() {
         let port = free_port();
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
@@ -1032,6 +1129,84 @@ mod tests {
 
         stored.send_replace(settings(&["sales", "crm", "hr"]));
         assert!(reloaded("hr_read").await.contains(&"hr_read".to_owned()));
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_storage_load_is_retried_without_a_new_change() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(Some(Vec::new()));
+        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        stored.send_replace(None);
+        tokio::time::sleep(INTERVAL).await;
+        stored.send_if_modified(|stored| {
+            *stored = Some(vec![Document {
+                name: "settings".into(),
+                text: sqlite(&["sales", "crm"]),
+            }]);
+            false
+        });
+        for _ in 0..5 {
+            tokio::time::sleep(INTERVAL).await;
+            if tools(&server).await.contains(&"crm_read".to_owned()) {
+                break;
+            }
+        }
+
+        assert!(tools(&server).await.contains(&"crm_read".to_owned()), "retried");
+        stop.cancel();
+    }
+
+    /// Storage holding `documents`, counting its loads.
+    #[derive(Debug)]
+    struct Counted {
+        documents: watch::Receiver<Vec<Document>>,
+        loads: Arc<AtomicUsize>,
+    }
+
+    impl Storage for Counted {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            self.loads.fetch_add(1, Ordering::Relaxed);
+            let documents = self.documents.borrow().clone();
+            Box::pin(async move { Ok(documents) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async move { self.documents.changed().await.is_ok() })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_broken_document_is_not_retried_until_the_next_change() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let documents = watch::Sender::new(Vec::new());
+        let loads = Arc::new(AtomicUsize::new(0));
+        reloader.start.storage = Some(Box::new(Counted {
+            documents: documents.subscribe(),
+            loads: Arc::clone(&loads),
+        }));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        documents.send_replace(vec![Document {
+            name: "settings".into(),
+            text: "sources: [".into(),
+        }]);
+        tokio::time::sleep(INTERVAL * 30).await;
+
+        assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");
+        assert_eq!(tools(&server).await, ["explain", "objects", "read"]);
         stop.cancel();
     }
 }
