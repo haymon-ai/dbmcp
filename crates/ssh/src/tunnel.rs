@@ -31,7 +31,7 @@ const KEEPALIVE_MAX: usize = 3;
 /// Pause after a failed `accept` before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
-/// Wait after a first failed connect before the next one may dial; doubles per failure.
+/// Wait after a first failed connect before the next one may dial.
 const CONNECT_BACKOFF_MIN: Duration = Duration::from_secs(1);
 
 /// Longest wait between failed connects.
@@ -270,8 +270,7 @@ impl Inner {
     /// Returns the shared SSH session, (re)opening it when absent or closed.
     ///
     /// Single-flight: callers queue on the session lock. After a failed
-    /// connect, callers get [`SshError::Unavailable`] instead of dialling
-    /// until a backoff of 1 s, doubling per failure up to 30 s, ends.
+    /// connect, callers get [`SshError::Unavailable`] until the backoff ends.
     async fn session(&self) -> Result<Arc<client::Handle<Client>>, SshError> {
         let mut slot = self.session.lock().await;
         match slot.session.as_ref() {

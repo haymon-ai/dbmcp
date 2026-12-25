@@ -13,8 +13,7 @@ Embedded SSH tunnel for [dbmcp](https://dbmcp.haymon.ai) — the privacy first M
 - Loopback port forward: one `direct-tcpip` channel per accepted socket, database drivers stay SSH-unaware
 - Password and private-key authentication (OpenSSH, PKCS#1, PKCS#8, SEC1; Ed25519, ECDSA, RSA), key tried first
 - Host-key verification against `known_hosts` with `yes` / `accept-new` / `no` policies, hashed entries, wildcards, and `@revoked`
-- Lazy, single-flight reconnect after session loss, with keepalive and a 10s connect deadline
-- Backoff after a failed connect: 1s, doubling up to 30s
+- Lazy, single-flight reconnect after session loss, with keepalive, a 10s connect deadline, and backoff after a failed connect (1s, doubling up to 30s)
 - `last_error()` for surfacing tunnel failures in tool errors; messages never contain secrets
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)
