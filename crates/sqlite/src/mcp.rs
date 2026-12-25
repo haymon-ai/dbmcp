@@ -5,9 +5,9 @@ use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
 
-use crate::SqliteSource;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest};
+use crate::{SqliteSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -17,6 +17,7 @@ struct Instructions {
 
 impl Features for SqliteSource {
     const BACKEND: &'static str = "SQLite";
+    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
@@ -75,10 +76,10 @@ mod tests {
             testing::assert_prefix_reaches_siblings(
                 mode,
                 [
-                    ObjectsTool::description,
-                    ReadTool::description,
-                    ExplainTool::description,
-                    WriteTool::description,
+                    <ObjectsTool as ToolDefinition<SqliteSource>>::description,
+                    <ReadTool as ToolDefinition<SqliteSource>>::description,
+                    <ExplainTool as ToolDefinition<SqliteSource>>::description,
+                    <WriteTool as ToolDefinition<SqliteSource>>::description,
                 ],
             );
         }

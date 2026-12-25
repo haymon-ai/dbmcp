@@ -7,9 +7,9 @@ use dbmcp_source::types::{
 };
 use sailfish::TemplateSimple;
 
-use crate::MysqlSource;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
+use crate::{MysqlSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -19,6 +19,7 @@ struct Instructions {
 
 impl Features for MysqlSource {
     const BACKEND: &'static str = "MySQL or MariaDB";
+    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
@@ -86,10 +87,10 @@ mod tests {
             testing::assert_prefix_reaches_siblings(
                 mode,
                 [
-                    ObjectsTool::description,
-                    ReadTool::description,
-                    ExplainTool::description,
-                    WriteTool::description,
+                    <ObjectsTool as ToolDefinition<MysqlSource>>::description,
+                    <ReadTool as ToolDefinition<MysqlSource>>::description,
+                    <ExplainTool as ToolDefinition<MysqlSource>>::description,
+                    <WriteTool as ToolDefinition<MysqlSource>>::description,
                 ],
             );
         }

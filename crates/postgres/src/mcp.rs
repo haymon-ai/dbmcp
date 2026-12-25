@@ -7,9 +7,9 @@ use dbmcp_source::types::{
 };
 use sailfish::TemplateSimple;
 
-use crate::PostgresSource;
 use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
+use crate::{PostgresSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -19,6 +19,7 @@ struct Instructions {
 
 impl Features for PostgresSource {
     const BACKEND: &'static str = "PostgreSQL";
+    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
@@ -86,10 +87,10 @@ mod tests {
             testing::assert_prefix_reaches_siblings(
                 mode,
                 [
-                    ObjectsTool::description,
-                    ReadTool::description,
-                    ExplainTool::description,
-                    WriteTool::description,
+                    <ObjectsTool as ToolDefinition<PostgresSource>>::description,
+                    <ReadTool as ToolDefinition<PostgresSource>>::description,
+                    <ExplainTool as ToolDefinition<PostgresSource>>::description,
+                    <WriteTool as ToolDefinition<PostgresSource>>::description,
                 ],
             );
         }
