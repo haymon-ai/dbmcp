@@ -117,7 +117,7 @@ sailfish = { version = "0.11.12", default-features = false, features = ["derive"
 schemars = { version = "1.2", features = ["indexmap2"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11"
 sqlparser = { version = "0.64", features = ["visitor"] }
