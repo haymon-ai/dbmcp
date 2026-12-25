@@ -65,9 +65,7 @@ pub(crate) fn split(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<Tunn
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. A `settled` version check of a running
-/// source on the same database is shared instead of checking again; it is
-/// never classified again, so a server swapped at that address keeps the
-/// old version until the connection changes or a restart.
+/// source on the same connection is shared, not run again.
 ///
 /// # Errors
 ///

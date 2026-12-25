@@ -32,8 +32,7 @@ const INTERVAL: Duration = Duration::from_secs(2);
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
 
-/// How long an added source's database, or a rebuilt one's whose connection changed,
-/// may take to answer without `database.connection_timeout`.
+/// How long a pinged source's database may take to answer without `database.connection_timeout`.
 const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the last load read, and how to load again.
@@ -84,7 +83,7 @@ enum Refused {
     Source(#[from] SourceError),
     #[error(transparent)]
     Remount(RemountError),
-    /// An added source's database, or a rebuilt one's whose connection changed, did not answer.
+    /// A pinged source's database did not answer.
     #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
     Unreachable { id: Option<Box<str>>, after: Duration },
     /// The build's storage failed to load; value-free.
@@ -307,20 +306,17 @@ impl Reloader {
                 reloaded.kept.push(source.id.clone());
                 continue;
             };
-            let moved = old
-                .iter()
-                .find(|running| running.id == source.id)
-                .is_none_or(|running| connection(running) != connection(source));
-            // Connected the same way as the running source: same database, same version. A
-            // settled check keeps the name it settled under; it logs nothing more either way.
-            let settled = (!moved)
-                .then(|| self.metrics.source(&source.id))
-                .flatten()
+            let running = old.iter().find(|running| running.id == source.id);
+            let ping = running.is_none_or(|running| connection(running) != connection(source));
+            // Same connection: reuse its settled version check.
+            let settled = self
+                .metrics
+                .source(&source.id)
                 .map(|(_, check)| check)
-                .filter(|check| check.settled());
+                .filter(|check| !ping && check.settled());
             let built = sources::source(&self.process, source, named, reused, settled).await?;
-            plan.push(Planned::Build(source, built, moved));
-            if old.iter().any(|running| running.id == source.id) {
+            plan.push(Planned::Build(source, built, ping));
+            if running.is_some() {
                 reloaded.changed.push(source.id.clone());
             } else {
                 reloaded.added.push(source.id.clone());
@@ -417,12 +413,7 @@ impl Reloader {
 /// Refuses the reload unless every added source, and every rebuilt one whose
 /// [`connection`] changed, answers a ping within its connection timeout; on
 /// refusal the built sources close on `closing` once their pings end.
-///
-/// A source rebuilt with its running connection is not pinged: the running
-/// source already reaches that database, or waits for it as well, so an
-/// outage does not hold back a policy edit. It reuses the running source's
-/// settled version check; one still unsettled settles on its first
-/// connection, as the running one would.
+/// Same-connection rebuilds are not pinged, so an outage does not hold back a policy edit.
 async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
     let limit = |source: &Source| {
         source
@@ -434,8 +425,8 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     let mut pings: Vec<_> = plan
         .iter()
         .filter_map(|planned| match planned {
-            Planned::Build(source, built, moved) => {
-                Some((*source, built, moved.then(|| tokio::spawn(built.mount.ping()))))
+            Planned::Build(source, built, ping) => {
+                Some((*source, built, ping.then(|| tokio::spawn(built.mount.ping()))))
             }
             Planned::Keep(_) => None,
         })
@@ -446,7 +437,7 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
         let Some(ping) = ping else { continue };
         let answered = tokio::time::timeout_at(start + limit(source), ping).await;
         if !matches!(answered, Ok(Ok(true))) {
-            silent = silent.or(Some(*source));
+            silent.get_or_insert(*source);
         }
     }
     let Some(first) = silent else {
@@ -486,7 +477,7 @@ fn jittered(delay: Duration) -> Duration {
 /// A [`Step`] after its build, in config order.
 enum Planned<'a> {
     Keep(String),
-    /// Built; `true` when added or its [`connection`] changed.
+    /// Built; `true`: pinged before serving (added, or its [`connection`] changed).
     Build(&'a Source, Built, bool),
 }
 
