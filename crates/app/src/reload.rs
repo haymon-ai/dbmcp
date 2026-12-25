@@ -13,7 +13,7 @@ use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_sql::support::Check;
 use dbmcp_ssh::{SshError, TunnelHandle};
-use dbmcp_types::{Config, LogLevel, Source, http, telemetry};
+use dbmcp_types::{Config, LogLevel, Source, http, ssh, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
@@ -32,6 +32,9 @@ const INTERVAL: Duration = Duration::from_secs(2);
 
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// How long a rebuilt source's database may take to answer without `database.connection_timeout`.
+const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
@@ -83,6 +86,13 @@ enum Refused {
     Privacy(RedactorInitError),
     #[error(transparent)]
     Remount(RemountError),
+    /// A rebuilt source's database did not answer; `moved` when its address changed.
+    #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
+    Unreachable {
+        id: Option<Box<str>>,
+        after: Duration,
+        moved: bool,
+    },
     /// The build's storage failed to load; value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
@@ -93,6 +103,8 @@ impl Refused {
     fn transient(&self) -> bool {
         match self {
             Self::Storage(_) => true,
+            // Down where it ran before: likely an outage, not the edit.
+            Self::Unreachable { moved, .. } => !moved,
             // Held by a replaced source's tunnel until it closes, or by another program.
             Self::Ssh { error, .. } => {
                 matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
@@ -291,6 +303,7 @@ impl Reloader {
             .filter(|running| new.iter().all(|source| source.id != running.id))
             .map(|running| running.id.clone())
             .collect();
+        warm(&slots, &built, old, named).await?;
 
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
@@ -362,6 +375,50 @@ impl Reloader {
             .filter_map(|(key, changed)| changed.then_some(key))
             .collect()
     }
+}
+
+/// Refuses the reload unless every built source's database answers within its connection timeout.
+///
+/// Pings run concurrently, one connection per source, which also settles its version check.
+/// The first source in config order that did not answer is named; the refusal is
+/// permanent when any source that did not answer moved from its running `old` address.
+async fn warm(slots: &[Slot], built: &[Built<'_>], old: &[Source], named: bool) -> Result<(), Refused> {
+    let limit = |source: &Source| {
+        source
+            .database
+            .connection_timeout
+            .map_or(WARM_TIMEOUT, Duration::from_secs)
+    };
+    let mounts = slots.iter().filter_map(|slot| match slot {
+        Slot::Mount(mount) => Some(mount),
+        Slot::Keep(_) => None,
+    });
+    let mut pings = JoinSet::new();
+    for (at, ((source, _, _), mount)) in built.iter().zip(mounts).enumerate() {
+        let (after, ping) = (limit(source), mount.ping());
+        pings.spawn(async move { (at, tokio::time::timeout(after, ping).await.unwrap_or(false)) });
+    }
+    let mut silent = Vec::new();
+    while let Some(joined) = pings.join_next().await {
+        let (at, answered) = joined.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+        if !answered {
+            silent.push(at);
+        }
+    }
+    let Some(&first) = silent.iter().min() else {
+        return Ok(());
+    };
+    let moved = silent.iter().map(|&at| built[at].0).any(|source| {
+        old.iter()
+            .find(|running| running.id == source.id)
+            .is_none_or(|running| address(running) != address(source))
+    });
+    let first = built[first].0;
+    Err(Refused::Unreachable {
+        id: named.then(|| first.id.as_str().into()),
+        after: limit(first),
+        moved,
+    })
 }
 
 /// A transient refusal's next attempt.
@@ -437,6 +494,16 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// SHA-256 over `configured`'s settings and secrets.
 fn fingerprint(configured: &Source) -> [u8; 32] {
     digest(configured, configured.secrets())
+}
+
+/// SHA-256 over where `configured` connects: its SSH tunnel, database host, port and name.
+fn address(configured: &Source) -> [u8; 32] {
+    let database = &configured.database;
+    let secrets = configured.ssh.iter().flat_map(ssh::Config::secrets);
+    digest(
+        &(&configured.ssh, &database.host, database.port, &database.name),
+        secrets,
+    )
 }
 
 /// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
@@ -536,6 +603,13 @@ mod tests {
         async fn tools(&self) -> Vec<String> {
             tools(&self.server).await
         }
+    }
+
+    /// Sleeps `period` on the paused clock, then lets real time pass for
+    /// SQLite's worker thread, whose connects a paused clock would skip past.
+    async fn tick(period: std::time::Duration) {
+        tokio::time::sleep(period).await;
+        super::blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await;
     }
 
     /// `server`'s tool names, sorted.
@@ -862,6 +936,96 @@ mod tests {
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
+    /// `sources:` YAML for SQLite sources `ids` over files named after them in `dir`.
+    fn sqlite_files(dir: &std::path::Path, ids: &[&str]) -> String {
+        let entries = ids
+            .iter()
+            .map(|id| {
+                let path = dir.join(format!("{id}.db"));
+                format!(
+                    "  {id}:\n    database:\n      backend: sqlite\n      name: '{}'\n",
+                    path.display()
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        format!("sources:\n{entries}")
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_that_moved_where_nothing_answers_keeps_the_running_one() {
+        let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
+        let moved = sqlite(&["sales", "crm"]).replacen("':memory:'", "'/nonexistent-dbmcp-dir/sales.db'", 1);
+
+        let refused = fixture.reload(&moved).await.expect_err("the new file does not open");
+
+        assert!(
+            matches!(&refused, Refused::Unreachable { id: Some(id), moved: true, .. } if &**id == "sales"),
+            "{refused:?}"
+        );
+        assert!(!refused.transient(), "a moved source waits for the next edit");
+        assert!(fixture.server.ping().await, "the running sources still serve");
+        assert!(fixture.reloader.metrics.source("sales").is_some());
+    }
+
+    #[tokio::test]
+    async fn an_added_source_where_nothing_answers_is_not_mounted() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        let added = format!(
+            "{}  crm:\n    database:\n      backend: sqlite\n      name: '/nonexistent-dbmcp-dir/crm.db'\n",
+            sqlite(&["sales"])
+        );
+
+        let refused = fixture.reload(&added).await.expect_err("the added file does not open");
+
+        assert!(
+            matches!(&refused, Refused::Unreachable { id: Some(id), moved: true, .. } if &**id == "crm"),
+            "{refused:?}"
+        );
+        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        assert!(fixture.reloader.metrics.source("crm").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_down_at_its_running_address_is_retried() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("sales.db"), "").expect("empty database");
+        let running = sqlite_files(dir.path(), &["sales"]);
+        let mut fixture = Fixture::start(&running).await;
+        std::fs::remove_file(dir.path().join("sales.db")).expect("database gone");
+
+        let refused = fixture
+            .reload(&format!("{running}      max_pool_size: 2\n"))
+            .await
+            .expect_err("the file is gone");
+
+        assert!(
+            matches!(
+                refused,
+                Refused::Unreachable {
+                    id: None,
+                    moved: false,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(refused.transient(), "an outage, not the edit");
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_settles_its_version_check_before_it_serves() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+
+        fixture
+            .reload(&sqlite(&["sales", "crm"]))
+            .await
+            .expect("reload applies");
+
+        let (_, check) = fixture.reloader.metrics.source("crm").expect("metered");
+        assert!(check.settled(), "warmed by the reload");
+    }
+
     #[test]
     fn only_new_contents_count_as_a_change() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -906,7 +1070,7 @@ mod tests {
     /// `port` as `user`, beside SQLite sources `others`.
     fn tunnelled(port: u16, user: &str, others: &[&str]) -> String {
         let sales = format!(
-            "  sales:\n    database:\n      backend: postgres\n      host: db.internal\n    ssh:\n      \
+            "  sales:\n    database:\n      backend: postgres\n      host: db.internal\n      connection_timeout: 1\n    ssh:\n      \
              host: bastion.invalid\n      user: {user}\n      password: secret\n      strict_host_key_checking: no\n      local_port: {port}\n"
         );
         let rest = sqlite(others).replacen("sources:\n", "", 1);
@@ -925,13 +1089,17 @@ mod tests {
         let port = free_port();
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
 
-        let reloaded = fixture
+        let refused = fixture
             .reload(&tunnelled(port, "ops", &["crm"]))
             .await
-            .expect("the tunnel is reused, not bound again");
+            .expect_err("no bastion answers");
 
-        assert_eq!(reloaded.changed, ids(&["sales"]));
-        assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
+        // Past the port check: the tunnel is reused, not bound again.
+        assert!(
+            matches!(&refused, Refused::Unreachable { id: Some(id), moved: false, .. } if &**id == "sales"),
+            "{refused:?}"
+        );
+        assert!(refused.transient(), "same address: retried");
     }
 
     #[tokio::test]
@@ -995,7 +1163,7 @@ mod tests {
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         for _ in 0..3 {
-            tokio::time::sleep(INTERVAL).await;
+            tick(INTERVAL).await;
             if tools(&server).await.contains(&"crm_read".to_owned()) {
                 break;
             }
@@ -1018,18 +1186,20 @@ mod tests {
         let Fixture { dir, server, reloader } = Fixture::start(&full).await;
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
-        tokio::time::sleep(INTERVAL / 2).await;
+        tick(INTERVAL / 2).await;
 
         let path = dir.path().join("dbmcp.yaml");
         std::fs::write(&path, sqlite(&["sales", "crm"])).expect("write the first part");
-        tokio::time::sleep(INTERVAL).await;
+        tick(INTERVAL).await;
         assert!(
             tools(&server).await.contains(&"hr_read".to_owned()),
             "a tick between two writes applies nothing"
         );
 
         std::fs::write(&path, &full).expect("write the rest");
-        tokio::time::sleep(INTERVAL * 2).await;
+        for _ in 0..2 {
+            tick(INTERVAL).await;
+        }
         assert!(tools(&server).await.contains(&"hr_read".to_owned()));
         stop.cancel();
     }
@@ -1051,7 +1221,7 @@ mod tests {
             text: sqlite(&["sales", "crm"]),
         }]);
         for _ in 0..3 {
-            tokio::time::sleep(INTERVAL).await;
+            tick(INTERVAL).await;
             if tools(&server).await.contains(&"crm_read".to_owned()) {
                 break;
             }
@@ -1094,7 +1264,7 @@ mod tests {
         };
         let reloaded = async |tool: &str| {
             for _ in 0..3 {
-                tokio::time::sleep(INTERVAL).await;
+                tick(INTERVAL).await;
                 if tools(&server).await.contains(&tool.to_owned()) {
                     break;
                 }
@@ -1106,7 +1276,7 @@ mod tests {
         assert!(reloaded("crm_read").await.contains(&"crm_read".to_owned()));
 
         stored.send_replace(None);
-        tokio::time::sleep(INTERVAL * 2).await;
+        tick(INTERVAL * 2).await;
         assert!(tools(&server).await.contains(&"crm_read".to_owned()), "kept");
 
         stored.send_replace(settings(&["sales", "crm", "hr"]));
@@ -1127,7 +1297,7 @@ mod tests {
         tokio::spawn(reloader.watch(stop.clone()));
 
         stored.send_replace(None);
-        tokio::time::sleep(INTERVAL).await;
+        tick(INTERVAL).await;
         stored.send_if_modified(|stored| {
             *stored = Some(vec![Document {
                 name: "settings".into(),
@@ -1136,7 +1306,7 @@ mod tests {
             false
         });
         for _ in 0..5 {
-            tokio::time::sleep(INTERVAL).await;
+            tick(INTERVAL).await;
             if tools(&server).await.contains(&"crm_read".to_owned()) {
                 break;
             }
@@ -1160,7 +1330,7 @@ mod tests {
 
         stored.send_replace(None);
         // Failed loads at about 0, 2, 6, 14 and 30 s; the next waits 32 s more.
-        tokio::time::sleep(INTERVAL * 16).await;
+        tick(INTERVAL * 16).await;
         stored.send_if_modified(|stored| {
             *stored = Some(vec![Document {
                 name: "settings".into(),
@@ -1170,7 +1340,9 @@ mod tests {
         });
         let edited = format!("# edited\n{}", sqlite(&["sales"]));
         std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
-        tokio::time::sleep(INTERVAL * 3).await;
+        for _ in 0..3 {
+            tick(INTERVAL).await;
+        }
 
         assert!(
             tools(&server).await.contains(&"crm_read".to_owned()),
@@ -1218,7 +1390,7 @@ mod tests {
             name: "settings".into(),
             text: "sources: [".into(),
         }]);
-        tokio::time::sleep(INTERVAL * 5).await;
+        tick(INTERVAL * 5).await;
 
         assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");
         assert_eq!(tools(&server).await, ["explain", "objects", "read"]);

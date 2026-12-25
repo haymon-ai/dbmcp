@@ -461,13 +461,11 @@ struct Instructions<'a> {
     mounts: &'a [Route],
 }
 
-/// Builds a source's tools, named for the given id or bare given `None`.
-type Build = dyn FnOnce(Option<&str>) -> Arc<dyn Mounted> + Send;
-
 /// One source to be served by a [`Server`], under its id.
 pub struct Mount {
     id: Arc<str>,
-    build: Box<Build>,
+    /// Its tools named bare; renamed when routed beside other sources.
+    source: Arc<dyn Mounted>,
     error_context: Option<ErrorContext>,
 }
 
@@ -480,17 +478,28 @@ impl fmt::Debug for Mount {
 impl Mount {
     /// Mounts `source` under `id`; the [`Server`] builds its tools.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
-        let source = Arc::new(source);
         Self {
             id: id.into(),
-            build: Box::new(move |id| Erased::build(source, id)),
+            source: Erased::build(Arc::new(source), None),
             error_context: None,
         }
     }
 
+    /// Returns whether the source's default database answers a trivial query.
+    ///
+    /// The future owns its source, so it can run on its own task.
+    pub fn ping(&self) -> impl Future<Output = bool> + Send + 'static {
+        let source = Arc::clone(&self.source);
+        async move { source.ping().await }
+    }
+
     fn route(self, prefixed: bool) -> Route {
         Route {
-            source: (self.build)(prefixed.then_some(&*self.id)),
+            source: if prefixed {
+                self.source.rename(Some(&self.id))
+            } else {
+                self.source
+            },
             id: self.id,
             error_context: self.error_context,
             in_flight: watch::Sender::new(()),
@@ -1031,6 +1040,23 @@ mod tests {
         assert!(!down.ping().await, "a source that does not answer");
         down.shutdown().await;
         assert!(closed.load(Ordering::SeqCst), "pools closed");
+    }
+
+    #[tokio::test]
+    async fn a_mount_pings_its_source_before_it_is_served() {
+        let down = Fixture {
+            down: true,
+            ..Fixture::default()
+        };
+
+        assert!(
+            Mount::new("default", Fixture::default()).ping().await,
+            "an answering source"
+        );
+        assert!(
+            !Mount::new("default", down).ping().await,
+            "a source that does not answer"
+        );
     }
 
     #[tokio::test]
