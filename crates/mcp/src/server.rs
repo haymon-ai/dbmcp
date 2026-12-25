@@ -17,6 +17,8 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use sailfish::TemplateSimple;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::observer::CallObserver;
 use crate::tool::{ErrorContext, Features, Routed, ToolManager};
@@ -34,6 +36,9 @@ pub struct Server {
     stateless: bool,
     /// Signalled by [`Server::remount`] when the tool list changes.
     tool_list: watch::Sender<()>,
+    /// Legacy sessions' list-changed notifiers, ended by [`Server::shutdown`].
+    notifiers: TaskTracker,
+    stop: CancellationToken,
 }
 
 impl fmt::Debug for Server {
@@ -62,6 +67,8 @@ impl Server {
             list_changed: false,
             stateless: false,
             tool_list: watch::Sender::new(()),
+            notifiers: TaskTracker::new(),
+            stop: CancellationToken::new(),
         }
     }
 
@@ -117,15 +124,18 @@ impl Server {
         pings.join_all().await.into_iter().all(|answered| answered)
     }
 
-    /// Closes every mounted source's pools concurrently. Idempotent.
+    /// Ends every legacy session's list-changed notifier and closes every
+    /// mounted source's pools, concurrently. Idempotent.
     pub async fn shutdown(&self) {
+        self.stop.cancel();
+        self.notifiers.close();
         let snapshot = self.current();
         let mut closes = JoinSet::new();
         for route in &snapshot.routes {
             let source = Arc::clone(&route.source);
             closes.spawn(async move { source.shutdown().await });
         }
-        closes.join_all().await;
+        tokio::join!(closes.join_all(), self.notifiers.wait());
     }
 
     fn current(&self) -> Arc<Snapshot> {
@@ -384,14 +394,21 @@ impl ServerHandler for Server {
         if self.list_changed {
             let mut changes = self.tool_list.subscribe();
             let peer = context.peer;
-            tokio::spawn(async move {
-                while changes.changed().await.is_ok() {
-                    let sent = notify(peer.notify_tool_list_changed(), |error| {
-                        matches!(error, ServiceError::TransportClosed)
-                    });
-                    if sent.await.is_break() {
-                        break;
+            let stop = self.stop.clone();
+            self.notifiers.spawn(async move {
+                let send = async {
+                    while changes.changed().await.is_ok() {
+                        let sent = notify(peer.notify_tool_list_changed(), |error| {
+                            matches!(error, ServiceError::TransportClosed)
+                        });
+                        if sent.await.is_break() {
+                            break;
+                        }
                     }
+                };
+                tokio::select! {
+                    () = stop.cancelled() => {}
+                    () = send => {}
                 }
             });
         }
@@ -1579,6 +1596,18 @@ mod tests {
 
         assert!(eof.elapsed() >= Duration::from_secs(5), "{:?}", eof.elapsed());
         subscribed(&server, 0).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_ends_every_legacy_session_notifier() {
+        let server = one().enable_tool_list_changed();
+        let (mut wire, _session) = Wire::serve(server.clone());
+        wire.initialize().await;
+        subscribed(&server, 1).await;
+
+        server.shutdown().await;
+
+        assert_eq!(server.tool_list.receiver_count(), 0, "no notifier outlives shutdown");
     }
 
     #[tokio::test]
