@@ -103,4 +103,4 @@ Each source adds four or five tools and about 1,000 tokens of tool descriptions.
 
 - **Any source failing to start stops <Dbmcp />.** Its privacy setup and its SSH tunnel start in config order; the first failure stops the start and names the source (`` source `crm`: ``).
 - **A database that is down does not stop the start.** Connections open on first use, so only that source's tool calls fail.
-- **[`/readyz`](/features/health-probes) answers `200` once any source answers.** One database that is down keeps replicas in service, and only that source's tool calls fail; `/readyz` answers `503` only when no source answers.
+- **[`/readyz`](/features/health-probes) answers `200` once any source answers.** One database that is down keeps replicas in service.

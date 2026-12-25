@@ -14,4 +14,4 @@ Both skip the bearer token and the `Origin`/`Host` allowlists, so probes need no
 
 `/readyz` caps its database load: concurrent probes share one check, and its result answers every probe for one second. It returns `503` once shutdown starts. The default database is `database.name`; on PostgreSQL, when it is unset, it is the database named after `database.user`, so set `database.name` if that database does not exist. While every pooled connection is busy serving queries, the database counts as ready. Point Kubernetes `livenessProbe` and `readinessProbe` `httpGet` checks at these paths on the HTTP port.
 
-With [multiple sources](/features/multiple-sources), `/readyz` answers `200` once any source answers, so one database that is down does not take a replica out of service: only that source's tool calls fail. It answers `503` only when no source answers.
+With [multiple sources](/features/multiple-sources), `/readyz` answers `200` once any source answers, so one database that is down does not take a replica out of service.

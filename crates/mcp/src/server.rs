@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::ControlFlow;
 use std::pin::Pin;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
@@ -114,17 +114,22 @@ impl Server {
     }
 
     /// Returns `true` once any mounted source's default database answers a trivial query; pinged concurrently.
+    ///
+    /// A source runs one ping at a time; callers share it, and it outlives a caller that stops waiting.
     pub async fn ping(&self) -> bool {
         let snapshot = self.current();
         let mut pings = JoinSet::new();
         for route in &snapshot.routes {
-            let source = Arc::clone(&route.source);
-            pings.spawn(async move { source.ping().await });
+            let mut answer = route.ping();
+            pings.spawn(async move {
+                answer
+                    .wait_for(Option::is_some)
+                    .await
+                    .is_ok_and(|answer| *answer == Some(true))
+            });
         }
         while let Some(answered) = pings.join_next().await {
             if answered.is_ok_and(|answered| answered) {
-                // Let slower pings finish: aborting one cuts its connect mid-handshake.
-                pings.detach_all();
                 return true;
             }
         }
@@ -494,6 +499,7 @@ impl Mount {
             id: self.id,
             error_context: self.error_context,
             in_flight: watch::Sender::new(()),
+            pinging: Arc::default(),
         }
     }
 
@@ -513,6 +519,27 @@ struct Route {
     error_context: Option<ErrorContext>,
     /// Each running call holds a receiver; [`Removed::close`] waits until none do.
     in_flight: watch::Sender<()>,
+    /// The answer of the source's running ping, `None` until it answers.
+    pinging: Arc<Mutex<Option<watch::Receiver<Option<bool>>>>>,
+}
+
+impl Route {
+    /// The source's running ping, or a new one; a spawned ping is never cut off mid-handshake.
+    fn ping(&self) -> watch::Receiver<Option<bool>> {
+        let mut running = self.pinging.lock().unwrap_or_else(PoisonError::into_inner);
+        // A sender dropped without an answer (a panicked ping) ends that ping too.
+        if let Some(answer) = running
+            .as_ref()
+            .filter(|answer| answer.borrow().is_none() && answer.has_changed().is_ok())
+        {
+            return answer.clone();
+        }
+        let (sender, answer) = watch::channel(None);
+        let source = Arc::clone(&self.source);
+        tokio::spawn(async move { sender.send_replace(Some(source.ping().await)) });
+        *running = Some(answer.clone());
+        answer
+    }
 }
 
 /// A source with its tools, its type erased.
@@ -600,7 +627,6 @@ impl<S: Features> Mounted for Erased<S> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use dbmcp_source::Source;
@@ -620,10 +646,6 @@ mod tests {
     struct Fixture {
         mode: Mode,
         down: bool,
-        /// `ping` never returns.
-        stall: bool,
-        /// Set once `ping` returns.
-        answered: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
         /// Barrier `ping` and `shutdown` wait on.
         meet: Option<Arc<tokio::sync::Barrier>>,
@@ -660,8 +682,6 @@ mod tests {
                     timeout: None,
                 },
                 down: false,
-                stall: false,
-                answered: Arc::default(),
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
@@ -679,10 +699,6 @@ mod tests {
             if let Some(meet) = &self.meet {
                 meet.wait().await;
             }
-            if self.stall {
-                std::future::pending::<()>().await;
-            }
-            self.answered.store(true, Ordering::SeqCst);
             !self.down
         }
 
@@ -1063,8 +1079,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn ping_is_ready_without_waiting_for_a_source_that_never_answers() {
+        // Nothing else waits on this barrier: the ping never returns.
         let stalled = Fixture {
-            stall: true,
+            meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
             ..Fixture::default()
         };
         let server = Server::new(
@@ -1078,12 +1095,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ping_lets_a_slower_source_finish_after_ready() {
+    async fn ping_runs_one_ping_per_source_and_lets_it_finish() {
         let meet = Arc::new(tokio::sync::Barrier::new(2));
-        let answered = Arc::new(AtomicBool::new(false));
         let slower = Fixture {
             meet: Some(Arc::clone(&meet)),
-            answered: Arc::clone(&answered),
             ..Fixture::default()
         };
         let server = Server::new(
@@ -1093,15 +1108,11 @@ mod tests {
         );
 
         assert!(server.ping().await, "the answering source decides");
-        let finished = async {
-            meet.wait().await;
-            while !answered.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(5), finished)
+        assert!(server.ping().await, "the answering source decides again");
+        // A second ping of `crm` would meet the first at the barrier, and this wait would never end.
+        tokio::time::timeout(std::time::Duration::from_secs(5), meet.wait())
             .await
-            .expect("the slower ping runs to its end");
+            .expect("the one slower ping still runs");
     }
 
     #[tokio::test]
