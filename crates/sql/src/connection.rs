@@ -108,7 +108,7 @@ where
 
     /// Reads the server session id of `conn`; `None` means no session to kill.
     ///
-    /// Without a session id, a timed-out statement is not killed.
+    /// Without a session id, a timed-out or cancelled statement is not killed.
     ///
     /// # Errors
     ///
