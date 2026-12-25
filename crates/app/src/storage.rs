@@ -30,9 +30,8 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// future at every file check, so keep what was seen in `self`.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 
-    /// How the config read from the last [`Storage::load`] ended: after the
-    /// start built its sources, and after each reload that loaded the storage
-    /// and each later one until a reload applies.
+    /// How the config from the last [`Storage::load`] ended: at the start once
+    /// its sources built, then after each reload from a new load until one applies.
     fn settled(&self, outcome: &ReloadOutcome) {
         let _ = outcome;
     }

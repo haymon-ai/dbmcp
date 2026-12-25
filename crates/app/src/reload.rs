@@ -41,7 +41,6 @@ pub(crate) struct Start {
     pub(crate) options: LoadOptions,
     pub(crate) fragments: Vec<serde_json::Value>,
     pub(crate) live: watch::Sender<Arc<Config>>,
-    /// How each reload attempt ended; `None` before the first.
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
@@ -62,7 +61,7 @@ pub(crate) struct Reloader {
     closing: JoinSet<()>,
     /// The last storage load failed: the next reload loads it again.
     stale: bool,
-    /// The storage's last load has not applied yet: it is told how each reload ends until one does.
+    /// The storage's last load has not applied yet.
     unsettled: bool,
 }
 
@@ -120,7 +119,6 @@ impl Refused {
         }
     }
 
-    /// The value-free outcome reported to the storage and the extensions.
     fn outcome(&self) -> ReloadOutcome {
         ReloadOutcome::Refused {
             kind: self.kind(),
@@ -217,10 +215,13 @@ impl Reloader {
                 () = stop.cancelled() => return self,
                 reloaded = self.reload(fetch) => reloaded,
             };
+            self.report(
+                reloaded
+                    .as_ref()
+                    .map_or_else(Refused::outcome, |_| ReloadOutcome::Applied),
+            );
             retry = match reloaded {
                 Ok(reloaded) => {
-                    self.report(&ReloadOutcome::Applied);
-                    self.unsettled = false;
                     info!(
                         outcome = "applied",
                         added = ?reloaded.added,
@@ -231,7 +232,6 @@ impl Reloader {
                     None
                 }
                 Err(refused) if refused.transient() => {
-                    self.report(&refused.outcome());
                     let delay = retry.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
                     let wait = jittered(delay);
                     warn!(
@@ -247,7 +247,6 @@ impl Reloader {
                     })
                 }
                 Err(refused) => {
-                    self.report(&refused.outcome());
                     warn!(
                         outcome = "refused",
                         kind = refused.kind(),
@@ -260,14 +259,15 @@ impl Reloader {
         }
     }
 
-    /// Tells the extensions how a reload ended, and the storage too while its last load has not applied.
-    fn report(&self, outcome: &ReloadOutcome) {
+    /// Tells the extensions, and the storage until its last load applies.
+    fn report(&mut self, outcome: ReloadOutcome) {
         if self.unsettled
             && let Some(storage) = &self.start.storage
         {
-            storage.settled(outcome);
+            storage.settled(&outcome);
         }
-        self.start.reloads.send_replace(Some(outcome.clone()));
+        self.unsettled &= outcome != ReloadOutcome::Applied;
+        self.start.reloads.send_replace(Some(outcome));
     }
 
     /// Loads the config again, after the storage when `fetch` or the last load
@@ -1567,7 +1567,6 @@ mod tests {
     }
 
     impl Recording {
-        /// Plugs a recording storage into `reloader`; returns its documents' sender and the record.
         fn plug(reloader: &mut Reloader) -> (watch::Sender<Vec<Document>>, Arc<Mutex<Vec<ReloadOutcome>>>) {
             let documents = watch::Sender::new(Vec::new());
             let settled = Arc::default();
@@ -1581,12 +1580,11 @@ mod tests {
 
     impl Storage for Recording {
         fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            let documents = self.documents.borrow().clone();
-            Box::pin(async move { Ok(documents) })
+            self.documents.load()
         }
 
         fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(async move { self.documents.changed().await.is_ok() })
+            Storage::changed(&mut self.documents)
         }
 
         fn settled(&self, outcome: &ReloadOutcome) {
@@ -1594,14 +1592,19 @@ mod tests {
         }
     }
 
-    /// Ticks until `settled` holds `count` outcomes, or three intervals passed.
-    async fn settle(settled: &Mutex<Vec<ReloadOutcome>>, count: usize) -> Vec<ReloadOutcome> {
-        for _ in 0..3 {
+    /// Ticks until `done`, at most `ticks` intervals.
+    async fn ticks_until(ticks: usize, done: impl Fn() -> bool) {
+        for _ in 0..ticks {
             tick(INTERVAL).await;
-            if settled.lock().expect("settled lock").len() >= count {
+            if done() {
                 break;
             }
         }
+    }
+
+    /// Ticks until `settled` holds an outcome; returns them.
+    async fn settle(settled: &Mutex<Vec<ReloadOutcome>>) -> Vec<ReloadOutcome> {
+        ticks_until(3, || !settled.lock().expect("settled lock").is_empty()).await;
         settled.lock().expect("settled lock").clone()
     }
 
@@ -1619,7 +1622,7 @@ mod tests {
 
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
 
-        assert_eq!(settle(&settled, 1).await, [ReloadOutcome::Applied]);
+        assert_eq!(settle(&settled).await, [ReloadOutcome::Applied]);
         assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
         stop.cancel();
     }
@@ -1643,7 +1646,7 @@ mod tests {
             kind: "restart",
             pending_restart: vec!["log_level"],
         };
-        assert_eq!(settle(&settled, 1).await, std::slice::from_ref(&refused));
+        assert_eq!(settle(&settled).await, std::slice::from_ref(&refused));
         assert_eq!(*reloads.borrow(), Some(refused));
         stop.cancel();
     }
@@ -1657,12 +1660,7 @@ mod tests {
         tokio::spawn(reloader.watch(stop.clone()));
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
-        for _ in 0..3 {
-            tick(INTERVAL).await;
-            if reloads.borrow().is_some() {
-                break;
-            }
-        }
+        ticks_until(3, || reloads.borrow().is_some()).await;
 
         assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
         assert!(
@@ -1681,19 +1679,17 @@ mod tests {
 
         std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
-        let refused = settle(&settled, 1).await;
+        let refused = settle(&settled).await;
         assert!(
             matches!(refused.first(), Some(ReloadOutcome::Refused { kind: "load", .. })),
             "refused while the config file is broken, got {refused:?}"
         );
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
-        for _ in 0..5 {
-            tick(INTERVAL).await;
-            if settled.lock().expect("settled lock").last() == Some(&ReloadOutcome::Applied) {
-                break;
-            }
-        }
+        ticks_until(5, || {
+            settled.lock().expect("settled lock").last() == Some(&ReloadOutcome::Applied)
+        })
+        .await;
 
         assert_eq!(
             settled.lock().expect("settled lock").last(),

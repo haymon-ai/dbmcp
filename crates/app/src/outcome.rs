@@ -8,7 +8,7 @@ pub enum ReloadOutcome {
     Applied,
     /// The running config keeps serving.
     Refused {
-        /// Why, as logged: `load`, `restart`, `ssh`, `port`, `privacy`, `remount`, `unreachable` or `storage`.
+        /// Why, as logged as `kind`.
         kind: &'static str,
         /// The restart-only settings that changed, when they refused it.
         pending_restart: Vec<&'static str>,

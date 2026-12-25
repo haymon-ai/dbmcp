@@ -286,7 +286,6 @@ mod tests {
         }
     }
 
-    /// Keeps what its init got.
     #[derive(Debug, Default)]
     struct Listener(Arc<Mutex<Option<ExtensionInit<()>>>>);
 
@@ -299,11 +298,9 @@ mod tests {
         }
     }
 
-    /// The senders a prepared start hands the reloader.
     type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);
 
-    /// Prepares `app` from `yaml` beside an in-memory SQLite source.
-    /// Returns the live config's and the reload outcomes' senders.
+    /// Prepares `app` from `yaml` beside an in-memory SQLite source; returns its senders.
     fn prepare(app: &mut App, yaml: &str) -> Result<Senders, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
@@ -383,27 +380,16 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_gets_the_live_config() {
-        let listener = Listener::default();
-        let live = Arc::clone(&listener.0);
-        let mut app = app().extension(listener);
-
-        let (sender, _) = prepare(&mut app, "").expect("prepares");
-
-        let init = live.lock().expect("lock").take().expect("init ran");
-        assert!(init.live.same_channel(&sender.subscribe()));
-    }
-
-    #[test]
-    fn an_extension_gets_how_each_reload_ended() {
+    fn an_extension_gets_the_live_config_and_how_each_reload_ended() {
         let listener = Listener::default();
         let kept = Arc::clone(&listener.0);
         let mut app = app().extension(listener);
 
-        let (_, sender) = prepare(&mut app, "").expect("prepares");
+        let (live, reloads) = prepare(&mut app, "").expect("prepares");
 
         let init = kept.lock().expect("lock").take().expect("init ran");
-        assert!(init.reloads.same_channel(&sender.subscribe()));
+        assert!(init.live.same_channel(&live.subscribe()));
+        assert!(init.reloads.same_channel(&reloads.subscribe()));
     }
 
     #[test]

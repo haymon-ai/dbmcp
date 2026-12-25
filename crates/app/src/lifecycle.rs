@@ -169,8 +169,15 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use dbmcp_config::Document;
     use dbmcp_mcp::Outcome;
     use dbmcp_sql::ErrorKind;
+
+    use crate::ReloadOutcome;
+    use crate::storage::{BoxFuture, Storage};
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
     const fn counted(kind: ErrorKind) -> Outcome {
@@ -219,14 +226,15 @@ mod tests {
         }
     }
 
-    /// Starts `sources` over HTTP and returns how the start failed.
-    async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
-        use std::time::Duration;
-
+    /// Starts `sources` over HTTP with `storage` and returns how the start failed.
+    async fn start_failure(
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::storage::Storage>>,
+    ) -> crate::error::ErrorKind {
         let app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid");
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, None)))
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, storage)))
             .await
             .expect("fails before serving")
             .expect_err("the start fails")
@@ -238,8 +246,6 @@ mod tests {
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::reload::Start {
-        use std::sync::Arc;
-
         use dbmcp_config::{LoadOptions, Sections};
         use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
         use tokio::sync::watch;
@@ -304,33 +310,28 @@ mod tests {
 
     /// A storage that never changes, recording how its load settled.
     #[derive(Debug, Default)]
-    struct Recording(std::sync::Arc<std::sync::Mutex<Vec<crate::ReloadOutcome>>>);
+    struct Recording(Arc<Mutex<Vec<ReloadOutcome>>>);
 
-    impl crate::storage::Storage for Recording {
-        fn load(&self) -> crate::storage::BoxFuture<'_, Result<Vec<dbmcp_config::Document>, String>> {
+    impl Storage for Recording {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn changed(&mut self) -> crate::storage::BoxFuture<'_, bool> {
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
             Box::pin(std::future::pending())
         }
 
-        fn settled(&self, outcome: &crate::ReloadOutcome) {
+        fn settled(&self, outcome: &ReloadOutcome) {
             self.0.lock().expect("settled lock").push(outcome.clone());
         }
     }
 
     #[tokio::test]
     async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
-        use std::time::Duration;
-
         let storage = Recording::default();
-        let settled = std::sync::Arc::clone(&storage.0);
+        let settled = Arc::clone(&storage.0);
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
-        let serving = tokio::spawn(async move {
-            let app = crate::App::new("dbmcp", "0.0.0");
-            super::serve(&app, start).await
-        });
+        let serving = tokio::spawn(async move { super::serve(&crate::App::new("dbmcp", "0.0.0"), start).await });
 
         for _ in 0..50 {
             if !settled.lock().expect("settled lock").is_empty() {
@@ -340,25 +341,19 @@ mod tests {
         }
         serving.abort();
 
-        assert_eq!(*settled.lock().expect("settled lock"), [crate::ReloadOutcome::Applied]);
+        assert_eq!(*settled.lock().expect("settled lock"), [ReloadOutcome::Applied]);
     }
 
     #[tokio::test]
     async fn a_start_whose_sources_fail_leaves_the_storage_unsettled() {
-        use std::time::Duration;
-
         let storage = Recording::default();
-        let settled = std::sync::Arc::clone(&storage.0);
-        let start = http_start(
+        let settled = Arc::clone(&storage.0);
+
+        start_failure(
             vec![sqlite("default", None, Some(no_credentials()))],
             Some(Box::new(storage)),
-        );
-        let app = crate::App::new("dbmcp", "0.0.0");
-
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
-            .await
-            .expect("fails before serving")
-            .expect_err("the start fails");
+        )
+        .await;
 
         assert!(settled.lock().expect("settled lock").is_empty());
     }
@@ -411,10 +406,13 @@ mod tests {
             model: Some("/nonexistent/ner".into()),
             ..privacy::Config::default()
         };
-        let failed = start_failure(vec![
-            sqlite("sales", None, Some(no_credentials())),
-            sqlite("crm", Some(bad_model), None),
-        ])
+        let failed = start_failure(
+            vec![
+                sqlite("sales", None, Some(no_credentials())),
+                sqlite("crm", Some(bad_model), None),
+            ],
+            None,
+        )
         .await;
 
         assert!(
@@ -429,12 +427,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_source_is_named_only_beside_others() {
-        let two = start_failure(vec![
-            sqlite("sales", None, None),
-            sqlite("crm", None, Some(no_credentials())),
-        ])
+        let two = start_failure(
+            vec![sqlite("sales", None, None), sqlite("crm", None, Some(no_credentials()))],
+            None,
+        )
         .await;
-        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))]).await;
+        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))], None).await;
 
         assert_eq!(
             two.to_string(),
