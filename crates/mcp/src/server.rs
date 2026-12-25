@@ -326,9 +326,7 @@ impl ServerHandler for Server {
     }
 
     /// Routes the call to its source; a panic outside the tool (such as in
-    /// the observer) answers a value-free internal error instead of no reply,
-    /// and the observer gets no [`CallRecord`](crate::CallRecord) for it, as
-    /// the observer may be what panicked.
+    /// the observer) answers a value-free internal error and is not observed.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -349,11 +347,10 @@ impl ServerHandler for Server {
             observer: Arc::clone(&self.observer),
             source: Arc::clone(&route.id),
         });
-        // The panic hook has reported the location; the payload may quote values.
         AssertUnwindSafe(route.source.call(request, context))
             .catch_unwind()
             .await
-            .unwrap_or_else(|_payload| Err(ErrorData::internal_error(PANICKED, None)))
+            .unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))
     }
 
     /// Lists every mounted source's tools without cache hints.
@@ -1197,16 +1194,6 @@ mod tests {
         assert_eq!(recorder.handshakes.load(Ordering::SeqCst), 1);
     }
 
-    /// A `tools/call` of `echo` with `text`, as a raw JSON-RPC request.
-    fn call_echo(id: u64, text: &str) -> serde_json::Value {
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": { "name": "echo", "arguments": { "text": text } },
-        })
-    }
-
     #[tokio::test]
     async fn a_panicking_tool_answers_a_value_free_error_and_is_observed() {
         let recorder = Recorder::default();
@@ -1215,17 +1202,20 @@ mod tests {
             ..Fixture::default()
         };
         let server = Server::new(info(), recorder.clone(), vec![Mount::new("default", panicking)]);
-        let (mut wire, _session) = Wire::serve(server);
-        wire.initialize().await;
+        let (context, _running) = request();
 
-        wire.send(call_echo(2, "jane@doe.com")).await;
-        let reply = wire.next().await;
+        let called = server
+            .call_tool(echo("jane@doe.com"), context)
+            .await
+            .expect("an answer");
 
-        assert_eq!(reply["id"], 2, "{reply}");
-        assert_eq!(reply["result"]["isError"], true, "{reply}");
-        let text = reply["result"]["content"][0]["text"].as_str().expect("a text block");
-        assert!(text.contains(&format!(">\n{PANICKED}\n</")), "{text}");
-        assert!(!reply.to_string().contains("jane@doe.com"), "{reply}");
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        assert_eq!(result.is_error, Some(true));
+        let reply = serde_json::to_string(&result.content).expect("serializes");
+        assert!(reply.contains(PANICKED), "{reply}");
+        assert!(!reply.contains("jane@doe.com"), "{reply}");
         assert_eq!(
             *recorder.calls.lock().expect("recorder lock"),
             [("default".to_owned(), "echo")]
@@ -1244,16 +1234,16 @@ mod tests {
     #[tokio::test]
     async fn a_panic_outside_the_tool_answers_a_value_free_internal_error() {
         let server = Server::new(info(), Panicking, vec![Mount::new("default", Fixture::default())]);
-        let (mut wire, _session) = Wire::serve(server);
-        wire.initialize().await;
+        let (context, _running) = request();
 
-        wire.send(call_echo(2, "jane@doe.com")).await;
-        let reply = wire.next().await;
+        let error = server
+            .call_tool(echo("jane@doe.com"), context)
+            .await
+            .expect_err("an error");
 
-        assert_eq!(reply["id"], 2, "{reply}");
-        assert_eq!(reply["error"]["code"], -32603, "{reply}");
-        assert_eq!(reply["error"]["message"], PANICKED, "{reply}");
-        assert!(!reply.to_string().contains("jane@doe.com"), "{reply}");
+        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+        assert_eq!(error.message, PANICKED);
+        assert_eq!(error.data, None);
     }
 
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {

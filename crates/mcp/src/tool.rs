@@ -24,10 +24,6 @@
 //! Every routed call ends in one [`CallRecord`] for the server's
 //! [`CallObserver`], naming the source it was routed to; an error's
 //! value-free `kind` marker classifies it but never reaches the client.
-//!
-//! A tool that panics ends its call as an `isError` result with a fixed
-//! message and [`Outcome::ToolError`]: the panic payload may quote
-//! database values, so it is dropped unread.
 
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -312,7 +308,7 @@ fn envelope(data: &str) -> String {
 /// Message of a call cancelled before it finished.
 const CANCELLED: &str = "tool call cancelled";
 
-/// Message of a call that panicked; the panic payload is never read.
+/// Message of a call that panicked.
 pub(crate) const PANICKED: &str = "internal error";
 
 /// Boxed future of a routed tool call.
@@ -325,8 +321,8 @@ type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorDa
 /// error, including an output serialization failure, becomes an `isError`
 /// result carrying only the message. A cancelled call (client cancellation or the session
 /// ending, as at shutdown) drops the tool's future at once, releasing its
-/// connection, and becomes an `isError` result too. So does a panicking tool,
-/// as [`Outcome::ToolError`] with the [`PANICKED`] message.
+/// connection, and becomes an `isError` result too, as does a panicking tool
+/// ([`PANICKED`]; its payload may quote values and is dropped unread).
 fn invoke<S, T, P>(source: &S, arguments: JsonObject, part: CallPart) -> ToolFuture<'_>
 where
     S: Source,
@@ -339,16 +335,16 @@ where
         let mut output = None;
         let (outcome, gate, result) = match parse_json_object::<P>(arguments) {
             Ok(params) => {
-                // The panic hook has reported the location; the payload may quote values.
-                // `AssertUnwindSafe` also covers the source's own state (such as a pool
-                // connection dropped mid-query): the same drop path as a cancelled call.
                 let (outcome, gate, mut result) =
                     AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
                         .catch_unwind()
                         .await
-                        .unwrap_or_else(|_payload| {
-                            let panicked = CallToolResult::error(vec![ContentBlock::text(PANICKED)]);
-                            (Outcome::ToolError, None, panicked)
+                        .unwrap_or_else(|_| {
+                            (
+                                Outcome::ToolError,
+                                None,
+                                CallToolResult::error(vec![ContentBlock::text(PANICKED)]),
+                            )
                         });
                 if outcome == Outcome::Ok && part.routed.is_some() {
                     output = Some(measure(&result));
