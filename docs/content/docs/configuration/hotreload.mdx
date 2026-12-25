@@ -39,7 +39,7 @@ Each reload logs one line with value-free fields for log queries and alerts:
 |-------|--------|-------|
 | `outcome` | always | `applied` or `refused` |
 | `added`, `changed`, `removed` | applied | source ids |
-| `kind` | refused | `load`, `restart` (see [above](#settings-that-need-a-restart)), `ssh`, `port`, `privacy`, `remount`, or `storage` |
+| `kind` | refused | `load`, `restart` (see [above](#settings-that-need-a-restart)), `ssh`, `port`, `privacy`, `remount`, `unreachable`, or `storage` |
 | `pending_restart` | `kind` is `restart` | the settings, such as `["log_level"]` |
 | `retry_in_s` | retried without an edit | seconds until the next try |
 

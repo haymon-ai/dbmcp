@@ -108,6 +108,7 @@ impl Refused {
             Self::Port { .. } => "port",
             Self::Privacy(_) => "privacy",
             Self::Remount(_) => "remount",
+            Self::Unreachable { .. } => "unreachable",
             Self::Storage(_) => "storage",
         }
     }
@@ -1047,6 +1048,7 @@ mod tests {
             matches!(&refused, Refused::Unreachable { id: Some(id), moved: true, .. } if &**id == "sales"),
             "{refused:?}"
         );
+        assert_eq!(refused.kind(), "unreachable");
         assert!(!refused.transient(), "a moved source waits for the next edit");
         assert!(fixture.server.ping().await, "the running sources still serve");
         assert!(fixture.reloader.metrics.source("sales").is_some());
@@ -1562,7 +1564,12 @@ mod tests {
         let (log, stop) = Log::watch(reloader);
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
-        tokio::time::sleep(INTERVAL * 3).await;
+        for _ in 0..3 {
+            tick(INTERVAL).await;
+            if log.text().contains(r#"outcome="applied""#) {
+                break;
+            }
+        }
 
         let text = log.text();
         assert!(text.contains(r#"outcome="applied""#), "{text}");
