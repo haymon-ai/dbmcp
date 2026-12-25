@@ -1,6 +1,7 @@
 //! How a routed tool call ended.
 
 /// How a routed tool call ended; value-free.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// The tool returned its result.

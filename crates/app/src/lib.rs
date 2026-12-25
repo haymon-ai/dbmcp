@@ -1,4 +1,5 @@
-//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
+//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`,
+//! and the types an [`Extension`] or [`Storage`] names are re-exported here.
 
 mod answer;
 mod app;
@@ -16,5 +17,8 @@ mod stdio;
 mod storage;
 
 pub use app::App;
+pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
+pub use dbmcp_mcp::{CallObserver, CallRecord, Outcome};
+pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit};
 pub use storage::{BoxFuture, Storage};

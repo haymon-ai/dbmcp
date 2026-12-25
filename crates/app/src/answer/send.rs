@@ -111,10 +111,8 @@ mod tests {
             ("DBMCP_TRANSPORT".to_owned(), transport.as_str().to_owned()),
             ("DBMCP_DB_PORT".to_owned(), "abc".to_owned()),
         ]);
-        let options = LoadOptions {
-            environment,
-            ..LoadOptions::default()
-        };
+        let mut options = LoadOptions::default();
+        options.environment = environment;
         ErrorKind::Config(dbmcp_config::load(&options).expect_err("bad port"))
     }
 

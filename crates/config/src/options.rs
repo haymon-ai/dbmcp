@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// Inputs to [`load`](crate::load).
+#[non_exhaustive]
 #[derive(Debug, Clone, Default)]
 pub struct LoadOptions {
     /// `--config-file` values in order; non-empty beats `DBMCP_CONFIG_FILE`.
@@ -27,10 +28,22 @@ pub struct LoadOptions {
 /// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.
 ///
 /// It is not in [`Loaded::files`](crate::Loaded::files). `Debug` leaves out `text`, which can hold secrets.
+#[non_exhaustive]
 #[derive(Clone, PartialEq, Eq)]
 pub struct Document {
     pub name: String,
     pub text: String,
+}
+
+impl Document {
+    /// A document named `name` holding `text`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+        }
+    }
 }
 
 impl fmt::Debug for Document {

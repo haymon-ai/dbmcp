@@ -303,11 +303,9 @@ mod tests {
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
         fs::write(&file, format!("{base}{yaml}")).expect("write config");
-        let options = LoadOptions {
-            config_files: vec![file],
-            working_dir: dir.path().to_path_buf(),
-            ..LoadOptions::default()
-        };
+        let mut options = LoadOptions::default();
+        options.config_files = vec![file];
+        options.working_dir = dir.path().to_path_buf();
         tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime builds")
@@ -324,11 +322,7 @@ mod tests {
     /// A storage holding `sources:` YAML for an in-memory SQLite source `id`.
     fn stored(id: &str) -> watch::Receiver<Vec<Document>> {
         let text = format!("sources:\n  {id}:\n    database:\n      backend: sqlite\n      name: ':memory:'\n");
-        watch::Sender::new(vec![Document {
-            name: "stored.yaml".into(),
-            text,
-        }])
-        .subscribe()
+        watch::Sender::new(vec![Document::new("stored.yaml", text)]).subscribe()
     }
 
     #[test]

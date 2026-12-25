@@ -187,11 +187,9 @@ mod tests {
 
         let bind = std::io::Error::from(std::io::ErrorKind::AddrInUse);
         let transport = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
-        let config = dbmcp_config::load(&dbmcp_config::LoadOptions {
-            config_files: vec!["/nonexistent/dbmcp.yaml".into()],
-            ..dbmcp_config::LoadOptions::default()
-        })
-        .expect_err("missing config file");
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.config_files = vec!["/nonexistent/dbmcp.yaml".into()];
+        let config = dbmcp_config::load(&options).expect_err("missing config file");
         let cases = [
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task), ExitReason::Other),

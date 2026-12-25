@@ -56,14 +56,13 @@ impl Arguments {
                 _ => {}
             }
         }
-        Ok(LoadOptions {
-            config_files: self.config_file.clone(),
-            env_files: self.env_file.clone(),
-            environment,
-            working_dir: std::env::current_dir().map_err(EnvironmentError::WorkingDir)?,
-            home: dbmcp_config::home_dir(),
-            documents: Vec::new(),
-        })
+        let mut options = LoadOptions::default();
+        options.config_files.clone_from(&self.config_file);
+        options.env_files.clone_from(&self.env_file);
+        options.environment = environment;
+        options.working_dir = std::env::current_dir().map_err(EnvironmentError::WorkingDir)?;
+        options.home = dbmcp_config::home_dir();
+        Ok(options)
     }
 }
 

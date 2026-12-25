@@ -93,10 +93,8 @@ mod tests {
     use dbmcp_config::LoadOptions;
 
     fn load_error() -> LoadError {
-        let options = LoadOptions {
-            config_files: vec!["/nonexistent/dbmcp.yaml".into()],
-            ..LoadOptions::default()
-        };
+        let mut options = LoadOptions::default();
+        options.config_files = vec!["/nonexistent/dbmcp.yaml".into()];
         dbmcp_config::load(&options).expect_err("missing config file")
     }
 
