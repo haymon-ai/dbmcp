@@ -265,7 +265,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-# Unwind, so the redactor's `catch_unwind` fails one call closed instead of
-# aborting every session; the panic hook (`crates/app/src/panic.rs`) keeps the
-# message off stderr.
+# Unwind: the redactor's `catch_unwind` fails one call closed instead of
+# aborting every session.
 panic = "unwind"
