@@ -38,9 +38,9 @@ use sqlx::sqlite::{SqliteColumn, SqliteRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
 
 use crate::SqliteSource;
+use crate::ToolError;
 use crate::connection::SqliteConnection;
 use crate::queries;
-use dbmcp_backend::ToolError;
 
 /// Catalog segment of every `SQLite` rule key.
 const CATALOG: &str = "main";

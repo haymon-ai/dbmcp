@@ -5,10 +5,10 @@
 [![CI](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/haymon-ai/dbmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/haymon-ai/dbmcp/blob/master/LICENSE)
 
-What the MySQL, PostgreSQL and SQLite sources share, part of [dbmcp](https://dbmcp.haymon.ai).
+Code every SQL backend of [dbmcp](https://dbmcp.haymon.ai) shares — the privacy first MCP server for SQL databases.
 
 ## What you get
 
-- `ToolError`: the error a source's tool call returns (a failed or refused statement, or an error already in MCP wire form), and its conversion to `rmcp::model::ErrorData` with the statement's value-free `kind` and `gate`
+- `ToolError`: the error a tool call returns, and its MCP wire form
 
 See the main crate: **[dbmcp](https://dbmcp.haymon.ai)** · [Website](https://dbmcp.haymon.ai)

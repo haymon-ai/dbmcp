@@ -12,8 +12,8 @@ use dbmcp_sql::support::Check;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 
+use crate::ToolError;
 use crate::connection::SqliteConnection;
-use dbmcp_backend::ToolError;
 
 /// `SQLite` file-based source.
 ///

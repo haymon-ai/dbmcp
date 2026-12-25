@@ -51,12 +51,12 @@ use sqlx::{Column as _, ColumnOrigin, Row as _};
 use tracing::warn;
 
 use crate::MysqlSource;
+use crate::ToolError;
 use crate::connection::MysqlConnection;
 use crate::flavour::{self, BackendMismatch};
 use crate::lexical;
 use crate::queries;
 use crate::queries::policy::Match;
-use dbmcp_backend::ToolError;
 
 /// Catalog name of every `MySQL` relation in rule keys (`TABLE_CATALOG`).
 const CATALOG: &str = "def";

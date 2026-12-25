@@ -5,8 +5,8 @@ use dbmcp_source::listing;
 use rmcp::model::ErrorData;
 
 use crate::PostgresSource;
+use crate::ToolError;
 use crate::queries;
-use dbmcp_backend::ToolError;
 use dbmcp_source::types::ListObjectsResponse;
 
 use crate::types::{ObjectKind, ObjectsRequest};

@@ -7,7 +7,7 @@ use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::MysqlSource;
-use dbmcp_backend::ToolError;
+use crate::ToolError;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]

@@ -8,9 +8,9 @@ use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
 use crate::SqliteSource;
+use crate::ToolError;
 use crate::queries;
 use crate::types::ExplainRequest;
-use dbmcp_backend::ToolError;
 
 impl SqliteSource {
     /// Returns the execution plan for a query.

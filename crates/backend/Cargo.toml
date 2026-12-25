@@ -1,6 +1,6 @@
 [package]
 name = "dbmcp-backend"
-description = "What the MySQL, PostgreSQL and SQLite sources of dbmcp share"
+description = "Code every dbmcp SQL backend shares"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

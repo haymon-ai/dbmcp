@@ -44,10 +44,10 @@ use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
 use crate::PostgresSource;
+use crate::ToolError;
 use crate::connection::{NONCONFORMING, PostgresConnection};
 use crate::queries;
 use crate::queries::policy::{Field, Resolved, Shapes, Writes};
-use dbmcp_backend::ToolError;
 
 /// `SQLSTATE` codes whose messages name schema objects, states, or fixed limits, never values.
 ///

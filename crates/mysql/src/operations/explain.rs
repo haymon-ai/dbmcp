@@ -9,8 +9,8 @@ use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 
 use crate::MysqlSource;
+use crate::ToolError;
 use crate::queries;
-use dbmcp_backend::ToolError;
 
 impl MysqlSource {
     /// Returns the execution plan for a query.
