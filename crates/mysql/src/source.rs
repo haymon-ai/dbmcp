@@ -12,8 +12,8 @@ use dbmcp_sql::{Connection, Dialect};
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 
+use crate::ToolError;
 use crate::connection::MysqlConnection;
-use crate::error::ToolError;
 
 /// MySQL/MariaDB source.
 ///

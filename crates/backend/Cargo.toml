@@ -1,0 +1,23 @@
+[package]
+name = "dbmcp-backend"
+description = "Code every dbmcp SQL backend shares"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dbmcp-mcp = { workspace = true }
+dbmcp-policy = { workspace = true }
+dbmcp-sql-error = { workspace = true }
+dbmcp-types = { workspace = true }
+rmcp = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

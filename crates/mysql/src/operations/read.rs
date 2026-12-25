@@ -9,7 +9,7 @@ use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
 use crate::MysqlSource;
-use crate::error::ToolError;
+use crate::ToolError;
 
 impl MysqlSource {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.

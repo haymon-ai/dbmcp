@@ -4,7 +4,6 @@
 //! [`Server`](dbmcp_mcp::Server).
 
 mod connection;
-mod error;
 mod mcp;
 mod operations;
 mod policy;
@@ -14,5 +13,5 @@ mod tools;
 pub mod types;
 mod version;
 
-pub use error::ToolError;
+pub use dbmcp_backend::ToolError;
 pub use source::PostgresSource;

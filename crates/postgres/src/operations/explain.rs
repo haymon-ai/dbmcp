@@ -9,7 +9,7 @@ use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
 use crate::PostgresSource;
-use crate::error::ToolError;
+use crate::ToolError;
 use crate::queries;
 
 impl PostgresSource {

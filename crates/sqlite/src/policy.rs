@@ -38,8 +38,8 @@ use sqlx::sqlite::{SqliteColumn, SqliteRow};
 use sqlx::{Column as _, ColumnOrigin, Row as _};
 
 use crate::SqliteSource;
+use crate::ToolError;
 use crate::connection::SqliteConnection;
-use crate::error::ToolError;
 use crate::queries;
 
 /// Catalog segment of every `SQLite` rule key.

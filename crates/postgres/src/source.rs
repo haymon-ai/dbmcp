@@ -12,8 +12,8 @@ use dbmcp_sql::support::Check;
 use dbmcp_truncate::Window;
 use dbmcp_types::database;
 
+use crate::ToolError;
 use crate::connection::PostgresConnection;
-use crate::error::ToolError;
 
 /// `PostgreSQL` source.
 ///

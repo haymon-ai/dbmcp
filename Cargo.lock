@@ -958,6 +958,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbmcp-backend"
+version = "0.26.0"
+dependencies = [
+ "dbmcp-mcp",
+ "dbmcp-policy",
+ "dbmcp-sql-error",
+ "dbmcp-types",
+ "rmcp",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "dbmcp-cli"
 version = "0.26.0"
 dependencies = [
@@ -1025,6 +1038,7 @@ dependencies = [
 name = "dbmcp-mysql"
 version = "0.26.0"
 dependencies = [
+ "dbmcp-backend",
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
@@ -1079,6 +1093,7 @@ dependencies = [
 name = "dbmcp-postgres"
 version = "0.26.0"
 dependencies = [
+ "dbmcp-backend",
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
@@ -1183,6 +1198,7 @@ dependencies = [
 name = "dbmcp-sqlite"
 version = "0.26.0"
 dependencies = [
+ "dbmcp-backend",
  "dbmcp-mcp",
  "dbmcp-miniglob",
  "dbmcp-policy",
@@ -1200,7 +1216,6 @@ dependencies = [
  "sqlparser",
  "sqlx",
  "sqlx-json",
- "thiserror",
  "tokio",
  "tracing",
 ]

@@ -9,7 +9,7 @@ use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 
 use crate::MysqlSource;
-use crate::error::ToolError;
+use crate::ToolError;
 use crate::queries;
 
 impl MysqlSource {

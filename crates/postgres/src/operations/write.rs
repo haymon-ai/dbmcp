@@ -10,7 +10,7 @@ use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
 use crate::PostgresSource;
-use crate::error::ToolError;
+use crate::ToolError;
 
 impl PostgresSource {
     /// Executes a write SQL query.

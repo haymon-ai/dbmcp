@@ -44,8 +44,8 @@ use sqlx::postgres::{PgColumn, PgRow};
 use sqlx::{Column as _, Row as _};
 
 use crate::PostgresSource;
+use crate::ToolError;
 use crate::connection::{NONCONFORMING, PostgresConnection};
-use crate::error::ToolError;
 use crate::queries;
 use crate::queries::policy::{Field, Resolved, Shapes, Writes};
 

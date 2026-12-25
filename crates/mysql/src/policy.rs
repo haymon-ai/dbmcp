@@ -51,8 +51,8 @@ use sqlx::{Column as _, ColumnOrigin, Row as _};
 use tracing::warn;
 
 use crate::MysqlSource;
+use crate::ToolError;
 use crate::connection::MysqlConnection;
-use crate::error::ToolError;
 use crate::flavour::{self, BackendMismatch};
 use crate::lexical;
 use crate::queries;

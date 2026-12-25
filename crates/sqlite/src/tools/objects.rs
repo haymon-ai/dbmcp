@@ -6,7 +6,7 @@ use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
-use crate::error::ToolError;
+use crate::ToolError;
 use dbmcp_source::types::ListObjectsResponse;
 
 use crate::types::ObjectsRequest;

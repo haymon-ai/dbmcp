@@ -10,7 +10,7 @@ use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
 use crate::MysqlSource;
-use crate::error::ToolError;
+use crate::ToolError;
 
 impl MysqlSource {
     /// Executes a write SQL query.
