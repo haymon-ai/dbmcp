@@ -8,9 +8,8 @@ use std::process::ExitCode;
 static GLOBAL: MiMalloc = MiMalloc;
 
 fn main() -> ExitCode {
-    App::builder(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+    App::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
         .description(env!("CARGO_PKG_DESCRIPTION"))
         .homepage(env!("CARGO_PKG_HOMEPAGE"))
-        .build()
         .run()
 }

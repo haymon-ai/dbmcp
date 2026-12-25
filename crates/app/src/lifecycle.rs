@@ -67,9 +67,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
             .zip(checks)
             .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
     );
-    let info = Implementation::new(app.name, app.version)
-        .with_description(app.description)
-        .with_website_url(app.homepage);
+    let mut info = Implementation::new(app.name, app.version);
+    info.description = app.description.map(Into::into);
+    info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
     let mut server = Server::new(info, metrics.clone(), mounts);
     if watching {
@@ -220,10 +220,9 @@ mod tests {
 
         use crate::reload::{Start, Watched};
 
-        let app = crate::App::builder("dbmcp", "0.0.0")
+        let app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
-            .homepage("https://example.invalid")
-            .build();
+            .homepage("https://example.invalid");
         let config = Config {
             transport: Transport::Http,
             sources,

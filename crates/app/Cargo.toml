@@ -10,7 +10,6 @@ repository.workspace = true
 
 [dependencies]
 axum = { workspace = true }
-bon = { workspace = true }
 dbmcp-cli = { workspace = true }
 dbmcp-config = { workspace = true }
 dbmcp-mcp = { workspace = true }

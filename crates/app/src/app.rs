@@ -1,9 +1,8 @@
-//! The [`App`] builder and its entry point, [`App::run`].
+//! [`App`] and its entry point, [`App::run`].
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use bon::Builder;
 use dbmcp_config::{LoadOptions, load_with};
 use dbmcp_types::LogLevel;
 use tokio::sync::watch;
@@ -22,40 +21,57 @@ use crate::{lifecycle, logging};
 /// use dbmcp_app::App;
 ///
 /// fn main() -> std::process::ExitCode {
-///     App::builder("dbmcp", "1.0.0")
+///     App::new("dbmcp", "1.0.0")
 ///         .description("The privacy first MCP server for SQL databases.")
 ///         .homepage("https://dbmcp.haymon.ai")
-///         .build()
 ///         .run()
 /// }
 /// ```
-#[derive(Builder, Debug)]
-#[builder(state_mod = builder)]
+#[derive(Debug)]
+#[must_use]
 pub struct App {
     /// For `--help`, `--version` and `serverInfo`.
-    #[builder(start_fn)]
     pub(crate) name: &'static str,
 
     /// For `--version` and `serverInfo`.
-    #[builder(start_fn)]
     pub(crate) version: &'static str,
 
-    /// YAML read after the config files; set by [`AppBuilder::storage`].
-    #[builder(field)]
+    pub(crate) description: Option<&'static str>,
+
+    pub(crate) homepage: Option<&'static str>,
+
+    /// YAML read after the config files.
     pub(crate) storage: Option<Box<dyn Storage>>,
 
     /// In plug-in order.
-    #[builder(field)]
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
-
-    /// For `--help` and `serverInfo`.
-    pub(crate) description: &'static str,
-
-    /// For `serverInfo`.
-    pub(crate) homepage: &'static str,
 }
 
-impl<S: builder::State> AppBuilder<S> {
+impl App {
+    /// An app named `name` at `version`.
+    pub fn new(name: &'static str, version: &'static str) -> Self {
+        Self {
+            name,
+            version,
+            description: None,
+            homepage: None,
+            storage: None,
+            extensions: Vec::new(),
+        }
+    }
+
+    /// For `--help` and `serverInfo`.
+    pub fn description(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    /// For `serverInfo`.
+    pub fn homepage(mut self, homepage: &'static str) -> Self {
+        self.homepage = Some(homepage);
+        self
+    }
+
     /// Loads YAML read after the config files from `storage`; each change
     /// reloads the config unless `hotreload` is off.
     pub fn storage(mut self, storage: impl Storage) -> Self {
@@ -68,9 +84,7 @@ impl<S: builder::State> AppBuilder<S> {
         self.extensions.push(extension::plug(extension));
         self
     }
-}
 
-impl App {
     /// Runs the process until shutdown; call it from a synchronous `main`.
     ///
     /// It reports a failure itself (stderr, stdio handshake), so only the exit code is left.
@@ -296,8 +310,8 @@ mod tests {
             .map(|start| start.live)
     }
 
-    fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {
-        App::builder("dbmcp", "0.0.0")
+    fn app() -> App {
+        App::new("dbmcp", "0.0.0")
             .homepage("https://example.invalid")
             .description("test")
     }
@@ -314,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_storage_adds_its_documents_to_the_start_config() {
-        let mut app = app().storage(stored("crm")).build();
+        let mut app = app().storage(stored("crm"));
 
         let live = prepare(&mut app, "").expect("the start succeeds");
 
@@ -341,8 +355,7 @@ mod tests {
         let witness = Arc::new(Mutex::new(Vec::new()));
         let mut app = app()
             .storage(Unreachable)
-            .extension(Witness("first", Arc::clone(&witness)))
-            .build();
+            .extension(Witness("first", Arc::clone(&witness)));
 
         let error = prepare(&mut app, "").expect_err("the start fails");
 
@@ -357,7 +370,7 @@ mod tests {
     fn an_extension_gets_its_own_section() {
         let greeter = Greeter::default();
         let seen = Arc::clone(&greeter.seen);
-        let mut app = app().extension(greeter).build();
+        let mut app = app().extension(greeter);
 
         prepare(&mut app, "greeting:\n  text: hello\n").expect("prepares");
 
@@ -368,7 +381,7 @@ mod tests {
     fn an_extension_gets_the_live_config() {
         let listener = Listener::default();
         let live = Arc::clone(&listener.0);
-        let mut app = app().extension(listener).build();
+        let mut app = app().extension(listener);
 
         let sender = prepare(&mut app, "").expect("prepares");
 
@@ -380,7 +393,7 @@ mod tests {
     fn every_refused_section_fails_the_start_at_once() {
         let greeter = Greeter::default();
         let seen = Arc::clone(&greeter.seen);
-        let mut app = app().extension(greeter).extension(Parting).build();
+        let mut app = app().extension(greeter).extension(Parting);
 
         let error = prepare(&mut app, "greeting:\n  text: \"\"\nfarewell: 0\n").expect_err("refused");
 
@@ -397,8 +410,7 @@ mod tests {
         let mut app = app()
             .extension(Witness("first", Arc::clone(&seen)))
             .extension(Refuser)
-            .extension(Witness("last", Arc::clone(&seen)))
-            .build();
+            .extension(Witness("last", Arc::clone(&seen)));
 
         let error = prepare(&mut app, "").expect_err("refused");
 
@@ -408,7 +420,7 @@ mod tests {
 
     #[test]
     fn a_refused_extension_keeps_the_load_warnings() {
-        let mut app = app().extension(Refuser).build();
+        let mut app = app().extension(Refuser);
 
         let error = prepare(&mut app, "  user: ${DBMCP_TEST_UNSET_VARIABLE}\n");
 

@@ -6,8 +6,8 @@ use dbmcp_config::LoadOptions;
 use crate::args::Arguments;
 use crate::error::{Error, ErrorKind};
 
-/// Builds the clap command for the binary named `bin` at `version`, described by `about`.
-pub(crate) fn command(bin: &'static str, version: &'static str, about: &'static str) -> clap::Command {
+/// Builds the clap command for the binary named `bin` at `version`, described by `about` if set.
+pub(crate) fn command(bin: &'static str, version: &'static str, about: Option<&'static str>) -> clap::Command {
     Arguments::command().name(bin).version(version).about(about)
 }
 
@@ -19,7 +19,11 @@ pub(crate) fn command(bin: &'static str, version: &'static str, about: &'static 
 ///
 /// Returns an error if the command-line arguments are invalid or the
 /// process environment cannot be read.
-pub fn parse(bin: &'static str, version: &'static str, about: &'static str) -> Result<Option<LoadOptions>, Error> {
+pub fn parse(
+    bin: &'static str,
+    version: &'static str,
+    about: Option<&'static str>,
+) -> Result<Option<LoadOptions>, Error> {
     let parsed = command(bin, version, about)
         .try_get_matches()
         .and_then(|mut matches| Arguments::from_arg_matches_mut(&mut matches));
@@ -42,7 +46,7 @@ mod tests {
 
     #[test]
     fn command_uses_given_name_version_and_about() {
-        let cmd = command("dbmcp", "1.2.3", "A test server.");
+        let cmd = command("dbmcp", "1.2.3", Some("A test server."));
         assert_eq!(cmd.get_name(), "dbmcp");
         assert_eq!(cmd.get_version(), Some("1.2.3"));
         assert_eq!(
