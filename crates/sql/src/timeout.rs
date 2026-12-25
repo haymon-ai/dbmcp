@@ -9,6 +9,7 @@ use std::time::Duration;
 use sqlx::pool::PoolConnection;
 use sqlx::{ConnectOptions as _, SqlStr};
 use tokio::time::Instant;
+use tokio::time::error::Elapsed;
 use tracing::{debug, warn};
 
 use crate::connection::IntoSafeQuery;
@@ -41,7 +42,8 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// kills the session the same way.
 /// With `close`, the connection is closed afterwards instead of returned to the pool.
 /// A backend timeout error ([`Connection::is_timeout`]) also maps to
-/// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm, timer, and kill.
+/// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm and every timer,
+/// but still reads the session id, so a cancelled call is killed all the same.
 ///
 /// # Errors
 ///
@@ -95,53 +97,54 @@ where
     };
 
     let limit = Duration::from_secs(timeout_secs);
-    // A timeout too large for an `Instant` never fires: treat it like `0`.
-    let backstop = start.checked_add(limit.saturating_add(GRACE));
-    let Some(deadline) = backstop.filter(|_| timeout_secs > 0) else {
-        let mut conn = pool.acquire().await.map_err(map_error)?;
-        if close {
-            conn.close_on_drop();
-        }
-        return op(&mut conn, (sql, arguments)).await.map_err(map_error);
-    };
+    // `None` for a `0` timeout, or one too large for an `Instant` (it never
+    // fires): no deadline and no server timeout, but a cancel still kills.
+    let deadline = start
+        .checked_add(limit.saturating_add(GRACE))
+        .filter(|_| timeout_secs > 0);
 
-    let mut conn = tokio::time::timeout_at(deadline, pool.acquire())
+    let mut conn = within(deadline, pool.acquire())
         .await
         .map_err(|_| timed_out())?
         .map_err(map_error)?;
     if close {
         conn.close_on_drop();
     }
-    let Ok(id) = tokio::time::timeout_at(deadline, connection.session_id(&mut conn)).await else {
+    let Ok(id) = within(deadline, connection.session_id(&mut conn)).await else {
         // The lookup was dropped mid-flight: keep the connection out of the pool.
         drop(conn.detach());
         return Err(timed_out());
     };
     let id = id.map_err(map_error)?;
-    // `deadline` fits in an `Instant`, so `start + limit` does too.
-    let query_end = start + limit;
-    // At least 1 ms: servers read a `0` timeout as no limit.
-    let left = query_end
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(1));
-    let armed = match tokio::time::timeout_at(deadline, connection.set_timeout(&mut conn, left)).await {
-        Ok(Ok(())) => true,
-        // A failed `set_timeout` keeps the statement: only the client timeout applies.
-        Ok(Err(error)) => {
-            warn!(%error, session_id = id, "statement timeout not set; relying on the client timeout");
-            false
-        }
-        Err(_) => {
-            // Dropped mid-flight: a server connection stays out of the pool. One
-            // without a session (`SQLite`) is a local handle that survives this;
-            // detaching it would let the pool open a second connection.
-            if id.is_some() {
-                drop(conn.detach());
-            }
-            return Err(timed_out());
+    let query_deadline = match deadline {
+        None => None,
+        Some(deadline) => {
+            // `deadline` fits in an `Instant`, so `start + limit` does too.
+            let query_end = start + limit;
+            // At least 1 ms: servers read a `0` timeout as no limit.
+            let left = query_end
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
+            let armed = match tokio::time::timeout_at(deadline, connection.set_timeout(&mut conn, left)).await {
+                Ok(Ok(())) => true,
+                // A failed `set_timeout` keeps the statement: only the client timeout applies.
+                Ok(Err(error)) => {
+                    warn!(%error, session_id = id, "statement timeout not set; relying on the client timeout");
+                    false
+                }
+                Err(_) => {
+                    // Dropped mid-flight: a server connection stays out of the pool. One
+                    // without a session (`SQLite`) is a local handle that survives this;
+                    // detaching it would let the pool open a second connection.
+                    if id.is_some() {
+                        drop(conn.detach());
+                    }
+                    return Err(timed_out());
+                }
+            };
+            Some(if armed { deadline } else { query_end })
         }
     };
-    let query_deadline = if armed { deadline } else { query_end };
 
     let abandon = move |conn: PoolConnection<C::DB>| {
         let Some(id) = id else {
@@ -172,11 +175,19 @@ where
         });
     };
     let mut running = Running(Some((conn, abandon)));
-    let Ok(result) = tokio::time::timeout_at(query_deadline, op(running.conn(), (sql, arguments))).await else {
+    let Ok(result) = within(query_deadline, op(running.conn(), (sql, arguments))).await else {
         return Err(timed_out());
     };
     running.finish();
     result.map_err(map_error)
+}
+
+/// Awaits `future`, giving up at `deadline` if there is one.
+async fn within<F: Future>(deadline: Option<Instant>, future: F) -> Result<F::Output, Elapsed> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, future).await,
+        None => Ok(future.await),
+    }
 }
 
 /// A connection whose statement runs; dropped before [`Running::finish`]
@@ -220,6 +231,12 @@ mod tests {
     /// Session id the [`Mode::Cancelled`] stub reports.
     const CANCELLED_SESSION: u64 = 9;
 
+    /// Session id the [`Mode::Unlimited`] stub reports.
+    const UNLIMITED_SESSION: u64 = 10;
+
+    /// Session id the [`Mode::Overflow`] stub reports.
+    const OVERFLOW_SESSION: u64 = 11;
+
     /// Bit `1 << id` is set once [`Stub::kill`] received session `id`.
     static KILLED: AtomicU64 = AtomicU64::new(0);
 
@@ -250,6 +267,10 @@ mod tests {
         NoSessionSlowSet,
         /// Reports [`CANCELLED_SESSION`] with the server timeout set.
         Cancelled,
+        /// Reports [`UNLIMITED_SESSION`].
+        Unlimited,
+        /// Reports [`OVERFLOW_SESSION`].
+        Overflow,
     }
 
     /// Stub backend with a fixed pool, query timeout, and arm behaviour.
@@ -305,6 +326,8 @@ mod tests {
                 Mode::Server | Mode::SlowSet => Ok(Some(SESSION)),
                 Mode::Unarmed => Ok(Some(UNARMED_SESSION)),
                 Mode::Cancelled => Ok(Some(CANCELLED_SESSION)),
+                Mode::Unlimited => Ok(Some(UNLIMITED_SESSION)),
+                Mode::Overflow => Ok(Some(OVERFLOW_SESSION)),
                 Mode::FailedLookup => Err(sqlx::Error::Configuration("lookup failed".into())),
                 Mode::SlowLookup => std::future::pending().await,
             }
@@ -374,6 +397,17 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("kill task did not run");
+    }
+
+    /// Polls until `pool` holds no connection: the killed one was detached.
+    async fn assert_detached(pool: &sqlx::SqlitePool) {
+        for _ in 0..200 {
+            if pool.size() == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("server connection must be detached after the kill");
     }
 
     /// SQL text and arguments `op` receives.
@@ -494,13 +528,26 @@ mod tests {
         let pool = paused_pool().await;
         cancel(&Stub::new(&pool, Mode::Cancelled, 30)).await;
         assert_killed(CANCELLED_SESSION).await;
-        for _ in 0..200 {
-            if pool.size() == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_detached(&pool).await;
+    }
+
+    #[tokio::test]
+    async fn cancel_without_timeout_kills_session_and_detaches_connection() {
+        // `0` disables the limit; `u64::MAX` overflows an `Instant` and runs without a timer.
+        for (mode, id, timeout_secs) in [
+            (Mode::Unlimited, UNLIMITED_SESSION, 0),
+            (Mode::Overflow, OVERFLOW_SESSION, u64::MAX),
+        ] {
+            let pool = paused_pool().await;
+            let stub = Stub::new(&pool, mode, timeout_secs);
+            cancel(&stub).await;
+            assert!(
+                !stub.set_called(),
+                "timeout {timeout_secs} must not arm a server timeout"
+            );
+            assert_killed(id).await;
+            assert_detached(&pool).await;
         }
-        panic!("server connection must be detached after the kill");
     }
 
     #[tokio::test]
