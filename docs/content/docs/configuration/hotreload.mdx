@@ -29,7 +29,7 @@ An edit to any of these refuses the whole reload: nothing changes, and a warning
 
 If the files fail to load (a syntax error, an invalid value, a half-written file), or a source fails to start (its SSH key cannot be read, or it needs a new tunnel on an `ssh.local_port` that a running tunnel still holds), <Dbmcp /> logs a warning and keeps serving the sources it had. It tries again after the next edit of a watched file.
 
-Some refusals pass without an edit: the `ssh.local_port` is still held by the tunnel of a removed or replaced source whose tool calls have not finished, or another program holds it. <Dbmcp /> retries these on its own, after 2 seconds, then twice as long each time up to a minute, each wait plus up to a quarter at random. The next edit of a watched file reloads at once and starts the waits over.
+Some refusals pass without an edit: the `ssh.local_port` is still held by the tunnel of a removed or replaced source whose tool calls have not finished, or another program holds it. <Dbmcp /> retries these on its own, waiting from 2 seconds up to a minute, longer each time. The next edit of a watched file reloads at once and starts the waits over.
 
 ## Turning it off
 
