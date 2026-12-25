@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use tracing::warn;
 
 use crate::answer::{self, Answer};
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, Failure};
 use crate::extension::{self, Extension, Plugged};
 use crate::reload::{Start, Watched};
 use crate::storage::Storage;
@@ -98,14 +98,16 @@ impl App {
         runtime.shutdown_background();
         match result {
             Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                Answer::new(&error, None).send();
+            Err(Failure { error, answered }) => {
+                if answered.is_none() {
+                    let _answered = Answer::new(&error, None).send();
+                }
                 ExitCode::FAILURE
             }
         }
     }
 
-    async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
+    async fn start(mut self, options: &LoadOptions) -> Result<(), Failure> {
         let start = self.prepare(options).await?;
         lifecycle::serve(&self, start).await
     }

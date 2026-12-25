@@ -8,6 +8,11 @@ use super::report::Report;
 use super::respond;
 use crate::error::ErrorKind;
 
+/// Proof that a failed start was answered; only [`Answer::send`] makes one.
+#[must_use = "a failed start is answered once: pass this on so it is not answered again"]
+#[derive(Debug)]
+pub(crate) struct Answered(());
+
 /// One failed start's stderr line and client report.
 #[derive(Debug)]
 pub(crate) struct Answer {
@@ -19,16 +24,8 @@ pub(crate) struct Answer {
 
 impl Answer {
     /// Builds the answer to `kind`; `config` is `Some` once loaded.
-    ///
-    /// An init failure without a config gets nothing: `serve` already answered it.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
-            None if matches!(kind, ErrorKind::Ssh { .. } | ErrorKind::Privacy(_)) => {
-                return Self {
-                    line: None,
-                    report: None,
-                };
-            }
             None => Report::early(kind).filter(|_| !http_selected(kind)),
             Some(config) => Report::init(kind, config).filter(|_| config.transport == Transport::Stdio),
         };
@@ -42,7 +39,7 @@ impl Answer {
     ///
     /// Returns once stdin closes, the client is gone, or a deadline passes;
     /// at once when there is no report.
-    pub(crate) fn send(self) {
+    pub(crate) fn send(self) -> Answered {
         if let Some(line) = &self.line {
             // A panic here would skip the answer that follows.
             let _ = writeln!(std::io::stderr(), "{line}");
@@ -50,6 +47,7 @@ impl Answer {
         if let Some(report) = self.report.filter(|_| !stdin_is_terminal()) {
             respond::run(&report.render(dbmcp_config::home_dir().as_deref()));
         }
+        Answered(())
     }
 }
 
@@ -58,7 +56,7 @@ impl Answer {
 /// `line` goes to stderr in full. `class` and `problem` go to the waiting
 /// stdio client, so the caller must keep them free of values.
 pub(crate) fn report_early(class: &str, problem: String, line: &str) {
-    Answer {
+    let _answered = Answer {
         line: Some(line.to_owned()),
         report: (!http_in_env()).then(|| Report::stated(class, problem)),
     }
@@ -161,8 +159,8 @@ mod tests {
             ("load, http", load_error(Transport::Http), None, true, false),
             ("extension, stdio", extension(Transport::Stdio), None, true, true),
             ("extension, http", extension(Transport::Http), None, true, false),
-            ("ssh, answered by serve", ssh(), None, false, false),
-            ("privacy, answered by serve", privacy(), None, false, false),
+            ("ssh, no config", ssh(), None, true, false),
+            ("privacy, no config", privacy(), None, true, false),
             ("ssh, stdio", ssh(), Some(&stdio), true, true),
             ("privacy, stdio", privacy(), Some(&stdio), true, true),
             ("ssh, http", ssh(), Some(&http), true, false),

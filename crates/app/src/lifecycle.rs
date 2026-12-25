@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::answer::Answer;
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, Failure};
 use crate::metrics::Metrics;
 use crate::reload::{Reloader, Start};
 use crate::{App, http, sources, stdio};
@@ -44,7 +44,7 @@ const _: () =
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
+pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
@@ -112,28 +112,29 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
         }
     };
-    tokio::join!(telemetry.shutdown(exit_reason(&result)), close);
+    tokio::join!(telemetry.shutdown(exit_reason(result.as_ref())), close);
     // Server before tunnels: the pools connect through them.
     drop(server);
     drop(reloader);
-    result
+    Ok(result?)
 }
 
 /// Answers the handshake with a failed start beside the telemetry close.
 ///
-/// The client gets the error without waiting for the export.
-async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), ErrorKind> {
+/// The client gets the error without waiting for the export. A panicked
+/// answer leaves the failure unanswered, for [`App::run`] to try again.
+async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), Failure> {
     let answer = Answer::new(&error, Some(config));
-    let respond = async move {
-        let _ = tokio::task::spawn_blocking(move || answer.send()).await;
-    };
-    let ended = Err(error);
-    tokio::join!(telemetry.shutdown(exit_reason(&ended)), respond);
-    ended
+    let respond = tokio::task::spawn_blocking(move || answer.send());
+    let ((), answered) = tokio::join!(telemetry.shutdown(exit_reason(Err(&error))), respond);
+    Err(Failure {
+        error,
+        answered: answered.ok(),
+    })
 }
 
 /// Classifies how [`serve`] ended as a closed `dbmcp.exit.reason`.
-const fn exit_reason(ended: &Result<(), ErrorKind>) -> ExitReason {
+const fn exit_reason(ended: Result<&(), &ErrorKind>) -> ExitReason {
     match ended {
         Ok(()) => ExitReason::Stopped,
         Err(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
@@ -205,7 +206,7 @@ mod tests {
             (Err(ErrorKind::Config(config)), ExitReason::Other),
         ];
         for (ended, reason) in cases {
-            assert_eq!(exit_reason(&ended), reason, "{ended:?}");
+            assert_eq!(exit_reason(ended.as_ref()), reason, "{ended:?}");
         }
     }
 
@@ -251,6 +252,7 @@ mod tests {
             .await
             .expect("fails before serving")
             .expect_err("the start fails")
+            .error
     }
 
     /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
