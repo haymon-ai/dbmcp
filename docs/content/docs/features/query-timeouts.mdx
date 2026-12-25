@@ -10,10 +10,12 @@ description: Limit how long each tool call may run, per server and per call
 
 Each tool call is limited to `query_timeout` seconds, enforced in two layers on MySQL, MariaDB, and PostgreSQL:
 
-1. **Server timeout.** Before each statement, dbmcp sets a session statement timeout to what is left of `query_timeout` (time spent waiting for a pooled connection counts), so a `SET` sent through `write` can't lift it. The database stops the statement itself, and the connection stays usable. On MySQL and MariaDB this costs one extra round trip per query; PostgreSQL sets it in the same round trip as the session id lookup.
+1. **Server timeout.** Before each statement, dbmcp sets a session statement timeout to what is left of `query_timeout` (time spent waiting for a pooled connection counts), so a `SET` sent through `write` can't lift it. The database stops the statement itself, and the connection stays usable. This costs one extra round trip per query, on top of the session id lookup.
 2. **Client backstop.** If no answer arrives within `query_timeout` + 5 s (network stall, proxy, or a statement the server timeout doesn't cover), dbmcp returns the timeout error and kills the statement from a separate connection (`KILL QUERY` / `pg_cancel_backend`), using the same credentials.
 
 Either way the agent sees `Query timed out after …`, followed by a hint to check the plan with `explain`, filter on indexed columns, or limit inner result sets before joining or aggregating. Setting `0` disables both layers. Server defaults and any limit a DBA set then apply, and a server-side timeout still reports as `Query timed out`.
+
+When the client cancels a running tool call, or its connection drops, dbmcp kills the statement the same way, whatever `query_timeout` is (`0` included), and replaces the pooled connection. This needs a session id lookup (`CONNECTION_ID()` / `pg_backend_pid()`, one round trip) before every statement.
 
 | Backend | Server variable | Covers |
 |---|---|---|
@@ -43,9 +45,9 @@ Setting `max_query_timeout: 0` removes the cap, up to the hard limit of 2,147,48
 
 ## Connection Poolers and Proxies
 
-- **PgBouncer transaction mode: not supported for timeouts.** The session timeout can leak to other clients, and the backstop kill can hit another client's statement. Use session mode, or skip dbmcp's timeout (`query_timeout: 0`) and set one on the role: `ALTER ROLE dbmcp SET statement_timeout = '30s'`.
+- **PgBouncer transaction mode: not supported.** The session timeout can leak to other clients, and the kill of a timed-out or cancelled call can hit another client's statement, even with `query_timeout: 0`. Use session mode, and set the timeout on the role if you prefer: `ALTER ROLE dbmcp SET statement_timeout = '30s'`.
 - **PgBouncer and Supavisor transaction mode** also cannot isolate tool calls: the [session reset](/features/database#session-reset) runs on whatever server connection is free.
-- **RDS Proxy:** the session `SET` pins each connection to one backend, so proxy multiplexing is lost. Timeouts still work. To avoid pinning, use `query_timeout: 0` plus a role- or parameter-group-level timeout.
+- **RDS Proxy:** the session `SET` pins each connection to one backend, so proxy multiplexing is lost. Timeouts work, but the session id is read before the first `SET`, so the kill of a connection's first statement can hit another client's. `query_timeout: 0` plus a role- or parameter-group-level timeout avoids pinning, but then any kill of a cancelled call can hit another client's statement, as with PgBouncer transaction mode.
 - **ProxySQL:** supported. It answers `CONNECTION_ID()` and routes `KILL` itself.
 
 ## Troubleshooting
