@@ -1,4 +1,4 @@
-//! Why [`crate::App`] failed to start or serve.
+//! Why [`crate::App`] failed to start or serve, and why a source failed to build.
 
 use dbmcp_config::LoadError;
 
@@ -112,9 +112,7 @@ mod tests {
 
     /// Asserts that no cause in `error`'s source chain repeats in its message.
     #[track_caller]
-    fn assert_cause_shown_once(error: &ErrorKind) {
-        use std::error::Error as _;
-
+    fn assert_cause_shown_once(error: &dyn std::error::Error) {
         let shown = error.to_string();
         let mut cause = error.source();
         while let Some(source) = cause {
@@ -143,6 +141,15 @@ mod tests {
             ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
             assert_cause_shown_once(&kind);
+        }
+        for error in [
+            SourceError::Ssh {
+                id: Some("sales".into()),
+                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
+            },
+            SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
+        ] {
+            assert_cause_shown_once(&error);
         }
     }
 
