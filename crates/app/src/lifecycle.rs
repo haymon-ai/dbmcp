@@ -242,21 +242,20 @@ mod tests {
 
         use crate::reload::{Start, Watched};
 
-        let http = http::Config {
-            host: http::Config::DEFAULT_HOST.into(),
-            port: 0,
-            allowed_origins: http::Config::default_allowed_origins(),
-            allowed_hosts: http::Config::default_allowed_hosts(),
-            auth_token: None,
-            allow_unauthenticated: true,
-        };
-        let config = Config::new(
-            Transport::Http,
+        let config = Config {
+            transport: Transport::Http,
             sources,
-            Some(http),
-            Err(telemetry::Off::Mode),
-            storage.is_some(),
-        );
+            http: Some(http::Config {
+                host: http::Config::DEFAULT_HOST.into(),
+                port: 0,
+                allowed_origins: http::Config::default_allowed_origins(),
+                allowed_hosts: http::Config::default_allowed_hosts(),
+                auth_token: None,
+                allow_unauthenticated: true,
+            }),
+            telemetry: Err(telemetry::Off::Mode),
+            hotreload: storage.is_some(),
+        };
         Start {
             options: LoadOptions::default(),
             fragments: Vec::new(),

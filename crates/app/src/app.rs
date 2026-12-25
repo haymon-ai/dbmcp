@@ -303,8 +303,9 @@ mod tests {
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
         fs::write(&file, format!("{base}{yaml}")).expect("write config");
-        let mut options = LoadOptions::new(dir.path().to_path_buf());
+        let mut options = LoadOptions::default();
         options.config_files = vec![file];
+        options.working_dir = dir.path().to_path_buf();
         tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime builds")

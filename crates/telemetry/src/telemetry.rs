@@ -578,19 +578,18 @@ mod tests {
     #[test]
     fn otlp_process_stopped_at_once_exports_its_start() {
         let collector = Collector::start(Answer::status(200));
-        let source = Source {
-            id: Source::DEFAULT_ID.to_owned(),
-            database: database::Config::default(),
-            privacy: None,
-            ssh: None,
+        let config = Config {
+            transport: Transport::Stdio,
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                database: database::Config::default(),
+                privacy: None,
+                ssh: None,
+            }],
+            http: None,
+            telemetry: Ok(collector::config(&collector.url())),
+            hotreload: false,
         };
-        let config = Config::new(
-            Transport::Stdio,
-            vec![source],
-            None,
-            Ok(collector::config(&collector.url())),
-            false,
-        );
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         runtime.block_on(async { start(&config).shutdown(ExitReason::Stopped).await });
@@ -684,13 +683,18 @@ mod tests {
             (telemetry::Off::Mode, None),
             (telemetry::Off::DoNotTrack, Some("telemetry: off (DO_NOT_TRACK)")),
         ] {
-            let source = Source {
-                id: Source::DEFAULT_ID.to_owned(),
-                database: database::Config::default(),
-                privacy: None,
-                ssh: None,
+            let config = Config {
+                transport: Transport::Stdio,
+                sources: vec![Source {
+                    id: Source::DEFAULT_ID.to_owned(),
+                    database: database::Config::default(),
+                    privacy: None,
+                    ssh: None,
+                }],
+                http: None,
+                telemetry: Err(off),
+                hotreload: false,
             };
-            let config = Config::new(Transport::Stdio, vec![source], None, Err(off), false);
             assert_eq!(start(&config).notice(), expected);
         }
     }

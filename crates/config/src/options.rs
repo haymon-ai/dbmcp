@@ -35,17 +35,6 @@ pub struct Document {
     pub text: String,
 }
 
-impl LoadOptions {
-    /// Options reading nothing, with relative paths resolving against `working_dir`.
-    #[must_use]
-    pub fn new(working_dir: PathBuf) -> Self {
-        Self {
-            working_dir,
-            ..Self::default()
-        }
-    }
-}
-
 impl Document {
     /// A document named `name` holding `text`.
     #[must_use]

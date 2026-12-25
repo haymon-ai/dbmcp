@@ -224,8 +224,13 @@ impl Resolver<'_> {
                 .collect()
         };
 
-        let hotreload = self.bool(registry::HOTRELOAD).unwrap_or(true);
-        let config = Config::new(transport, sources, http, telemetry, hotreload);
+        let config = Config {
+            transport,
+            sources,
+            http,
+            telemetry,
+            hotreload: self.bool(registry::HOTRELOAD).unwrap_or(true),
+        };
         let mut validated = validate::config(&config).err().unwrap_or_default();
         validated.extend(diagnostics);
         for diagnostic in &mut validated {

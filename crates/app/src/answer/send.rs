@@ -91,13 +91,18 @@ mod tests {
     use crate::error::SourceError;
 
     fn config(transport: Transport) -> Config {
-        let source = Source {
-            id: Source::DEFAULT_ID.to_owned(),
-            database: database::Config::default(),
-            privacy: Some(privacy::Config::default()),
-            ssh: None,
-        };
-        Config::new(transport, vec![source], None, Err(telemetry::Off::Mode), false)
+        Config {
+            transport,
+            sources: vec![Source {
+                id: Source::DEFAULT_ID.to_owned(),
+                database: database::Config::default(),
+                privacy: Some(privacy::Config::default()),
+                ssh: None,
+            }],
+            http: None,
+            telemetry: Err(telemetry::Off::Mode),
+            hotreload: false,
+        }
     }
 
     /// A load failure whose process env selects `transport`.

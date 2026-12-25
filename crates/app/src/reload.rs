@@ -641,8 +641,9 @@ mod tests {
         async fn start(yaml: &str) -> Self {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
-            let mut options = LoadOptions::new(dir.path().to_path_buf());
+            let mut options = LoadOptions::default();
             options.config_files = vec!["dbmcp.yaml".into()];
+            options.working_dir = dir.path().to_path_buf();
             let (loaded, sections) = load_with(&options, &[]).expect("config loads");
             let configured = &loaded.config.sources;
             let process = Arc::new(
@@ -835,8 +836,9 @@ mod tests {
         )
         .expect("write config");
         let config = || {
-            let mut options = LoadOptions::new(dir.path().to_path_buf());
+            let mut options = LoadOptions::default();
             options.config_files = vec!["dbmcp.yaml".into()];
+            options.working_dir = dir.path().to_path_buf();
             load(&options).expect("config loads").config
         };
         let (first, second) = (config(), config());

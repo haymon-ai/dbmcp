@@ -1,10 +1,7 @@
 //! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
 //!
-//! It also re-exports what an [`Extension`] or [`Storage`] names from
-//! `dbmcp-config`, `dbmcp-mcp` and `dbmcp-types`: the loader a build can run
-//! itself ([`load_with`]), [`Config`] with [`Source`], [`Transport`] and the
-//! section modules, and the call observer types. `http` is not among the
-//! modules; read [`Config::http`] through its fields.
+//! It also re-exports the config and call observer types an [`Extension`] or
+//! [`Storage`] names, except the `http` section module.
 
 mod answer;
 mod app;

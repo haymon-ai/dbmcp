@@ -282,8 +282,9 @@ mod tests {
     fn privacy_failures_get_a_fixed_reason() {
         use dbmcp_types::{Source, Transport, database, privacy, telemetry};
 
-        let config = |model: Option<&str>| {
-            let source = Source {
+        let config = |model: Option<&str>| Config {
+            transport: Transport::Stdio,
+            sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
                 database: database::Config::default(),
                 privacy: Some(privacy::Config {
@@ -291,8 +292,10 @@ mod tests {
                     ..privacy::Config::default()
                 }),
                 ssh: None,
-            };
-            Config::new(Transport::Stdio, vec![source], None, Err(telemetry::Off::Mode), false)
+            }],
+            http: None,
+            telemetry: Err(telemetry::Off::Mode),
+            hotreload: false,
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
@@ -311,7 +314,13 @@ mod tests {
     fn a_named_source_leads_its_problem() {
         use dbmcp_types::{Transport, telemetry};
 
-        let config = Config::new(Transport::Stdio, Vec::new(), None, Err(telemetry::Off::Mode), false);
+        let config = Config {
+            transport: Transport::Stdio,
+            sources: Vec::new(),
+            http: None,
+            telemetry: Err(telemetry::Off::Mode),
+            hotreload: false,
+        };
         let ssh = ErrorKind::from(SourceError::Ssh {
             id: Some("crm".into()),
             error: Box::new(SshError::MissingCredentials),

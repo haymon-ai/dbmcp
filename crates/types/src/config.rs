@@ -11,7 +11,6 @@ use crate::{database, http, privacy, ssh, telemetry};
 /// optional [`http::Config`] and [`telemetry::Config`] sections.
 /// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
 /// telemetry config only when telemetry resolves on.
-#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct Config {
     /// MCP transport the server runs on.
@@ -28,26 +27,6 @@ pub struct Config {
 
     /// Whether edits to the config and env files apply while serving.
     pub hotreload: bool,
-}
-
-impl Config {
-    /// Composes a config from its parts.
-    #[must_use]
-    pub fn new(
-        transport: Transport,
-        sources: Vec<Source>,
-        http: Option<http::Config>,
-        telemetry: Result<telemetry::Config, telemetry::Off>,
-        hotreload: bool,
-    ) -> Self {
-        Self {
-            transport,
-            sources,
-            http,
-            telemetry,
-            hotreload,
-        }
-    }
 }
 
 /// One source to serve: its connection, privacy, and SSH settings.
