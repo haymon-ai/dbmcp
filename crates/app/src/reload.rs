@@ -32,7 +32,8 @@ const INTERVAL: Duration = Duration::from_secs(2);
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
 
-/// How long a rebuilt source's database may take to answer without `database.connection_timeout`.
+/// How long an added source's database, or a rebuilt one's whose connection changed,
+/// may take to answer without `database.connection_timeout`.
 const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the last load read, and how to load again.
@@ -83,13 +84,9 @@ enum Refused {
     Source(#[from] SourceError),
     #[error(transparent)]
     Remount(RemountError),
-    /// A rebuilt source's database did not answer; `moved` when how it connects changed.
+    /// An added source's database, or a rebuilt one's whose connection changed, did not answer.
     #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
-    Unreachable {
-        id: Option<Box<str>>,
-        after: Duration,
-        moved: bool,
-    },
+    Unreachable { id: Option<Box<str>>, after: Duration },
     /// The build's storage failed to load; value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
@@ -123,8 +120,6 @@ impl Refused {
     fn transient(&self) -> bool {
         match self {
             Self::Storage(_) => true,
-            // Down where it ran before: likely an outage, not the edit.
-            Self::Unreachable { moved, .. } => !moved,
             // Held by a replaced source's tunnel until it closes, or by another program.
             Self::Source(SourceError::Ssh { error, .. }) => {
                 matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
@@ -132,6 +127,7 @@ impl Refused {
             Self::Load(_)
             | Self::Restart(_)
             | Self::Port { .. }
+            | Self::Unreachable { .. }
             | Self::Source(SourceError::Privacy(_))
             | Self::Remount(_) => false,
         }
@@ -311,8 +307,19 @@ impl Reloader {
                 reloaded.kept.push(source.id.clone());
                 continue;
             };
-            let built = sources::source(&self.process, source, named, reused).await?;
-            plan.push(Planned::Build(source, built));
+            let moved = old
+                .iter()
+                .find(|running| running.id == source.id)
+                .is_none_or(|running| connection(running) != connection(source));
+            // Connected the same way as the running source: same database, same version. A
+            // settled check keeps the name it settled under; it logs nothing more either way.
+            let settled = (!moved)
+                .then(|| self.metrics.source(&source.id))
+                .flatten()
+                .map(|(_, check)| check)
+                .filter(|check| check.settled());
+            let built = sources::source(&self.process, source, named, reused, settled).await?;
+            plan.push(Planned::Build(source, built, moved));
             if old.iter().any(|running| running.id == source.id) {
                 reloaded.changed.push(source.id.clone());
             } else {
@@ -324,7 +331,7 @@ impl Reloader {
             .filter(|running| new.iter().all(|source| source.id != running.id))
             .map(|running| running.id.clone())
             .collect();
-        warm(&plan, old, named, &mut self.closing).await?;
+        warm(&plan, named, &mut self.closing).await?;
 
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
@@ -345,7 +352,7 @@ impl Reloader {
         for planned in plan {
             match planned {
                 Planned::Keep(id) => slots.push(Slot::Keep(id)),
-                Planned::Build(_, source) => {
+                Planned::Build(_, source, _) => {
                     // Meter added sources before they serve; undo that if the remount fails.
                     if reloaded.added.contains(&source.id) {
                         self.metrics
@@ -407,9 +414,16 @@ impl Reloader {
     }
 }
 
-/// Refuses the reload unless every built source answers a ping within its connection timeout;
-/// on refusal the built sources close on `closing` once their pings end.
-async fn warm(plan: &[Planned<'_>], old: &[Source], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
+/// Refuses the reload unless every added source, and every rebuilt one whose
+/// [`connection`] changed, answers a ping within its connection timeout; on
+/// refusal the built sources close on `closing` once their pings end.
+///
+/// A source rebuilt with its running connection is not pinged: the running
+/// source already reaches that database, or waits for it as well, so an
+/// outage does not hold back a policy edit. It reuses the running source's
+/// settled version check; one still unsettled settles on its first
+/// connection, as the running one would.
+async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
     let limit = |source: &Source| {
         source
             .database
@@ -420,38 +434,37 @@ async fn warm(plan: &[Planned<'_>], old: &[Source], named: bool, closing: &mut J
     let mut pings: Vec<_> = plan
         .iter()
         .filter_map(|planned| match planned {
-            Planned::Build(source, built) => Some((*source, built, tokio::spawn(built.mount.ping()))),
+            Planned::Build(source, built, moved) => {
+                Some((*source, built, moved.then(|| tokio::spawn(built.mount.ping()))))
+            }
             Planned::Keep(_) => None,
         })
         .collect();
     let start = Instant::now();
-    let mut silent = Vec::new();
+    let mut silent = None;
     for (source, _, ping) in &mut pings {
+        let Some(ping) = ping else { continue };
         let answered = tokio::time::timeout_at(start + limit(source), ping).await;
         if !matches!(answered, Ok(Ok(true))) {
-            silent.push(*source);
+            silent = silent.or(Some(*source));
         }
     }
-    let Some(&first) = silent.first() else {
+    let Some(first) = silent else {
         return Ok(());
     };
     for (_, built, ping) in pings {
         let (close, tunnel) = (built.mount.shutdown(), built.tunnel.clone());
         closing.spawn(async move {
-            ping.await.ok();
+            if let Some(ping) = ping {
+                ping.await.ok();
+            }
             close.await;
             drop(tunnel);
         });
     }
-    let moved = silent.iter().any(|source| {
-        old.iter()
-            .find(|running| running.id == source.id)
-            .is_none_or(|running| connection(running) != connection(source))
-    });
     Err(Refused::Unreachable {
         id: named.then(|| first.id.as_str().into()),
         after: limit(first),
-        moved,
     })
 }
 
@@ -473,7 +486,8 @@ fn jittered(delay: Duration) -> Duration {
 /// A [`Step`] after its build, in config order.
 enum Planned<'a> {
     Keep(String),
-    Build(&'a Source, Built),
+    /// Built; `true` when added or its [`connection`] changed.
+    Build(&'a Source, Built, bool),
 }
 
 /// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
@@ -1037,7 +1051,7 @@ mod tests {
         let refused = fixture.reload(&moved).await.expect_err("the new file does not open");
 
         assert!(
-            matches!(&refused, Refused::Unreachable { id: Some(id), moved: true, .. } if &**id == "sales"),
+            matches!(&refused, Refused::Unreachable { id: Some(id), .. } if &**id == "sales"),
             "{refused:?}"
         );
         assert_eq!(refused.kind(), "unreachable");
@@ -1057,7 +1071,7 @@ mod tests {
         let refused = fixture.reload(&added).await.expect_err("the added file does not open");
 
         assert!(
-            matches!(&refused, Refused::Unreachable { id: Some(id), moved: true, .. } if &**id == "crm"),
+            matches!(&refused, Refused::Unreachable { id: Some(id), .. } if &**id == "crm"),
             "{refused:?}"
         );
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
@@ -1065,31 +1079,60 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rebuilt_source_down_at_its_running_address_is_retried() {
+    async fn a_policy_edit_applies_while_the_database_is_down() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("sales.db");
         std::fs::write(&path, "").expect("empty database");
-        let running = sqlite(&["sales"]).replacen("':memory:'", &format!("'{}'", path.display()), 1);
-        let mut fixture = Fixture::start(&running).await;
+        let sales = sqlite(&["sales"]).replacen("':memory:'", &format!("'{}'", path.display()), 1);
+        let mut fixture = Fixture::start(&format!("privacy:\n  mode: none\n{sales}")).await;
         std::fs::remove_file(&path).expect("database gone");
 
-        let refused = fixture
-            .reload(&format!("{running}      max_pool_size: 2\n"))
+        let reloaded = fixture
+            .reload(&format!("{sales}      max_pool_size: 2\n"))
             .await
-            .expect_err("the file is gone");
+            .expect("same connection: not pinged");
 
+        assert_eq!(reloaded.changed, ids(&["sales"]));
         assert!(
-            matches!(
-                refused,
-                Refused::Unreachable {
-                    id: None,
-                    moved: false,
-                    ..
-                }
-            ),
-            "{refused:?}"
+            fixture.reloader.start.live.borrow().sources[0].privacy.is_some(),
+            "redaction is on at once"
         );
-        assert!(refused.transient(), "an outage, not the edit");
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_on_its_running_connection_shares_the_settled_version_check() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        assert!(fixture.server.ping().await);
+        let (_, running) = fixture.reloader.metrics.source("sales").expect("metered");
+        assert!(running.settled(), "settled by the ping");
+
+        fixture
+            .reload(&format!("{}      max_pool_size: 2\n", sqlite(&["sales"])))
+            .await
+            .expect("reload applies");
+
+        let (_, check) = fixture.reloader.metrics.source("sales").expect("metered");
+        assert!(Arc::ptr_eq(&running, &check), "the same database's check is reused");
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_source_on_its_running_connection_checks_again_while_unsettled() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        let (_, running) = fixture.reloader.metrics.source("sales").expect("metered");
+        assert!(!running.settled(), "nothing connected yet");
+
+        fixture
+            .reload(&format!("{}      max_pool_size: 2\n", sqlite(&["sales"])))
+            .await
+            .expect("reload applies");
+
+        let (_, check) = fixture.reloader.metrics.source("sales").expect("metered");
+        assert!(
+            !Arc::ptr_eq(&running, &check),
+            "a fresh check under the source's current name"
+        );
+        assert!(fixture.server.ping().await);
+        assert!(check.settled(), "settled by its first connection");
     }
 
     #[tokio::test]
@@ -1168,17 +1211,19 @@ mod tests {
         let port = free_port();
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
 
-        let refused = fixture
+        let running = Arc::clone(&fixture.reloader.tunnels["sales"]);
+
+        // Past the port check, and not pinged: it connects as before, though no bastion answers.
+        let reloaded = fixture
             .reload(&tunnelled(port, "ops", &["crm"]))
             .await
-            .expect_err("no bastion answers");
+            .expect("reload applies");
 
-        // Past the port check: the tunnel is reused, not bound again.
+        assert_eq!(reloaded.changed, ids(&["sales"]));
         assert!(
-            matches!(&refused, Refused::Unreachable { id: Some(id), moved: false, .. } if &**id == "sales"),
-            "{refused:?}"
+            Arc::ptr_eq(&running, &fixture.reloader.tunnels["sales"]),
+            "the tunnel is reused, not bound again"
         );
-        assert!(refused.transient(), "same address: retried");
     }
 
     #[tokio::test]
