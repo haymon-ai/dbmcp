@@ -1,5 +1,7 @@
 //! Resolved telemetry settings.
 
+use secrecy::SecretString;
+
 use super::{Channel, Destination, Sink};
 
 /// Header names the telemetry client sets itself, lowercase; `telemetry.headers` cannot set them.
@@ -30,11 +32,53 @@ impl Config {
 
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
     pub const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
+
+    /// Secret settings, set or not, in a fixed order.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        let Self {
+            sink: _,
+            destination,
+            channel: _,
+        } = self;
+        let headers = match destination {
+            Destination::Default => None,
+            Destination::Own {
+                endpoint: _,
+                headers,
+                ssl_ca: _,
+                resource_attributes: _,
+            } => Some(headers),
+        };
+        headers.into_iter().flat_map(|headers| headers.values().map(Some))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use secrecy::ExposeSecret;
+
     use super::*;
+
+    #[test]
+    fn own_header_values_are_secrets_in_key_order() {
+        let config = Config {
+            sink: Sink::Otlp,
+            destination: Destination::Own {
+                endpoint: "https://collector.example/v1/metrics".into(),
+                headers: BTreeMap::from([("x-b".into(), "two".into()), ("x-a".into(), "one".into())]),
+                ssl_ca: None,
+                resource_attributes: BTreeMap::new(),
+            },
+            channel: Channel::Direct,
+        };
+        let secrets: Vec<_> = config
+            .secrets()
+            .map(|secret| secret.map(ExposeSecret::expose_secret))
+            .collect();
+        assert_eq!(secrets, [Some("one"), Some("two")]);
+    }
 
     #[test]
     fn default_endpoint_is_telemetry_haymon_ai() {

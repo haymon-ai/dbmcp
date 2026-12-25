@@ -51,4 +51,21 @@ impl Config {
     pub const DEFAULT_STRICT_HOST_KEY_CHECKING: StrictHostKeyChecking = StrictHostKeyChecking::Yes;
     /// Default keepalive interval in seconds.
     pub const DEFAULT_KEEPALIVE_INTERVAL_SECS: u64 = 30;
+
+    /// Secret settings, set or not, in a fixed order.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        let Self {
+            host: _,
+            port: _,
+            user: _,
+            password,
+            key: _,
+            key_passphrase,
+            known_hosts: _,
+            strict_host_key_checking: _,
+            keepalive_interval: _,
+            local_port: _,
+        } = self;
+        [password.as_ref(), key_passphrase.as_ref()].into_iter()
+    }
 }

@@ -6,9 +6,11 @@
 //!
 //! # Security
 //!
-//! The database password, SSH password and key passphrase, and HTTP auth
-//! token are stored as [`secrecy::SecretString`], so their values never
-//! reach [`Debug`] output.
+//! The database password, SSH password and key passphrase, privacy key, HTTP
+//! auth token, and telemetry header values are stored as
+//! [`secrecy::SecretString`], so their values never reach [`Debug`] output.
+//! Each section lists its secrets in `secrets()`, which destructures `Self`
+//! without `..`: a new field must be sorted as secret or not to compile.
 
 mod config;
 pub mod database;

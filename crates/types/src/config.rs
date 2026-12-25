@@ -1,5 +1,7 @@
 //! Top-level [`Config`] composing the transport, the [`Source`] list, and the http and telemetry sections.
 
+use secrecy::SecretString;
+
 use crate::transport::Transport;
 use crate::{database, http, privacy, ssh, telemetry};
 
@@ -49,4 +51,18 @@ pub struct Source {
 impl Source {
     /// Id of the one source the loader builds from the root without `sources:`.
     pub const DEFAULT_ID: &str = "default";
+
+    /// Secret settings, set or not, in a fixed order.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        let Self {
+            id: _,
+            database,
+            privacy,
+            ssh,
+        } = self;
+        database
+            .secrets()
+            .chain(ssh.iter().flat_map(ssh::Config::secrets))
+            .chain(privacy.iter().flat_map(privacy::Config::secrets))
+    }
 }

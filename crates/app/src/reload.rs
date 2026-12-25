@@ -10,7 +10,7 @@ use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_ssh::TunnelHandle;
-use dbmcp_types::{Config, LogLevel, Source, telemetry};
+use dbmcp_types::{Config, LogLevel, Source, http, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
@@ -253,16 +253,17 @@ impl Reloader {
     fn restart_only(&self, loaded: &Loaded, sections: &Sections) -> Vec<&'static str> {
         let old = self.start.live.borrow();
         let (old, new) = (&**old, &loaded.config);
+        let http_of = |config: &Config| digest(&config.http, config.http.iter().flat_map(http::Config::secrets));
+        let telemetry_of = |config: &Config| {
+            digest(
+                &config.telemetry,
+                config.telemetry.iter().flat_map(telemetry::Config::secrets),
+            )
+        };
         let changes = [
             ("transport", old.transport != new.transport),
-            (
-                "http",
-                digest(&old.http, [auth_token(old)]) != digest(&new.http, [auth_token(new)]),
-            ),
-            (
-                "telemetry",
-                digest(&old.telemetry, headers(old)) != digest(&new.telemetry, headers(new)),
-            ),
+            ("http", http_of(old) != http_of(new)),
+            ("telemetry", telemetry_of(old) != telemetry_of(new)),
             ("log_level", self.start.log_level != loaded.log_level),
             ("hot_reload", old.hot_reload != new.hot_reload),
             ("extension sections", self.start.sections != *sections),
@@ -320,43 +321,16 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
 }
 
-fn auth_token(config: &Config) -> Option<&SecretString> {
-    config.http.as_ref().and_then(|http| http.auth_token.as_ref())
-}
-
-/// Telemetry header values, in key order.
-fn headers(config: &Config) -> Vec<Option<&SecretString>> {
-    match &config.telemetry {
-        Ok(telemetry::Config {
-            destination: telemetry::Destination::Own { headers, .. },
-            ..
-        }) => headers.values().map(Some).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// SHA-256 over `configured`'s settings and secrets.
 fn fingerprint(configured: &Source) -> [u8; 32] {
-    let ssh = configured.ssh.as_ref();
-    digest(
-        configured,
-        [
-            configured.database.password.as_ref(),
-            ssh.and_then(|ssh| ssh.password.as_ref()),
-            ssh.and_then(|ssh| ssh.key_passphrase.as_ref()),
-            configured.privacy.as_ref().and_then(|privacy| privacy.key.as_ref()),
-        ],
-    )
+    digest(configured, configured.secrets())
 }
 
 /// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
 fn tunnel(configured: &Source) -> Option<[u8; 32]> {
     let ssh = configured.ssh.as_ref()?;
     let database = &configured.database;
-    Some(digest(
-        &(ssh, &database.host, database.port),
-        [ssh.password.as_ref(), ssh.key_passphrase.as_ref()],
-    ))
+    Some(digest(&(ssh, &database.host, database.port), ssh.secrets()))
 }
 
 /// SHA-256 over `value`'s `Debug`, which hides secrets, plus the `secrets`.
@@ -720,19 +694,27 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_only_change_refuses_the_whole_reload() {
+        let http = |token: &str| format!("transport: http\nhttp:\n  auth_token: {token}\n");
+        let header = |value: &str| {
+            format!(
+                "telemetry:\n  mode: otlp\n  endpoint: https://collector.example\n  headers:\n    x-api-key: {value}\n"
+            )
+        };
         let cases = [
-            ("transport: http\n", vec!["transport", "http"]),
-            ("log_level: debug\n", vec!["log_level"]),
-            ("hot_reload: false\n", vec!["hot_reload"]),
-            ("telemetry:\n  mode: log\n", vec!["telemetry"]),
+            (String::new(), "transport: http\n".to_owned(), vec!["transport", "http"]),
+            (String::new(), "log_level: debug\n".to_owned(), vec!["log_level"]),
+            (String::new(), "hot_reload: false\n".to_owned(), vec!["hot_reload"]),
+            (String::new(), "telemetry:\n  mode: log\n".to_owned(), vec!["telemetry"]),
+            (http("old-token-0123456789"), http("new-token-0123456789"), vec!["http"]),
+            (header("old-key"), header("new-key"), vec!["telemetry"]),
         ];
-        for (setting, keys) in cases {
-            let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        for (old, setting, keys) in cases {
+            let mut fixture = Fixture::start(&format!("{old}{}", sqlite(&["sales"]))).await;
 
             let refused = fixture
                 .reload(&format!("{setting}{}", sqlite(&["sales", "crm"])))
                 .await
-                .expect_err(setting);
+                .expect_err(&setting);
 
             assert!(
                 matches!(&refused, Refused::Restart(changed) if *changed == keys),

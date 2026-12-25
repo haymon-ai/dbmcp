@@ -158,6 +158,19 @@ impl Config {
     pub const DEFAULT_NER_THRESHOLD: f32 = 0.5;
     /// Minimum `privacy.key` length, in bytes.
     pub const MIN_KEY_BYTES: usize = 32;
+
+    /// Secret settings, set or not, in a fixed order.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        let Self {
+            mode: _,
+            operator: _,
+            key,
+            categories: _,
+            model: _,
+            rules: _,
+        } = self;
+        [key.as_ref()].into_iter()
+    }
 }
 
 #[cfg(test)]

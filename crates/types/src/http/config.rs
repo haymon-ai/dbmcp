@@ -32,6 +32,19 @@ impl Config {
     /// Default HTTP bind port.
     pub const DEFAULT_PORT: u16 = 9001;
 
+    /// Secret settings, set or not, in a fixed order.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        let Self {
+            host: _,
+            port: _,
+            allowed_origins: _,
+            allowed_hosts: _,
+            auth_token,
+            allow_unauthenticated: _,
+        } = self;
+        [auth_token.as_ref()].into_iter()
+    }
+
     /// Return default allowed CORS origins.
     ///
     /// Covers every loopback host in [`Self::default_allowed_hosts`], each
