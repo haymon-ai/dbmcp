@@ -167,6 +167,7 @@ impl Reloader {
     ///
     /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
     /// A transient refusal is retried with capped, jittered backoff.
+    /// The storage's [`Storage::changed`] future is dropped whenever another event wins, then called again.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
@@ -1476,6 +1477,61 @@ mod tests {
 
         assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");
         assert_eq!(tools(&server).await, ["explain", "objects", "read"]);
+        stop.cancel();
+    }
+
+    /// Storage that never changes, counting `changed` calls and dropped futures.
+    #[derive(Debug, Default)]
+    struct Pending {
+        calls: Arc<AtomicUsize>,
+        drops: Arc<AtomicUsize>,
+    }
+
+    /// Counts its drop.
+    struct DropCount(Arc<AtomicUsize>);
+
+    impl Drop for DropCount {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    impl Storage for Pending {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let dropped = DropCount(Arc::clone(&self.drops));
+            Box::pin(async move {
+                let _dropped = dropped;
+                std::future::pending().await
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_check_drops_the_storage_change_future_and_calls_it_again() {
+        let Fixture {
+            dir: _dir,
+            server: _server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let storage = Pending::default();
+        let (calls, drops) = (Arc::clone(&storage.calls), Arc::clone(&storage.drops));
+        reloader.start.storage = Some(Box::new(storage));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        tick(INTERVAL * 3).await;
+
+        let (calls, drops) = (calls.load(Ordering::Relaxed), drops.load(Ordering::Relaxed));
+        assert!(calls >= 3, "called again after each check, got {calls}");
+        assert!(
+            drops + 1 >= calls && drops <= calls,
+            "each but the polled future dropped, got {drops} of {calls}"
+        );
         stop.cancel();
     }
 
