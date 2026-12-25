@@ -1164,6 +1164,39 @@ mod tests {
         stop.cancel();
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_file_edit_also_runs_the_storage_load_still_to_retry() {
+        let Fixture {
+            dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(Some(Vec::new()));
+        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        stored.send_replace(None);
+        // Failed loads at about 0, 2, 6, 14 and 30 s; the next waits 32 s more.
+        tokio::time::sleep(INTERVAL * 16).await;
+        stored.send_if_modified(|stored| {
+            *stored = Some(vec![Document {
+                name: "settings".into(),
+                text: sqlite(&["sales", "crm"]),
+            }]);
+            false
+        });
+        let edited = format!("# edited\n{}", sqlite(&["sales"]));
+        std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
+        tokio::time::sleep(INTERVAL * 3).await;
+
+        assert!(
+            tools(&server).await.contains(&"crm_read".to_owned()),
+            "the edit's reload loaded the storage"
+        );
+        stop.cancel();
+    }
+
     /// Storage holding `documents`, counting its loads.
     #[derive(Debug)]
     struct Counted {
