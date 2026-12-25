@@ -62,6 +62,8 @@ pub(crate) struct Reloader {
     closing: JoinSet<()>,
     /// The last storage load failed: the next reload loads it again.
     stale: bool,
+    /// The storage's last load has not applied yet: it is told how each reload ends until one does.
+    unsettled: bool,
 }
 
 /// Source ids per outcome, in config order.
@@ -161,6 +163,7 @@ impl Reloader {
             tunnels,
             closing: JoinSet::new(),
             stale: false,
+            unsettled: false,
         }
     }
 
@@ -209,15 +212,15 @@ impl Reloader {
                 }
                 () = tokio::time::sleep_until(retry.map_or_else(Instant::now, |retry| retry.at)), if retry.is_some() && pending.is_none() => false,
             };
-            // Read before the reload clears it.
-            let loads_storage = fetch || self.stale;
+            self.unsettled |= fetch;
             let reloaded = tokio::select! {
                 () = stop.cancelled() => return self,
                 reloaded = self.reload(fetch) => reloaded,
             };
             retry = match reloaded {
                 Ok(reloaded) => {
-                    self.report(&ReloadOutcome::Applied, loads_storage);
+                    self.report(&ReloadOutcome::Applied);
+                    self.unsettled = false;
                     info!(
                         outcome = "applied",
                         added = ?reloaded.added,
@@ -228,7 +231,7 @@ impl Reloader {
                     None
                 }
                 Err(refused) if refused.transient() => {
-                    self.report(&refused.outcome(), loads_storage);
+                    self.report(&refused.outcome());
                     let delay = retry.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
                     let wait = jittered(delay);
                     warn!(
@@ -244,7 +247,7 @@ impl Reloader {
                     })
                 }
                 Err(refused) => {
-                    self.report(&refused.outcome(), loads_storage);
+                    self.report(&refused.outcome());
                     warn!(
                         outcome = "refused",
                         kind = refused.kind(),
@@ -257,9 +260,11 @@ impl Reloader {
         }
     }
 
-    /// Tells the extensions how a reload ended, and the storage too when it was loaded.
-    fn report(&self, outcome: &ReloadOutcome, loads_storage: bool) {
-        if loads_storage && let Some(storage) = &self.start.storage {
+    /// Tells the extensions how a reload ended, and the storage too while its last load has not applied.
+    fn report(&self, outcome: &ReloadOutcome) {
+        if self.unsettled
+            && let Some(storage) = &self.start.storage
+        {
             storage.settled(outcome);
         }
         self.start.reloads.send_replace(Some(outcome.clone()));
@@ -1663,6 +1668,37 @@ mod tests {
         assert!(
             settled.lock().expect("settled lock").is_empty(),
             "the storage's documents were not loaded again"
+        );
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_storage_load_applied_by_a_later_file_edit_is_reported_to_the_storage() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let (documents, settled) = Recording::plug(&mut reloader);
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
+        documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
+        let refused = settle(&settled, 1).await;
+        assert!(
+            matches!(refused.first(), Some(ReloadOutcome::Refused { kind: "load", .. })),
+            "refused while the config file is broken, got {refused:?}"
+        );
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
+        for _ in 0..5 {
+            tick(INTERVAL).await;
+            if settled.lock().expect("settled lock").last() == Some(&ReloadOutcome::Applied) {
+                break;
+            }
+        }
+
+        assert_eq!(
+            settled.lock().expect("settled lock").last(),
+            Some(&ReloadOutcome::Applied),
+            "the storage's documents went live with the file edit"
         );
         stop.cancel();
     }
