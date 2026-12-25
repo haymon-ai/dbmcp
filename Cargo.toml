@@ -58,7 +58,7 @@ boon = "0.6"
 bs58 = "0.5"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
-fancy-regex = "0.20"
+fancy-regex = "0.22"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
 hmac = "0.13"
