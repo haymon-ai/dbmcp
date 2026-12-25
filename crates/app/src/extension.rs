@@ -15,7 +15,7 @@ pub struct ExtensionInit<T> {
     pub config: T,
     /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
-    /// The dbmcp config, updated on each applied hot reload; extension sections stay restart-only.
+    /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
     pub live: watch::Receiver<Arc<Config>>,
 }
 

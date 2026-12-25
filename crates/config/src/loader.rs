@@ -229,7 +229,7 @@ impl Resolver<'_> {
             sources,
             http,
             telemetry,
-            hot_reload: self.bool(registry::HOT_RELOAD).unwrap_or(true),
+            hotreload: self.bool(registry::HOTRELOAD).unwrap_or(true),
         };
         let mut validated = validate::config(&config).err().unwrap_or_default();
         validated.extend(diagnostics);
@@ -999,7 +999,7 @@ mod tests {
             let resolved: Value = match setting.path {
                 "transport" => choice(choices::TRANSPORT, &plain.config.transport),
                 "log_level" => choice(choices::LOG_LEVEL, &plain.log_level),
-                "hot_reload" => plain.config.hot_reload.into(),
+                "hotreload" => plain.config.hotreload.into(),
                 "database.backend" => choice(choices::DB_BACKEND, &db.backend),
                 "database.host" => db.host.clone().into(),
                 "database.ssl" => db.ssl.into(),
@@ -1095,16 +1095,16 @@ mod tests {
     }
 
     #[test]
-    fn hot_reload_is_on_unless_turned_off() {
-        assert!(Fixture::new().ok().config.hot_reload);
+    fn hotreload_is_on_unless_turned_off() {
+        assert!(Fixture::new().ok().config.hotreload);
         assert!(
             !Fixture::new()
-                .config("dbmcp.yaml", "hot_reload: false\n")
+                .config("dbmcp.yaml", "hotreload: false\n")
                 .ok()
                 .config
-                .hot_reload
+                .hotreload
         );
-        assert!(!Fixture::new().env("DBMCP_HOT_RELOAD", "false").ok().config.hot_reload);
+        assert!(!Fixture::new().env("DBMCP_HOTRELOAD", "false").ok().config.hotreload);
     }
 
     #[test]
@@ -2320,7 +2320,7 @@ mod tests {
         let error = Fixture::new().config("dbmcp.yaml", "pii:\n  enabled: true\n").err();
         assert!(
             error.contains(
-                "pii: unknown field; expected one of transport, log_level, hot_reload, database, http, privacy, ssh, telemetry"
+                "pii: unknown field; expected one of transport, log_level, hotreload, database, http, privacy, ssh, telemetry"
             ),
             "{error}"
         );

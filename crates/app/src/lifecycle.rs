@@ -70,7 +70,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let watching = config.hot_reload && (!start.watched.is_empty() || start.documents.is_some());
+    let watching = config.hotreload && (!start.watched.is_empty() || start.documents.is_some());
     let mut server = Server::new(info, metrics.clone(), mounts);
     if watching {
         server = server.enable_tool_list_changed();
@@ -232,7 +232,7 @@ mod tests {
                 allow_unauthenticated: true,
             }),
             telemetry: Err(telemetry::Off::Mode),
-            hot_reload: false,
+            hotreload: false,
         };
         let start = Start {
             options: LoadOptions::default(),

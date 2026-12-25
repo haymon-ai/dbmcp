@@ -5,7 +5,7 @@
     "config-files",
     "yaml-format",
     "env-files",
-    "hot-reload",
+    "hotreload",
     "telemetry",
     "interpolation",
     "errors"

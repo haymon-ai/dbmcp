@@ -38,7 +38,7 @@
       ],
       "default": "info"
     },
-    "hot_reload": {
+    "hotreload": {
       "description": "Reload the sources when a config or env file that was read changes.",
       "type": [
         "boolean",
