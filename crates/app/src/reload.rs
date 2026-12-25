@@ -9,6 +9,7 @@ use std::time::Duration;
 use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
+use dbmcp_sql::support::Check;
 use dbmcp_ssh::TunnelHandle;
 use dbmcp_types::{Config, LogLevel, Source, http, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -131,7 +132,8 @@ impl Reloader {
             let fetch = tokio::select! {
                 () = stop.cancelled() => return self,
                 _ = ticks.tick() => {
-                    let Some(seen) = self.start.watched.changed() else {
+                    let watched = self.start.watched.clone();
+                    let Some(seen) = blocking(move || watched.changed()).await else {
                         pending = None;
                         continue;
                     };
@@ -176,7 +178,8 @@ impl Reloader {
         if fetch && let Some(storage) = &self.start.storage {
             self.start.options.documents = storage.load().await.map_err(Refused::Storage)?;
         }
-        let (loaded, sections) = load_with(&self.start.options, &self.start.fragments)?;
+        let (options, fragments) = (self.start.options.clone(), self.start.fragments.clone());
+        let (loaded, sections) = blocking(move || load_with(&options, &fragments)).await?;
         for warning in &loaded.warnings {
             warn!("{warning}");
         }
@@ -243,10 +246,38 @@ impl Reloader {
             .map(|running| running.id.clone())
             .collect();
 
-        let removed = self.server.remount(slots).map_err(Refused::Remount)?;
+        // Await nothing after the swap, so a stop cannot leave it half applied.
+        let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
+        let watched = blocking(move || watched.follow(&files)).await;
+        self.swap(slots, built, &reloaded)?;
+
+        self.start.watched = watched;
+        self.start.live.send_replace(Arc::new(loaded.config));
+        self.start.log_level = loaded.log_level;
+        self.start.sections = sections;
+        Ok(reloaded)
+    }
+
+    /// Swaps in `slots`; replaced and removed sources close in the background.
+    fn swap(&mut self, slots: Vec<Slot>, built: Vec<Built<'_>>, reloaded: &Reloaded) -> Result<(), Refused> {
+        // Meter added sources before they serve; undo that if the remount fails.
+        for (source, _, check) in &built {
+            if reloaded.added.contains(&source.id) {
+                self.metrics
+                    .insert(source.id.clone(), source.database.backend, Arc::clone(check));
+            }
+        }
+        let removed = self.server.remount(slots).map_err(|error| {
+            for id in &reloaded.added {
+                self.metrics.remove(id);
+            }
+            Refused::Remount(error)
+        })?;
         let mut tunnels = Vec::new();
         for id in reloaded.changed.iter().chain(&reloaded.removed) {
             tunnels.extend(self.tunnels.remove(id));
+        }
+        for id in &reloaded.removed {
             self.metrics.remove(id);
         }
         for (source, tunnel, check) in built {
@@ -258,12 +289,7 @@ impl Reloader {
             removed.close().await;
             drop(tunnels);
         });
-
-        self.start.watched = self.start.watched.follow(&loaded.files);
-        self.start.live.send_replace(Arc::new(loaded.config));
-        self.start.log_level = loaded.log_level;
-        self.start.sections = sections;
-        Ok(reloaded)
+        Ok(())
     }
 
     /// Restart-only settings that differ in `loaded` and `sections`.
@@ -292,6 +318,8 @@ impl Reloader {
     }
 }
 
+type Built<'a> = (&'a Source, Option<Arc<TunnelHandle>>, Arc<Check>);
+
 /// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
 enum Step {
     Keep,
@@ -299,7 +327,7 @@ enum Step {
 }
 
 /// SHA-256 of each file a load read; `None` when unreadable.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Watched(Vec<(PathBuf, Option<[u8; 32]>)>);
 
 impl Watched {
@@ -322,7 +350,7 @@ impl Watched {
         (now != *self).then_some(now)
     }
 
-    /// `files`, reusing the contents already read here.
+    /// `files`, reusing the contents read before the load, so an edit during it reloads again.
     fn follow(&self, files: &[PathBuf]) -> Self {
         let read = |path: &PathBuf| {
             self.0
@@ -332,6 +360,13 @@ impl Watched {
         };
         Self(files.iter().map(|path| (path.clone(), read(path))).collect())
     }
+}
+
+/// Runs `work` on the blocking pool, off the async workers; a panic in it resumes here.
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
 }
 
 fn contents(path: &Path) -> Option<[u8; 32]> {
