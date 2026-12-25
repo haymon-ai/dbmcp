@@ -57,7 +57,7 @@ pub struct App {
 
 impl<S: builder::State> AppBuilder<S> {
     /// Loads YAML read after the config files from `storage`; each change
-    /// reloads the config unless `hot_reload` is off.
+    /// reloads the config unless `hotreload` is off.
     pub fn storage(mut self, storage: impl Storage) -> Self {
         self.storage = Some(Box::new(storage));
         self

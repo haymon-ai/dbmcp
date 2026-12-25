@@ -26,7 +26,7 @@ pub struct Config {
     pub telemetry: Result<telemetry::Config, telemetry::Off>,
 
     /// Whether edits to the config and env files apply while serving.
-    pub hot_reload: bool,
+    pub hotreload: bool,
 }
 
 /// One source to serve: its connection, privacy, and SSH settings.

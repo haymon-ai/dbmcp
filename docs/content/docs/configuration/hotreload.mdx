@@ -1,9 +1,9 @@
 ---
-title: Hot reload
+title: Hotreload
 description: Apply edits to dbmcp's config files and env files without a restart
 ---
 
-<Dbmcp /> watches the config files and env files it read at start. When one changes, it loads the configuration again and swaps in the sources that changed while it keeps serving. Hot reload is on by default.
+<Dbmcp /> watches the config files and env files it read at start. When one changes, it loads the configuration again and swaps in the sources that changed while it keeps serving. Hotreload is on by default.
 
 ## What happens on an edit
 
@@ -22,7 +22,7 @@ An edit to any of these refuses the whole reload: nothing changes, and a warning
 | [`transport`](/features/transports), [`http.*`](/features/transports#http-settings) | The listener is bound at start. |
 | [`telemetry.*`](/configuration/telemetry) | Telemetry starts once per process. |
 | [`log_level`](/configuration#logging) | Logging starts once per process. |
-| `hot_reload` | Turning hot reload off or on applies at the next start. |
+| `hotreload` | Turning hotreload off or on applies at the next start. |
 | [`privacy.model`](/privacy) | NER models load once at start; a reload needing a model not loaded then is refused. |
 
 ## When a reload is refused
@@ -32,7 +32,7 @@ If the files fail to load (a syntax error, an invalid value, a half-written file
 ## Turning it off
 
 ```yaml
-hot_reload: false
+hotreload: false
 ```
 
-or `DBMCP_HOT_RELOAD=false`. Anyone who can write a watched file can change the running server, `database.readonly` included, as they could before a restart. Keep the files writable only by those who may change the server.
+or `DBMCP_HOTRELOAD=false`. Anyone who can write a watched file can change the running server, `database.readonly` included, as they could before a restart. Keep the files writable only by those who may change the server.

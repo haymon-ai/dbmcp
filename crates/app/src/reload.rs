@@ -274,7 +274,7 @@ impl Reloader {
             ("http", http_of(old) != http_of(new)),
             ("telemetry", telemetry_of(old) != telemetry_of(new)),
             ("log_level", self.start.log_level != loaded.log_level),
-            ("hot_reload", old.hot_reload != new.hot_reload),
+            ("hotreload", old.hotreload != new.hotreload),
             ("extension sections", self.start.sections != *sections),
         ];
         changes
@@ -713,7 +713,7 @@ mod tests {
         let cases = [
             (String::new(), "transport: http\n".to_owned(), vec!["transport", "http"]),
             (String::new(), "log_level: debug\n".to_owned(), vec!["log_level"]),
-            (String::new(), "hot_reload: false\n".to_owned(), vec!["hot_reload"]),
+            (String::new(), "hotreload: false\n".to_owned(), vec!["hotreload"]),
             (String::new(), "telemetry:\n  mode: log\n".to_owned(), vec!["telemetry"]),
             (http("old-token-0123456789"), http("new-token-0123456789"), vec!["http"]),
             (header("old-key"), header("new-key"), vec!["telemetry"]),
