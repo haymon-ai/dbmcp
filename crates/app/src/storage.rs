@@ -23,6 +23,9 @@ pub trait Storage: Debug + Send + Sync + 'static {
     fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>>;
 
     /// Resolves when the stored YAML may have changed; `false` once it never will again.
+    ///
+    /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops the
+    /// future at every file check, so keep what was seen in `self`.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 }
 

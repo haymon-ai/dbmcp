@@ -1479,6 +1479,41 @@ mod tests {
         stop.cancel();
     }
 
+    /// Storage that never changes, counting its `changed` calls.
+    #[derive(Debug, Default)]
+    struct Pending(Arc<AtomicUsize>);
+
+    impl Storage for Pending {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_check_calls_the_storage_change_again() {
+        let Fixture {
+            dir: _dir,
+            server: _server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let storage = Pending::default();
+        let calls = Arc::clone(&storage.0);
+        reloader.start.storage = Some(Box::new(storage));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        tick(INTERVAL * 3).await;
+
+        let calls = calls.load(Ordering::Relaxed);
+        assert!(calls >= 2, "called again after each check, got {calls}");
+        stop.cancel();
+    }
+
     /// What a watch logged, as plain text.
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
