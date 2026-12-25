@@ -55,6 +55,30 @@ pub(crate) enum ErrorKind {
     Privacy(dbmcp_policy::RedactorInitError),
 }
 
+impl From<SourceError> for ErrorKind {
+    fn from(error: SourceError) -> Self {
+        match error {
+            SourceError::Ssh { id, error } => Self::Ssh { id, error },
+            SourceError::Privacy(error) => Self::Privacy(error),
+        }
+    }
+}
+
+/// Why a source could not be built.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SourceError {
+    /// Its SSH tunnel failed to start; `id` is set beside other sources.
+    #[error("{}{error}", named(id.as_deref()))]
+    Ssh {
+        id: Option<Box<str>>,
+        error: Box<dbmcp_ssh::SshError>,
+    },
+
+    /// Its privacy failed to build.
+    #[error(transparent)]
+    Privacy(dbmcp_policy::RedactorInitError),
+}
+
 /// How [`crate::App`] failed, and whether that was answered yet.
 #[derive(Debug)]
 pub(crate) struct Failure {

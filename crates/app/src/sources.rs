@@ -14,7 +14,7 @@ use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Source, database};
 use tracing::info;
 
-use crate::error::ErrorKind;
+use crate::error::SourceError;
 
 /// Builds every source's mount, version check and SSH tunnel, in config order.
 ///
@@ -23,11 +23,11 @@ use crate::error::ErrorKind;
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if an SSH tunnel cannot start.
+/// Returns [`SourceError::Privacy`] if privacy cannot be built, or [`SourceError::Ssh`] if an SSH tunnel cannot start.
 pub(crate) async fn build(
     process: &Process,
     configured: &[Source],
-) -> Result<(Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Vec<Arc<Check>>), ErrorKind> {
+) -> Result<(Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Vec<Arc<Check>>), SourceError> {
     let named = configured.len() > 1;
     let mut mounts = Vec::with_capacity(configured.len());
     let mut tunnels = BTreeMap::new();
@@ -51,15 +51,15 @@ pub(crate) async fn build(
 ///
 /// # Errors
 ///
-/// Returns [`ErrorKind::Privacy`] if privacy cannot be built, or [`ErrorKind::Ssh`] if the SSH tunnel cannot start.
+/// Returns [`SourceError::Privacy`] if privacy cannot be built, or [`SourceError::Ssh`] if the SSH tunnel cannot start.
 pub(crate) async fn source(
     process: &Process,
     configured: &Source,
     named: bool,
     running: Option<Arc<TunnelHandle>>,
-) -> Result<(Mount, Option<Arc<TunnelHandle>>, Arc<Check>), ErrorKind> {
+) -> Result<(Mount, Option<Arc<TunnelHandle>>, Arc<Check>), SourceError> {
     let id = named.then(|| configured.id.as_str().into());
-    let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(ErrorKind::Privacy)?;
+    let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(SourceError::Privacy)?;
     if configured.database.readonly {
         const READ_ONLY: &str = "Server running in READ-ONLY mode. Write operations are disabled.";
         if named {
@@ -74,7 +74,7 @@ pub(crate) async fn source(
         (Some(ssh), None) => Some(Arc::new(
             Tunnel::start(ssh, &configured.database.host, configured.database.port)
                 .await
-                .map_err(|error| ErrorKind::Ssh {
+                .map_err(|error| SourceError::Ssh {
                     id: id.clone(),
                     error: Box::new(error),
                 })?,

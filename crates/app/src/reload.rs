@@ -22,7 +22,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::error::{ErrorKind, named};
+use crate::error::{SourceError, named};
 use crate::metrics::Metrics;
 use crate::sources;
 use crate::storage::Storage;
@@ -78,12 +78,10 @@ enum Refused {
     Load(#[from] LoadError),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
     Restart(Vec<&'static str>),
-    #[error("{}{error}", named(id.as_deref()))]
-    Ssh { id: Option<Box<str>>, error: Box<SshError> },
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
-    Privacy(RedactorInitError),
+    Source(#[from] SourceError),
     #[error(transparent)]
     Remount(RemountError),
     /// A rebuilt source's database did not answer; `moved` when how it connects changed.
@@ -103,10 +101,10 @@ impl Refused {
     fn kind(&self) -> &'static str {
         match self {
             Self::Load(_) => "load",
-            Self::Restart(_) | Self::Privacy(RedactorInitError::ModelNotLoaded) => "restart",
-            Self::Ssh { .. } => "ssh",
+            Self::Restart(_) | Self::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded)) => "restart",
+            Self::Source(SourceError::Ssh { .. }) => "ssh",
             Self::Port { .. } => "port",
-            Self::Privacy(_) => "privacy",
+            Self::Source(SourceError::Privacy(_)) => "privacy",
             Self::Remount(_) => "remount",
             Self::Unreachable { .. } => "unreachable",
             Self::Storage(_) => "storage",
@@ -117,7 +115,7 @@ impl Refused {
     fn pending_restart(&self) -> Option<&[&'static str]> {
         match self {
             Self::Restart(keys) => Some(keys),
-            Self::Privacy(RedactorInitError::ModelNotLoaded) => Some(&["privacy.model"]),
+            Self::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded)) => Some(&["privacy.model"]),
             _ => None,
         }
     }
@@ -129,20 +127,14 @@ impl Refused {
             // Down where it ran before: likely an outage, not the edit.
             Self::Unreachable { moved, .. } => !moved,
             // Held by a replaced source's tunnel until it closes, or by another program.
-            Self::Ssh { error, .. } => {
+            Self::Source(SourceError::Ssh { error, .. }) => {
                 matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
             }
-            Self::Load(_) | Self::Restart(_) | Self::Port { .. } | Self::Privacy(_) | Self::Remount(_) => false,
-        }
-    }
-}
-
-impl From<ErrorKind> for Refused {
-    fn from(kind: ErrorKind) -> Self {
-        match kind {
-            ErrorKind::Ssh { id, error } => Self::Ssh { id, error },
-            ErrorKind::Privacy(error) => Self::Privacy(error),
-            other => unreachable!("building a source fails only on SSH or privacy: {other}"),
+            Self::Load(_)
+            | Self::Restart(_)
+            | Self::Port { .. }
+            | Self::Source(SourceError::Privacy(_))
+            | Self::Remount(_) => false,
         }
     }
 }
@@ -626,7 +618,7 @@ mod tests {
     use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
-    use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, connection, fingerprint};
+    use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
     use crate::metrics::Metrics;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
@@ -1029,7 +1021,10 @@ mod tests {
             .expect_err("the model needs a restart");
 
         assert!(
-            matches!(refused, Refused::Privacy(RedactorInitError::ModelNotLoaded)),
+            matches!(
+                refused,
+                Refused::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded))
+            ),
             "{refused:?}"
         );
         assert_eq!(refused.kind(), "restart");
@@ -1219,7 +1214,10 @@ mod tests {
             .await
             .expect_err("the removed tunnel has not closed yet");
 
-        assert!(matches!(refused, Refused::Ssh { .. }), "{refused:?}");
+        assert!(
+            matches!(refused, Refused::Source(SourceError::Ssh { .. })),
+            "{refused:?}"
+        );
         assert!(refused.transient(), "retried once the tunnel closed");
     }
 
