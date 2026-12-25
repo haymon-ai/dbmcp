@@ -120,7 +120,7 @@ livenessProbe:
     port: http
   timeoutSeconds: 3
 
-# /readyz needs every source's database; set path: /healthz to stay Ready while one is down.
+# /readyz needs one source's database to answer; set path: /healthz to stay Ready while every database is down.
 readinessProbe:
   httpGet:
     path: /readyz

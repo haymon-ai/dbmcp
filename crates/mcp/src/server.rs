@@ -113,7 +113,7 @@ impl Server {
         Ok(Removed { routes: removed })
     }
 
-    /// Returns `true` when every mounted source's default database answers a trivial query; pinged concurrently.
+    /// Returns `true` once any mounted source's default database answers a trivial query; pinged concurrently.
     pub async fn ping(&self) -> bool {
         let snapshot = self.current();
         let mut pings = JoinSet::new();
@@ -121,7 +121,14 @@ impl Server {
             let source = Arc::clone(&route.source);
             pings.spawn(async move { source.ping().await });
         }
-        pings.join_all().await.into_iter().all(|answered| answered)
+        while let Some(answered) = pings.join_next().await {
+            if answered.is_ok_and(|answered| answered) {
+                // Let slower pings finish: aborting one cuts its connect mid-handshake.
+                pings.detach_all();
+                return true;
+            }
+        }
+        false
     }
 
     /// Ends the legacy notifiers and closes every source's pools, concurrently. Idempotent.
@@ -613,6 +620,10 @@ mod tests {
     struct Fixture {
         mode: Mode,
         down: bool,
+        /// `ping` never returns.
+        stall: bool,
+        /// Set once `ping` returns.
+        answered: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
         /// Barrier `ping` and `shutdown` wait on.
         meet: Option<Arc<tokio::sync::Barrier>>,
@@ -649,6 +660,8 @@ mod tests {
                     timeout: None,
                 },
                 down: false,
+                stall: false,
+                answered: Arc::default(),
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
@@ -666,6 +679,10 @@ mod tests {
             if let Some(meet) = &self.meet {
                 meet.wait().await;
             }
+            if self.stall {
+                std::future::pending::<()>().await;
+            }
+            self.answered.store(true, Ordering::SeqCst);
             !self.down
         }
 
@@ -1037,11 +1054,65 @@ mod tests {
         let at_once = std::time::Duration::from_secs(5);
 
         let answered = tokio::time::timeout(at_once, server.ping()).await;
-        assert_eq!(answered, Ok(false), "one source down: not every source answers");
+        assert_eq!(answered, Ok(true), "one source down, another answers: ready");
         tokio::time::timeout(at_once, server.shutdown())
             .await
             .expect("pools close at once");
         assert!(closed.load(Ordering::SeqCst), "every mount closed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ping_is_ready_without_waiting_for_a_source_that_never_answers() {
+        let stalled = Fixture {
+            stall: true,
+            ..Fixture::default()
+        };
+        let server = Server::new(
+            info(),
+            (),
+            vec![Mount::new("sales", stalled), Mount::new("crm", Fixture::default())],
+        );
+
+        let answered = tokio::time::timeout(std::time::Duration::from_secs(1), server.ping()).await;
+        assert_eq!(answered, Ok(true), "the answering source decides at once");
+    }
+
+    #[tokio::test]
+    async fn ping_lets_a_slower_source_finish_after_ready() {
+        let meet = Arc::new(tokio::sync::Barrier::new(2));
+        let answered = Arc::new(AtomicBool::new(false));
+        let slower = Fixture {
+            meet: Some(Arc::clone(&meet)),
+            answered: Arc::clone(&answered),
+            ..Fixture::default()
+        };
+        let server = Server::new(
+            info(),
+            (),
+            vec![Mount::new("sales", Fixture::default()), Mount::new("crm", slower)],
+        );
+
+        assert!(server.ping().await, "the answering source decides");
+        let finished = async {
+            meet.wait().await;
+            while !answered.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), finished)
+            .await
+            .expect("the slower ping runs to its end");
+    }
+
+    #[tokio::test]
+    async fn ping_is_not_ready_when_no_source_answers() {
+        let down = || Fixture {
+            down: true,
+            ..Fixture::default()
+        };
+        let server = Server::new(info(), (), vec![Mount::new("sales", down()), Mount::new("crm", down())]);
+
+        assert!(!server.ping().await, "every source down: not ready");
     }
 
     #[tokio::test]

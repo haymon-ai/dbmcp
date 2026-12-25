@@ -18,7 +18,7 @@ Try it from your machine:
 WARNING: /mcp accepts requests without a token. Anyone who reaches the Service can query the database.
 {{- end }}
 
-Pods turn Ready once every database answers /readyz. Check with:
+Pods turn Ready once a database answers /readyz. Check with:
 
   kubectl --namespace {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
 

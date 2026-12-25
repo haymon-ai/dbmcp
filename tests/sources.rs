@@ -223,7 +223,7 @@ async fn privacy_stays_with_its_source() {
 }
 
 #[tokio::test]
-async fn one_source_down_fails_readiness_only() {
+async fn one_source_down_keeps_readiness() {
     let dir = tempfile::tempdir().expect("tempdir");
     let local = database(dir.path(), "local.db");
     let config = config(
@@ -235,7 +235,7 @@ async fn one_source_down_fails_readiness_only() {
     // The root template points `pg` at a closed port.
     let down = || probe::unreachable(command(&config));
 
-    probe::assert_unready(down()).await;
+    probe::assert_ready(down()).await;
 
     let transport = TokioChildProcess::new(down()).expect("spawn dbmcp");
     let client = ().serve(transport).await.expect("mcp handshake");
@@ -251,4 +251,16 @@ async fn one_source_down_fails_readiness_only() {
         text(&failed)
     );
     client.cancel().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn every_source_down_fails_readiness() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = config(
+        dir.path(),
+        "sources:\n  pg:\n    database:\n      backend: postgres\n  crm:\n    database:\n      backend: postgres\n",
+    );
+
+    // The root template points both sources at a closed port.
+    probe::assert_unready(probe::unreachable(command(&config))).await;
 }

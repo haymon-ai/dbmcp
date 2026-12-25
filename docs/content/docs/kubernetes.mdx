@@ -110,7 +110,7 @@ The Ingress hosts are added to the allowed hosts automatically. Wildcard hosts s
 
 ## Probes
 
-The liveness and startup probes call `/healthz`, and the readiness probe calls `/readyz`, which checks the database (see [Health Probes](/features/health-probes)). A pod becomes Ready only once its database answers, and leaves the Service when the database stops answering. With [multiple sources](/features/multiple-sources#startup-and-readiness), every source must answer; to stay Ready while one is down, set `readinessProbe.httpGet.path: /healthz`. Override the timings with `livenessProbe`, `readinessProbe`, and `startupProbe`.
+The liveness and startup probes call `/healthz`, and the readiness probe calls `/readyz`, which checks the database (see [Health Probes](/features/health-probes)). A pod becomes Ready only once its database answers, and leaves the Service when the database stops answering. With [multiple sources](/features/multiple-sources#startup-and-readiness), one answering source is enough: a pod stays Ready while another source is down. Override the timings with `livenessProbe`, `readinessProbe`, and `startupProbe`.
 
 ## Security
 
