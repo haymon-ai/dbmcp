@@ -33,16 +33,17 @@ Some refusals pass without an edit: the `ssh.local_port` is still held by the tu
 
 ## Watching reloads in the log
 
-Each reload logs one line with fields that carry no setting values, so a log query or alert can match them:
+Each reload logs one line with value-free fields for log queries and alerts:
 
 | Field | Logged | Value |
 |-------|--------|-------|
 | `outcome` | always | `applied` or `refused` |
-| `kind` | refused | `load` (the files failed to load), `restart` (a [setting that needs a restart](#settings-that-need-a-restart) changed), `ssh`, `port` (a running tunnel holds the `ssh.local_port`; only a restart or another port clears it), `privacy`, `remount`, or `storage` |
-| `pending_restart` | `kind` is `restart` | the changed settings, such as `["log_level"]` |
+| `added`, `changed`, `removed` | applied | source ids |
+| `kind` | refused | `load`, `restart` (see [above](#settings-that-need-a-restart)), `ssh`, `port`, `privacy`, `remount`, or `storage` |
+| `pending_restart` | `kind` is `restart` | the settings, such as `["log_level"]` |
 | `retry_in_s` | retried without an edit | seconds until the next try |
 
-An applied reload also logs the source ids in `added`, `changed` and `removed`. To see whether the running configuration lags behind the files, alert on the last line with `outcome="refused"` that has no later `outcome="applied"` and no later `Starting MCP server` line from a restart. This needs `log_level` `info` or lower: an applied reload logs at `info`, a refused one at `warn`.
+Applied reloads log at `info`, refused ones at `warn`. A `refused` line with no later `applied` line or restart means the running configuration lags behind the files.
 
 ## Turning it off
 

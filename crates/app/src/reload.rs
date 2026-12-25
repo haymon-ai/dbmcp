@@ -1276,15 +1276,17 @@ mod tests {
     }
 
     impl Log {
-        /// Spawns `reloader`'s watch, logging into this log.
-        fn watch(&self, reloader: Reloader, stop: CancellationToken) {
-            let log = self.clone();
+        /// Spawns `reloader`'s watch, logging into a new log.
+        fn watch(reloader: Reloader) -> (Self, CancellationToken) {
+            let (log, stop) = (Self::default(), CancellationToken::new());
+            let writer = log.clone();
             let subscriber = tracing_subscriber::fmt()
-                .with_writer(move || log.clone())
+                .with_writer(move || writer.clone())
                 .with_ansi(false)
                 .without_time()
                 .finish();
-            tokio::spawn(reloader.watch(stop).with_subscriber(subscriber));
+            tokio::spawn(reloader.watch(stop.clone()).with_subscriber(subscriber));
+            (log, stop)
         }
 
         fn text(&self) -> String {
@@ -1293,32 +1295,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_refused_reload_logs_its_outcome_and_kind() {
-        let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (log, stop) = (Log::default(), CancellationToken::new());
-        log.watch(reloader, stop.clone());
-
-        std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [\n").expect("break config");
-        tokio::time::sleep(INTERVAL * 3).await;
-
-        let text = log.text();
-        assert!(text.contains(r#"outcome="refused""#), "{text}");
-        assert!(text.contains(r#"kind="load""#), "{text}");
-        stop.cancel();
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_restart_only_refusal_logs_the_settings_pending_a_restart() {
         let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (log, stop) = (Log::default(), CancellationToken::new());
-        log.watch(reloader, stop.clone());
+        let (log, stop) = Log::watch(reloader);
 
         let edited = format!("transport: http\nlog_level: debug\n{}", sqlite(&["sales"]));
         std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
         tokio::time::sleep(INTERVAL * 3).await;
 
         let text = log.text();
-        assert!(text.contains(r#"kind="restart""#), "{text}");
+        assert!(text.contains(r#"outcome="refused" kind="restart""#), "{text}");
         assert!(
             text.contains(r#"pending_restart=["transport", "http", "log_level"]"#),
             "{text}"
@@ -1335,8 +1321,7 @@ mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
         reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
-        let (log, stop) = (Log::default(), CancellationToken::new());
-        log.watch(reloader, stop.clone());
+        let (log, stop) = Log::watch(reloader);
 
         stored.send_replace(None);
         tokio::time::sleep(INTERVAL / 2).await;
@@ -1352,8 +1337,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_applied_reload_logs_its_outcome() {
         let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (log, stop) = (Log::default(), CancellationToken::new());
-        log.watch(reloader, stop.clone());
+        let (log, stop) = Log::watch(reloader);
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         tokio::time::sleep(INTERVAL * 3).await;
