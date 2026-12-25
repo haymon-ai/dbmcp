@@ -7,7 +7,7 @@ description: Apply edits to dbmcp's config files and env files without a restart
 
 ## What happens on an edit
 
-- **Every 2 seconds** <Dbmcp /> compares the contents of each config and env file it loaded. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. Without config files or env files there is nothing to watch.
+- **Every 2 seconds** <Dbmcp /> compares the contents of each config and env file it loaded. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. A changed file is reloaded once two checks in a row read it the same, so a save takes effect within about 4 seconds. A tool that writes a file in parts with a longer pause can still be caught midway: write to a temporary file and rename it over the config file instead. Without config files or env files there is nothing to watch.
 - **The configuration loads as it did at start**, with the same checks and the process environment <Dbmcp /> started with. Changing a process environment variable still needs a restart.
 - **Only the sources whose settings changed are rebuilt.** An unchanged source keeps its connections. An added source is served, a removed one is no longer served. Tool calls already running finish on the source they began on; then its connections close and its [SSH tunnel](/features/ssh-tunnel) stops. A rebuilt source whose `ssh` settings and database `host` and `port` did not change keeps its running tunnel.
 - **Going from one source to two or more, or back, renames every tool** (see [Tool names](/features/multiple-sources#tool-names)).
