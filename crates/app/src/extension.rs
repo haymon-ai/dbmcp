@@ -7,6 +7,8 @@ use dbmcp_config::{Configuration, Sections, fragment};
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
+use crate::outcome::ReloadOutcome;
+
 /// What [`Extension::init`] gets; owned, so an extension may keep any part.
 #[non_exhaustive]
 #[derive(Debug)]
@@ -17,6 +19,8 @@ pub struct ExtensionInit<T> {
     pub global: Arc<Config>,
     /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
     pub live: watch::Receiver<Arc<Config>>,
+    /// How each hotreload attempt ended; `None` before the first.
+    pub reloads: watch::Receiver<Option<ReloadOutcome>>,
 }
 
 /// A plug-in for [`App`](crate::App); every hook defaults to a no-op.
@@ -52,7 +56,11 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    fn init(&mut self, live: watch::Receiver<Arc<Config>>) -> Result<(), String>;
+    fn init(
+        &mut self,
+        live: watch::Receiver<Arc<Config>>,
+        reloads: watch::Receiver<Option<ReloadOutcome>>,
+    ) -> Result<(), String>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
 }
@@ -80,10 +88,19 @@ impl<T: Extension> Plugged for Plug<T> {
         Ok(())
     }
 
-    fn init(&mut self, live: watch::Receiver<Arc<Config>>) -> Result<(), String> {
+    fn init(
+        &mut self,
+        live: watch::Receiver<Arc<Config>>,
+        reloads: watch::Receiver<Option<ReloadOutcome>>,
+    ) -> Result<(), String> {
         let config = self.config.take().expect("check runs before init");
         let global = Arc::clone(&live.borrow());
-        self.extension.init(ExtensionInit { config, global, live })
+        self.extension.init(ExtensionInit {
+            config,
+            global,
+            live,
+            reloads,
+        })
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {

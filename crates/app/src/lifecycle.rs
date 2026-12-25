@@ -14,6 +14,7 @@ use tracing::{info, warn};
 
 use crate::answer::Answer;
 use crate::error::{ErrorKind, Failure, SourceError};
+use crate::outcome::ReloadOutcome;
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
@@ -63,6 +64,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
         Ok(built) => sources::split(built),
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
+    if let Some(storage) = &start.storage {
+        storage.settled(&ReloadOutcome::Applied);
+    }
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
@@ -260,6 +264,7 @@ mod tests {
             options: LoadOptions::default(),
             fragments: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
+            reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),
@@ -295,6 +300,67 @@ mod tests {
             .expect_err("serving fails");
 
         assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
+    }
+
+    /// A storage that never changes, recording how its load settled.
+    #[derive(Debug, Default)]
+    struct Recording(std::sync::Arc<std::sync::Mutex<Vec<crate::ReloadOutcome>>>);
+
+    impl crate::storage::Storage for Recording {
+        fn load(&self) -> crate::storage::BoxFuture<'_, Result<Vec<dbmcp_config::Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> crate::storage::BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+
+        fn settled(&self, outcome: &crate::ReloadOutcome) {
+            self.0.lock().expect("settled lock").push(outcome.clone());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
+        use std::time::Duration;
+
+        let storage = Recording::default();
+        let settled = std::sync::Arc::clone(&storage.0);
+        let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
+        let serving = tokio::spawn(async move {
+            let app = crate::App::new("dbmcp", "0.0.0");
+            super::serve(&app, start).await
+        });
+
+        for _ in 0..50 {
+            if !settled.lock().expect("settled lock").is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        serving.abort();
+
+        assert_eq!(*settled.lock().expect("settled lock"), [crate::ReloadOutcome::Applied]);
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_sources_fail_leaves_the_storage_unsettled() {
+        use std::time::Duration;
+
+        let storage = Recording::default();
+        let settled = std::sync::Arc::clone(&storage.0);
+        let start = http_start(
+            vec![sqlite("default", None, Some(no_credentials()))],
+            Some(Box::new(storage)),
+        );
+        let app = crate::App::new("dbmcp", "0.0.0");
+
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails");
+
+        assert!(settled.lock().expect("settled lock").is_empty());
     }
 
     /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
