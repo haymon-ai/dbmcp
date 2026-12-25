@@ -95,7 +95,7 @@ impl App {
     ///
     /// Panics if the Tokio runtime cannot be built.
     pub fn run(self) -> ExitCode {
-        panic::install();
+        panic::hook();
         let options = match dbmcp_cli::parse(self.name, self.version, self.description) {
             Ok(Some(options)) => options,
             Ok(None) => return ExitCode::SUCCESS,
