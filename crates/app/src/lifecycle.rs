@@ -13,8 +13,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::answer::Answer;
-use crate::error::{ErrorKind, Failure};
-use crate::metrics::Metrics;
+use crate::error::{ErrorKind, Failure, SourceError};
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
@@ -58,19 +57,12 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
             .await
         {
             Ok(process) => Arc::new(process),
-            Err(error) => return fail(&config, telemetry, ErrorKind::Privacy(error)).await,
+            Err(error) => return fail(&config, telemetry, SourceError::Privacy(error).into()).await,
         };
-    let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
-        Ok(built) => built,
+    let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
+        Ok(built) => sources::split(built),
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
-    let metrics = Metrics::new(
-        config
-            .sources
-            .iter()
-            .zip(checks)
-            .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
-    );
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
@@ -156,8 +148,8 @@ async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result
 const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
     match error {
         None => ExitReason::Stopped,
-        Some(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
-        Some(ErrorKind::Privacy(_)) => ExitReason::Privacy,
+        Some(ErrorKind::Source(SourceError::Ssh { .. })) => ExitReason::Ssh,
+        Some(ErrorKind::Source(SourceError::Privacy(_))) => ExitReason::Privacy,
         Some(ErrorKind::Bind(_)) => ExitReason::Bind,
         Some(ErrorKind::Transport(_)) => ExitReason::Transport,
         Some(
@@ -191,7 +183,7 @@ mod tests {
         use dbmcp_telemetry::ExitReason;
 
         use super::exit_reason;
-        use crate::error::ErrorKind;
+        use crate::error::{ErrorKind, SourceError};
 
         let bind = std::io::Error::from(std::io::ErrorKind::AddrInUse);
         let transport = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
@@ -204,15 +196,15 @@ mod tests {
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task), ExitReason::Other),
             (
-                Err(ErrorKind::Ssh {
+                Err(ErrorKind::from(SourceError::Ssh {
                     id: None,
                     error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-                }),
+                })),
                 ExitReason::Ssh,
             ),
             (
-                Err(ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner(
-                    "model failed to load".into(),
+                Err(ErrorKind::from(SourceError::Privacy(
+                    dbmcp_policy::RedactorInitError::Ner("model failed to load".into()),
                 ))),
                 ExitReason::Privacy,
             ),
@@ -349,7 +341,7 @@ mod tests {
     async fn every_privacy_builds_before_any_tunnel_starts() {
         use dbmcp_types::privacy;
 
-        use crate::error::ErrorKind;
+        use crate::error::{ErrorKind, SourceError};
 
         let bad_model = privacy::Config {
             model: Some("/nonexistent/ner".into()),
@@ -361,7 +353,10 @@ mod tests {
         ])
         .await;
 
-        assert!(matches!(failed, ErrorKind::Privacy(_)), "{failed:?}");
+        assert!(
+            matches!(failed, ErrorKind::Source(SourceError::Privacy(_))),
+            "{failed:?}"
+        );
         assert!(
             failed.to_string().starts_with("server initialisation failed: NER"),
             "a shared model failure names no source: {failed}"

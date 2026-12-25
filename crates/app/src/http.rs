@@ -259,7 +259,8 @@ mod tests {
             ssh: None,
         };
         let process = Process::new([]).expect("process builds");
-        let (mounts, _, _) = crate::sources::build(&process, &[source]).await.expect("source builds");
+        let (mounts, _, _) =
+            crate::sources::split(crate::sources::build(&process, &[source]).await.expect("source builds"));
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, extensions, &cancel)

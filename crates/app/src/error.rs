@@ -1,4 +1,4 @@
-//! Why [`crate::App`] failed to start or serve, and why a source failed to build.
+//! Why [`crate::App`] failed to start or serve, and why the sources failed to build.
 
 use dbmcp_config::LoadError;
 
@@ -28,12 +28,9 @@ pub(crate) enum ErrorKind {
     #[error("hot reload task terminated abnormally")]
     Reload,
 
-    /// A source's SSH tunnel failed to start; `id` is set beside other sources.
-    #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
-    Ssh {
-        id: Option<Box<str>>,
-        error: Box<dbmcp_ssh::SshError>,
-    },
+    /// A source failed to build; its cause shows in the message, not `source()`.
+    #[error("server initialisation failed: {0}")]
+    Source(SourceError),
 
     /// An extension refused its sections (`invalid settings`) or its `init`
     /// (`extension`); `problems` are value-free, and `transport` and the load
@@ -49,22 +46,15 @@ pub(crate) enum ErrorKind {
     /// The build's storage failed its first load; the reason is value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
-
-    /// Privacy failed to initialise (NER model load or random key).
-    #[error("server initialisation failed: {0}")]
-    Privacy(dbmcp_policy::RedactorInitError),
 }
 
 impl From<SourceError> for ErrorKind {
     fn from(error: SourceError) -> Self {
-        match error {
-            SourceError::Ssh { id, error } => Self::Ssh { id, error },
-            SourceError::Privacy(error) => Self::Privacy(error),
-        }
+        Self::Source(error)
     }
 }
 
-/// Why a source could not be built.
+/// Why the sources could not be built.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SourceError {
     /// Its SSH tunnel failed to start; `id` is set beside other sources.
@@ -74,7 +64,7 @@ pub(crate) enum SourceError {
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// Its privacy failed to build.
+    /// Privacy failed to initialise (NER model load or random key).
     #[error(transparent)]
     Privacy(dbmcp_policy::RedactorInitError),
 }
@@ -134,18 +124,15 @@ mod tests {
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
             ErrorKind::Task,
-        ] {
-            assert_cause_shown_once(&kind);
-        }
-        for error in [
-            SourceError::Ssh {
+            ErrorKind::from(SourceError::Ssh {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-            },
-            SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
+            }),
+            ErrorKind::from(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(
+                "model".into(),
+            ))),
         ] {
-            assert_cause_shown_once(&error);
-            assert_cause_shown_once(&ErrorKind::from(error));
+            assert_cause_shown_once(&kind);
         }
     }
 
