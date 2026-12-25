@@ -11,6 +11,7 @@ use tracing::warn;
 use crate::answer::{self, Answer};
 use crate::error::{ErrorKind, Failure};
 use crate::extension::{self, Extension, Plugged};
+use crate::panic;
 use crate::reload::{Start, Watched};
 use crate::storage::Storage;
 use crate::{lifecycle, logging};
@@ -88,11 +89,13 @@ impl App {
     /// Runs the process until shutdown; call it from a synchronous `main`.
     ///
     /// It reports a failure itself (stderr, stdio handshake), so only the exit code is left.
+    /// A panic is reported by its location only: its message may quote values.
     ///
     /// # Panics
     ///
     /// Panics if the Tokio runtime cannot be built.
     pub fn run(self) -> ExitCode {
+        panic::install();
         let options = match dbmcp_cli::parse(self.name, self.version, self.description) {
             Ok(Some(options)) => options,
             Ok(None) => return ExitCode::SUCCESS,
