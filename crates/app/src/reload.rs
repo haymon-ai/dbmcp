@@ -119,18 +119,28 @@ impl Reloader {
 
     /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
+    /// A changed file is reloaded once two checks in a row read it the same:
+    /// a file still being written is not applied half done.
+    ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut pending: Option<Watched> = None;
         loop {
             let storage = &mut self.start.storage;
             let fetch = tokio::select! {
                 () = stop.cancelled() => return self,
                 _ = ticks.tick() => {
                     let Some(seen) = self.start.watched.changed() else {
+                        pending = None;
                         continue;
                     };
+                    if pending.as_ref() != Some(&seen) {
+                        pending = Some(seen);
+                        continue;
+                    }
+                    pending = None;
                     self.start.watched = seen;
                     false
                 }
@@ -888,6 +898,28 @@ mod tests {
             .await
             .expect("the watch stops at once")
             .expect("the watch ends cleanly");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_still_being_written_is_not_reloaded() {
+        let full = sqlite(&["sales", "crm", "hr"]);
+        let Fixture { dir, server, reloader } = Fixture::start(&full).await;
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::time::sleep(INTERVAL / 2).await;
+
+        let path = dir.path().join("dbmcp.yaml");
+        std::fs::write(&path, sqlite(&["sales", "crm"])).expect("write the first part");
+        tokio::time::sleep(INTERVAL).await;
+        assert!(
+            tools(&server).await.contains(&"hr_read".to_owned()),
+            "a tick between two writes applies nothing"
+        );
+
+        std::fs::write(&path, &full).expect("write the rest");
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert!(tools(&server).await.contains(&"hr_read".to_owned()));
+        stop.cancel();
     }
 
     #[tokio::test(start_paused = true)]
