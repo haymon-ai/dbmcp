@@ -126,10 +126,10 @@ impl std::fmt::Debug for ErrorContext {
     }
 }
 
-/// The part of an MCP tool shared by every argument type.
+/// The part of an MCP tool on source `S` shared by every argument type.
 ///
 /// [`ToolExecution`] adds the call arguments and the invocation.
-pub trait ToolDefinition: 'static {
+pub trait ToolDefinition<S: Source>: 'static {
     /// Structured result.
     type Output: Serialize + JsonSchema + 'static;
     /// Tool error, reported in-band.
@@ -154,7 +154,7 @@ pub trait ToolDefinition: 'static {
 /// Tool invocation on `S` with call arguments `P`.
 ///
 /// A tool implements it once per argument type it accepts.
-pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'static>: ToolDefinition {
+pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'static>: ToolDefinition<S> {
     /// Runs the tool on `source`.
     fn invoke(source: &S, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
 }
@@ -522,7 +522,7 @@ mod tests {
 
     struct FailingTool;
 
-    impl ToolDefinition for FailingTool {
+    impl<S: Source> ToolDefinition<S> for FailingTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -552,7 +552,7 @@ mod tests {
     /// Tool returning a row note that reads like an instruction.
     struct RowsTool;
 
-    impl ToolDefinition for RowsTool {
+    impl<S: Source> ToolDefinition<S> for RowsTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -598,7 +598,7 @@ mod tests {
     /// Tool taking `database` only when unpinned.
     struct ScopedTool;
 
-    impl ToolDefinition for ScopedTool {
+    impl<S: Source> ToolDefinition<S> for ScopedTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -751,7 +751,7 @@ mod tests {
 
     struct UnserializableTool;
 
-    impl ToolDefinition for UnserializableTool {
+    impl<S: Source> ToolDefinition<S> for UnserializableTool {
         type Output = Unserializable;
         type Error = ErrorData;
 
@@ -827,7 +827,7 @@ mod tests {
     /// Tool whose description depends on the mode.
     struct ModalTool;
 
-    impl ToolDefinition for ModalTool {
+    impl<S: Source> ToolDefinition<S> for ModalTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -957,7 +957,7 @@ mod tests {
     /// Tool panicking with a message that quotes a value.
     struct PanickingTool;
 
-    impl ToolDefinition for PanickingTool {
+    impl<S: Source> ToolDefinition<S> for PanickingTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -986,7 +986,7 @@ mod tests {
 
     struct OfflineTool;
 
-    impl ToolDefinition for OfflineTool {
+    impl<S: Source> ToolDefinition<S> for OfflineTool {
         type Output = Response;
         type Error = ErrorData;
 
@@ -1034,7 +1034,7 @@ mod tests {
     /// Tool refused at the `wildcard` gate.
     struct RefusedTool;
 
-    impl ToolDefinition for RefusedTool {
+    impl<S: Source> ToolDefinition<S> for RefusedTool {
         type Output = Response;
         type Error = ErrorData;
 

@@ -1,12 +1,12 @@
 //! MCP tools and server instructions for [`SqliteSource`].
 
+use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ExplainRequest, ObjectsRequest};
 
 #[derive(TemplateSimple)]
@@ -47,7 +47,6 @@ mod tests {
     use std::sync::Arc;
 
     use dbmcp_backend::testing;
-    use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_types::database;
 
@@ -72,15 +71,7 @@ mod tests {
     #[test]
     fn a_prefix_reaches_every_sibling_tool_name() {
         for mode in testing::modes().filter(|mode| mode.pinned) {
-            testing::assert_prefix_reaches_siblings(
-                mode,
-                [
-                    ObjectsTool::description,
-                    ReadTool::description,
-                    ExplainTool::description,
-                    WriteTool::description,
-                ],
-            );
+            testing::assert_prefix_reaches_siblings::<SqliteSource>(mode);
         }
     }
 }

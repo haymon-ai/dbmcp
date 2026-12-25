@@ -762,7 +762,7 @@ mod tests {
     /// Returns its argument.
     struct Echo;
 
-    impl ToolDefinition for Echo {
+    impl ToolDefinition<Fixture> for Echo {
         type Output = Response;
         type Error = ErrorData;
 

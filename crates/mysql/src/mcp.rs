@@ -1,5 +1,6 @@
 //! MCP tools and server instructions for [`MysqlSource`].
 
+use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
@@ -8,7 +9,6 @@ use dbmcp_source::types::{
 use sailfish::TemplateSimple;
 
 use crate::MysqlSource;
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
 #[derive(TemplateSimple)]
@@ -59,7 +59,6 @@ mod tests {
     use std::sync::Arc;
 
     use dbmcp_backend::testing;
-    use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_types::database;
 
@@ -83,15 +82,7 @@ mod tests {
     #[test]
     fn a_prefix_reaches_every_sibling_tool_name() {
         for mode in testing::modes() {
-            testing::assert_prefix_reaches_siblings(
-                mode,
-                [
-                    ObjectsTool::description,
-                    ReadTool::description,
-                    ExplainTool::description,
-                    WriteTool::description,
-                ],
-            );
+            testing::assert_prefix_reaches_siblings::<MysqlSource>(mode);
         }
     }
 }
