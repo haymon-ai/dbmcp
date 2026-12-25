@@ -27,13 +27,10 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// # Cancel safety
     ///
     /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops
-    /// the future whenever another event wins. After a periodic config file
-    /// check it calls `changed` again; after a stop it never does. No future
-    /// is polled while a reload runs either, which can outlast a check
-    /// interval. Keep what has been seen in `self`, not in the future, so a
-    /// change that happened while no future was polled still resolves the
-    /// next one; a future that only resolves after sleeping or long-polling
-    /// longer than the check interval never resolves at all.
+    /// the future whenever another event wins, and may poll none for longer
+    /// than a check interval. Keep what was seen in `self`, so a change made
+    /// meanwhile resolves the next call; a future that needs longer than a
+    /// check interval to resolve never does.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 }
 
