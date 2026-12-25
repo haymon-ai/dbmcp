@@ -1,5 +1,6 @@
 //! MCP tools and server instructions for [`PostgresSource`].
 
+use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
@@ -7,9 +8,8 @@ use dbmcp_source::types::{
 };
 use sailfish::TemplateSimple;
 
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
+use crate::PostgresSource;
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
-use crate::{PostgresSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -19,7 +19,6 @@ struct Instructions {
 
 impl Features for PostgresSource {
     const BACKEND: &'static str = "PostgreSQL";
-    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
@@ -60,7 +59,6 @@ mod tests {
     use std::sync::Arc;
 
     use dbmcp_backend::testing;
-    use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_types::database;
 
@@ -84,15 +82,7 @@ mod tests {
     #[test]
     fn a_prefix_reaches_every_sibling_tool_name() {
         for mode in testing::modes() {
-            testing::assert_prefix_reaches_siblings(
-                mode,
-                [
-                    <ObjectsTool as ToolDefinition<PostgresSource>>::description,
-                    <ReadTool as ToolDefinition<PostgresSource>>::description,
-                    <ExplainTool as ToolDefinition<PostgresSource>>::description,
-                    <WriteTool as ToolDefinition<PostgresSource>>::description,
-                ],
-            );
+            testing::assert_prefix_reaches_siblings::<PostgresSource>(mode);
         }
     }
 }

@@ -3,6 +3,8 @@
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::{Mode, Timeout};
 
+use crate::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
+
 /// Every combination of the mode switches.
 pub fn modes() -> impl Iterator<Item = Mode> {
     (0..32_u8).map(|bits| Mode {
@@ -55,13 +57,24 @@ pub fn assert_texts_match_mode<S: Features>(source: &S) {
     assert!(named("`objects`"), "{mode:?}");
 }
 
-/// Asserts that the four tool descriptions name siblings only with the prefix.
+/// Asserts that `S`'s four tool descriptions name siblings only with the prefix.
 ///
 /// # Panics
 ///
 /// On any mismatch.
-pub fn assert_prefix_reaches_siblings(mode: Mode, descriptions: [fn(Mode, &str) -> String; 4]) {
-    let texts = descriptions.map(|description| description(mode, "sales_"));
+pub fn assert_prefix_reaches_siblings<S>(mode: Mode)
+where
+    S: ToolDescription<ObjectsTool>
+        + ToolDescription<ReadTool>
+        + ToolDescription<ExplainTool>
+        + ToolDescription<WriteTool>,
+{
+    let texts = [
+        <S as ToolDescription<ObjectsTool>>::description(mode, "sales_"),
+        <S as ToolDescription<ReadTool>>::description(mode, "sales_"),
+        <S as ToolDescription<ExplainTool>>::description(mode, "sales_"),
+        <S as ToolDescription<WriteTool>>::description(mode, "sales_"),
+    ];
     for text in &texts {
         for tool in ["objects", "read", "explain", "write"] {
             assert!(!text.contains(&format!("`{tool}`")), "{mode:?}: {text}");

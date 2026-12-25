@@ -1,9 +1,8 @@
-//! PROTOTYPE (throwaway): this source's side of the shared tool shapes in
-//! [`dbmcp_mcp::tool`]: one [`ToolDescription`] impl per tool marker, returning one of
-//! this crate's templates, and one `invoke` per request type, each forwarding to
-//! [`operations`](crate::operations).
+//! This source's side of the shared tools in [`dbmcp_backend::tools`]: their
+//! descriptions and one `invoke` per request type.
 
-use dbmcp_mcp::{ToolDescription, ToolExecution};
+use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
+use dbmcp_mcp::ToolExecution;
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
     ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
@@ -13,21 +12,18 @@ use sailfish::TemplateSimple;
 use crate::MysqlSource;
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
-pub(crate) use dbmcp_mcp::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-
-/// Description template of the `objects` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
-pub struct ObjectsTemplate<'a> {
+struct ObjectsTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ObjectsTool> for MysqlSource {
-    type Template<'a> = ObjectsTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ObjectsTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ObjectsTemplate { mode, prefix }
+            .render_once()
+            .expect("objects description template renders")
     }
 }
 
@@ -43,19 +39,18 @@ impl ToolExecution<MysqlSource, UnpinnedObjectsRequest> for ObjectsTool {
     }
 }
 
-/// Description template of the `read` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
-pub struct ReadTemplate<'a> {
+struct ReadTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ReadTool> for MysqlSource {
-    type Template<'a> = ReadTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ReadTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ReadTemplate { mode, prefix }
+            .render_once()
+            .expect("read description template renders")
     }
 }
 
@@ -71,19 +66,18 @@ impl ToolExecution<MysqlSource, UnpinnedReadRequest> for ReadTool {
     }
 }
 
-/// Description template of the `write` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]
-pub struct WriteTemplate<'a> {
+struct WriteTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<WriteTool> for MysqlSource {
-    type Template<'a> = WriteTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> WriteTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         WriteTemplate { mode, prefix }
+            .render_once()
+            .expect("write description template renders")
     }
 }
 
@@ -99,19 +93,18 @@ impl ToolExecution<MysqlSource, UnpinnedWriteRequest> for WriteTool {
     }
 }
 
-/// Description template of the `explain` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
-pub struct ExplainTemplate<'a> {
+struct ExplainTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ExplainTool> for MysqlSource {
-    type Template<'a> = ExplainTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ExplainTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ExplainTemplate { mode, prefix }
+            .render_once()
+            .expect("explain description template renders")
     }
 }
 

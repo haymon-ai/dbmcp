@@ -6,14 +6,6 @@
 //! [`Features::tools`] with [`ToolManager::register`], naming the mode and
 //! the argument type for that mode itself.
 //!
-//! PROTOTYPE: the four dbmcp tools every source shares ([`ObjectsTool`],
-//! [`ReadTool`], [`WriteTool`], [`ExplainTool`]) live here too. Each has one
-//! blanket [`ToolDefinition`] impl with its name, title, annotations and
-//! output; its error is the source's [`Features::Error`], and its
-//! description is the template the source returns from
-//! [`ToolDescription::template`]. The source implements [`ToolExecution`]
-//! once per argument type.
-//!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
 //! caller sees the message (e.g. a database error) and can self-correct. The
@@ -38,7 +30,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dbmcp_source::types::{ExplainResponse, ListObjectsResponse, ReadResponse, WriteResponse};
 use dbmcp_source::{Mode, Source};
 use futures_util::FutureExt as _;
 use rmcp::ErrorData;
@@ -47,7 +38,6 @@ use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool, ToolAnnotations};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
-use sailfish::TemplateSimple;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -139,10 +129,6 @@ impl std::fmt::Debug for ErrorContext {
 /// The part of an MCP tool on source `S` shared by every argument type.
 ///
 /// [`ToolExecution`] adds the call arguments and the invocation.
-///
-/// PROTOTYPE: generic over `S`, so a tool's shared items can live in one
-/// crate (a blanket impl over every `S`) and its description in the
-/// source's crate.
 pub trait ToolDefinition<S: Source>: 'static {
     /// Structured result.
     type Output: Serialize + JsonSchema + 'static;
@@ -171,16 +157,6 @@ pub trait ToolDefinition<S: Source>: 'static {
 pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'static>: ToolDefinition<S> {
     /// Runs the tool on `source`.
     fn invoke(source: &S, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
-}
-
-/// A source's description of tool `T`, as a template that the shared
-/// `ToolDefinition` impl renders.
-pub trait ToolDescription<T> {
-    /// The description template, borrowing the sibling-tool prefix.
-    type Template<'a>: TemplateSimple;
-
-    /// The template for `mode`; sibling tools are named `{prefix}{name}`.
-    fn template(mode: Mode, prefix: &str) -> Self::Template<'_>;
 }
 
 /// The tools of one source.
@@ -290,9 +266,6 @@ pub trait Features: Source + Sized {
     /// The database product, as the model reads it, e.g. `PostgreSQL`.
     const BACKEND: &'static str;
 
-    /// Error this source's tools return, reported in-band.
-    type Error: Into<ErrorData> + 'static;
-
     /// Registers the tools this source offers in its mode onto `tools`.
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self>;
 
@@ -302,136 +275,6 @@ pub trait Features: Source + Sized {
     /// The mode this source's tools and instructions are built for.
     fn mode(&self) -> Mode;
 }
-
-/// Marker type for the `objects` MCP tool.
-#[derive(Debug)]
-pub struct ObjectsTool;
-/// Marker type for the `read` MCP tool.
-#[derive(Debug)]
-pub struct ReadTool;
-/// Marker type for the `write` MCP tool.
-#[derive(Debug)]
-pub struct WriteTool;
-/// Marker type for the `explain` MCP tool.
-#[derive(Debug)]
-pub struct ExplainTool;
-
-fn reading() -> ToolAnnotations {
-    ToolAnnotations::new()
-        .read_only(true)
-        .destructive(false)
-        .idempotent(true)
-        .open_world(false)
-}
-
-impl<S: Features + ToolDescription<ObjectsTool>> ToolDefinition<S> for ObjectsTool {
-    type Output = ListObjectsResponse;
-    type Error = S::Error;
-
-    fn name() -> &'static str {
-        "objects"
-    }
-
-    fn title() -> &'static str {
-        "Objects"
-    }
-
-    fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("objects description template renders")
-    }
-
-    fn annotations() -> ToolAnnotations {
-        reading()
-    }
-}
-
-impl<S: Features + ToolDescription<ReadTool>> ToolDefinition<S> for ReadTool {
-    type Output = ReadResponse;
-    type Error = S::Error;
-
-    fn name() -> &'static str {
-        "read"
-    }
-
-    fn title() -> &'static str {
-        "Read"
-    }
-
-    fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("read description template renders")
-    }
-
-    fn annotations() -> ToolAnnotations {
-        reading()
-    }
-}
-
-impl<S: Features + ToolDescription<WriteTool>> ToolDefinition<S> for WriteTool {
-    type Output = WriteResponse;
-    type Error = S::Error;
-
-    fn name() -> &'static str {
-        "write"
-    }
-
-    fn title() -> &'static str {
-        "Write"
-    }
-
-    fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("write description template renders")
-    }
-
-    fn annotations() -> ToolAnnotations {
-        ToolAnnotations::new()
-            .read_only(false)
-            .destructive(true)
-            .idempotent(false)
-            .open_world(false)
-    }
-}
-
-impl<S: Features + ToolDescription<ExplainTool>> ToolDefinition<S> for ExplainTool {
-    type Output = ExplainResponse;
-    type Error = S::Error;
-
-    fn name() -> &'static str {
-        "explain"
-    }
-
-    fn title() -> &'static str {
-        "Explain"
-    }
-
-    fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("explain description template renders")
-    }
-
-    fn annotations() -> ToolAnnotations {
-        reading()
-    }
-}
-
-// PROTOTYPE NOTE: why the `ToolExecution` impls of the shared tools stay in
-// each source crate.
-//
-// Two blanket impls keyed on associated request types conflict (E0119):
-// rustc cannot prove that `S::Objects` and `S::UnpinnedObjects` differ.
-// One blanket impl per tool does work, with a `Scoped` trait on every
-// request type (`fn split(self) -> (Base, Option<String>)`) and a `Backend`
-// trait that each source implements. That variant was tried and rejected:
-// it adds two traits and an always-`None` `database` on SQLite, and saves no
-// lines. The source crates therefore keep one short forwarding impl per
-// request type, which the orphan rule allows because the source type is
-// local: `impl ToolExecution<MysqlSource, ReadRequest> for ReadTool`.
 
 /// Wraps each text block of `result` in an untrusted-data envelope.
 ///

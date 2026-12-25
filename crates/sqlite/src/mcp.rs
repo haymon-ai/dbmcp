@@ -1,13 +1,13 @@
 //! MCP tools and server instructions for [`SqliteSource`].
 
+use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
 use dbmcp_mcp::{Features, ToolManager};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
 
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
+use crate::SqliteSource;
 use crate::types::{ExplainRequest, ObjectsRequest};
-use crate::{SqliteSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -17,7 +17,6 @@ struct Instructions {
 
 impl Features for SqliteSource {
     const BACKEND: &'static str = "SQLite";
-    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
@@ -48,7 +47,6 @@ mod tests {
     use std::sync::Arc;
 
     use dbmcp_backend::testing;
-    use dbmcp_mcp::ToolDefinition;
     use dbmcp_policy::Privacy;
     use dbmcp_types::database;
 
@@ -73,15 +71,7 @@ mod tests {
     #[test]
     fn a_prefix_reaches_every_sibling_tool_name() {
         for mode in testing::modes().filter(|mode| mode.pinned) {
-            testing::assert_prefix_reaches_siblings(
-                mode,
-                [
-                    <ObjectsTool as ToolDefinition<SqliteSource>>::description,
-                    <ReadTool as ToolDefinition<SqliteSource>>::description,
-                    <ExplainTool as ToolDefinition<SqliteSource>>::description,
-                    <WriteTool as ToolDefinition<SqliteSource>>::description,
-                ],
-            );
+            testing::assert_prefix_reaches_siblings::<SqliteSource>(mode);
         }
     }
 }
