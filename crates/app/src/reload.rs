@@ -1479,17 +1479,9 @@ mod tests {
         stop.cancel();
     }
 
-    /// Storage that never changes, counting dropped `changed` futures.
+    /// Storage that never changes, counting its `changed` calls.
     #[derive(Debug, Default)]
     struct Pending(Arc<AtomicUsize>);
-
-    struct DropCount(Arc<AtomicUsize>);
-
-    impl Drop for DropCount {
-        fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
 
     impl Storage for Pending {
         fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
@@ -1497,31 +1489,28 @@ mod tests {
         }
 
         fn changed(&mut self) -> BoxFuture<'_, bool> {
-            let dropped = DropCount(Arc::clone(&self.0));
-            Box::pin(async move {
-                let _dropped = dropped;
-                std::future::pending().await
-            })
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(std::future::pending())
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_file_check_drops_the_storage_change_future_and_calls_it_again() {
+    async fn a_file_check_calls_the_storage_change_again() {
         let Fixture {
             dir: _dir,
             server: _server,
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let storage = Pending::default();
-        let drops = Arc::clone(&storage.0);
+        let calls = Arc::clone(&storage.0);
         reloader.start.storage = Some(Box::new(storage));
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
 
         tick(INTERVAL * 3).await;
 
-        let drops = drops.load(Ordering::Relaxed);
-        assert!(drops >= 2, "dropped and called again after each check, got {drops}");
+        let calls = calls.load(Ordering::Relaxed);
+        assert!(calls >= 2, "called again after each check, got {calls}");
         stop.cancel();
     }
 

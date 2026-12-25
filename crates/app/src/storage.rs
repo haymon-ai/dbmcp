@@ -24,13 +24,8 @@ pub trait Storage: Debug + Send + Sync + 'static {
 
     /// Resolves when the stored YAML may have changed; `false` once it never will again.
     ///
-    /// # Cancel safety
-    ///
-    /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops
-    /// the future whenever another event wins, and may poll none for longer
-    /// than a check interval. Keep what was seen in `self`, so a change made
-    /// meanwhile resolves the next call; a future that needs longer than a
-    /// check interval to resolve never does.
+    /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops the
+    /// future at every file check, so keep what was seen in `self`.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 }
 
