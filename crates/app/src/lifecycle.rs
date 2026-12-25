@@ -121,7 +121,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
 
 /// Answers the handshake with a failed start beside the telemetry close.
 ///
-/// The client gets the error without waiting for the export.
+/// The client gets the error without waiting for the export. A panicked
+/// answer counts as answered too: the stderr line comes first, and a second
+/// try from [`App::run`] could only write it again.
 async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), Failure> {
     let answer = Answer::new(&error, Some(config));
     let respond = async move {
