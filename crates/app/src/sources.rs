@@ -23,7 +23,7 @@ use crate::error::SourceError;
 ///
 /// # Errors
 ///
-/// Returns [`SourceError::Privacy`] if privacy cannot be built, or [`SourceError::Ssh`] if an SSH tunnel cannot start.
+/// Returns a [`SourceError`] if privacy or an SSH tunnel cannot be built.
 pub(crate) async fn build(
     process: &Process,
     configured: &[Source],
@@ -51,7 +51,7 @@ pub(crate) async fn build(
 ///
 /// # Errors
 ///
-/// Returns [`SourceError::Privacy`] if privacy cannot be built, or [`SourceError::Ssh`] if the SSH tunnel cannot start.
+/// Returns a [`SourceError`] if privacy or an SSH tunnel cannot be built.
 pub(crate) async fn source(
     process: &Process,
     configured: &Source,

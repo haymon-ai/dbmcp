@@ -134,11 +134,6 @@ mod tests {
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
             ErrorKind::Task,
-            ErrorKind::Ssh {
-                id: Some("sales".into()),
-                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-            },
-            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
             assert_cause_shown_once(&kind);
         }
@@ -150,6 +145,7 @@ mod tests {
             SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
             assert_cause_shown_once(&error);
+            assert_cause_shown_once(&ErrorKind::from(error));
         }
     }
 
