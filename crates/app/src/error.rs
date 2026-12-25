@@ -23,6 +23,11 @@ pub(crate) enum ErrorKind {
     #[error("stdio server task terminated abnormally")]
     Task,
 
+    /// The hot reload task panicked while serving; its `JoinError` is
+    /// dropped, since a panic payload may quote values.
+    #[error("hot reload task terminated abnormally")]
+    Reload,
+
     /// A source's SSH tunnel failed to start; `id` is set beside other sources.
     #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
     Ssh {
