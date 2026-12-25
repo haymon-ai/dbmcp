@@ -2,11 +2,13 @@
 
 use std::fmt;
 use std::ops::ControlFlow;
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
+use futures_util::FutureExt as _;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, Implementation, InitializeRequestParams, InitializeResult,
@@ -21,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::observer::CallObserver;
-use crate::tool::{ErrorContext, Features, Routed, ToolManager};
+use crate::tool::{ErrorContext, Features, PANICKED, Routed, ToolManager};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -323,6 +325,8 @@ impl ServerHandler for Server {
         Ok(result)
     }
 
+    /// Routes the call to its source; a panic outside the tool (such as in
+    /// the observer) answers a value-free internal error and is not observed.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -343,7 +347,10 @@ impl ServerHandler for Server {
             observer: Arc::clone(&self.observer),
             source: Arc::clone(&route.id),
         });
-        route.source.call(request, context).await
+        AssertUnwindSafe(route.source.call(request, context))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))
     }
 
     /// Lists every mounted source's tools without cache hints.
@@ -664,6 +671,8 @@ mod tests {
         meet: Option<Arc<tokio::sync::Barrier>>,
         /// Signal `echo` waits on before it returns.
         gate: Option<Arc<tokio::sync::Notify>>,
+        /// Whether `echo` panics with its text.
+        panics: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
@@ -698,6 +707,7 @@ mod tests {
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
+                panics: false,
                 dropped: Probe::default(),
             }
         }
@@ -778,6 +788,7 @@ mod tests {
             if let Some(gate) = &fixture.gate {
                 gate.notified().await;
             }
+            assert!(!fixture.panics, "{}", request.text);
             Ok(Response { echoed: request.text })
         }
     }
@@ -1181,6 +1192,58 @@ mod tests {
             [("default".to_owned(), "echo")]
         );
         assert_eq!(recorder.handshakes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_tool_answers_a_value_free_error_and_is_observed() {
+        let recorder = Recorder::default();
+        let panicking = Fixture {
+            panics: true,
+            ..Fixture::default()
+        };
+        let server = Server::new(info(), recorder.clone(), vec![Mount::new("default", panicking)]);
+        let (context, _running) = request();
+
+        let called = server
+            .call_tool(echo("jane@doe.com"), context)
+            .await
+            .expect("an answer");
+
+        let CallToolResponse::Complete(result) = called else {
+            panic!("a completed call");
+        };
+        assert_eq!(result.is_error, Some(true));
+        let reply = serde_json::to_string(&result.content).expect("serializes");
+        assert!(reply.contains(PANICKED), "{reply}");
+        assert!(!reply.contains("jane@doe.com"), "{reply}");
+        assert_eq!(
+            *recorder.calls.lock().expect("recorder lock"),
+            [("default".to_owned(), "echo")]
+        );
+    }
+
+    /// Observer that panics on every call.
+    struct Panicking;
+
+    impl CallObserver for Panicking {
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            panic!("{}", record.source);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panic_outside_the_tool_answers_a_value_free_internal_error() {
+        let server = Server::new(info(), Panicking, vec![Mount::new("default", Fixture::default())]);
+        let (context, _running) = request();
+
+        let error = server
+            .call_tool(echo("jane@doe.com"), context)
+            .await
+            .expect_err("an error");
+
+        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+        assert_eq!(error.message, PANICKED);
+        assert_eq!(error.data, None);
     }
 
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {

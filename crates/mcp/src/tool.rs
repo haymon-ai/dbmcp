@@ -25,11 +25,13 @@
 //! [`CallObserver`], naming the source it was routed to; an error's
 //! value-free `kind` marker classifies it but never reaches the client.
 
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
 use dbmcp_source::{Mode, Source};
+use futures_util::FutureExt as _;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
@@ -306,6 +308,9 @@ fn envelope(data: &str) -> String {
 /// Message of a call cancelled before it finished.
 const CANCELLED: &str = "tool call cancelled";
 
+/// Message of a call that panicked.
+pub(crate) const PANICKED: &str = "internal error";
+
 /// Boxed future of a routed tool call.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
@@ -316,7 +321,8 @@ type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorDa
 /// error, including an output serialization failure, becomes an `isError`
 /// result carrying only the message. A cancelled call (client cancellation or the session
 /// ending, as at shutdown) drops the tool's future at once, releasing its
-/// connection, and becomes an `isError` result too.
+/// connection, and becomes an `isError` result too, as does a panicking tool
+/// ([`PANICKED`]; its payload may quote values and is dropped unread).
 fn invoke<S, T, P>(source: &S, arguments: JsonObject, part: CallPart) -> ToolFuture<'_>
 where
     S: Source,
@@ -330,7 +336,16 @@ where
         let (outcome, gate, result) = match parse_json_object::<P>(arguments) {
             Ok(params) => {
                 let (outcome, gate, mut result) =
-                    call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel).await;
+                    AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
+                        .catch_unwind()
+                        .await
+                        .unwrap_or_else(|_| {
+                            (
+                                Outcome::ToolError,
+                                None,
+                                CallToolResult::error(vec![ContentBlock::text(PANICKED)]),
+                            )
+                        });
                 if outcome == Outcome::Ok && part.routed.is_some() {
                     output = Some(measure(&result));
                 }
@@ -939,6 +954,36 @@ mod tests {
         marked_error(message.to_owned(), Some(kind), None)
     }
 
+    /// Tool panicking with a message that quotes a value.
+    struct PanickingTool;
+
+    impl ToolDefinition for PanickingTool {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "panicking"
+        }
+
+        fn title() -> &'static str {
+            "Panicking"
+        }
+
+        fn description(_: Mode, _: &str) -> String {
+            "Panics.".into()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new()
+        }
+    }
+
+    impl<S: Source> ToolExecution<S, Request> for PanickingTool {
+        async fn invoke(_: &S, _: Request) -> Result<Response, ErrorData> {
+            panic!("{ERROR}");
+        }
+    }
+
     struct OfflineTool;
 
     impl ToolDefinition for OfflineTool {
@@ -1248,6 +1293,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_panicking_tool_becomes_a_value_free_is_error_result() {
+        let source = TestSource::new(false);
+        let output =
+            invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+
+        assert_eq!(error_text(&output), PANICKED);
+    }
+
+    #[tokio::test]
     async fn is_error_results_carry_no_kind() {
         let source = TestSource::new(false);
         let output = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
@@ -1291,6 +1345,7 @@ mod tests {
         let _ = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), part()).await;
         let _ = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), part()).await;
         let _ = invoke::<TestSource, RowsTool, Request>(&source, malformed(), part()).await;
+        let _ = invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), part()).await;
 
         let chars = serde_json::json!({ "note": NOTE }).to_string().chars().count();
         assert_eq!(
@@ -1300,6 +1355,7 @@ mod tests {
                 ("refused", Outcome::Refused, Some("wildcard".to_owned()), None, false),
                 ("offline", Outcome::Connection, None, None, false),
                 ("rows", Outcome::Invalid, None, None, false),
+                ("panicking", Outcome::ToolError, None, None, false),
             ]
         );
     }
