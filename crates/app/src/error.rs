@@ -18,8 +18,10 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Config(#[from] LoadError),
 
-    #[error("stdio server task terminated abnormally: {0}")]
-    Task(tokio::task::JoinError),
+    /// The stdio server task panicked or was cancelled; its `JoinError` is
+    /// dropped, since a panic payload may quote values.
+    #[error("stdio server task terminated abnormally")]
+    Task,
 
     /// A source's SSH tunnel failed to start; `id` is set beside other sources.
     #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
@@ -99,17 +101,12 @@ mod tests {
     fn each_failure_shows_its_cause_once() {
         let io = || std::io::Error::other("disk on fire");
         let closed = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
-        let panicked = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("runtime builds")
-            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
-            .expect_err("the task panics");
         for kind in [
             ErrorKind::Transport(Box::new(closed)),
             ErrorKind::Bind(io()),
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
-            ErrorKind::Task(panicked),
+            ErrorKind::Task,
             ErrorKind::Ssh {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),

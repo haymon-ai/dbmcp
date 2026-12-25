@@ -147,7 +147,7 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
         Some(ErrorKind::Transport(_)) => ExitReason::Transport,
         Some(
             ErrorKind::Io(_)
-            | ErrorKind::Task(_)
+            | ErrorKind::Task
             | ErrorKind::Config(_)
             | ErrorKind::Extension { .. }
             | ErrorKind::Storage(_),
@@ -184,14 +184,9 @@ mod tests {
             ..dbmcp_config::LoadOptions::default()
         })
         .expect_err("missing config file");
-        let panicked = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("runtime builds")
-            .block_on(async { tokio::spawn(async { panic!("server task panics") }).await })
-            .expect_err("the task panics");
         let cases = [
             (Ok(()), ExitReason::Stopped),
-            (Err(ErrorKind::Task(panicked)), ExitReason::Other),
+            (Err(ErrorKind::Task), ExitReason::Other),
             (
                 Err(ErrorKind::Ssh {
                     id: None,

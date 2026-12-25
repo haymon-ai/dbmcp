@@ -265,4 +265,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# Unwind: the redactor's `catch_unwind` fails one call closed instead of
+# aborting every session.
+panic = "unwind"

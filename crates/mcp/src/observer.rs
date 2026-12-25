@@ -7,8 +7,8 @@ use crate::outcome::Outcome;
 /// Observes every routed tool call and client handshake of a [`Server`](crate::Server).
 pub trait CallObserver: Send + Sync + 'static {
     /// Called once per tool call, inside the call before its result is
-    /// returned. Must not block: queue and return. Must not panic: release
-    /// builds abort, and the call's result is lost.
+    /// returned. Must not block: queue and return. Must not panic: the
+    /// call's result is lost.
     fn on_call(&self, record: &CallRecord<'_>);
 
     /// Called when a client finishes its handshake. Must not block or panic.

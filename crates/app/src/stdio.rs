@@ -30,7 +30,7 @@ pub(crate) async fn serve<H: ServerHandler>(server: H, signal: impl Future<Outpu
     // service via `RunningService`'s `Drop`.
     tokio::select! {
         res = running.waiting() => {
-            res.map_err(ErrorKind::Task)?;
+            res.map_err(|_| ErrorKind::Task)?;
         }
         () = signal => {}
     }

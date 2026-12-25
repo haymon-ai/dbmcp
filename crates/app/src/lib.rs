@@ -8,6 +8,7 @@ mod http;
 mod lifecycle;
 mod logging;
 mod metrics;
+mod panic;
 mod probe;
 mod reload;
 mod sources;

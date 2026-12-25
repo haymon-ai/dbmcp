@@ -215,7 +215,7 @@ impl Redactor {
             let plan = plan.cloned();
             cells = tokio::task::spawn_blocking(move || redactor.apply_cells(&mut cells, plan.as_ref()).map(|_| cells))
                 .await
-                .map_err(|e| RedactionError::Internal(format!("redaction task panicked: {e}")))??;
+                .map_err(|_| RedactionError::Internal("redaction task panicked".into()))??;
         } else {
             self.apply_cells(&mut cells, plan)?;
         }

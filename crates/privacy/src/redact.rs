@@ -371,7 +371,7 @@ impl Redactor {
             let redactor = self.clone();
             tokio::task::spawn_blocking(move || redactor.apply(&mut rows).map(|_| rows))
                 .await
-                .map_err(|e| RedactionError::Internal(format!("redaction task panicked: {e}")))?
+                .map_err(|_| RedactionError::Internal("redaction task panicked".into()))?
         } else {
             self.apply(&mut rows)?;
             Ok(rows)
@@ -413,7 +413,7 @@ impl Redactor {
             let (redactor, text) = (self.clone(), text.to_owned());
             tokio::task::spawn_blocking(move || redactor.redact_text(&text))
                 .await
-                .map_err(|e| RedactionError::Internal(format!("redaction task panicked: {e}")))?
+                .map_err(|_| RedactionError::Internal("redaction task panicked".into()))?
         } else {
             self.redact_text(text)
         }
