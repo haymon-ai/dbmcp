@@ -39,6 +39,10 @@ pub(crate) enum ErrorKind {
         warnings: Vec<String>,
     },
 
+    /// The build's storage failed its first load; the reason is value-free.
+    #[error("config storage failed: {0}")]
+    Storage(String),
+
     /// Privacy failed to initialise (NER model load or random key).
     #[error("server initialisation failed: {0}")]
     Privacy(dbmcp_policy::RedactorInitError),

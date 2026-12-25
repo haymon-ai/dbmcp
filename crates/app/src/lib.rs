@@ -12,6 +12,8 @@ mod probe;
 mod reload;
 mod sources;
 mod stdio;
+mod storage;
 
 pub use app::{App, AppBuilder};
 pub use extension::{Extension, ExtensionInit};
+pub use storage::{BoxFuture, Storage};

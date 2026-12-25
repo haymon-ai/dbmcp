@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_ssh::TunnelHandle;
@@ -22,6 +22,7 @@ use tracing::{info, warn};
 use crate::error::{ErrorKind, named};
 use crate::metrics::Metrics;
 use crate::sources;
+use crate::storage::Storage;
 
 /// How often [`Reloader::watch`] reads the config and env files.
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -34,8 +35,8 @@ pub(crate) struct Start {
     pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
-    /// Each send reloads.
-    pub(crate) documents: Option<watch::Receiver<Vec<Document>>>,
+    /// Each change loads it again, then reloads.
+    pub(crate) storage: Option<Box<dyn Storage>>,
 }
 
 /// Reloads the config with the start options and swaps in the sources that changed.
@@ -77,6 +78,9 @@ enum Refused {
     Privacy(RedactorInitError),
     #[error(transparent)]
     Remount(RemountError),
+    /// The build's storage failed to load; value-free.
+    #[error("config storage failed: {0}")]
+    Storage(String),
 }
 
 impl From<ErrorKind> for Refused {
@@ -113,34 +117,35 @@ impl Reloader {
         while self.closing.join_next().await.is_some() {}
     }
 
-    /// Reloads when a watched file changed, checked each [`INTERVAL`], or documents are sent, until `stop`.
+    /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            let documents = &mut self.start.documents;
-            tokio::select! {
+            let storage = &mut self.start.storage;
+            let fetch = tokio::select! {
                 () = stop.cancelled() => return self,
                 _ = ticks.tick() => {
                     let Some(seen) = self.start.watched.changed() else {
                         continue;
                     };
                     self.start.watched = seen;
+                    false
                 }
-                sent = async { documents.as_mut()?.changed().await.ok() }, if documents.is_some() => {
-                    let Some(documents) = self.start.documents.as_mut().filter(|_| sent.is_some()) else {
-                        // The build dropped its sender.
-                        self.start.documents = None;
+                changed = async { Some(storage.as_mut()?.changed().await) }, if storage.is_some() => {
+                    if changed != Some(true) {
+                        // The storage will never change again.
+                        self.start.storage = None;
                         continue;
-                    };
-                    self.start.options.documents.clone_from(&documents.borrow_and_update());
+                    }
+                    true
                 }
-            }
+            };
             let reloaded = tokio::select! {
                 () = stop.cancelled() => return self,
-                reloaded = self.reload() => reloaded,
+                reloaded = self.reload(fetch) => reloaded,
             };
             match reloaded {
                 Ok(reloaded) => info!(
@@ -154,11 +159,15 @@ impl Reloader {
         }
     }
 
-    /// Loads the config again and swaps in the changed sources, all or nothing.
+    /// Loads the config again, after the storage when `fetch`, and swaps in the
+    /// changed sources, all or nothing.
     ///
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
-    async fn reload(&mut self) -> Result<Reloaded, Refused> {
+    async fn reload(&mut self, fetch: bool) -> Result<Reloaded, Refused> {
+        if fetch && let Some(storage) = &self.start.storage {
+            self.start.options.documents = storage.load().await.map_err(Refused::Storage)?;
+        }
         let (loaded, sections) = load_with(&self.start.options, &self.start.fragments)?;
         for warning in &loaded.warnings {
             warn!("{warning}");
@@ -367,6 +376,7 @@ mod tests {
     use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, fingerprint};
     use crate::metrics::Metrics;
     use crate::sources;
+    use crate::storage::{BoxFuture, Storage};
 
     /// A running server over `dbmcp.yaml` in a temp dir, and its reloader.
     struct Fixture {
@@ -404,7 +414,7 @@ mod tests {
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 log_level: loaded.log_level,
                 sections,
-                documents: None,
+                storage: None,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
             Self { dir, server, reloader }
@@ -415,7 +425,7 @@ mod tests {
             if let Some(seen) = self.reloader.start.watched.changed() {
                 self.reloader.start.watched = seen;
             }
-            self.reloader.reload().await
+            self.reloader.reload(false).await
         }
 
         async fn tools(&self) -> Vec<String> {
@@ -881,14 +891,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn sent_documents_reload_the_unchanged_files() {
+    async fn a_storage_change_reloads_with_its_documents() {
         let Fixture {
             dir: _dir,
             server,
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let documents = watch::Sender::new(Vec::new());
-        reloader.start.documents = Some(documents.subscribe());
+        reloader.start.storage = Some(Box::new(documents.subscribe()));
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
 
@@ -903,6 +913,60 @@ mod tests {
             }
         }
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
+        stop.cancel();
+    }
+
+    /// Storage whose load fails while `None` is stored.
+    #[derive(Debug)]
+    struct Flaky(watch::Receiver<Option<Vec<Document>>>);
+
+    impl Storage for Flaky {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            let stored = self.0.borrow().clone();
+            Box::pin(async move { stored.ok_or_else(|| "store unreachable".to_owned()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async move { self.0.changed().await.is_ok() })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_storage_load_keeps_the_running_sources_until_it_loads() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(Some(Vec::new()));
+        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+        let settings = |ids: &[&str]| {
+            Some(vec![Document {
+                name: "settings".into(),
+                text: sqlite(ids),
+            }])
+        };
+        let reloaded = async |tool: &str| {
+            for _ in 0..3 {
+                tokio::time::sleep(INTERVAL).await;
+                if tools(&server).await.contains(&tool.to_owned()) {
+                    break;
+                }
+            }
+            tools(&server).await
+        };
+
+        stored.send_replace(settings(&["sales", "crm"]));
+        assert!(reloaded("crm_read").await.contains(&"crm_read".to_owned()));
+
+        stored.send_replace(None);
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert!(tools(&server).await.contains(&"crm_read".to_owned()), "kept");
+
+        stored.send_replace(settings(&["sales", "crm", "hr"]));
+        assert!(reloaded("hr_read").await.contains(&"hr_read".to_owned()));
         stop.cancel();
     }
 }

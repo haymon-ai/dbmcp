@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bon::Builder;
-use dbmcp_config::{Document, LoadOptions, load_with};
+use dbmcp_config::{LoadOptions, load_with};
 use dbmcp_types::LogLevel;
 use tokio::sync::watch;
 use tracing::warn;
@@ -13,6 +13,7 @@ use crate::answer::{self, Answer};
 use crate::error::ErrorKind;
 use crate::extension::{self, Extension, Plugged};
 use crate::reload::{Start, Watched};
+use crate::storage::Storage;
 use crate::{lifecycle, logging};
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -39,6 +40,10 @@ pub struct App {
     #[builder(start_fn)]
     pub(crate) version: &'static str,
 
+    /// YAML read after the config files; set by [`AppBuilder::storage`].
+    #[builder(field)]
+    pub(crate) storage: Option<Box<dyn Storage>>,
+
     /// In plug-in order.
     #[builder(field)]
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
@@ -48,12 +53,16 @@ pub struct App {
 
     /// For `serverInfo`.
     pub(crate) homepage: &'static str,
-
-    /// YAML read after the config files; each send reloads the config unless `hotreload` is off.
-    pub(crate) documents: Option<watch::Receiver<Vec<Document>>>,
 }
 
 impl<S: builder::State> AppBuilder<S> {
+    /// Loads YAML read after the config files from `storage`; each change
+    /// reloads the config unless `hotreload` is off.
+    pub fn storage(mut self, storage: impl Storage) -> Self {
+        self.storage = Some(Box::new(storage));
+        self
+    }
+
     /// Plugs in `extension`; call it once per extension.
     pub fn extension(mut self, extension: impl Extension) -> Self {
         self.extensions.push(extension::plug(extension));
@@ -97,16 +106,17 @@ impl App {
     }
 
     async fn start(mut self, options: &LoadOptions) -> Result<(), ErrorKind> {
-        let start = self.prepare(options)?;
+        let start = self.prepare(options).await?;
         lifecycle::serve(&self, start).await
     }
 
-    /// Loads the config, starts tracing, then checks and initialises the extensions.
-    fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
+    /// Loads the storage and the config, starts tracing, then checks and
+    /// initialises the extensions.
+    async fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let mut options = options.clone();
-        if let Some(documents) = &mut self.documents {
-            options.documents.clone_from(&documents.borrow_and_update());
+        if let Some(storage) = &self.storage {
+            options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
         let loaded = load_with(&options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
@@ -151,7 +161,7 @@ impl App {
             log_level: loaded.log_level,
             sections,
             watched,
-            documents: self.documents.take(),
+            storage: self.storage.take(),
         })
     }
 }
@@ -161,7 +171,7 @@ mod tests {
     use std::fs;
     use std::sync::Mutex;
 
-    use dbmcp_config::Configuration;
+    use dbmcp_config::{Configuration, Document};
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -169,6 +179,7 @@ mod tests {
 
     use super::*;
     use crate::ExtensionInit;
+    use crate::storage::BoxFuture;
 
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -273,18 +284,73 @@ mod tests {
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
         fs::write(&file, format!("{base}{yaml}")).expect("write config");
-        app.prepare(&LoadOptions {
+        let options = LoadOptions {
             config_files: vec![file],
             working_dir: dir.path().to_path_buf(),
             ..LoadOptions::default()
-        })
-        .map(|start| start.live)
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime builds")
+            .block_on(app.prepare(&options))
+            .map(|start| start.live)
     }
 
     fn app() -> AppBuilder<builder::SetDescription<builder::SetHomepage>> {
         App::builder("dbmcp", "0.0.0")
             .homepage("https://example.invalid")
             .description("test")
+    }
+
+    /// A storage holding `sources:` YAML for an in-memory SQLite source `id`.
+    fn stored(id: &str) -> watch::Receiver<Vec<Document>> {
+        let text = format!("sources:\n  {id}:\n    database:\n      backend: sqlite\n      name: ':memory:'\n");
+        watch::Sender::new(vec![Document {
+            name: "stored.yaml".into(),
+            text,
+        }])
+        .subscribe()
+    }
+
+    #[test]
+    fn a_storage_adds_its_documents_to_the_start_config() {
+        let mut app = app().storage(stored("crm")).build();
+
+        let live = prepare(&mut app, "").expect("the start succeeds");
+
+        let ids: Vec<_> = live.borrow().sources.iter().map(|source| source.id.clone()).collect();
+        assert_eq!(ids, ["crm"]);
+    }
+
+    /// A storage whose load always fails.
+    #[derive(Debug)]
+    struct Unreachable;
+
+    impl Storage for Unreachable {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { Err("store unreachable".to_owned()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+    }
+
+    #[test]
+    fn a_failed_storage_load_fails_the_start() {
+        let witness = Arc::new(Mutex::new(Vec::new()));
+        let mut app = app()
+            .storage(Unreachable)
+            .extension(Witness("first", Arc::clone(&witness)))
+            .build();
+
+        let error = prepare(&mut app, "").expect_err("the start fails");
+
+        assert!(
+            matches!(&error, ErrorKind::Storage(reason) if reason == "store unreachable"),
+            "{error:?}"
+        );
+        assert!(witness.lock().expect("lock").is_empty(), "no extension initialised");
     }
 
     #[test]

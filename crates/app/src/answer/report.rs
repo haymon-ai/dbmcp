@@ -38,7 +38,7 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for a config or extension failure; `None` otherwise.
+    /// Builds the report for a config, extension or storage failure; `None` otherwise.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
         match kind {
             ErrorKind::Config(error) => Some(Self {
@@ -56,6 +56,7 @@ impl Report {
                 problems: problems.clone(),
                 warnings: warnings.clone(),
             }),
+            ErrorKind::Storage(reason) => Some(Self::stated("storage", reason.clone())),
             _ => None,
         }
     }
@@ -360,6 +361,16 @@ mod tests {
         );
         assert!(
             message.contains("\nwarnings:\n  - f.yaml:2:13: auth.audience"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_storage_failure_names_the_storage() {
+        let kind = ErrorKind::Storage("store unreachable".into());
+        let message = Report::early(&kind).expect("an early failure").render(None);
+        assert!(
+            message.starts_with("dbmcp could not start: storage: store unreachable"),
             "{message}"
         );
     }
