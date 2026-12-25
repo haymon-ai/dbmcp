@@ -1,4 +1,4 @@
-//! [`App`], configured by its setters, and its entry point, [`App::run`].
+//! [`App`] and its entry point, [`App::run`].
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -27,8 +27,8 @@ use crate::{lifecycle, logging};
 ///         .run()
 /// }
 /// ```
-#[derive(Debug, Default)]
-#[must_use = "an App does nothing until `run` is called"]
+#[derive(Debug)]
+#[must_use]
 pub struct App {
     /// For `--help`, `--version` and `serverInfo`.
     pub(crate) name: &'static str,
@@ -36,13 +36,11 @@ pub struct App {
     /// For `--version` and `serverInfo`.
     pub(crate) version: &'static str,
 
-    /// For `--help` and `serverInfo`.
     pub(crate) description: Option<&'static str>,
 
-    /// For `serverInfo`.
     pub(crate) homepage: Option<&'static str>,
 
-    /// YAML read after the config files; set by [`App::storage`].
+    /// YAML read after the config files.
     pub(crate) storage: Option<Box<dyn Storage>>,
 
     /// In plug-in order.
@@ -50,12 +48,15 @@ pub struct App {
 }
 
 impl App {
-    /// Starts an app named `name` at `version`; every other value is optional.
+    /// An app named `name` at `version`.
     pub fn new(name: &'static str, version: &'static str) -> Self {
         Self {
             name,
             version,
-            ..Self::default()
+            description: None,
+            homepage: None,
+            storage: None,
+            extensions: Vec::new(),
         }
     }
 

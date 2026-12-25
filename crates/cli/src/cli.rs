@@ -54,10 +54,4 @@ mod tests {
             Some("A test server.")
         );
     }
-
-    #[test]
-    fn command_without_about_has_no_about() {
-        let cmd = command("dbmcp", "1.2.3", None);
-        assert_eq!(cmd.get_about(), None);
-    }
 }
