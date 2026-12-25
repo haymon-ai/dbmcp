@@ -158,11 +158,48 @@ impl Config {
     pub const DEFAULT_NER_THRESHOLD: f32 = 0.5;
     /// Minimum `privacy.key` length, in bytes.
     pub const MIN_KEY_BYTES: usize = 32;
+
+    /// The secret settings, set or not, in a fixed order.
+    ///
+    /// [`Debug`] hides them, so a change check hashes them beside it.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        // No `..`: a new field must be sorted here as secret or not.
+        let Self {
+            mode: _,
+            operator: _,
+            key,
+            categories: _,
+            model: _,
+            rules: _,
+        } = self;
+        [key.as_ref()].into_iter()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use secrecy::ExposeSecret;
+
     use super::*;
+
+    #[test]
+    fn the_hash_key_is_a_secret() {
+        let privacy = Config {
+            key: Some("k".repeat(32).into()),
+            ..Config::default()
+        };
+        let secrets: Vec<_> = privacy
+            .secrets()
+            .map(|secret| secret.map(ExposeSecret::expose_secret))
+            .collect();
+        assert_eq!(secrets, [Some("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk")]);
+    }
+
+    #[test]
+    fn an_unset_key_keeps_its_place() {
+        let secrets: Vec<_> = Config::default().secrets().map(|secret| secret.is_some()).collect();
+        assert_eq!(secrets, [false]);
+    }
 
     #[test]
     fn privacy_config_default_operator_is_hash() {

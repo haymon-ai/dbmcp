@@ -110,6 +110,36 @@ impl Config {
     pub const DEFAULT_MAX_CELL_CHARS: usize = 4096;
     /// Default per-response character cap for query tool rows.
     pub const DEFAULT_MAX_RESPONSE_CHARS: usize = 32_000;
+
+    /// The secret settings, set or not, in a fixed order.
+    ///
+    /// [`Debug`] hides them, so a change check hashes them beside it.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        // No `..`: a new field must be sorted here as secret or not.
+        let Self {
+            backend: _,
+            host: _,
+            port: _,
+            user: _,
+            password,
+            name: _,
+            charset: _,
+            ssl: _,
+            ssl_ca: _,
+            ssl_cert: _,
+            ssl_key: _,
+            ssl_verify_cert: _,
+            readonly: _,
+            max_pool_size: _,
+            connection_timeout: _,
+            query_timeout: _,
+            max_query_timeout: _,
+            page_size: _,
+            max_cell_chars: _,
+            max_response_chars: _,
+        } = self;
+        [password.as_ref()].into_iter()
+    }
 }
 
 impl Default for Config {
@@ -136,5 +166,31 @@ impl Default for Config {
             max_cell_chars: Self::DEFAULT_MAX_CELL_CHARS,
             max_response_chars: Self::DEFAULT_MAX_RESPONSE_CHARS,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use secrecy::ExposeSecret;
+
+    use super::*;
+
+    #[test]
+    fn a_set_password_is_a_secret() {
+        let config = Config {
+            password: Some("hunter2".into()),
+            ..Config::default()
+        };
+        let secrets: Vec<_> = config
+            .secrets()
+            .map(|secret| secret.map(ExposeSecret::expose_secret))
+            .collect();
+        assert_eq!(secrets, [Some("hunter2")]);
+    }
+
+    #[test]
+    fn an_unset_password_keeps_its_place() {
+        let secrets: Vec<_> = Config::default().secrets().map(|secret| secret.is_some()).collect();
+        assert_eq!(secrets, [false]);
     }
 }

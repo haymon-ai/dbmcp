@@ -32,6 +32,22 @@ impl Config {
     /// Default HTTP bind port.
     pub const DEFAULT_PORT: u16 = 9001;
 
+    /// The secret settings, set or not, in a fixed order.
+    ///
+    /// [`Debug`] hides them, so a change check hashes them beside it.
+    pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
+        // No `..`: a new field must be sorted here as secret or not.
+        let Self {
+            host: _,
+            port: _,
+            allowed_origins: _,
+            allowed_hosts: _,
+            auth_token,
+            allow_unauthenticated: _,
+        } = self;
+        [auth_token.as_ref()].into_iter()
+    }
+
     /// Return default allowed CORS origins.
     ///
     /// Covers every loopback host in [`Self::default_allowed_hosts`], each
@@ -67,5 +83,40 @@ impl Config {
             return true;
         }
         host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use secrecy::ExposeSecret;
+
+    use super::*;
+
+    fn config(auth_token: Option<&str>) -> Config {
+        Config {
+            host: Config::DEFAULT_HOST.into(),
+            port: Config::DEFAULT_PORT,
+            allowed_origins: Config::default_allowed_origins(),
+            allowed_hosts: Vec::new(),
+            auth_token: auth_token.map(Into::into),
+            allow_unauthenticated: false,
+        }
+    }
+
+    fn exposed(config: &Config) -> Vec<Option<&str>> {
+        config
+            .secrets()
+            .map(|secret| secret.map(ExposeSecret::expose_secret))
+            .collect()
+    }
+
+    #[test]
+    fn the_auth_token_is_a_secret() {
+        assert_eq!(exposed(&config(Some("bearer"))), [Some("bearer")]);
+    }
+
+    #[test]
+    fn an_unset_auth_token_keeps_its_place() {
+        assert_eq!(exposed(&config(None)), [None]);
     }
 }
