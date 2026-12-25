@@ -1007,6 +1007,7 @@ name = "dbmcp-mcp"
 version = "0.26.0"
 dependencies = [
  "dbmcp-source",
+ "futures-util",
  "http",
  "rmcp",
  "sailfish",

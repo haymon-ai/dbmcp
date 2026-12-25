@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 dbmcp-source = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
 http = { workspace = true }
 rmcp = { workspace = true }
 sailfish = { workspace = true }
