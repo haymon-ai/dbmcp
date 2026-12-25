@@ -476,7 +476,7 @@ impl fmt::Debug for Mount {
 }
 
 impl Mount {
-    /// Mounts `source` under `id`; the [`Server`] builds its tools.
+    /// Mounts `source` under `id`.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
         Self {
             id: id.into(),
@@ -485,12 +485,16 @@ impl Mount {
         }
     }
 
-    /// Returns whether the source's default database answers a trivial query.
-    ///
-    /// The future owns its source, so it can run on its own task.
+    /// Returns whether the source's default database answers a trivial query; the future owns its source.
     pub fn ping(&self) -> impl Future<Output = bool> + Send + 'static {
         let source = Arc::clone(&self.source);
         async move { source.ping().await }
+    }
+
+    /// Closes the pools of a source that will not be served.
+    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
+        let source = Arc::clone(&self.source);
+        async move { source.shutdown().await }
     }
 
     fn route(self, prefixed: bool) -> Route {

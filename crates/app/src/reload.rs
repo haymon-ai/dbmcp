@@ -13,7 +13,7 @@ use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_sql::support::Check;
 use dbmcp_ssh::{SshError, TunnelHandle};
-use dbmcp_types::{Config, LogLevel, Source, http, ssh, telemetry};
+use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
@@ -86,7 +86,7 @@ enum Refused {
     Privacy(RedactorInitError),
     #[error(transparent)]
     Remount(RemountError),
-    /// A rebuilt source's database did not answer; `moved` when its address changed.
+    /// A rebuilt source's database did not answer; `moved` when how it connects changed.
     #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
     Unreachable {
         id: Option<Box<str>>,
@@ -303,7 +303,7 @@ impl Reloader {
             .filter(|running| new.iter().all(|source| source.id != running.id))
             .map(|running| running.id.clone())
             .collect();
-        warm(&slots, &built, old, named).await?;
+        warm(&slots, &built, old, named, &mut self.closing).await?;
 
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
@@ -377,43 +377,54 @@ impl Reloader {
     }
 }
 
-/// Refuses the reload unless every built source's database answers within its connection timeout.
-///
-/// Pings run concurrently, one connection per source, which also settles its version check.
-/// The first source in config order that did not answer is named; the refusal is
-/// permanent when any source that did not answer moved from its running `old` address.
-async fn warm(slots: &[Slot], built: &[Built<'_>], old: &[Source], named: bool) -> Result<(), Refused> {
+/// Refuses the reload unless every built source answers a ping within its connection timeout;
+/// on refusal the built sources close on `closing` once their pings end.
+async fn warm(
+    slots: &[Slot],
+    built: &[Built<'_>],
+    old: &[Source],
+    named: bool,
+    closing: &mut JoinSet<()>,
+) -> Result<(), Refused> {
     let limit = |source: &Source| {
         source
             .database
             .connection_timeout
             .map_or(WARM_TIMEOUT, Duration::from_secs)
     };
-    let mounts = slots.iter().filter_map(|slot| match slot {
-        Slot::Mount(mount) => Some(mount),
-        Slot::Keep(_) => None,
-    });
-    let mut pings = JoinSet::new();
-    for (at, ((source, _, _), mount)) in built.iter().zip(mounts).enumerate() {
-        let (after, ping) = (limit(source), mount.ping());
-        pings.spawn(async move { (at, tokio::time::timeout(after, ping).await.unwrap_or(false)) });
-    }
+    let mounts: Vec<_> = slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Slot::Mount(mount) => Some(mount),
+            Slot::Keep(_) => None,
+        })
+        .collect();
+    // Own tasks, so a timeout detaches a ping instead of cutting its connect.
+    let mut pings: Vec<_> = mounts.iter().map(|mount| tokio::spawn(mount.ping())).collect();
+    let start = Instant::now();
     let mut silent = Vec::new();
-    while let Some(joined) = pings.join_next().await {
-        let (at, answered) = joined.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
-        if !answered {
-            silent.push(at);
+    for (ping, (source, _, _)) in pings.iter_mut().zip(built) {
+        let answered = tokio::time::timeout_at(start + limit(source), ping).await;
+        if !matches!(answered, Ok(Ok(true))) {
+            silent.push(*source);
         }
     }
-    let Some(&first) = silent.iter().min() else {
+    let Some(&first) = silent.first() else {
         return Ok(());
     };
-    let moved = silent.iter().map(|&at| built[at].0).any(|source| {
+    for ((ping, mount), (_, tunnel, _)) in pings.into_iter().zip(mounts).zip(built) {
+        let (close, tunnel) = (mount.shutdown(), tunnel.clone());
+        closing.spawn(async move {
+            ping.await.ok();
+            close.await;
+            drop(tunnel);
+        });
+    }
+    let moved = silent.iter().any(|source| {
         old.iter()
             .find(|running| running.id == source.id)
-            .is_none_or(|running| address(running) != address(source))
+            .is_none_or(|running| connection(running) != connection(source))
     });
-    let first = built[first].0;
     Err(Refused::Unreachable {
         id: named.then(|| first.id.as_str().into()),
         after: limit(first),
@@ -496,12 +507,48 @@ fn fingerprint(configured: &Source) -> [u8; 32] {
     digest(configured, configured.secrets())
 }
 
-/// SHA-256 over where `configured` connects: its SSH tunnel, database host, port and name.
-fn address(configured: &Source) -> [u8; 32] {
-    let database = &configured.database;
-    let secrets = configured.ssh.iter().flat_map(ssh::Config::secrets);
+/// SHA-256 over what `configured`'s connect depends on: its SSH tunnel and every
+/// database setting but pool, timeout, mode and result limits.
+fn connection(configured: &Source) -> [u8; 32] {
+    let database::Config {
+        backend,
+        host,
+        port,
+        user,
+        password,
+        name,
+        charset,
+        ssl,
+        ssl_ca,
+        ssl_cert,
+        ssl_key,
+        ssl_verify_cert,
+        readonly: _,
+        max_pool_size: _,
+        connection_timeout: _,
+        query_timeout: _,
+        max_query_timeout: _,
+        page_size: _,
+        max_cell_chars: _,
+        max_response_chars: _,
+    } = &configured.database;
+    let ssh = &configured.ssh;
+    let secrets = std::iter::once(password.as_ref()).chain(ssh.iter().flat_map(ssh::Config::secrets));
     digest(
-        &(&configured.ssh, &database.host, database.port, &database.name),
+        &(
+            ssh,
+            backend,
+            host,
+            port,
+            user,
+            name,
+            charset,
+            ssl,
+            ssl_ca,
+            ssl_cert,
+            ssl_key,
+            ssl_verify_cert,
+        ),
         secrets,
     )
 }
@@ -545,7 +592,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, fingerprint};
+    use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, connection, fingerprint};
     use crate::metrics::Metrics;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
@@ -605,8 +652,7 @@ mod tests {
         }
     }
 
-    /// Sleeps `period` on the paused clock, then lets real time pass for
-    /// SQLite's worker thread, whose connects a paused clock would skip past.
+    /// Sleeps `period` on the paused clock, then real time: SQLite connects on its own thread.
     async fn tick(period: std::time::Duration) {
         tokio::time::sleep(period).await;
         super::blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await;
@@ -730,6 +776,25 @@ mod tests {
             assert_eq!(format!("{old:?}"), format!("{new:?}"), "secrets never show in Debug");
             assert_ne!(fingerprint(old), fingerprint(new), "{old:?}");
         }
+    }
+
+    #[test]
+    fn credentials_count_as_how_a_source_connects_and_pool_settings_do_not() {
+        let running = configured(sqlite_memory(), None, None);
+        let edited = |edit: fn(&mut database::Config)| {
+            let mut database = sqlite_memory();
+            edit(&mut database);
+            connection(&configured(database, None, None))
+        };
+
+        assert_ne!(connection(&running), edited(|db| db.user = "other".into()));
+        assert_ne!(
+            connection(&running),
+            edited(|db| db.password = Some("new".to_owned().into()))
+        );
+        assert_ne!(connection(&running), edited(|db| db.ssl = true));
+        assert_eq!(connection(&running), edited(|db| db.max_pool_size = 2));
+        assert_eq!(connection(&running), edited(|db| db.connection_timeout = Some(1)));
     }
 
     #[test]
@@ -936,22 +1001,6 @@ mod tests {
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
-    /// `sources:` YAML for SQLite sources `ids` over files named after them in `dir`.
-    fn sqlite_files(dir: &std::path::Path, ids: &[&str]) -> String {
-        let entries = ids
-            .iter()
-            .map(|id| {
-                let path = dir.join(format!("{id}.db"));
-                format!(
-                    "  {id}:\n    database:\n      backend: sqlite\n      name: '{}'\n",
-                    path.display()
-                )
-            })
-            .collect::<Vec<_>>()
-            .concat();
-        format!("sources:\n{entries}")
-    }
-
     #[tokio::test]
     async fn a_rebuilt_source_that_moved_where_nothing_answers_keeps_the_running_one() {
         let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
@@ -989,10 +1038,11 @@ mod tests {
     #[tokio::test]
     async fn a_rebuilt_source_down_at_its_running_address_is_retried() {
         let dir = tempfile::tempdir().expect("temp dir");
-        std::fs::write(dir.path().join("sales.db"), "").expect("empty database");
-        let running = sqlite_files(dir.path(), &["sales"]);
+        let path = dir.path().join("sales.db");
+        std::fs::write(&path, "").expect("empty database");
+        let running = sqlite(&["sales"]).replacen("':memory:'", &format!("'{}'", path.display()), 1);
         let mut fixture = Fixture::start(&running).await;
-        std::fs::remove_file(dir.path().join("sales.db")).expect("database gone");
+        std::fs::remove_file(&path).expect("database gone");
 
         let refused = fixture
             .reload(&format!("{running}      max_pool_size: 2\n"))
