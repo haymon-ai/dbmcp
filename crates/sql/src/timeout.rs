@@ -37,9 +37,8 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// on expiry it drops
 /// the query future, spawns a kill of the session (if it has an id) from a
 /// one-off connection capped at [`GRACE`], and returns
-/// [`SqlError::QueryTimeout`].
-/// Dropping the returned future while `op` runs (a cancelled call) also kills
-/// the session and keeps its connection out of the pool.
+/// [`SqlError::QueryTimeout`]; dropping the returned future while `op` runs
+/// kills the session the same way.
 /// With `close`, the connection is closed afterwards instead of returned to the pool.
 /// A backend timeout error ([`Connection::is_timeout`]) also maps to
 /// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm, timer, and kill.
@@ -144,7 +143,6 @@ where
     };
     let query_deadline = if armed { deadline } else { query_end };
 
-    // Abandoned when the backstop fires or the caller drops the call.
     let abandon = move |conn: PoolConnection<C::DB>| {
         let Some(id) = id else {
             return;
@@ -173,10 +171,7 @@ where
             drop(conn.detach());
         });
     };
-    let mut running = Running {
-        conn: Some(conn),
-        abandon: Some(abandon),
-    };
+    let mut running = Running(Some((conn, abandon)));
     let Ok(result) = tokio::time::timeout_at(query_deadline, op(running.conn(), (sql, arguments))).await else {
         return Err(timed_out());
     };
@@ -184,29 +179,23 @@ where
     result.map_err(map_error)
 }
 
-/// A pooled connection whose statement runs.
-///
-/// Dropped before [`Running::finish`] (backstop expiry, or the caller dropping
-/// the call), it hands the connection to `abandon`.
-struct Running<DB: sqlx::Database, F: FnOnce(PoolConnection<DB>)> {
-    conn: Option<PoolConnection<DB>>,
-    abandon: Option<F>,
-}
+/// A connection whose statement runs; dropped before [`Running::finish`]
+/// (backstop expiry or a cancelled call), it hands the connection to the closure.
+struct Running<DB: sqlx::Database, F: FnOnce(PoolConnection<DB>)>(Option<(PoolConnection<DB>, F)>);
 
 impl<DB: sqlx::Database, F: FnOnce(PoolConnection<DB>)> Running<DB, F> {
     fn conn(&mut self) -> &mut DB::Connection {
-        self.conn.as_mut().expect("held until dropped")
+        &mut self.0.as_mut().expect("held until finished or dropped").0
     }
 
-    /// The statement ended: the connection goes back to the pool.
     fn finish(mut self) {
-        self.abandon = None;
+        self.0 = None;
     }
 }
 
 impl<DB: sqlx::Database, F: FnOnce(PoolConnection<DB>)> Drop for Running<DB, F> {
     fn drop(&mut self) {
-        if let (Some(conn), Some(abandon)) = (self.conn.take(), self.abandon.take()) {
+        if let Some((conn, abandon)) = self.0.take() {
             abandon(conn);
         }
     }
@@ -493,13 +482,17 @@ mod tests {
         assert_killed(SESSION).await;
     }
 
+    /// Drops a never-ending call on `stub` after one second.
+    async fn cancel(stub: &Stub) {
+        let call = execute_with_timeout(stub, None, stub.timeout_secs, false, "SELECT slow", never);
+        let cancelled = tokio::time::timeout(Duration::from_secs(1), call).await;
+        assert!(cancelled.is_err(), "the call must still run when it is cancelled");
+    }
+
     #[tokio::test]
     async fn cancel_mid_query_kills_session_and_detaches_connection() {
         let pool = paused_pool().await;
-        let stub = Stub::new(&pool, Mode::Cancelled, 30);
-        let call = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never);
-        let cancelled = tokio::time::timeout(Duration::from_secs(1), call).await;
-        assert!(cancelled.is_err(), "the call must still run when it is cancelled");
+        cancel(&Stub::new(&pool, Mode::Cancelled, 30)).await;
         assert_killed(CANCELLED_SESSION).await;
         for _ in 0..200 {
             if pool.size() == 0 {
@@ -514,9 +507,10 @@ mod tests {
     async fn cancel_without_session_keeps_connection_pooled() {
         let pool = paused_pool().await;
         let stub = Stub::new(&pool, Mode::NoSession, 30);
-        let call = execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT slow", never);
-        let cancelled = tokio::time::timeout(Duration::from_secs(1), call).await;
-        assert!(cancelled.is_err(), "the call must still run when it is cancelled");
+        cancel(&stub).await;
+        while pool.num_idle() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let next: Result<i32, SqlError> =
             execute_with_timeout(&stub, None, stub.timeout_secs, false, "SELECT 1", async |_, _| Ok(42)).await;
         assert_eq!(next.expect("the pool must serve the next call"), 42);
