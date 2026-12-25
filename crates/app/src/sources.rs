@@ -35,7 +35,7 @@ pub(crate) async fn build(process: &Process, configured: &[Source]) -> Result<Ve
     let named = configured.len() > 1;
     let mut built = Vec::with_capacity(configured.len());
     for configured in configured {
-        built.push(source(process, configured, named, None).await?);
+        built.push(source(process, configured, named, None, None).await?);
     }
     Ok(built)
 }
@@ -64,7 +64,8 @@ pub(crate) fn split(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<Tunn
 /// tunnel with the same settings is used instead of starting one. When
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
-/// `(SSH tunnel: <cause>)` suffix.
+/// `(SSH tunnel: <cause>)` suffix. A `settled` version check of a running
+/// source on the same connection is shared, not run again.
 ///
 /// # Errors
 ///
@@ -74,6 +75,7 @@ pub(crate) async fn source(
     configured: &Source,
     named: bool,
     running: Option<Arc<TunnelHandle>>,
+    settled: Option<Arc<Check>>,
 ) -> Result<Built, SourceError> {
     let id = named.then(|| configured.id.as_str().into());
     let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(SourceError::Privacy)?;
@@ -97,7 +99,7 @@ pub(crate) async fn source(
                 })?,
         )),
     };
-    let check = Arc::new(Check::new(id));
+    let check = settled.unwrap_or_else(|| Arc::new(Check::new(id)));
     Ok(Built {
         id: configured.id.clone(),
         backend: configured.database.backend,
