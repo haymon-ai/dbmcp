@@ -119,8 +119,7 @@ impl Reloader {
 
     /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
-    /// A changed file is reloaded once two checks in a row read it the same:
-    /// a file still being written is not applied half done.
+    /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
@@ -136,11 +135,10 @@ impl Reloader {
                         pending = None;
                         continue;
                     };
-                    if pending.as_ref() != Some(&seen) {
+                    if pending.take().as_ref() != Some(&seen) {
                         pending = Some(seen);
                         continue;
                     }
-                    pending = None;
                     self.start.watched = seen;
                     false
                 }
