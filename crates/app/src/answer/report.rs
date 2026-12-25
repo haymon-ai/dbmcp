@@ -73,7 +73,9 @@ impl Report {
     /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
-            ErrorKind::Source(SourceError::Ssh { id, error }) => ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error))),
+            ErrorKind::Source(SourceError::Ssh { id, error }) => {
+                ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error)))
+            }
             ErrorKind::Source(SourceError::Privacy(error)) => ("privacy", privacy(error, config)),
             _ => return None,
         };

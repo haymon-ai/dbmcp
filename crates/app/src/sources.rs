@@ -1,4 +1,4 @@
-//! [`build`]: builds every configured source's [`Mount`], SSH tunnel and version [`Check`].
+//! [`build`]: builds every configured source as one [`Built`]: its [`Mount`], SSH tunnel and version [`Check`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,39 +15,56 @@ use dbmcp_types::{Source, database};
 use tracing::info;
 
 use crate::error::SourceError;
+use crate::metrics::Metrics;
 
-/// Builds every source's mount, version check and SSH tunnel, in config order.
-///
-/// The first failure stops the build. Tunnels come back keyed by source id
-/// and must outlive the mounts.
+/// One built source. Its tunnel must outlive its mount.
+pub(crate) struct Built {
+    pub(crate) id: String,
+    pub(crate) backend: database::Backend,
+    pub(crate) mount: Mount,
+    pub(crate) tunnel: Option<Arc<TunnelHandle>>,
+    pub(crate) check: Arc<Check>,
+}
+
+/// Builds every source, in config order; the first failure stops the build.
 ///
 /// # Errors
 ///
 /// Returns a [`SourceError`] if privacy or an SSH tunnel cannot be built.
-pub(crate) async fn build(
-    process: &Process,
-    configured: &[Source],
-) -> Result<(Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Vec<Arc<Check>>), SourceError> {
+pub(crate) async fn build(process: &Process, configured: &[Source]) -> Result<Vec<Built>, SourceError> {
     let named = configured.len() > 1;
-    let mut mounts = Vec::with_capacity(configured.len());
-    let mut tunnels = BTreeMap::new();
-    let mut checks = Vec::with_capacity(configured.len());
+    let mut built = Vec::with_capacity(configured.len());
     for configured in configured {
-        let (mount, tunnel, check) = source(process, configured, named, None).await?;
-        mounts.push(mount);
-        tunnels.extend(tunnel.map(|tunnel| (configured.id.clone(), tunnel)));
-        checks.push(check);
+        built.push(source(process, configured, named, None).await?);
     }
-    Ok((mounts, tunnels, checks))
+    Ok(built)
 }
 
-/// Builds one source's mount, SSH tunnel and version check.
+/// Splits `built` into the server's mounts, the tunnels keyed by source id, and the metered sources.
+pub(crate) fn serve(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Metrics) {
+    let metrics = Metrics::new(
+        built
+            .iter()
+            .map(|source| (source.id.clone(), (source.backend, Arc::clone(&source.check)))),
+    );
+    let mut tunnels = BTreeMap::new();
+    let mounts = built
+        .into_iter()
+        .map(|source| {
+            tunnels.extend(source.tunnel.map(|tunnel| (source.id, tunnel)));
+            source.mount
+        })
+        .collect();
+    (mounts, tunnels, metrics)
+}
+
+/// Builds one source.
 ///
 /// Its privacy is built from `process` before its tunnel starts; a `running`
 /// tunnel with the same settings is used instead of starting one. When
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
-/// `(SSH tunnel: <cause>)` suffix. The tunnel must outlive the mount.
+/// `(SSH tunnel: <cause>)` suffix.
 ///
 /// # Errors
 ///
@@ -57,7 +74,7 @@ pub(crate) async fn source(
     configured: &Source,
     named: bool,
     running: Option<Arc<TunnelHandle>>,
-) -> Result<(Mount, Option<Arc<TunnelHandle>>, Arc<Check>), SourceError> {
+) -> Result<Built, SourceError> {
     let id = named.then(|| configured.id.as_str().into());
     let privacy = Privacy::new(process, configured.privacy.as_ref()).map_err(SourceError::Privacy)?;
     if configured.database.readonly {
@@ -81,8 +98,13 @@ pub(crate) async fn source(
         )),
     };
     let check = Arc::new(Check::new(id));
-    let mount = mount(configured, privacy, Arc::clone(&check), tunnel.as_deref());
-    Ok((mount, tunnel, check))
+    Ok(Built {
+        id: configured.id.clone(),
+        backend: configured.database.backend,
+        mount: mount(configured, privacy, Arc::clone(&check), tunnel.as_deref()),
+        tunnel,
+        check,
+    })
 }
 
 /// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
@@ -186,17 +208,17 @@ mod tests {
         let mut replica = configured(sqlite_memory(), None, None);
         replica.id = "replica".to_owned();
         let process = Process::new([]).expect("process builds");
-        let (mounts, _, checks) = build(&process, &[configured(sqlite_memory(), None, None), replica])
+        let built = build(&process, &[configured(sqlite_memory(), None, None), replica])
             .await
             .expect("sources build");
-        assert_eq!(checks.len(), 2);
-        assert!(checks.iter().all(|check| !check.settled()));
+        assert_eq!(built.len(), 2);
+        assert!(built.iter().all(|source| !source.check.settled()));
 
-        for mount in mounts {
-            let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), vec![mount]);
+        for source in built {
+            let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), vec![source.mount]);
             assert!(server.ping().await);
+            assert!(source.check.observed().is_some());
         }
-        assert!(checks.iter().all(|check| check.observed().is_some()));
     }
 
     #[tokio::test]
@@ -204,19 +226,20 @@ mod tests {
         let mut replica = configured(sqlite_memory(), None, None);
         replica.id = "replica".to_owned();
         let process = Process::new([]).expect("process builds");
-        let (_, tunnels, _) = build(&process, &[configured(sqlite_memory(), None, None), replica])
+        let built = build(&process, &[configured(sqlite_memory(), None, None), replica])
             .await
             .expect("sources build");
 
-        assert!(tunnels.is_empty());
+        assert!(built.iter().all(|source| source.tunnel.is_none()));
     }
 
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
         let process = Process::new([]).expect("process builds");
-        let (mounts, _, _) = build(&process, &[configured(sqlite_memory(), None, None)])
+        let built = build(&process, &[configured(sqlite_memory(), None, None)])
             .await
             .expect("source builds");
+        let mounts = built.into_iter().map(|source| source.mount).collect();
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 

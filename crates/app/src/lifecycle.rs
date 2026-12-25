@@ -14,7 +14,6 @@ use tracing::{info, warn};
 
 use crate::answer::Answer;
 use crate::error::{ErrorKind, Failure, SourceError};
-use crate::metrics::Metrics;
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
@@ -60,17 +59,10 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
             Ok(process) => Arc::new(process),
             Err(error) => return fail(&config, telemetry, SourceError::Privacy(error).into()).await,
         };
-    let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
-        Ok(built) => built,
+    let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
+        Ok(built) => sources::serve(built),
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
-    let metrics = Metrics::new(
-        config
-            .sources
-            .iter()
-            .zip(checks)
-            .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
-    );
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
@@ -361,7 +353,10 @@ mod tests {
         ])
         .await;
 
-        assert!(matches!(failed, ErrorKind::Source(SourceError::Privacy(_))), "{failed:?}");
+        assert!(
+            matches!(failed, ErrorKind::Source(SourceError::Privacy(_))),
+            "{failed:?}"
+        );
         assert!(
             failed.to_string().starts_with("server initialisation failed: NER"),
             "a shared model failure names no source: {failed}"

@@ -11,7 +11,6 @@ use std::time::Duration;
 use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
-use dbmcp_sql::support::Check;
 use dbmcp_ssh::{SshError, TunnelHandle};
 use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -24,7 +23,7 @@ use tracing::{info, warn};
 
 use crate::error::{SourceError, named};
 use crate::metrics::Metrics;
-use crate::sources;
+use crate::sources::{self, Built};
 use crate::storage::Storage;
 
 /// How often [`Reloader::watch`] reads the config and env files.
@@ -305,17 +304,15 @@ impl Reloader {
         }
 
         let mut reloaded = Reloaded::default();
-        let mut slots = Vec::with_capacity(new.len());
-        let mut built = Vec::new();
+        let mut plan = Vec::with_capacity(new.len());
         for (source, step) in steps {
             let Step::Build(reused) = step else {
-                slots.push(Slot::Keep(source.id.clone()));
+                plan.push(Planned::Keep(source.id.clone()));
                 reloaded.kept.push(source.id.clone());
                 continue;
             };
-            let (mount, tunnel, check) = sources::source(&self.process, source, named, reused).await?;
-            slots.push(Slot::Mount(mount));
-            built.push((source, tunnel, check));
+            let built = sources::source(&self.process, source, named, reused).await?;
+            plan.push(Planned::Build(source, built));
             if old.iter().any(|running| running.id == source.id) {
                 reloaded.changed.push(source.id.clone());
             } else {
@@ -327,12 +324,12 @@ impl Reloader {
             .filter(|running| new.iter().all(|source| source.id != running.id))
             .map(|running| running.id.clone())
             .collect();
-        warm(&slots, &built, old, named, &mut self.closing).await?;
+        warm(&plan, old, named, &mut self.closing).await?;
 
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
-        self.swap(slots, built, &reloaded)?;
+        self.swap(plan, &reloaded)?;
 
         self.start.watched = watched;
         self.start.live.send_replace(Arc::new(loaded.config));
@@ -341,13 +338,30 @@ impl Reloader {
         Ok(reloaded)
     }
 
-    /// Swaps in `slots`; replaced and removed sources close in the background.
-    fn swap(&mut self, slots: Vec<Slot>, built: Vec<Built<'_>>, reloaded: &Reloaded) -> Result<(), Refused> {
-        // Meter added sources before they serve; undo that if the remount fails.
-        for (source, _, check) in &built {
-            if reloaded.added.contains(&source.id) {
-                self.metrics
-                    .insert(source.id.clone(), source.database.backend, Arc::clone(check));
+    /// Swaps in `plan`; replaced and removed sources close in the background.
+    fn swap(&mut self, plan: Vec<Planned<'_>>, reloaded: &Reloaded) -> Result<(), Refused> {
+        let mut slots = Vec::with_capacity(plan.len());
+        let mut built = Vec::new();
+        for planned in plan {
+            match planned {
+                Planned::Keep(id) => slots.push(Slot::Keep(id)),
+                Planned::Build(
+                    _,
+                    Built {
+                        id,
+                        backend,
+                        mount,
+                        tunnel,
+                        check,
+                    },
+                ) => {
+                    // Meter added sources before they serve; undo that if the remount fails.
+                    if reloaded.added.contains(&id) {
+                        self.metrics.insert(id.clone(), backend, Arc::clone(&check));
+                    }
+                    slots.push(Slot::Mount(mount));
+                    built.push((id, backend, tunnel, check));
+                }
             }
         }
         let removed = self.server.remount(slots).map_err(|error| {
@@ -363,9 +377,9 @@ impl Reloader {
         for id in &reloaded.removed {
             self.metrics.remove(id);
         }
-        for (source, tunnel, check) in built {
-            self.tunnels.extend(tunnel.map(|tunnel| (source.id.clone(), tunnel)));
-            self.metrics.insert(source.id.clone(), source.database.backend, check);
+        for (id, backend, tunnel, check) in built {
+            self.tunnels.extend(tunnel.map(|tunnel| (id.clone(), tunnel)));
+            self.metrics.insert(id, backend, check);
         }
         while self.closing.try_join_next().is_some() {}
         self.closing.spawn(async move {
@@ -403,31 +417,24 @@ impl Reloader {
 
 /// Refuses the reload unless every built source answers a ping within its connection timeout;
 /// on refusal the built sources close on `closing` once their pings end.
-async fn warm(
-    slots: &[Slot],
-    built: &[Built<'_>],
-    old: &[Source],
-    named: bool,
-    closing: &mut JoinSet<()>,
-) -> Result<(), Refused> {
+async fn warm(plan: &[Planned<'_>], old: &[Source], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
     let limit = |source: &Source| {
         source
             .database
             .connection_timeout
             .map_or(WARM_TIMEOUT, Duration::from_secs)
     };
-    let mounts: Vec<_> = slots
+    // Own tasks, so a timeout detaches a ping instead of cutting its connect.
+    let mut pings: Vec<_> = plan
         .iter()
-        .filter_map(|slot| match slot {
-            Slot::Mount(mount) => Some(mount),
-            Slot::Keep(_) => None,
+        .filter_map(|planned| match planned {
+            Planned::Build(source, built) => Some((*source, built, tokio::spawn(built.mount.ping()))),
+            Planned::Keep(_) => None,
         })
         .collect();
-    // Own tasks, so a timeout detaches a ping instead of cutting its connect.
-    let mut pings: Vec<_> = mounts.iter().map(|mount| tokio::spawn(mount.ping())).collect();
     let start = Instant::now();
     let mut silent = Vec::new();
-    for (ping, (source, _, _)) in pings.iter_mut().zip(built) {
+    for (source, _, ping) in &mut pings {
         let answered = tokio::time::timeout_at(start + limit(source), ping).await;
         if !matches!(answered, Ok(Ok(true))) {
             silent.push(*source);
@@ -436,8 +443,8 @@ async fn warm(
     let Some(&first) = silent.first() else {
         return Ok(());
     };
-    for ((ping, mount), (_, tunnel, _)) in pings.into_iter().zip(mounts).zip(built) {
-        let (close, tunnel) = (mount.shutdown(), tunnel.clone());
+    for (_, built, ping) in pings {
+        let (close, tunnel) = (built.mount.shutdown(), built.tunnel.clone());
         closing.spawn(async move {
             ping.await.ok();
             close.await;
@@ -471,7 +478,11 @@ fn jittered(delay: Duration) -> Duration {
     delay + (delay / 4).mul_f64(fraction)
 }
 
-type Built<'a> = (&'a Source, Option<Arc<TunnelHandle>>, Arc<Check>);
+/// What a reload does with one source in config order: keep it, or swap in a new build.
+enum Planned<'a> {
+    Keep(String),
+    Build(&'a Source, Built),
+}
 
 /// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
 enum Step {
@@ -619,7 +630,6 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
-    use crate::metrics::Metrics;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
 
@@ -644,13 +654,8 @@ mod tests {
             let process = Arc::new(
                 Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
             );
-            let (mounts, tunnels, checks) = sources::build(&process, configured).await.expect("sources build");
-            let metrics = Metrics::new(
-                configured
-                    .iter()
-                    .zip(checks)
-                    .map(|(source, check)| (source.id.clone(), (source.database.backend, check))),
-            );
+            let (mounts, tunnels, metrics) =
+                sources::serve(sources::build(&process, configured).await.expect("sources build"));
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
             let start = Start {
                 options,
