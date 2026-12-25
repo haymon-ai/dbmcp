@@ -21,6 +21,9 @@ pub(crate) enum ErrorKind {
     #[error("stdio server task terminated abnormally: {0}")]
     Task(tokio::task::JoinError),
 
+    #[error("config reloader terminated abnormally: {0}")]
+    Reloader(tokio::task::JoinError),
+
     /// A source's SSH tunnel failed to start; `id` is set beside other sources.
     #[error("server initialisation failed: {}{error}", named(id.as_deref()))]
     Ssh {

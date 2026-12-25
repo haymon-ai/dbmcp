@@ -43,6 +43,8 @@ const _: () =
 
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
+/// A panicked reloader ends serving with an error: its tunnels went with it.
+///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
@@ -81,14 +83,27 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     }
     let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
     let stop = CancellationToken::new();
+    // Cancelled when the reloader task panics: its tunnels are gone, so serving ends.
+    let died = CancellationToken::new();
     let watch = tokio::spawn({
         let stop = stop.clone();
-        async move { if watching { reloader.watch(stop).await } else { reloader } }
+        let died = died.clone().drop_guard();
+        async move {
+            let reloader = if watching { reloader.watch(stop).await } else { reloader };
+            died.disarm();
+            reloader
+        }
     });
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
     let signal = dbmcp_shutdown::signal();
+    let signal = async move {
+        tokio::select! {
+            () = signal => {}
+            () = died.cancelled_owned() => {}
+        }
+    };
     let result = match config.transport {
         Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {
@@ -101,7 +116,10 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     };
 
     stop.cancel();
-    let mut reloader = watch.await.ok();
+    let (mut reloader, result) = match watch.await {
+        Ok(reloader) => (Some(reloader), result),
+        Err(error) => (None, result.and(Err(ErrorKind::Reloader(error)))),
+    };
     let close = async {
         // Sources a reload replaced may still be closing.
         let replaced = async {
@@ -148,6 +166,7 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
         Some(
             ErrorKind::Io(_)
             | ErrorKind::Task(_)
+            | ErrorKind::Reloader(_)
             | ErrorKind::Config(_)
             | ErrorKind::Extension { .. }
             | ErrorKind::Storage(_),
@@ -216,6 +235,14 @@ mod tests {
 
     /// Starts `sources` over HTTP and returns how the start failed.
     async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
+        serve_failure(sources, None).await
+    }
+
+    /// Serves `sources` over HTTP, watching `storage` when set, and returns how serving failed.
+    async fn serve_failure(
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::Storage>>,
+    ) -> crate::error::ErrorKind {
         use std::sync::Arc;
         use std::time::Duration;
 
@@ -240,7 +267,7 @@ mod tests {
                 allow_unauthenticated: true,
             }),
             telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
+            hotreload: storage.is_some(),
         };
         let start = Start {
             options: LoadOptions::default(),
@@ -249,12 +276,12 @@ mod tests {
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),
-            storage: None,
+            storage,
         };
         tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
             .await
-            .expect("fails before serving")
-            .expect_err("the start fails")
+            .expect("serving ends")
+            .expect_err("serving fails")
             .error
     }
 
@@ -342,6 +369,29 @@ mod tests {
                 dbmcp_ssh::SshError::MissingCredentials
             )
         );
+    }
+
+    /// A storage whose change signal panics, taking the reloader task down.
+    #[derive(Debug)]
+    struct Panicking;
+
+    impl crate::Storage for Panicking {
+        fn load(&self) -> crate::BoxFuture<'_, Result<Vec<dbmcp_config::Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> crate::BoxFuture<'_, bool> {
+            Box::pin(async { panic!("storage panics") })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_reloader_ends_serving() {
+        use crate::error::ErrorKind;
+
+        let failed = serve_failure(vec![sqlite("default", None, None)], Some(Box::new(Panicking))).await;
+
+        assert!(matches!(failed, ErrorKind::Reloader(_)), "{failed:?}");
     }
 
     #[test]
