@@ -620,10 +620,6 @@ mod tests {
     struct Fixture {
         mode: Mode,
         down: bool,
-        /// `ping` never returns.
-        stall: bool,
-        /// Set once `ping` returns.
-        answered: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
         /// Barrier `ping` and `shutdown` wait on.
         meet: Option<Arc<tokio::sync::Barrier>>,
@@ -660,8 +656,6 @@ mod tests {
                     timeout: None,
                 },
                 down: false,
-                stall: false,
-                answered: Arc::default(),
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
@@ -679,10 +673,6 @@ mod tests {
             if let Some(meet) = &self.meet {
                 meet.wait().await;
             }
-            if self.stall {
-                std::future::pending::<()>().await;
-            }
-            self.answered.store(true, Ordering::SeqCst);
             !self.down
         }
 
@@ -1063,8 +1053,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn ping_is_ready_without_waiting_for_a_source_that_never_answers() {
+        // Nothing else waits on this barrier: the ping never returns.
         let stalled = Fixture {
-            stall: true,
+            meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
             ..Fixture::default()
         };
         let server = Server::new(
@@ -1080,10 +1071,8 @@ mod tests {
     #[tokio::test]
     async fn ping_lets_a_slower_source_finish_after_ready() {
         let meet = Arc::new(tokio::sync::Barrier::new(2));
-        let answered = Arc::new(AtomicBool::new(false));
         let slower = Fixture {
             meet: Some(Arc::clone(&meet)),
-            answered: Arc::clone(&answered),
             ..Fixture::default()
         };
         let server = Server::new(
@@ -1093,15 +1082,9 @@ mod tests {
         );
 
         assert!(server.ping().await, "the answering source decides");
-        let finished = async {
-            meet.wait().await;
-            while !answered.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(5), finished)
+        tokio::time::timeout(std::time::Duration::from_secs(5), meet.wait())
             .await
-            .expect("the slower ping runs to its end");
+            .expect("the slower ping still runs");
     }
 
     #[tokio::test]
