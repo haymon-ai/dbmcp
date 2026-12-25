@@ -451,14 +451,13 @@ impl Inner {
 /// A zero `keepalive_interval` disables keepalive. The inactivity timeout
 /// stays off so idle pooled connections never tear the session down.
 fn client_config(keepalive_interval: Duration, preferred: Preferred) -> client::Config {
-    client::Config {
-        preferred,
-        keepalive_interval: (!keepalive_interval.is_zero()).then_some(keepalive_interval),
-        keepalive_max: KEEPALIVE_MAX,
-        inactivity_timeout: None,
-        nodelay: true,
-        ..client::Config::default()
-    }
+    let mut config = client::Config::default();
+    config.preferred = preferred;
+    config.keepalive_interval = (!keepalive_interval.is_zero()).then_some(keepalive_interval);
+    config.keepalive_max = KEEPALIVE_MAX;
+    config.inactivity_timeout = None;
+    config.nodelay = true;
+    config
 }
 
 /// Accepts loopback sockets and forwards each on its own task.
@@ -799,13 +798,12 @@ mod tests {
 
     /// Starts the SSH test server offering `host_keys`, rejecting auth after `rejection`.
     async fn start_ssh_server_with(host_keys: Vec<PrivateKey>, rejection: Duration) -> (SocketAddr, TestServer) {
-        let config = Arc::new(server::Config {
-            keys: host_keys,
-            methods: MethodSet::from(&[MethodKind::PublicKey, MethodKind::Password][..]),
-            auth_rejection_time: rejection,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..server::Config::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = host_keys;
+        config.methods = MethodSet::from(&[MethodKind::PublicKey, MethodKind::Password][..]);
+        config.auth_rejection_time = rejection;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        let config = Arc::new(config);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bind ssh");
         let addr = listener.local_addr().expect("ssh addr");
         let mut server = TestServer::default();

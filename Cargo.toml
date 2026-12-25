@@ -100,7 +100,19 @@ rmcp = { version = "3.17", default-features = false, features = [
     "transport-io",
     "transport-streamable-http-server",
 ] }
-russh = { version = "0.65.0", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.67.1", default-features = false, features = [
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "hash-sha1",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+    "key-rsa",
+    "ring",
+] }
 sailfish = { version = "0.11.9", default-features = false, features = ["derive"] }
 schemars = { version = "1.2", features = ["indexmap2"] }
 secrecy = "0.10"

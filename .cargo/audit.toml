@@ -4,8 +4,4 @@ ignore = [
     # compile-time-only dep via tokenizers -> macro_rules_attribute -> paste.
     # No source uses it directly and there is no upstream fix to take.
     "RUSTSEC-2024-0436",
-    # chrono: unmaintained, not a vulnerability. Only russh-util pulls it into
-    # Cargo.lock, for wasm32 targets; no native build compiles it (sqlx-json
-    # uses sqlx's `time` feature). Drop once russh-util no longer lists it.
-    "RUSTSEC-2026-0543",
 ]
