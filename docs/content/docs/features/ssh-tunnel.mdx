@@ -47,6 +47,7 @@ description: Reach MySQL, MariaDB, or PostgreSQL through an SSH bastion
 - **`DBMCP_DB_HOST` and `DBMCP_DB_PORT` are resolved by the SSH server**, not locally — use the name or address the bastion can reach (e.g. `db.internal`, a private IP, or `127.0.0.1` for a database on the bastion itself).
 - The SSH session opens lazily on the first database connection, so an unreachable SSH server does not prevent startup. Connecting, verifying the host key, and authenticating must finish within **10 seconds**.
 - If the session drops, the next database connection reconnects it. Concurrent connections share one reconnect attempt.
+- After a failed connect, database connections fail at once for **1 second**, doubling per failure up to **30 seconds**; a successful connect resets it.
 - Keepalives are sent every `ssh.keepalive_interval` seconds; when keepalives go unanswered for about four intervals (~2 minutes at the default 30 s) the session is treated as dead. `0` disables keepalives (a silently dropped connection is then only noticed when the operating system gives up on it).
 - With [multiple sources](/features/multiple-sources), each source with `ssh.host` gets its own tunnel and SSH session; root `ssh` settings fill every source that leaves them unset. A set `ssh.local_port` must differ between sources.
 

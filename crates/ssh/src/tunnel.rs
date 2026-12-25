@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use dbmcp_types::ssh;
@@ -15,6 +15,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 
 use crate::error::SshError;
@@ -29,6 +30,12 @@ const KEEPALIVE_MAX: usize = 3;
 
 /// Pause after a failed `accept` before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
+
+/// Wait after a first failed connect before the next one may dial.
+const CONNECT_BACKOFF_MIN: Duration = Duration::from_secs(1);
+
+/// Longest wait between failed connects.
+const CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Entry point for starting an SSH tunnel.
 #[derive(Debug)]
@@ -48,7 +55,8 @@ impl Tunnel {
     /// `config.known_hosts`, which is re-read on every connect.
     ///
     /// A closed or lost session is reopened on the next accepted socket.
-    /// Concurrent sockets share one connect attempt and its outcome.
+    /// Concurrent sockets share one connect attempt and its outcome; after a
+    /// failure, sockets are closed at once until a backoff ends.
     ///
     /// # Errors
     ///
@@ -108,7 +116,6 @@ impl Tunnel {
             db_host: db_host.to_owned(),
             db_port,
             session: Mutex::default(),
-            failures: AtomicU64::new(0),
             last_error: LastError::default(),
             closing: Arc::default(),
         });
@@ -227,8 +234,6 @@ struct Inner {
     db_host: String,
     db_port: u16,
     session: Mutex<Slot>,
-    /// Connect attempts that failed; lets waiters detect a failure.
-    failures: AtomicU64,
     last_error: LastError,
     /// Set once the handle is dropped, so the final disconnect is not a loss.
     closing: Arc<AtomicBool>,
@@ -240,6 +245,10 @@ struct Slot {
     session: Option<Arc<client::Handle<Client>>>,
     /// Message of the latest failed connect, shared with waiting callers.
     failure: String,
+    /// Wait after the latest failed connect; zero after a success.
+    backoff: Duration,
+    /// Until when callers get the failure instead of dialling.
+    retry_at: Option<Instant>,
 }
 
 impl std::fmt::Debug for Inner {
@@ -260,17 +269,15 @@ impl std::fmt::Debug for Inner {
 impl Inner {
     /// Returns the shared SSH session, (re)opening it when absent or closed.
     ///
-    /// Single-flight: callers queue on the session lock. A caller that waited
-    /// while another's connect failed returns [`SshError::Unavailable`]
-    /// instead of dialling again.
+    /// Single-flight: callers queue on the session lock. After a failed
+    /// connect, callers get [`SshError::Unavailable`] until the backoff ends.
     async fn session(&self) -> Result<Arc<client::Handle<Client>>, SshError> {
-        let seen = self.failures.load(Ordering::Acquire);
         let mut slot = self.session.lock().await;
         match slot.session.as_ref() {
             Some(session) if !session.is_closed() => return Ok(Arc::clone(session)),
             // The loss itself is logged by `Client::disconnected`.
             Some(_) => info!("Reconnecting SSH session to {}@{}", self.user, self.ssh_target),
-            None if self.failures.load(Ordering::Acquire) != seen => {
+            None if slot.retry_at.is_some_and(|at| Instant::now() < at) => {
                 return Err(SshError::Unavailable {
                     cause: slot.failure.clone(),
                 });
@@ -290,13 +297,16 @@ impl Inner {
             Ok(connected) => connected,
             Err(e) => {
                 slot.failure = self.last_error.set(&e);
-                self.failures.fetch_add(1, Ordering::AcqRel);
+                slot.backoff = (slot.backoff * 2).clamp(CONNECT_BACKOFF_MIN, CONNECT_BACKOFF_MAX);
+                slot.retry_at = Some(Instant::now() + slot.backoff);
                 error!("SSH tunnel unavailable: {}", slot.failure);
                 return Err(e);
             }
         };
         established.store(true, Ordering::Release);
         self.last_error.clear();
+        slot.backoff = Duration::ZERO;
+        slot.retry_at = None;
         info!("SSH session established to {}@{}", self.user, self.ssh_target);
 
         let session = Arc::new(session);
@@ -1415,6 +1425,65 @@ mod tests {
         assert_eq!(server.attempts(), vec!["password:false"]);
     }
 
+    #[tokio::test]
+    async fn a_failed_connect_is_not_dialled_again_at_once() {
+        let (ssh, server) = start_ssh_server().await;
+        let config = ssh::Config {
+            password: Some("wrong".into()),
+            ..ssh_config(ssh)
+        };
+        let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
+
+        let failed = tunnel.inner.session().await.map(drop).expect_err("rejected");
+        let err = tunnel.inner.session().await.map(drop).expect_err("backing off");
+
+        assert_matches!(err, SshError::Unavailable { .. });
+        assert_eq!(err.to_string(), failed.to_string());
+        assert_eq!(server.sessions.load(Ordering::SeqCst), 1, "no second dial");
+    }
+
+    /// Moves the clock forward by `duration` without waiting.
+    async fn pass(duration: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(duration).await;
+        tokio::time::resume();
+    }
+
+    #[tokio::test]
+    async fn a_failed_connect_is_dialled_again_once_its_backoff_ends() {
+        let (ssh, server) = start_ssh_server().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("known_hosts");
+        let config = verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes);
+        let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
+        let dials = || server.sessions.load(Ordering::SeqCst);
+
+        tunnel.inner.session().await.map(drop).expect_err("unknown host");
+        pass(Duration::from_secs(1)).await;
+        tunnel.inner.session().await.map(drop).expect_err("still unknown");
+        assert_eq!(dials(), 2, "dialled again after one second");
+
+        pass(Duration::from_secs(1)).await;
+        let err = tunnel.inner.session().await.map(drop).expect_err("backing off");
+        assert_matches!(err, SshError::Unavailable { .. }, "a second failure waits two seconds");
+        pass(Duration::from_secs(1)).await;
+        std::fs::write(&path, known_hosts_line(ssh, host_key().public_key())).expect("seed");
+        let session = tunnel.inner.session().await.expect("recorded host connects");
+        assert_eq!(dials(), 3);
+
+        std::fs::remove_file(&path).expect("forget the host");
+        session
+            .disconnect(russh::Disconnect::ByApplication, "test", "en")
+            .await
+            .expect("disconnect");
+        assert!(eventually(|| session.is_closed()).await, "session must close");
+        tunnel.inner.session().await.map(drop).expect_err("unknown again");
+        pass(Duration::from_secs(1)).await;
+        let err = tunnel.inner.session().await.map(drop).expect_err("still unknown");
+        assert_matches!(err, SshError::HostKeyUnknown { .. }, "a success resets the backoff");
+        assert_eq!(dials(), 5);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn connect_deadline_is_enforced() {
         let silent = start_silent_server().await;
@@ -1439,6 +1508,7 @@ mod tests {
         let err = tunnel.inner.session().await.map(drop).expect_err("unknown host");
         assert_eq!(tunnel.last_error().get(), Some(err.to_string()));
 
+        pass(CONNECT_BACKOFF_MIN).await;
         std::fs::write(&path, known_hosts_line(ssh, host_key().public_key())).expect("seed");
         tunnel.inner.session().await.expect("recorded host connects");
         assert_eq!(tunnel.last_error().get(), None, "cleared by a successful connect");
@@ -1580,7 +1650,6 @@ mod tests {
             db_host: "db".into(),
             db_port: 5432,
             session: Mutex::default(),
-            failures: AtomicU64::new(0),
             last_error: LastError::default(),
             closing: Arc::default(),
         };
