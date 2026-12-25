@@ -4,8 +4,8 @@ use dbmcp_mcp::validate::names_only;
 use dbmcp_source::listing;
 
 use crate::SqliteSource;
-use crate::error::ToolError;
 use crate::queries;
+use dbmcp_backend::ToolError;
 use dbmcp_source::types::ListObjectsResponse;
 
 use crate::types::{ObjectKind, ObjectsRequest};

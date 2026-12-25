@@ -9,8 +9,8 @@ use dbmcp_sql::validation::validate_explain;
 use dbmcp_truncate::Window;
 
 use crate::PostgresSource;
-use crate::error::ToolError;
 use crate::queries;
+use dbmcp_backend::ToolError;
 
 impl PostgresSource {
     /// Returns the execution plan for a query.

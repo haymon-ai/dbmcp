@@ -4,7 +4,6 @@
 //! [`Server`](dbmcp_mcp::Server).
 
 mod connection;
-mod error;
 mod flavour;
 mod lexical;
 mod mcp;
@@ -15,5 +14,5 @@ mod source;
 mod tools;
 pub mod types;
 
-pub use error::ToolError;
+pub use dbmcp_backend::ToolError;
 pub use source::MysqlSource;

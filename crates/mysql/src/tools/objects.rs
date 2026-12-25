@@ -6,7 +6,7 @@ use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::MysqlSource;
-use crate::error::ToolError;
+use dbmcp_backend::ToolError;
 use dbmcp_source::types::ListObjectsResponse;
 
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};

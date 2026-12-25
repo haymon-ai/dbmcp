@@ -2,7 +2,7 @@
 
 use dbmcp_mcp::marked_error;
 use dbmcp_policy::{EnforceError, RedactionError};
-use dbmcp_sql::{ErrorKind, SqlError};
+use dbmcp_sql_error::{ErrorKind, SqlError};
 use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
@@ -46,7 +46,7 @@ impl From<ToolError> for ErrorData {
 #[cfg(test)]
 mod tests {
     use dbmcp_policy::{EnforceError, RedactionError, RuleBlocked};
-    use dbmcp_sql::SqlError;
+    use dbmcp_sql_error::SqlError;
     use dbmcp_types::privacy::Gate;
     use rmcp::model::{ErrorCode, ErrorData};
     use serde_json::json;

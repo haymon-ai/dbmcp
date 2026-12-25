@@ -10,7 +10,7 @@ use dbmcp_sql::validation::validate_read;
 use dbmcp_truncate::Window;
 
 use crate::PostgresSource;
-use crate::error::ToolError;
+use dbmcp_backend::ToolError;
 
 impl PostgresSource {
     /// Executes a read-only SQL query, paginating `SELECT` result rows.

@@ -7,8 +7,8 @@ use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::SqliteSource;
-use crate::error::ToolError;
 use crate::types::ExplainRequest;
+use dbmcp_backend::ToolError;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]

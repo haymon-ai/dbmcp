@@ -7,7 +7,7 @@ use rmcp::model::ToolAnnotations;
 use sailfish::TemplateSimple;
 
 use crate::PostgresSource;
-use crate::error::ToolError;
+use dbmcp_backend::ToolError;
 
 #[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]

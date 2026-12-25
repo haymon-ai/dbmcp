@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dbmcp-backend = { workspace = true }
 dbmcp-mcp = { workspace = true }
 dbmcp-policy = { workspace = true }
 dbmcp-source = { workspace = true }
@@ -25,7 +26,6 @@ serde_json = { workspace = true }
 sqlparser = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite", "json"] }
 sqlx-json = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

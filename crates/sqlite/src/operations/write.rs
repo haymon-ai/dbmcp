@@ -8,7 +8,7 @@ use dbmcp_sql::validation::validate_write;
 use dbmcp_truncate::Window;
 
 use crate::SqliteSource;
-use crate::error::ToolError;
+use dbmcp_backend::ToolError;
 
 impl SqliteSource {
     /// Executes a write SQL query.

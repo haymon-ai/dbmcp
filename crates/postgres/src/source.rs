@@ -13,7 +13,7 @@ use dbmcp_truncate::Window;
 use dbmcp_types::database;
 
 use crate::connection::PostgresConnection;
-use crate::error::ToolError;
+use dbmcp_backend::ToolError;
 
 /// `PostgreSQL` source.
 ///
