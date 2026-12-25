@@ -76,7 +76,7 @@ mod tests {
             }],
             http: None,
             telemetry: Err(telemetry::Off::Mode),
-            hot_reload: false,
+            hotreload: false,
         }
     }
 

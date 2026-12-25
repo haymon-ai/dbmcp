@@ -49,7 +49,7 @@ pub struct App {
     /// For `serverInfo`.
     pub(crate) homepage: &'static str,
 
-    /// YAML read after the config files; each send reloads the config unless `hot_reload` is off.
+    /// YAML read after the config files; each send reloads the config unless `hotreload` is off.
     pub(crate) documents: Option<watch::Receiver<Vec<Document>>>,
 }
 
