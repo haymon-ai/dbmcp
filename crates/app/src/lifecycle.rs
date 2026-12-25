@@ -81,15 +81,27 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     }
     let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
     let stop = CancellationToken::new();
+    // Cancelled when the reloader task dies early: its tunnels went with it.
+    let died = CancellationToken::new();
     let watch = tokio::spawn({
-        let stop = stop.clone();
-        async move { if watching { reloader.watch(stop).await } else { reloader } }
+        let (stop, died) = (stop.clone(), died.clone().drop_guard());
+        async move {
+            let reloader = if watching { reloader.watch(stop).await } else { reloader };
+            died.disarm();
+            reloader
+        }
     });
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
     let signal = dbmcp_shutdown::signal();
-    let result = match config.transport {
+    let signal = async move {
+        tokio::select! {
+            () = signal => {}
+            () = died.cancelled() => {}
+        }
+    };
+    let mut result = match config.transport {
         Transport::Stdio => stdio::serve(server.clone(), signal).await,
         Transport::Http => {
             let http_config = config
@@ -102,6 +114,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
 
     stop.cancel();
     let mut reloader = watch.await.ok();
+    if reloader.is_none() {
+        result = result.and(Err(ErrorKind::Reload));
+    }
     let close = async {
         // Sources a reload replaced may still be closing.
         let replaced = async {
@@ -148,6 +163,7 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
         Some(
             ErrorKind::Io(_)
             | ErrorKind::Task
+            | ErrorKind::Reload
             | ErrorKind::Config(_)
             | ErrorKind::Extension { .. }
             | ErrorKind::Storage(_),
@@ -211,8 +227,24 @@ mod tests {
 
     /// Starts `sources` over HTTP and returns how the start failed.
     async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
-        use std::sync::Arc;
         use std::time::Duration;
+
+        let app = crate::App::new("dbmcp", "0.0.0")
+            .description("test")
+            .homepage("https://example.invalid");
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, None)))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails")
+            .error
+    }
+
+    /// A start serving `sources` over HTTP on a free port, hot reloading from `storage` when set.
+    fn http_start(
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::storage::Storage>>,
+    ) -> crate::reload::Start {
+        use std::sync::Arc;
 
         use dbmcp_config::{LoadOptions, Sections};
         use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
@@ -220,9 +252,6 @@ mod tests {
 
         use crate::reload::{Start, Watched};
 
-        let app = crate::App::new("dbmcp", "0.0.0")
-            .description("test")
-            .homepage("https://example.invalid");
         let config = Config {
             transport: Transport::Http,
             sources,
@@ -235,22 +264,47 @@ mod tests {
                 allow_unauthenticated: true,
             }),
             telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
+            hotreload: storage.is_some(),
         };
-        let start = Start {
+        Start {
             options: LoadOptions::default(),
             fragments: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),
-            storage: None,
-        };
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
+            storage,
+        }
+    }
+
+    /// A storage whose change signal panics, so the hot reload task dies.
+    #[derive(Debug)]
+    struct Panicking;
+
+    impl crate::storage::Storage for Panicking {
+        fn load(&self) -> crate::storage::BoxFuture<'_, Result<Vec<dbmcp_config::Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> crate::storage::BoxFuture<'_, bool> {
+            Box::pin(async { panic!("the storage broke") })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dead_hot_reload_task_ends_serving() {
+        use std::time::Duration;
+
+        use crate::error::ErrorKind;
+
+        let app = crate::App::new("dbmcp", "0.0.0");
+        let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(Panicking)));
+        let ended = tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
             .await
-            .expect("fails before serving")
-            .expect_err("the start fails")
-            .error
+            .expect("serving ends once the hot reload task died")
+            .expect_err("serving fails");
+
+        assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
     }
 
     /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
