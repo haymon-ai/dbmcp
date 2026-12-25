@@ -93,7 +93,7 @@ impl Refused {
     fn kind(&self) -> &'static str {
         match self {
             Self::Load(_) => "load",
-            Self::Restart(_) => "restart",
+            Self::Restart(_) | Self::Privacy(RedactorInitError::ModelNotLoaded) => "restart",
             Self::Ssh { .. } => "ssh",
             Self::Port { .. } => "port",
             Self::Privacy(_) => "privacy",
@@ -106,6 +106,7 @@ impl Refused {
     fn pending_restart(&self) -> Option<&[&'static str]> {
         match self {
             Self::Restart(keys) => Some(keys),
+            Self::Privacy(RedactorInitError::ModelNotLoaded) => Some(&["privacy.model"]),
             _ => None,
         }
     }
@@ -891,6 +892,8 @@ mod tests {
             matches!(refused, Refused::Privacy(RedactorInitError::ModelNotLoaded)),
             "{refused:?}"
         );
+        assert_eq!(refused.kind(), "restart");
+        assert_eq!(refused.pending_restart(), Some(&["privacy.model"][..]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 

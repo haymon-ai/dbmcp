@@ -38,11 +38,11 @@ Each reload logs one line with fields that carry no setting values, so a log que
 | Field | Logged | Value |
 |-------|--------|-------|
 | `outcome` | always | `applied` or `refused` |
-| `kind` | refused | `load` (the files failed to load), `restart` (a [setting that needs a restart](#settings-that-need-a-restart) changed), `ssh`, `port`, `privacy`, `remount`, or `storage` |
+| `kind` | refused | `load` (the files failed to load), `restart` (a [setting that needs a restart](#settings-that-need-a-restart) changed), `ssh`, `port` (a running tunnel holds the `ssh.local_port`; only a restart or another port clears it), `privacy`, `remount`, or `storage` |
 | `pending_restart` | `kind` is `restart` | the changed settings, such as `["log_level"]` |
 | `retry_in_s` | retried without an edit | seconds until the next try |
 
-An applied reload also logs the source ids in `added`, `changed` and `removed`. To see whether the running configuration lags behind the files, alert on the last line with `outcome="refused"` that has no later `outcome="applied"`.
+An applied reload also logs the source ids in `added`, `changed` and `removed`. To see whether the running configuration lags behind the files, alert on the last line with `outcome="refused"` that has no later `outcome="applied"` and no later `Starting MCP server` line from a restart. This needs `log_level` `info` or lower: an applied reload logs at `info`, a refused one at `warn`.
 
 ## Turning it off
 
