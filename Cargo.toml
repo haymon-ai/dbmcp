@@ -113,12 +113,12 @@ russh = { version = "0.67.1", default-features = false, features = [
     "key-rsa",
     "ring",
 ] }
-sailfish = { version = "0.11.9", default-features = false, features = ["derive"] }
+sailfish = { version = "0.11.12", default-features = false, features = ["derive"] }
 schemars = { version = "1.2", features = ["indexmap2"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
-serde_json = { version = "1.0.129", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11"
 sqlparser = { version = "0.64", features = ["visitor"] }
 sqlx = { version = "0.9", default-features = false, features = [
