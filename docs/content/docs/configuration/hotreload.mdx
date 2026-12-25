@@ -31,6 +31,19 @@ If the files fail to load (a syntax error, an invalid value, a half-written file
 
 Some refusals pass without an edit: the `ssh.local_port` is still held by the tunnel of a removed or replaced source whose tool calls have not finished, or another program holds it. <Dbmcp /> retries these on its own, waiting from 2 seconds up to a minute, longer each time. The next edit of a watched file reloads at once and starts the waits over.
 
+## Watching reloads in the log
+
+Each reload logs one line with fields that carry no setting values, so a log query or alert can match them:
+
+| Field | Logged | Value |
+|-------|--------|-------|
+| `outcome` | always | `applied` or `refused` |
+| `kind` | refused | `load` (the files failed to load), `restart` (a [setting that needs a restart](#settings-that-need-a-restart) changed), `ssh`, `port`, `privacy`, `remount`, or `storage` |
+| `pending_restart` | `kind` is `restart` | the changed settings, such as `["log_level"]` |
+| `retry_in_s` | retried without an edit | seconds until the next try |
+
+An applied reload also logs the source ids in `added`, `changed` and `removed`. To see whether the running configuration lags behind the files, alert on the last line with `outcome="refused"` that has no later `outcome="applied"`.
+
 ## Turning it off
 
 ```yaml
