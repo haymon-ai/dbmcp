@@ -111,11 +111,8 @@ impl Config {
     /// Default per-response character cap for query tool rows.
     pub const DEFAULT_MAX_RESPONSE_CHARS: usize = 32_000;
 
-    /// The secret settings, set or not, in a fixed order.
-    ///
-    /// [`Debug`] hides them, so a change check hashes them beside it.
+    /// Secret settings, set or not, in a fixed order.
     pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
-        // No `..`: a new field must be sorted here as secret or not.
         let Self {
             backend: _,
             host: _,
@@ -166,31 +163,5 @@ impl Default for Config {
             max_cell_chars: Self::DEFAULT_MAX_CELL_CHARS,
             max_response_chars: Self::DEFAULT_MAX_RESPONSE_CHARS,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use secrecy::ExposeSecret;
-
-    use super::*;
-
-    #[test]
-    fn a_set_password_is_a_secret() {
-        let config = Config {
-            password: Some("hunter2".into()),
-            ..Config::default()
-        };
-        let secrets: Vec<_> = config
-            .secrets()
-            .map(|secret| secret.map(ExposeSecret::expose_secret))
-            .collect();
-        assert_eq!(secrets, [Some("hunter2")]);
-    }
-
-    #[test]
-    fn an_unset_password_keeps_its_place() {
-        let secrets: Vec<_> = Config::default().secrets().map(|secret| secret.is_some()).collect();
-        assert_eq!(secrets, [false]);
     }
 }

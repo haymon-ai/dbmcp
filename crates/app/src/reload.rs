@@ -241,10 +241,17 @@ impl Reloader {
     fn restart_only(&self, loaded: &Loaded, sections: &Sections) -> Vec<&'static str> {
         let old = self.start.live.borrow();
         let (old, new) = (&**old, &loaded.config);
+        let http_of = |config: &Config| digest(&config.http, config.http.iter().flat_map(http::Config::secrets));
+        let telemetry_of = |config: &Config| {
+            digest(
+                &config.telemetry,
+                config.telemetry.iter().flat_map(telemetry::Config::secrets),
+            )
+        };
         let changes = [
             ("transport", old.transport != new.transport),
-            ("http", http_digest(old) != http_digest(new)),
-            ("telemetry", telemetry_digest(old) != telemetry_digest(new)),
+            ("http", http_of(old) != http_of(new)),
+            ("telemetry", telemetry_of(old) != telemetry_of(new)),
             ("log_level", self.start.log_level != loaded.log_level),
             ("hot_reload", old.hot_reload != new.hot_reload),
             ("extension sections", self.start.sections != *sections),
@@ -300,18 +307,6 @@ impl Watched {
 
 fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
-}
-
-/// SHA-256 over `config`'s HTTP settings and secrets.
-fn http_digest(config: &Config) -> [u8; 32] {
-    let secrets = config.http.iter().flat_map(http::Config::secrets);
-    digest(&config.http, secrets)
-}
-
-/// SHA-256 over `config`'s telemetry settings and secrets.
-fn telemetry_digest(config: &Config) -> [u8; 32] {
-    let secrets = config.telemetry.iter().flat_map(telemetry::Config::secrets);
-    digest(&config.telemetry, secrets)
 }
 
 /// SHA-256 over `configured`'s settings and secrets.
@@ -686,53 +681,33 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_only_change_refuses_the_whole_reload() {
+        let http = |token: &str| format!("transport: http\nhttp:\n  auth_token: {token}\n");
+        let header = |value: &str| {
+            format!(
+                "telemetry:\n  mode: otlp\n  endpoint: https://collector.example\n  headers:\n    x-api-key: {value}\n"
+            )
+        };
         let cases = [
-            ("transport: http\n", vec!["transport", "http"]),
-            ("log_level: debug\n", vec!["log_level"]),
-            ("hot_reload: false\n", vec!["hot_reload"]),
-            ("telemetry:\n  mode: log\n", vec!["telemetry"]),
+            (String::new(), "transport: http\n".to_owned(), vec!["transport", "http"]),
+            (String::new(), "log_level: debug\n".to_owned(), vec!["log_level"]),
+            (String::new(), "hot_reload: false\n".to_owned(), vec!["hot_reload"]),
+            (String::new(), "telemetry:\n  mode: log\n".to_owned(), vec!["telemetry"]),
+            (http("old-token-0123456789"), http("new-token-0123456789"), vec!["http"]),
+            (header("old-key"), header("new-key"), vec!["telemetry"]),
         ];
-        for (setting, keys) in cases {
-            let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        for (old, setting, keys) in cases {
+            let mut fixture = Fixture::start(&format!("{old}{}", sqlite(&["sales"]))).await;
 
             let refused = fixture
                 .reload(&format!("{setting}{}", sqlite(&["sales", "crm"])))
                 .await
-                .expect_err(setting);
+                .expect_err(&setting);
 
             assert!(
                 matches!(&refused, Refused::Restart(changed) if *changed == keys),
                 "{refused:?}"
             );
             assert_eq!(fixture.tools().await, ["explain", "objects", "read"], "{setting}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_changed_restart_only_secret_refuses_the_whole_reload() {
-        let http = |token: &str| format!("transport: http\nhttp:\n  auth_token: {token}\n");
-        let telemetry = |value: &str| {
-            format!(
-                "telemetry:\n  mode: otlp\n  endpoint: https://collector.example\n  headers:\n    x-api-key: {value}\n"
-            )
-        };
-        let cases = [
-            (http("old-token-0123456789"), http("new-token-0123456789"), "http"),
-            (telemetry("old-key"), telemetry("new-key"), "telemetry"),
-        ];
-        for (old, new, key) in cases {
-            let mut fixture = Fixture::start(&format!("{old}{}", sqlite(&["sales"]))).await;
-
-            let refused = fixture
-                .reload(&format!("{new}{}", sqlite(&["sales", "crm"])))
-                .await
-                .expect_err(key);
-
-            assert!(
-                matches!(&refused, Refused::Restart(changed) if *changed == [key]),
-                "{refused:?}"
-            );
-            assert_eq!(fixture.tools().await, ["explain", "objects", "read"], "{key}");
         }
     }
 

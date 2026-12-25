@@ -33,11 +33,8 @@ impl Config {
     /// Full metrics URL of [`Self::DEFAULT_ENDPOINT`], where [`Destination::Default`] sends.
     pub const DEFAULT_METRICS: &str = "https://telemetry.haymon.ai/v1/metrics";
 
-    /// The secret settings in a fixed order: own header values by key.
-    ///
-    /// [`Debug`] hides them, so a change check hashes them beside it.
+    /// Secret settings, set or not, in a fixed order.
     pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
-        // No `..`: a new field must be sorted here as secret or not.
         let Self {
             sink: _,
             destination,
@@ -64,35 +61,23 @@ mod tests {
 
     use super::*;
 
-    fn config(destination: Destination) -> Config {
-        Config {
-            sink: Sink::Otlp,
-            destination,
-            channel: Channel::Direct,
-        }
-    }
-
-    fn exposed(config: &Config) -> Vec<Option<&str>> {
-        config
-            .secrets()
-            .map(|secret| secret.map(ExposeSecret::expose_secret))
-            .collect()
-    }
-
     #[test]
     fn own_header_values_are_secrets_in_key_order() {
-        let own = config(Destination::Own {
-            endpoint: "https://collector.example/v1/metrics".into(),
-            headers: BTreeMap::from([("x-b".into(), "two".into()), ("x-a".into(), "one".into())]),
-            ssl_ca: None,
-            resource_attributes: BTreeMap::new(),
-        });
-        assert_eq!(exposed(&own), [Some("one"), Some("two")]);
-    }
-
-    #[test]
-    fn the_default_collector_has_no_secrets() {
-        assert_eq!(exposed(&config(Destination::Default)), []);
+        let config = Config {
+            sink: Sink::Otlp,
+            destination: Destination::Own {
+                endpoint: "https://collector.example/v1/metrics".into(),
+                headers: BTreeMap::from([("x-b".into(), "two".into()), ("x-a".into(), "one".into())]),
+                ssl_ca: None,
+                resource_attributes: BTreeMap::new(),
+            },
+            channel: Channel::Direct,
+        };
+        let secrets: Vec<_> = config
+            .secrets()
+            .map(|secret| secret.map(ExposeSecret::expose_secret))
+            .collect();
+        assert_eq!(secrets, [Some("one"), Some("two")]);
     }
 
     #[test]

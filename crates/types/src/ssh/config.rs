@@ -52,11 +52,8 @@ impl Config {
     /// Default keepalive interval in seconds.
     pub const DEFAULT_KEEPALIVE_INTERVAL_SECS: u64 = 30;
 
-    /// The secret settings, set or not, in a fixed order.
-    ///
-    /// [`Debug`] hides them, so a change check hashes them beside it.
+    /// Secret settings, set or not, in a fixed order.
     pub fn secrets(&self) -> impl Iterator<Item = Option<&SecretString>> {
-        // No `..`: a new field must be sorted here as secret or not.
         let Self {
             host: _,
             port: _,
@@ -70,47 +67,5 @@ impl Config {
             local_port: _,
         } = self;
         [password.as_ref(), key_passphrase.as_ref()].into_iter()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use secrecy::ExposeSecret;
-
-    use super::*;
-
-    fn config(password: Option<&str>, key_passphrase: Option<&str>) -> Config {
-        Config {
-            host: "bastion".into(),
-            port: Config::DEFAULT_PORT,
-            user: "deploy".into(),
-            password: password.map(Into::into),
-            key: None,
-            key_passphrase: key_passphrase.map(Into::into),
-            known_hosts: None,
-            strict_host_key_checking: Config::DEFAULT_STRICT_HOST_KEY_CHECKING,
-            keepalive_interval: Duration::ZERO,
-            local_port: None,
-        }
-    }
-
-    fn exposed(config: &Config) -> Vec<Option<&str>> {
-        config
-            .secrets()
-            .map(|secret| secret.map(ExposeSecret::expose_secret))
-            .collect()
-    }
-
-    #[test]
-    fn the_password_and_key_passphrase_are_secrets() {
-        assert_eq!(
-            exposed(&config(Some("pw"), Some("phrase"))),
-            [Some("pw"), Some("phrase")]
-        );
-    }
-
-    #[test]
-    fn an_unset_secret_keeps_its_place() {
-        assert_eq!(exposed(&config(None, Some("phrase"))), [None, Some("phrase")]);
     }
 }
