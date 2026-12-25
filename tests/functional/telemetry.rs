@@ -67,12 +67,9 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
         ]
         .map(|(name, value)| (name.to_owned(), value)),
     );
-    let loaded = dbmcp_config::load(&LoadOptions {
-        environment,
-        working_dir: std::env::current_dir().expect("working dir"),
-        ..LoadOptions::default()
-    })
-    .expect("config loads");
+    let mut options = LoadOptions::new(std::env::current_dir().expect("working dir"));
+    options.environment = environment;
+    let loaded = dbmcp_config::load(&options).expect("config loads");
 
     let telemetry = dbmcp_telemetry::start(&loaded.config);
     let notice = telemetry.notice().unwrap_or_default();

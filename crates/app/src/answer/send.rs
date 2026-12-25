@@ -91,18 +91,13 @@ mod tests {
     use crate::error::SourceError;
 
     fn config(transport: Transport) -> Config {
-        Config {
-            transport,
-            sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
-                database: database::Config::default(),
-                privacy: Some(privacy::Config::default()),
-                ssh: None,
-            }],
-            http: None,
-            telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
-        }
+        let source = Source {
+            id: Source::DEFAULT_ID.to_owned(),
+            database: database::Config::default(),
+            privacy: Some(privacy::Config::default()),
+            ssh: None,
+        };
+        Config::new(transport, vec![source], None, Err(telemetry::Off::Mode), false)
     }
 
     /// A load failure whose process env selects `transport`.
@@ -111,10 +106,8 @@ mod tests {
             ("DBMCP_TRANSPORT".to_owned(), transport.as_str().to_owned()),
             ("DBMCP_DB_PORT".to_owned(), "abc".to_owned()),
         ]);
-        let options = LoadOptions {
-            environment,
-            ..LoadOptions::default()
-        };
+        let mut options = LoadOptions::default();
+        options.environment = environment;
         ErrorKind::Config(dbmcp_config::load(&options).expect_err("bad port"))
     }
 

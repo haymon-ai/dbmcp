@@ -641,11 +641,8 @@ mod tests {
         async fn start(yaml: &str) -> Self {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
-            let options = LoadOptions {
-                config_files: vec!["dbmcp.yaml".into()],
-                working_dir: dir.path().to_path_buf(),
-                ..LoadOptions::default()
-            };
+            let mut options = LoadOptions::new(dir.path().to_path_buf());
+            options.config_files = vec!["dbmcp.yaml".into()];
             let (loaded, sections) = load_with(&options, &[]).expect("config loads");
             let configured = &loaded.config.sources;
             let process = Arc::new(
@@ -838,13 +835,9 @@ mod tests {
         )
         .expect("write config");
         let config = || {
-            load(&LoadOptions {
-                config_files: vec!["dbmcp.yaml".into()],
-                working_dir: dir.path().to_path_buf(),
-                ..LoadOptions::default()
-            })
-            .expect("config loads")
-            .config
+            let mut options = LoadOptions::new(dir.path().to_path_buf());
+            options.config_files = vec!["dbmcp.yaml".into()];
+            load(&options).expect("config loads").config
         };
         let (first, second) = (config(), config());
 
@@ -1334,10 +1327,7 @@ mod tests {
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
 
-        documents.send_replace(vec![Document {
-            name: "settings".into(),
-            text: sqlite(&["sales", "crm"]),
-        }]);
+        documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
         for _ in 0..3 {
             tick(INTERVAL).await;
             if tools(&server).await.contains(&"crm_read".to_owned()) {
@@ -1374,12 +1364,7 @@ mod tests {
         reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
-        let settings = |ids: &[&str]| {
-            Some(vec![Document {
-                name: "settings".into(),
-                text: sqlite(ids),
-            }])
-        };
+        let settings = |ids: &[&str]| Some(vec![Document::new("settings", sqlite(ids))]);
         let reloaded = async |tool: &str| {
             for _ in 0..3 {
                 tick(INTERVAL).await;
@@ -1417,10 +1402,7 @@ mod tests {
         stored.send_replace(None);
         tick(INTERVAL).await;
         stored.send_if_modified(|stored| {
-            *stored = Some(vec![Document {
-                name: "settings".into(),
-                text: sqlite(&["sales", "crm"]),
-            }]);
+            *stored = Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
             false
         });
         for _ in 0..5 {
@@ -1450,10 +1432,7 @@ mod tests {
         // Failed loads at about 0, 2, 6, 14 and 30 s; the next waits 32 s more.
         tick(INTERVAL * 16).await;
         stored.send_if_modified(|stored| {
-            *stored = Some(vec![Document {
-                name: "settings".into(),
-                text: sqlite(&["sales", "crm"]),
-            }]);
+            *stored = Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
             false
         });
         let edited = format!("# edited\n{}", sqlite(&["sales"]));
@@ -1504,10 +1483,7 @@ mod tests {
         let stop = CancellationToken::new();
         tokio::spawn(reloader.watch(stop.clone()));
 
-        documents.send_replace(vec![Document {
-            name: "settings".into(),
-            text: "sources: [".into(),
-        }]);
+        documents.send_replace(vec![Document::new("settings", "sources: [")]);
         tick(INTERVAL * 5).await;
 
         assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");

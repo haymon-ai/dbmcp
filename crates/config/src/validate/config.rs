@@ -66,18 +66,13 @@ mod tests {
 
     /// A stdio config serving one source.
     fn serving(database: database::Config, ssh: Option<ssh::Config>) -> Config {
-        Config {
-            transport: Transport::Stdio,
-            sources: vec![Source {
-                id: Source::DEFAULT_ID.into(),
-                database,
-                privacy: None,
-                ssh,
-            }],
-            http: None,
-            telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
-        }
+        let source = Source {
+            id: Source::DEFAULT_ID.into(),
+            database,
+            privacy: None,
+            ssh,
+        };
+        Config::new(Transport::Stdio, vec![source], None, Err(telemetry::Off::Mode), false)
     }
 
     fn sqlite() -> database::Config {
@@ -120,11 +115,9 @@ mod tests {
 
     #[test]
     fn http_rules_run_when_present() {
-        let config = Config {
-            transport: Transport::Http,
-            http: Some(config_with_host(" ")),
-            ..serving(mysql(), None)
-        };
+        let mut config = serving(mysql(), None);
+        config.transport = Transport::Http;
+        config.http = Some(config_with_host(" "));
         let errors = super::config(&config).expect_err("empty http host must fail");
         assert_matches!(errors[0].error, ConfigError::EmptyHttpHost, "{errors:?}");
     }
@@ -156,13 +149,14 @@ mod tests {
             privacy: None,
             ssh,
         };
-        let config = |ports: [Option<u16>; 3]| Config {
-            sources: vec![
+        let config = |ports: [Option<u16>; 3]| {
+            let mut config = serving(mysql(), None);
+            config.sources = vec![
                 entry("sales", tunnel(ports[0])),
                 entry("hr", tunnel(ports[1])),
                 entry("ops", tunnel(ports[2])),
-            ],
-            ..serving(mysql(), None)
+            ];
+            config
         };
         super::config(&config([None, None, None])).expect("ephemeral ports");
         super::config(&config([Some(4000), Some(4001), None])).expect("distinct ports");
@@ -195,18 +189,16 @@ mod tests {
             password: Some("hunter2-db-password".into()),
             ..database::Config::default()
         };
-        let config = Config {
-            transport: Transport::Http,
-            http: Some(http::Config {
-                host: http::Config::DEFAULT_HOST.into(),
-                port: http::Config::DEFAULT_PORT,
-                allowed_origins: http::Config::default_allowed_origins(),
-                allowed_hosts: http::Config::default_allowed_hosts(),
-                auth_token: Some("hunter2-token".into()),
-                allow_unauthenticated: false,
-            }),
-            ..serving(database, Some(ssh))
-        };
+        let mut config = serving(database, Some(ssh));
+        config.transport = Transport::Http;
+        config.http = Some(http::Config {
+            host: http::Config::DEFAULT_HOST.into(),
+            port: http::Config::DEFAULT_PORT,
+            allowed_origins: http::Config::default_allowed_origins(),
+            allowed_hosts: http::Config::default_allowed_hosts(),
+            auth_token: Some("hunter2-token".into()),
+            allow_unauthenticated: false,
+        });
         let debug = format!("{config:?}");
         assert!(!debug.contains("hunter2"), "secret leaked: {debug}");
         assert_eq!(debug.matches("[REDACTED]").count(), 4, "{debug}");

@@ -187,11 +187,9 @@ mod tests {
 
         let bind = std::io::Error::from(std::io::ErrorKind::AddrInUse);
         let transport = rmcp::service::ServerInitializeError::ConnectionClosed("initialize request".into());
-        let config = dbmcp_config::load(&dbmcp_config::LoadOptions {
-            config_files: vec!["/nonexistent/dbmcp.yaml".into()],
-            ..dbmcp_config::LoadOptions::default()
-        })
-        .expect_err("missing config file");
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.config_files = vec!["/nonexistent/dbmcp.yaml".into()];
+        let config = dbmcp_config::load(&options).expect_err("missing config file");
         let cases = [
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task), ExitReason::Other),
@@ -244,20 +242,21 @@ mod tests {
 
         use crate::reload::{Start, Watched};
 
-        let config = Config {
-            transport: Transport::Http,
-            sources,
-            http: Some(http::Config {
-                host: http::Config::DEFAULT_HOST.into(),
-                port: 0,
-                allowed_origins: http::Config::default_allowed_origins(),
-                allowed_hosts: http::Config::default_allowed_hosts(),
-                auth_token: None,
-                allow_unauthenticated: true,
-            }),
-            telemetry: Err(telemetry::Off::Mode),
-            hotreload: storage.is_some(),
+        let http = http::Config {
+            host: http::Config::DEFAULT_HOST.into(),
+            port: 0,
+            allowed_origins: http::Config::default_allowed_origins(),
+            allowed_hosts: http::Config::default_allowed_hosts(),
+            auth_token: None,
+            allow_unauthenticated: true,
         };
+        let config = Config::new(
+            Transport::Http,
+            sources,
+            Some(http),
+            Err(telemetry::Off::Mode),
+            storage.is_some(),
+        );
         Start {
             options: LoadOptions::default(),
             fragments: Vec::new(),

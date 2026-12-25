@@ -135,33 +135,28 @@ mod tests {
     use super::*;
 
     fn config(privacy: Option<privacy::Config>, ssh: bool, ssl: bool, readonly: bool) -> Config {
-        Config {
-            transport: Transport::Stdio,
-            sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
-                database: database::Config {
-                    ssl,
-                    readonly,
-                    ..database::Config::default()
-                },
-                privacy,
-                ssh: ssh.then(|| ssh::Config {
-                    host: "bastion".to_owned(),
-                    port: ssh::Config::DEFAULT_PORT,
-                    user: "user".to_owned(),
-                    password: None,
-                    key: None,
-                    key_passphrase: None,
-                    known_hosts: None,
-                    strict_host_key_checking: ssh::Config::DEFAULT_STRICT_HOST_KEY_CHECKING,
-                    keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-                    local_port: None,
-                }),
-            }],
-            http: None,
-            telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
-        }
+        let source = Source {
+            id: Source::DEFAULT_ID.to_owned(),
+            database: database::Config {
+                ssl,
+                readonly,
+                ..database::Config::default()
+            },
+            privacy,
+            ssh: ssh.then(|| ssh::Config {
+                host: "bastion".to_owned(),
+                port: ssh::Config::DEFAULT_PORT,
+                user: "user".to_owned(),
+                password: None,
+                key: None,
+                key_passphrase: None,
+                known_hosts: None,
+                strict_host_key_checking: ssh::Config::DEFAULT_STRICT_HOST_KEY_CHECKING,
+                keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
+                local_port: None,
+            }),
+        };
+        Config::new(Transport::Stdio, vec![source], None, Err(telemetry::Off::Mode), false)
     }
 
     fn privacy(mode: Mode, model: bool, rules: bool) -> privacy::Config {
@@ -184,18 +179,17 @@ mod tests {
     }
 
     fn served(host: &str, token: bool) -> Config {
-        Config {
-            transport: Transport::Http,
-            http: Some(http::Config {
-                host: host.to_owned(),
-                port: http::Config::DEFAULT_PORT,
-                allowed_origins: http::Config::default_allowed_origins(),
-                allowed_hosts: http::Config::default_allowed_hosts(),
-                auth_token: token.then(|| SecretString::from("t".repeat(32))),
-                allow_unauthenticated: !token,
-            }),
-            ..config(None, false, false, true)
-        }
+        let mut config = config(None, false, false, true);
+        config.transport = Transport::Http;
+        config.http = Some(http::Config {
+            host: host.to_owned(),
+            port: http::Config::DEFAULT_PORT,
+            allowed_origins: http::Config::default_allowed_origins(),
+            allowed_hosts: http::Config::default_allowed_hosts(),
+            auth_token: token.then(|| SecretString::from("t".repeat(32))),
+            allow_unauthenticated: !token,
+        });
+        config
     }
 
     fn states(config: &Config) -> Vec<&'static str> {
