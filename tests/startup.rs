@@ -505,12 +505,12 @@ async fn ner_model_failure_answers_with_a_fixed_reason() {
         !message.contains("config.json"),
         "the loader's own text stays in stderr"
     );
-    let stderr = stderr(&output);
-    assert!(stderr.contains("config.json"));
+    let err = stderr(&output);
+    assert!(err.contains("config.json"));
     assert_eq!(
-        stderr.matches("server initialisation failed").count(),
+        err.matches("server initialisation failed").count(),
         1,
-        "written once: {stderr}"
+        "written once: {err}"
     );
     assert_eq!(
         replies(&output).len(),

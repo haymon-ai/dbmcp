@@ -99,8 +99,8 @@ impl App {
         match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(Failure { error, answered }) => {
-                if answered.is_none() {
-                    let _answered = Answer::new(&error, None).send();
+                if !answered {
+                    Answer::new(&error, None).send();
                 }
                 ExitCode::FAILURE
             }

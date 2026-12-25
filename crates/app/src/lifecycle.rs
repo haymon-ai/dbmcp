@@ -112,36 +112,34 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
             warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
         }
     };
-    tokio::join!(telemetry.shutdown(exit_reason(result.as_ref())), close);
+    tokio::join!(telemetry.shutdown(exit_reason(result.as_ref().err())), close);
     // Server before tunnels: the pools connect through them.
     drop(server);
     drop(reloader);
-    Ok(result?)
+    result.map_err(Failure::from)
 }
 
 /// Answers the handshake with a failed start beside the telemetry close.
 ///
-/// The client gets the error without waiting for the export. A panicked
-/// answer leaves the failure unanswered, for [`App::run`] to try again.
+/// The client gets the error without waiting for the export.
 async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), Failure> {
     let answer = Answer::new(&error, Some(config));
-    let respond = tokio::task::spawn_blocking(move || answer.send());
-    let ((), answered) = tokio::join!(telemetry.shutdown(exit_reason(Err(&error))), respond);
-    Err(Failure {
-        error,
-        answered: answered.ok(),
-    })
+    let respond = async move {
+        let _ = tokio::task::spawn_blocking(move || answer.send()).await;
+    };
+    tokio::join!(telemetry.shutdown(exit_reason(Some(&error))), respond);
+    Err(Failure { error, answered: true })
 }
 
-/// Classifies how [`serve`] ended as a closed `dbmcp.exit.reason`.
-const fn exit_reason(ended: Result<&(), &ErrorKind>) -> ExitReason {
-    match ended {
-        Ok(()) => ExitReason::Stopped,
-        Err(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
-        Err(ErrorKind::Privacy(_)) => ExitReason::Privacy,
-        Err(ErrorKind::Bind(_)) => ExitReason::Bind,
-        Err(ErrorKind::Transport(_)) => ExitReason::Transport,
-        Err(
+/// Classifies how [`serve`] ended (`None`: stopped) as a closed `dbmcp.exit.reason`.
+const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
+    match error {
+        None => ExitReason::Stopped,
+        Some(ErrorKind::Ssh { .. }) => ExitReason::Ssh,
+        Some(ErrorKind::Privacy(_)) => ExitReason::Privacy,
+        Some(ErrorKind::Bind(_)) => ExitReason::Bind,
+        Some(ErrorKind::Transport(_)) => ExitReason::Transport,
+        Some(
             ErrorKind::Io(_)
             | ErrorKind::Task(_)
             | ErrorKind::Config(_)
@@ -206,7 +204,7 @@ mod tests {
             (Err(ErrorKind::Config(config)), ExitReason::Other),
         ];
         for (ended, reason) in cases {
-            assert_eq!(exit_reason(ended.as_ref()), reason, "{ended:?}");
+            assert_eq!(exit_reason(ended.as_ref().err()), reason, "{ended:?}");
         }
     }
 

@@ -8,16 +8,11 @@ use super::report::Report;
 use super::respond;
 use crate::error::ErrorKind;
 
-/// Proof that a failed start was answered; only [`Answer::send`] makes one.
-#[must_use = "a failed start is answered once: pass this on so it is not answered again"]
-#[derive(Debug)]
-pub(crate) struct Answered(());
-
 /// One failed start's stderr line and client report.
 #[derive(Debug)]
 pub(crate) struct Answer {
     /// The stderr line, the error's full text.
-    line: Option<String>,
+    line: String,
     /// The client's report, when the handshake is answered on stdio.
     report: Option<Report>,
 }
@@ -30,7 +25,7 @@ impl Answer {
             Some(config) => Report::init(kind, config).filter(|_| config.transport == Transport::Stdio),
         };
         Self {
-            line: Some(kind.to_string()),
+            line: kind.to_string(),
             report,
         }
     }
@@ -39,15 +34,12 @@ impl Answer {
     ///
     /// Returns once stdin closes, the client is gone, or a deadline passes;
     /// at once when there is no report.
-    pub(crate) fn send(self) -> Answered {
-        if let Some(line) = &self.line {
-            // A panic here would skip the answer that follows.
-            let _ = writeln!(std::io::stderr(), "{line}");
-        }
+    pub(crate) fn send(self) {
+        // A panic here would skip the answer that follows.
+        let _ = writeln!(std::io::stderr(), "{}", self.line);
         if let Some(report) = self.report.filter(|_| !stdin_is_terminal()) {
             respond::run(&report.render(dbmcp_config::home_dir().as_deref()));
         }
-        Answered(())
     }
 }
 
@@ -56,8 +48,8 @@ impl Answer {
 /// `line` goes to stderr in full. `class` and `problem` go to the waiting
 /// stdio client, so the caller must keep them free of values.
 pub(crate) fn report_early(class: &str, problem: String, line: &str) {
-    let _answered = Answer {
-        line: Some(line.to_owned()),
+    Answer {
+        line: line.to_owned(),
         report: (!http_in_env()).then(|| Report::stated(class, problem)),
     }
     .send();
@@ -153,23 +145,22 @@ mod tests {
     fn answers_by_phase_and_transport() {
         let stdio = config(Transport::Stdio);
         let http = config(Transport::Http);
-        // (case, error, config, writes a line, answers the client)
+        // (case, error, config, answers the client)
         let cases = [
-            ("load, stdio", load_error(Transport::Stdio), None, true, true),
-            ("load, http", load_error(Transport::Http), None, true, false),
-            ("extension, stdio", extension(Transport::Stdio), None, true, true),
-            ("extension, http", extension(Transport::Http), None, true, false),
-            ("ssh, no config", ssh(), None, true, false),
-            ("privacy, no config", privacy(), None, true, false),
-            ("ssh, stdio", ssh(), Some(&stdio), true, true),
-            ("privacy, stdio", privacy(), Some(&stdio), true, true),
-            ("ssh, http", ssh(), Some(&http), true, false),
-            ("runtime, no config", io(), None, true, false),
-            ("runtime, stdio", io(), Some(&stdio), true, false),
+            ("load, stdio", load_error(Transport::Stdio), None, true),
+            ("load, http", load_error(Transport::Http), None, false),
+            ("extension, stdio", extension(Transport::Stdio), None, true),
+            ("extension, http", extension(Transport::Http), None, false),
+            ("ssh, no config", ssh(), None, false),
+            ("privacy, no config", privacy(), None, false),
+            ("ssh, stdio", ssh(), Some(&stdio), true),
+            ("privacy, stdio", privacy(), Some(&stdio), true),
+            ("ssh, http", ssh(), Some(&http), false),
+            ("runtime, no config", io(), None, false),
+            ("runtime, stdio", io(), Some(&stdio), false),
         ];
-        for (case, kind, config, line, report) in cases {
+        for (case, kind, config, report) in cases {
             let answer = Answer::new(&kind, config);
-            assert_eq!(answer.line.is_some(), line, "{case}: line");
             assert_eq!(answer.report.is_some(), report, "{case}: report");
         }
     }
@@ -178,6 +169,6 @@ mod tests {
     fn line_is_the_errors_full_text() {
         let kind = load_error(Transport::Stdio);
         let answer = Answer::new(&kind, None);
-        assert_eq!(answer.line, Some(kind.to_string()));
+        assert_eq!(answer.line, kind.to_string());
     }
 }

@@ -2,8 +2,6 @@
 
 use dbmcp_config::LoadError;
 
-use crate::answer::Answered;
-
 /// Why [`crate::App`] failed to start or serve.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ErrorKind {
@@ -54,14 +52,12 @@ pub(crate) enum ErrorKind {
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub(crate) error: ErrorKind,
-    /// `Some` once answered on stderr and to the waiting stdio client;
-    /// [`crate::App::run`] answers the rest.
-    pub(crate) answered: Option<Answered>,
+    pub(crate) answered: bool,
 }
 
 impl From<ErrorKind> for Failure {
     fn from(error: ErrorKind) -> Self {
-        Self { error, answered: None }
+        Self { error, answered: false }
     }
 }
 
