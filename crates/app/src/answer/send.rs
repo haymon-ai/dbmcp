@@ -88,6 +88,7 @@ mod tests {
     use dbmcp_types::{Source, database, privacy, telemetry};
 
     use super::*;
+    use crate::error::SourceError;
 
     fn config(transport: Transport) -> Config {
         Config {
@@ -127,14 +128,14 @@ mod tests {
     }
 
     fn ssh() -> ErrorKind {
-        ErrorKind::Ssh {
+        ErrorKind::from(SourceError::Ssh {
             id: None,
             error: Box::new(SshError::MissingCredentials),
-        }
+        })
     }
 
     fn privacy() -> ErrorKind {
-        ErrorKind::Privacy(RedactorInitError::Ner("model".into()))
+        ErrorKind::from(SourceError::Privacy(RedactorInitError::Ner("model".into())))
     }
 
     fn io() -> ErrorKind {

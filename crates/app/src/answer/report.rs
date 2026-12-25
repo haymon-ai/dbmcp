@@ -12,7 +12,7 @@ use dbmcp_policy::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
-use crate::error::{ErrorKind, named};
+use crate::error::{ErrorKind, SourceError, named};
 
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;
@@ -73,8 +73,8 @@ impl Report {
     /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
-            ErrorKind::Ssh { id, error } => ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error))),
-            ErrorKind::Privacy(error) => ("privacy", privacy(error, config)),
+            ErrorKind::Source(SourceError::Ssh { id, error }) => ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error))),
+            ErrorKind::Source(SourceError::Privacy(error)) => ("privacy", privacy(error, config)),
             _ => return None,
         };
         Some(Self::stated(class, problem))
@@ -297,7 +297,7 @@ mod tests {
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
-            let report = Report::init(&ErrorKind::Privacy(error), config).expect("an init failure");
+            let report = Report::init(&SourceError::Privacy(error).into(), config).expect("an init failure");
             assert_eq!(report.class, "privacy");
             report.problems.concat()
         };
@@ -319,10 +319,10 @@ mod tests {
             telemetry: Err(telemetry::Off::Mode),
             hotreload: false,
         };
-        let ssh = ErrorKind::Ssh {
+        let ssh = ErrorKind::from(SourceError::Ssh {
             id: Some("crm".into()),
             error: Box::new(SshError::MissingCredentials),
-        };
+        });
         let report = Report::init(&ssh, &config).expect("an init failure");
         assert_eq!(
             report.problems,
