@@ -89,6 +89,28 @@ enum Refused {
 }
 
 impl Refused {
+    /// The value-free refusal kind, logged as `kind`.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Load(_) => "load",
+            Self::Restart(_) | Self::Privacy(RedactorInitError::ModelNotLoaded) => "restart",
+            Self::Ssh { .. } => "ssh",
+            Self::Port { .. } => "port",
+            Self::Privacy(_) => "privacy",
+            Self::Remount(_) => "remount",
+            Self::Storage(_) => "storage",
+        }
+    }
+
+    /// The restart-only settings that refused the reload, if that was the cause.
+    fn pending_restart(&self) -> Option<&[&'static str]> {
+        match self {
+            Self::Restart(keys) => Some(keys),
+            Self::Privacy(RedactorInitError::ModelNotLoaded) => Some(&["privacy.model"]),
+            _ => None,
+        }
+    }
+
     /// Whether the same inputs may apply later: retried with backoff.
     fn transient(&self) -> bool {
         match self {
@@ -184,6 +206,7 @@ impl Reloader {
             retry = match reloaded {
                 Ok(reloaded) => {
                     info!(
+                        outcome = "applied",
                         added = ?reloaded.added,
                         changed = ?reloaded.changed,
                         removed = ?reloaded.removed,
@@ -195,6 +218,9 @@ impl Reloader {
                     let delay = retry.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
                     let wait = jittered(delay);
                     warn!(
+                        outcome = "refused",
+                        kind = refused.kind(),
+                        retry_in_s = wait.as_secs(),
                         "config reload refused, keeping the running sources and retrying in {}s: {refused}",
                         wait.as_secs()
                     );
@@ -204,7 +230,12 @@ impl Reloader {
                     })
                 }
                 Err(refused) => {
-                    warn!("config reload refused, keeping the running sources: {refused}");
+                    warn!(
+                        outcome = "refused",
+                        kind = refused.kind(),
+                        pending_restart = refused.pending_restart().map(tracing::field::debug),
+                        "config reload refused, keeping the running sources: {refused}"
+                    );
                     None
                 }
             };
@@ -462,8 +493,9 @@ fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a S
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
@@ -477,6 +509,7 @@ mod tests {
     use tokio::sync::watch;
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
+    use tracing::instrument::WithSubscriber as _;
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, Start, Watched, fingerprint};
     use crate::metrics::Metrics;
@@ -859,6 +892,8 @@ mod tests {
             matches!(refused, Refused::Privacy(RedactorInitError::ModelNotLoaded)),
             "{refused:?}"
         );
+        assert_eq!(refused.kind(), "restart");
+        assert_eq!(refused.pending_restart(), Some(&["privacy.model"][..]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
@@ -1222,6 +1257,94 @@ mod tests {
 
         assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");
         assert_eq!(tools(&server).await, ["explain", "objects", "read"]);
+        stop.cancel();
+    }
+
+    /// What a watch logged, as plain text.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("log lock").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Log {
+        /// Spawns `reloader`'s watch, logging into a new log.
+        fn watch(reloader: Reloader) -> (Self, CancellationToken) {
+            let (log, stop) = (Self::default(), CancellationToken::new());
+            let writer = log.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_ansi(false)
+                .without_time()
+                .finish();
+            tokio::spawn(reloader.watch(stop.clone()).with_subscriber(subscriber));
+            (log, stop)
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_only_refusal_logs_the_settings_pending_a_restart() {
+        let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let (log, stop) = Log::watch(reloader);
+
+        let edited = format!("transport: http\nlog_level: debug\n{}", sqlite(&["sales"]));
+        std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
+        tokio::time::sleep(INTERVAL * 3).await;
+
+        let text = log.text();
+        assert!(text.contains(r#"outcome="refused" kind="restart""#), "{text}");
+        assert!(
+            text.contains(r#"pending_restart=["transport", "http", "log_level"]"#),
+            "{text}"
+        );
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transient_refusal_logs_when_it_retries() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(Some(Vec::new()));
+        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        let (log, stop) = Log::watch(reloader);
+
+        stored.send_replace(None);
+        tokio::time::sleep(INTERVAL / 2).await;
+
+        let text = log.text();
+        assert!(text.contains(r#"outcome="refused""#), "{text}");
+        assert!(text.contains(r#"kind="storage""#), "{text}");
+        assert!(text.contains("retry_in_s=2"), "{text}");
+        assert!(!text.contains("pending_restart"), "{text}");
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_applied_reload_logs_its_outcome() {
+        let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let (log, stop) = Log::watch(reloader);
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
+        tokio::time::sleep(INTERVAL * 3).await;
+
+        let text = log.text();
+        assert!(text.contains(r#"outcome="applied""#), "{text}");
+        assert!(!text.contains("kind="), "{text}");
         stop.cancel();
     }
 }
