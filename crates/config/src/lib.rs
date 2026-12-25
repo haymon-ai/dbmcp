@@ -30,5 +30,5 @@ mod validate;
 
 pub use error::LoadError;
 pub use loader::{Loaded, load};
-pub use options::{LoadOptions, home_dir};
+pub use options::{Document, LoadOptions, home_dir};
 pub use sections::{Configuration, Sections, fragment, load_with};

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bon::Builder;
-use dbmcp_config::{LoadOptions, load_with};
+use dbmcp_config::{Document, LoadOptions, load_with};
 use dbmcp_types::LogLevel;
 use tokio::sync::watch;
 use tracing::warn;
@@ -48,6 +48,9 @@ pub struct App {
 
     /// For `serverInfo`.
     pub(crate) homepage: &'static str,
+
+    /// YAML read after the config files; each send reloads the config unless `hot_reload` is off.
+    pub(crate) documents: Option<watch::Receiver<Vec<Document>>>,
 }
 
 impl<S: builder::State> AppBuilder<S> {
@@ -101,7 +104,11 @@ impl App {
     /// Loads the config, starts tracing, then checks and initialises the extensions.
     fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
-        let loaded = load_with(options, &schemas);
+        let mut options = options.clone();
+        if let Some(documents) = &mut self.documents {
+            options.documents.clone_from(&documents.borrow_and_update());
+        }
+        let loaded = load_with(&options, &schemas);
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
         let (log_level, warnings) = match &loaded {
@@ -138,12 +145,13 @@ impl App {
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
         Ok(Start {
-            options: options.clone(),
+            options,
             fragments: schemas,
             live,
             log_level: loaded.log_level,
             sections,
             watched,
+            documents: self.documents.take(),
         })
     }
 }

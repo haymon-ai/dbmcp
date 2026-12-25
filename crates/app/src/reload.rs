@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_ssh::TunnelHandle;
@@ -34,6 +34,8 @@ pub(crate) struct Start {
     pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
+    /// Each send reloads.
+    pub(crate) documents: Option<watch::Receiver<Vec<Document>>>,
 }
 
 /// Reloads the config with the start options and swaps in the sources that changed.
@@ -111,21 +113,31 @@ impl Reloader {
         while self.closing.join_next().await.is_some() {}
     }
 
-    /// Reloads on each [`INTERVAL`] a watched file changed, until `stop`.
+    /// Reloads when a watched file changed, checked each [`INTERVAL`], or documents are sent, until `stop`.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
+            let documents = &mut self.start.documents;
             tokio::select! {
                 () = stop.cancelled() => return self,
-                _ = ticks.tick() => {}
+                _ = ticks.tick() => {
+                    let Some(seen) = self.start.watched.changed() else {
+                        continue;
+                    };
+                    self.start.watched = seen;
+                }
+                sent = async { documents.as_mut()?.changed().await.ok() }, if documents.is_some() => {
+                    let Some(documents) = self.start.documents.as_mut().filter(|_| sent.is_some()) else {
+                        // The build dropped its sender.
+                        self.start.documents = None;
+                        continue;
+                    };
+                    self.start.options.documents.clone_from(&documents.borrow_and_update());
+                }
             }
-            let Some(seen) = self.start.watched.changed() else {
-                continue;
-            };
-            self.start.watched = seen;
             let reloaded = tokio::select! {
                 () = stop.cancelled() => return self,
                 reloaded = self.reload() => reloaded,
@@ -367,7 +379,7 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
-    use dbmcp_config::{LoadOptions, load, load_with};
+    use dbmcp_config::{Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::{Process, RedactorInitError};
     use dbmcp_types::{Source, database, http, privacy, ssh};
@@ -418,6 +430,7 @@ mod tests {
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 log_level: loaded.log_level,
                 sections,
+                documents: None,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
             Self { dir, server, reloader }
@@ -883,5 +896,31 @@ mod tests {
             .await
             .expect("the watch stops at once")
             .expect("the watch ends cleanly");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sent_documents_reload_the_unchanged_files() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let documents = watch::Sender::new(Vec::new());
+        reloader.start.documents = Some(documents.subscribe());
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        documents.send_replace(vec![Document {
+            name: "settings".into(),
+            text: sqlite(&["sales", "crm"]),
+        }]);
+        for _ in 0..3 {
+            tokio::time::sleep(INTERVAL).await;
+            if tools(&server).await.contains(&"crm_read".to_owned()) {
+                break;
+            }
+        }
+        assert!(tools(&server).await.contains(&"crm_read".to_owned()));
+        stop.cancel();
     }
 }

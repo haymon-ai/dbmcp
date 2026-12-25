@@ -552,6 +552,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::options::Document;
 
     /// Returns the validation problems, if that stage failed.
     fn diagnostics(error: &LoadError) -> &[Diagnostic] {
@@ -1276,6 +1277,44 @@ mod tests {
         assert_eq!(loaded.log_level, LogLevel::Warn);
         let db = &loaded.config.sources[0].database;
         assert_eq!((db.host.as_str(), db.user.as_str()), ("b", "a"));
+    }
+
+    #[test]
+    fn documents_layer_over_config_files_below_the_env() {
+        let mut fixture = Fixture::new()
+            .config("dbmcp.yaml", "log_level: warn\ndatabase:\n  host: file\n  user: file\n")
+            .env("DBMCP_DB_USER", "env");
+        fixture.options.documents = vec![Document {
+            name: "settings".into(),
+            text: "database:\n  host: ${HOST}\n  user: document\n  ssl_ca: certs/ca.pem\n".into(),
+        }];
+        fixture = fixture.env("HOST", "document");
+        let loaded = fixture.ok();
+        assert_eq!(loaded.log_level, LogLevel::Warn);
+        let db = &loaded.config.sources[0].database;
+        assert_eq!((db.host.as_str(), db.user.as_str()), ("document", "env"));
+        let ca = fixture.dir.path().join("certs/ca.pem").display().to_string();
+        assert_eq!(
+            db.ssl_ca.as_deref(),
+            Some(ca.as_str()),
+            "relative to the working directory"
+        );
+        assert_eq!(
+            loaded.files,
+            [fixture.dir.path().join("dbmcp.yaml")],
+            "a document is no file"
+        );
+    }
+
+    #[test]
+    fn a_broken_document_is_named_in_the_error() {
+        let mut fixture = Fixture::new();
+        fixture.options.documents = vec![Document {
+            name: "settings".into(),
+            text: "\ndatabase:\n  port: many\n".into(),
+        }];
+        let error = fixture.err();
+        assert!(error.contains("settings:3:9"), "{error}");
     }
 
     #[test]

@@ -19,6 +19,17 @@ pub struct LoadOptions {
     pub working_dir: PathBuf,
     /// Home directory for `~` expansion and the default `known_hosts`.
     pub home: Option<PathBuf>,
+    /// YAML read after the config files, as one more config file each.
+    pub documents: Vec<Document>,
+}
+
+/// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.
+///
+/// It is not in [`Loaded::files`](crate::Loaded::files).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    pub name: String,
+    pub text: String,
 }
 
 /// Returns the user's home directory, treating an empty path as absent.
