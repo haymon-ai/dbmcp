@@ -29,6 +29,7 @@ sqlx-json = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+dbmcp-backend = { workspace = true, features = ["testing"] }
 dbmcp-miniglob = { workspace = true }
 tokio = { workspace = true }
 

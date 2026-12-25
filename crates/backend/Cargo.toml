@@ -11,10 +11,14 @@ repository.workspace = true
 [dependencies]
 dbmcp-mcp = { workspace = true }
 dbmcp-policy = { workspace = true }
+dbmcp-source = { workspace = true, optional = true }
 dbmcp-sql-error = { workspace = true }
 dbmcp-types = { workspace = true }
 rmcp = { workspace = true }
 thiserror = { workspace = true }
+
+[features]
+testing = ["dep:dbmcp-source"]
 
 [dev-dependencies]
 serde_json = { workspace = true }

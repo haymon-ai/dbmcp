@@ -963,6 +963,7 @@ version = "0.26.0"
 dependencies = [
  "dbmcp-mcp",
  "dbmcp-policy",
+ "dbmcp-source",
  "dbmcp-sql-error",
  "dbmcp-types",
  "rmcp",
