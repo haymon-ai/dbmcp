@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn client_report_classes_each_failure() {
         let class = |kind: ErrorKind| Error::from(kind).client_report().0;
-        let unknown = crate::cli::command("dbmcp", "0.0.0", "")
+        let unknown = crate::cli::command("dbmcp", "0.0.0", None)
             .try_get_matches_from(["dbmcp", "--bogus"])
             .expect_err("unknown flag");
         assert_eq!(class(ErrorKind::Arguments(unknown)), "invalid arguments");
