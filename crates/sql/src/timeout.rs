@@ -43,7 +43,7 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// With `close`, the connection is closed afterwards instead of returned to the pool.
 /// A backend timeout error ([`Connection::is_timeout`]) also maps to
 /// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm and every timer,
-/// but still reads the session id, so a cancelled call is killed all the same.
+/// not the kill of a cancelled call.
 ///
 /// # Errors
 ///
@@ -97,8 +97,7 @@ where
     };
 
     let limit = Duration::from_secs(timeout_secs);
-    // `None` for a `0` timeout, or one too large for an `Instant` (it never
-    // fires): no deadline and no server timeout, but a cancel still kills.
+    // `None` for a `0` timeout or one too large for an `Instant`: no timer, no server timeout.
     let deadline = start
         .checked_add(limit.saturating_add(GRACE))
         .filter(|_| timeout_secs > 0);
@@ -390,24 +389,26 @@ mod tests {
     /// [`GRACE`] cap before the connect finished.
     async fn assert_killed(id: u64) {
         tokio::time::resume();
-        for _ in 0..200 {
-            if killed(id) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("kill task did not run");
+        assert!(eventually(|| killed(id)).await, "kill task did not run");
     }
 
     /// Polls until `pool` holds no connection: the killed one was detached.
     async fn assert_detached(pool: &sqlx::SqlitePool) {
+        assert!(
+            eventually(|| pool.size() == 0).await,
+            "server connection must be detached after the kill"
+        );
+    }
+
+    /// Polls `condition` every 10 ms for up to 2 s.
+    async fn eventually(condition: impl Fn() -> bool) -> bool {
         for _ in 0..200 {
-            if pool.size() == 0 {
-                return;
+            if condition() {
+                return true;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("server connection must be detached after the kill");
+        false
     }
 
     /// SQL text and arguments `op` receives.
@@ -533,7 +534,6 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_without_timeout_kills_session_and_detaches_connection() {
-        // `0` disables the limit; `u64::MAX` overflows an `Instant` and runs without a timer.
         for (mode, id, timeout_secs) in [
             (Mode::Unlimited, UNLIMITED_SESSION, 0),
             (Mode::Overflow, OVERFLOW_SESSION, u64::MAX),
