@@ -1,7 +1,5 @@
-//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
-//!
-//! It also re-exports the config and call observer types an [`Extension`] or
-//! [`Storage`] names, except the `http` section module.
+//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`,
+//! and the types an [`Extension`] or [`Storage`] names are re-exported here.
 
 mod answer;
 mod app;
