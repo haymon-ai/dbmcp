@@ -48,6 +48,19 @@ pub(crate) enum ErrorKind {
     Privacy(dbmcp_policy::RedactorInitError),
 }
 
+/// How [`crate::App`] failed, and whether that was answered yet.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub(crate) error: ErrorKind,
+    pub(crate) answered: bool,
+}
+
+impl From<ErrorKind> for Failure {
+    fn from(error: ErrorKind) -> Self {
+        Self { error, answered: false }
+    }
+}
+
 /// The `` source `id`: `` prefix of a named source's problem; empty without one.
 pub(crate) fn named(id: Option<&str>) -> String {
     id.map_or_default(|id| format!("source `{id}`: "))
