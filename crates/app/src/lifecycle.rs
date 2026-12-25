@@ -60,7 +60,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
             Err(error) => return fail(&config, telemetry, SourceError::Privacy(error).into()).await,
         };
     let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
-        Ok(built) => sources::serve(built),
+        Ok(built) => sources::split(built),
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
     let mut info = Implementation::new(app.name, app.version);

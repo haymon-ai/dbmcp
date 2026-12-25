@@ -28,7 +28,7 @@ pub(crate) enum ErrorKind {
     #[error("hot reload task terminated abnormally")]
     Reload,
 
-    /// The sources could not be built; not its `source()`, which the message already shows.
+    /// A source failed to build; its cause shows in the message, not `source()`.
     #[error("server initialisation failed: {0}")]
     Source(SourceError),
 

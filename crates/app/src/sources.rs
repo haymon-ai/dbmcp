@@ -1,4 +1,4 @@
-//! [`build`]: builds every configured source as one [`Built`]: its [`Mount`], SSH tunnel and version [`Check`].
+//! [`build`] builds each source; [`split`] hands its [`Mount`], tunnel and [`Check`] onward.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +41,7 @@ pub(crate) async fn build(process: &Process, configured: &[Source]) -> Result<Ve
 }
 
 /// Splits `built` into the server's mounts, the tunnels keyed by source id, and the metered sources.
-pub(crate) fn serve(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Metrics) {
+pub(crate) fn split(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Metrics) {
     let metrics = Metrics::new(
         built
             .iter()
@@ -153,7 +153,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::{Process, build};
+    use super::{Process, build, split};
     use crate::metrics::Metrics;
 
     /// `database`, `privacy` and `ssh` under the default id.
@@ -236,10 +236,11 @@ mod tests {
     #[tokio::test]
     async fn built_source_is_served_with_its_instructions_and_mode() {
         let process = Process::new([]).expect("process builds");
-        let built = build(&process, &[configured(sqlite_memory(), None, None)])
-            .await
-            .expect("source builds");
-        let mounts = built.into_iter().map(|source| source.mount).collect();
+        let (mounts, _, _) = split(
+            build(&process, &[configured(sqlite_memory(), None, None)])
+                .await
+                .expect("source builds"),
+        );
         let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
         let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
 

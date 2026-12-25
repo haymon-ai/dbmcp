@@ -345,22 +345,14 @@ impl Reloader {
         for planned in plan {
             match planned {
                 Planned::Keep(id) => slots.push(Slot::Keep(id)),
-                Planned::Build(
-                    _,
-                    Built {
-                        id,
-                        backend,
-                        mount,
-                        tunnel,
-                        check,
-                    },
-                ) => {
+                Planned::Build(_, source) => {
                     // Meter added sources before they serve; undo that if the remount fails.
-                    if reloaded.added.contains(&id) {
-                        self.metrics.insert(id.clone(), backend, Arc::clone(&check));
+                    if reloaded.added.contains(&source.id) {
+                        self.metrics
+                            .insert(source.id.clone(), source.backend, Arc::clone(&source.check));
                     }
-                    slots.push(Slot::Mount(mount));
-                    built.push((id, backend, tunnel, check));
+                    slots.push(Slot::Mount(source.mount));
+                    built.push((source.id, source.backend, source.tunnel, source.check));
                 }
             }
         }
@@ -478,7 +470,7 @@ fn jittered(delay: Duration) -> Duration {
     delay + (delay / 4).mul_f64(fraction)
 }
 
-/// What a reload does with one source in config order: keep it, or swap in a new build.
+/// A [`Step`] after its build, in config order.
 enum Planned<'a> {
     Keep(String),
     Build(&'a Source, Built),
@@ -655,7 +647,7 @@ mod tests {
                 Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
             );
             let (mounts, tunnels, metrics) =
-                sources::serve(sources::build(&process, configured).await.expect("sources build"));
+                sources::split(sources::build(&process, configured).await.expect("sources build"));
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
             let start = Start {
                 options,
