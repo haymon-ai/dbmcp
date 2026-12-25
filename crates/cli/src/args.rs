@@ -62,6 +62,7 @@ impl Arguments {
             environment,
             working_dir: std::env::current_dir().map_err(EnvironmentError::WorkingDir)?,
             home: dbmcp_config::home_dir(),
+            documents: Vec::new(),
         })
     }
 }

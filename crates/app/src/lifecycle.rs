@@ -70,7 +70,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), ErrorKind> {
     let info = Implementation::new(app.name, app.version)
         .with_description(app.description)
         .with_website_url(app.homepage);
-    let watching = config.hot_reload && !start.watched.is_empty();
+    let watching = config.hot_reload && (!start.watched.is_empty() || start.documents.is_some());
     let mut server = Server::new(info, metrics.clone(), mounts);
     if watching {
         server = server.enable_tool_list_changed();
@@ -241,6 +241,7 @@ mod tests {
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),
+            documents: None,
         };
         tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
             .await

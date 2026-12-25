@@ -4,7 +4,7 @@
 //! (`--env-file` list > process `DBMCP_ENV_FILE` list, see [`pick`]) and
 //! reads them into the env layers (see [`layers`]), then picks the config
 //! files (`--config-file` list > `DBMCP_CONFIG_FILE` list in the env layers'
-//! setting view) and reads them (see [`files`]). Each reader stops at the first broken file.
+//! setting view) and reads them, then the documents (see [`files`]). Each reader stops at the first broken file.
 //!
 //! [`check`] then takes the config files' structure errors from the config
 //! schema and checks every set value with its [`Kind`]: each leaf of every
@@ -195,7 +195,14 @@ pub(crate) fn read(
         // A list from an env file resolves against that file's directory.
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
-    let files = ConfigFiles::read(config_files, &|name| layers.var(name), schema, warnings)?;
+    let documents =
+        (options.documents.iter()).map(|document| Ok((working_dir.join(&document.name), document.text.clone())));
+    let files = ConfigFiles::read(
+        config_files.chain(documents),
+        &|name| layers.var(name),
+        schema,
+        warnings,
+    )?;
     let mut settings = check(&files, &layers, home).map_err(|(errors, partial_transport)| {
         // A structure error stops reading at its file; later files are unknown.
         if files.structure().is_empty() {
@@ -204,13 +211,15 @@ pub(crate) fn read(
         LoadErrorKind::Settings(errors)
     })?;
     settings.fill();
+    // Every file was read, the documents last.
+    let read = files.paths().count() - options.documents.len();
     Ok(Read {
         settings,
         files: layers
             .files()
             .iter()
             .map(EnvFile::path)
-            .chain(files.paths())
+            .chain(files.paths().take(read))
             .map(Path::to_path_buf)
             .collect(),
         sections: files.merged(&schema.sections),
