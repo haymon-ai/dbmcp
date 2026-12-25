@@ -23,6 +23,7 @@ use tracing::{info, warn};
 
 use crate::error::{SourceError, named};
 use crate::metrics::Metrics;
+use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built};
 use crate::storage::Storage;
 
@@ -40,6 +41,7 @@ pub(crate) struct Start {
     pub(crate) options: LoadOptions,
     pub(crate) fragments: Vec<serde_json::Value>,
     pub(crate) live: watch::Sender<Arc<Config>>,
+    pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
@@ -59,6 +61,8 @@ pub(crate) struct Reloader {
     closing: JoinSet<()>,
     /// The last storage load failed: the next reload loads it again.
     stale: bool,
+    /// The storage's last load has not applied yet.
+    unsettled: bool,
 }
 
 /// Source ids per outcome, in config order.
@@ -115,6 +119,13 @@ impl Refused {
         }
     }
 
+    fn outcome(&self) -> ReloadOutcome {
+        ReloadOutcome::Refused {
+            kind: self.kind(),
+            pending_restart: self.pending_restart().unwrap_or_default().to_vec(),
+        }
+    }
+
     /// Whether the same inputs may apply later: retried with backoff.
     fn transient(&self) -> bool {
         match self {
@@ -150,6 +161,7 @@ impl Reloader {
             tunnels,
             closing: JoinSet::new(),
             stale: false,
+            unsettled: false,
         }
     }
 
@@ -198,10 +210,16 @@ impl Reloader {
                 }
                 () = tokio::time::sleep_until(retry.map_or_else(Instant::now, |retry| retry.at)), if retry.is_some() && pending.is_none() => false,
             };
+            self.unsettled |= fetch;
             let reloaded = tokio::select! {
                 () = stop.cancelled() => return self,
                 reloaded = self.reload(fetch) => reloaded,
             };
+            self.report(
+                reloaded
+                    .as_ref()
+                    .map_or_else(Refused::outcome, |_| ReloadOutcome::Applied),
+            );
             retry = match reloaded {
                 Ok(reloaded) => {
                     info!(
@@ -239,6 +257,17 @@ impl Reloader {
                 }
             };
         }
+    }
+
+    /// Tells the extensions, and the storage until its last load applies.
+    fn report(&mut self, outcome: ReloadOutcome) {
+        if self.unsettled
+            && let Some(storage) = &self.start.storage
+        {
+            storage.settled(&outcome);
+        }
+        self.unsettled &= outcome != ReloadOutcome::Applied;
+        self.start.reloads.send_replace(Some(outcome));
     }
 
     /// Loads the config again, after the storage when `fetch` or the last load
@@ -627,6 +656,7 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
+    use crate::outcome::ReloadOutcome;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
 
@@ -657,6 +687,7 @@ mod tests {
                 fragments: Vec::new(),
                 watched: Watched::new(&loaded.files),
                 live: watch::Sender::new(Arc::new(loaded.config)),
+                reloads: watch::Sender::new(None),
                 log_level: loaded.log_level,
                 sections,
                 storage: None,
@@ -1525,6 +1556,146 @@ mod tests {
 
         let calls = calls.load(Ordering::Relaxed);
         assert!(calls >= 2, "called again after each check, got {calls}");
+        stop.cancel();
+    }
+
+    /// Storage holding `documents`, recording how each of its loads settled.
+    #[derive(Debug)]
+    struct Recording {
+        documents: watch::Receiver<Vec<Document>>,
+        settled: Arc<Mutex<Vec<ReloadOutcome>>>,
+    }
+
+    impl Recording {
+        fn plug(reloader: &mut Reloader) -> (watch::Sender<Vec<Document>>, Arc<Mutex<Vec<ReloadOutcome>>>) {
+            let documents = watch::Sender::new(Vec::new());
+            let settled = Arc::default();
+            reloader.start.storage = Some(Box::new(Self {
+                documents: documents.subscribe(),
+                settled: Arc::clone(&settled),
+            }));
+            (documents, settled)
+        }
+    }
+
+    impl Storage for Recording {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            self.documents.load()
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Storage::changed(&mut self.documents)
+        }
+
+        fn settled(&self, outcome: &ReloadOutcome) {
+            self.settled.lock().expect("settled lock").push(outcome.clone());
+        }
+    }
+
+    /// Ticks until `done`, at most `ticks` intervals.
+    async fn ticks_until(ticks: usize, done: impl Fn() -> bool) {
+        for _ in 0..ticks {
+            tick(INTERVAL).await;
+            if done() {
+                break;
+            }
+        }
+    }
+
+    /// Ticks until `settled` holds an outcome; returns them.
+    async fn settle(settled: &Mutex<Vec<ReloadOutcome>>) -> Vec<ReloadOutcome> {
+        ticks_until(3, || !settled.lock().expect("settled lock").is_empty()).await;
+        settled.lock().expect("settled lock").clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_applied_storage_reload_is_reported_to_the_storage_and_the_extensions() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let (documents, settled) = Recording::plug(&mut reloader);
+        let reloads = reloader.start.reloads.subscribe();
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
+
+        assert_eq!(settle(&settled).await, [ReloadOutcome::Applied]);
+        assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_storage_reload_reports_its_kind_and_the_settings_pending_a_restart() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let (documents, settled) = Recording::plug(&mut reloader);
+        let reloads = reloader.start.reloads.subscribe();
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        let restart = format!("log_level: debug\n{}", sqlite(&["sales"]));
+        documents.send_replace(vec![Document::new("settings", restart)]);
+
+        let refused = ReloadOutcome::Refused {
+            kind: "restart",
+            pending_restart: vec!["log_level"],
+        };
+        assert_eq!(settle(&settled).await, std::slice::from_ref(&refused));
+        assert_eq!(*reloads.borrow(), Some(refused));
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_edit_reload_is_reported_to_the_extensions_only() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let (_documents, settled) = Recording::plug(&mut reloader);
+        let reloads = reloader.start.reloads.subscribe();
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
+        ticks_until(3, || reloads.borrow().is_some()).await;
+
+        assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
+        assert!(
+            settled.lock().expect("settled lock").is_empty(),
+            "the storage's documents were not loaded again"
+        );
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_storage_load_applied_by_a_later_file_edit_is_reported_to_the_storage() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let (documents, settled) = Recording::plug(&mut reloader);
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
+        documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
+        let refused = settle(&settled).await;
+        assert!(
+            matches!(refused.first(), Some(ReloadOutcome::Refused { kind: "load", .. })),
+            "refused while the config file is broken, got {refused:?}"
+        );
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
+        ticks_until(5, || {
+            settled.lock().expect("settled lock").last() == Some(&ReloadOutcome::Applied)
+        })
+        .await;
+
+        assert_eq!(
+            settled.lock().expect("settled lock").last(),
+            Some(&ReloadOutcome::Applied),
+            "the storage's documents went live with the file edit"
+        );
         stop.cancel();
     }
 

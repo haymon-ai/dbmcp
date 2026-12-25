@@ -6,6 +6,8 @@ use std::pin::Pin;
 use dbmcp_config::Document;
 use tokio::sync::watch;
 
+use crate::outcome::ReloadOutcome;
+
 /// A boxed `Send` future, so [`Storage`] stays object safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -27,6 +29,12 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops the
     /// future at every file check, so keep what was seen in `self`.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
+
+    /// How the config from the last [`Storage::load`] ended: at the start once
+    /// its sources built, then after each reload from a new load until one applies.
+    fn settled(&self, outcome: &ReloadOutcome) {
+        let _ = outcome;
+    }
 }
 
 /// Each send is a change; dropping the sender ends the changes.

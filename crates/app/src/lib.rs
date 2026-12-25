@@ -9,6 +9,7 @@ mod http;
 mod lifecycle;
 mod logging;
 mod metrics;
+mod outcome;
 mod panic;
 mod probe;
 mod reload;
@@ -21,4 +22,5 @@ pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, 
 pub use dbmcp_mcp::{CallObserver, CallRecord, Outcome};
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit};
+pub use outcome::ReloadOutcome;
 pub use storage::{BoxFuture, Storage};

@@ -14,6 +14,7 @@ use tracing::{info, warn};
 
 use crate::answer::Answer;
 use crate::error::{ErrorKind, Failure, SourceError};
+use crate::outcome::ReloadOutcome;
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
@@ -63,6 +64,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
         Ok(built) => sources::split(built),
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
+    if let Some(storage) = &start.storage {
+        storage.settled(&ReloadOutcome::Applied);
+    }
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
@@ -165,8 +169,15 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use dbmcp_config::Document;
     use dbmcp_mcp::Outcome;
     use dbmcp_sql::ErrorKind;
+
+    use crate::ReloadOutcome;
+    use crate::storage::{BoxFuture, Storage};
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
     const fn counted(kind: ErrorKind) -> Outcome {
@@ -215,14 +226,15 @@ mod tests {
         }
     }
 
-    /// Starts `sources` over HTTP and returns how the start failed.
-    async fn start_failure(sources: Vec<dbmcp_types::Source>) -> crate::error::ErrorKind {
-        use std::time::Duration;
-
+    /// Starts `sources` over HTTP with `storage` and returns how the start failed.
+    async fn start_failure(
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::storage::Storage>>,
+    ) -> crate::error::ErrorKind {
         let app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid");
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, None)))
+        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, storage)))
             .await
             .expect("fails before serving")
             .expect_err("the start fails")
@@ -234,8 +246,6 @@ mod tests {
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::reload::Start {
-        use std::sync::Arc;
-
         use dbmcp_config::{LoadOptions, Sections};
         use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
         use tokio::sync::watch;
@@ -260,6 +270,7 @@ mod tests {
             options: LoadOptions::default(),
             fragments: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
+            reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             watched: Watched::new(&[]),
@@ -295,6 +306,56 @@ mod tests {
             .expect_err("serving fails");
 
         assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
+    }
+
+    /// A storage that never changes, recording how its load settled.
+    #[derive(Debug, Default)]
+    struct Recording(Arc<Mutex<Vec<ReloadOutcome>>>);
+
+    impl Storage for Recording {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+
+        fn settled(&self, outcome: &ReloadOutcome) {
+            self.0.lock().expect("settled lock").push(outcome.clone());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
+        let storage = Recording::default();
+        let settled = Arc::clone(&storage.0);
+        let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
+        let serving = tokio::spawn(async move { super::serve(&crate::App::new("dbmcp", "0.0.0"), start).await });
+
+        for _ in 0..50 {
+            if !settled.lock().expect("settled lock").is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        serving.abort();
+
+        assert_eq!(*settled.lock().expect("settled lock"), [ReloadOutcome::Applied]);
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_sources_fail_leaves_the_storage_unsettled() {
+        let storage = Recording::default();
+        let settled = Arc::clone(&storage.0);
+
+        start_failure(
+            vec![sqlite("default", None, Some(no_credentials()))],
+            Some(Box::new(storage)),
+        )
+        .await;
+
+        assert!(settled.lock().expect("settled lock").is_empty());
     }
 
     /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
@@ -345,10 +406,13 @@ mod tests {
             model: Some("/nonexistent/ner".into()),
             ..privacy::Config::default()
         };
-        let failed = start_failure(vec![
-            sqlite("sales", None, Some(no_credentials())),
-            sqlite("crm", Some(bad_model), None),
-        ])
+        let failed = start_failure(
+            vec![
+                sqlite("sales", None, Some(no_credentials())),
+                sqlite("crm", Some(bad_model), None),
+            ],
+            None,
+        )
         .await;
 
         assert!(
@@ -363,12 +427,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_source_is_named_only_beside_others() {
-        let two = start_failure(vec![
-            sqlite("sales", None, None),
-            sqlite("crm", None, Some(no_credentials())),
-        ])
+        let two = start_failure(
+            vec![sqlite("sales", None, None), sqlite("crm", None, Some(no_credentials()))],
+            None,
+        )
         .await;
-        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))]).await;
+        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))], None).await;
 
         assert_eq!(
             two.to_string(),

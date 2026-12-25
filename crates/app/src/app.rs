@@ -168,15 +168,17 @@ impl App {
             return Err(refused("invalid settings", findings));
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
+        let reloads = watch::Sender::new(None);
         for extension in &mut self.extensions {
             extension
-                .init(live.subscribe())
+                .init(live.subscribe(), reloads.subscribe())
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
         Ok(Start {
             options,
             fragments: schemas,
             live,
+            reloads,
             log_level: loaded.log_level,
             sections,
             watched,
@@ -198,6 +200,7 @@ mod tests {
 
     use super::*;
     use crate::ExtensionInit;
+    use crate::outcome::ReloadOutcome;
     use crate::storage::BoxFuture;
 
     #[derive(Debug, Deserialize, JsonSchema)]
@@ -283,22 +286,22 @@ mod tests {
         }
     }
 
-    /// Keeps its live receiver.
     #[derive(Debug, Default)]
-    struct Listener(Arc<Mutex<Option<watch::Receiver<Arc<Config>>>>>);
+    struct Listener(Arc<Mutex<Option<ExtensionInit<()>>>>);
 
     impl Extension for Listener {
         type Config = ();
 
         fn init(&mut self, init: ExtensionInit<()>) -> Result<(), String> {
-            *self.0.lock().expect("lock") = Some(init.live);
+            *self.0.lock().expect("lock") = Some(init);
             Ok(())
         }
     }
 
-    /// Prepares `app` from `yaml` beside an in-memory SQLite source.
-    /// Returns the live config's sender.
-    fn prepare(app: &mut App, yaml: &str) -> Result<watch::Sender<Arc<Config>>, ErrorKind> {
+    type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);
+
+    /// Prepares `app` from `yaml` beside an in-memory SQLite source; returns its senders.
+    fn prepare(app: &mut App, yaml: &str) -> Result<Senders, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
@@ -310,7 +313,7 @@ mod tests {
             .build()
             .expect("runtime builds")
             .block_on(app.prepare(&options))
-            .map(|start| start.live)
+            .map(|start| (start.live, start.reloads))
     }
 
     fn app() -> App {
@@ -329,7 +332,7 @@ mod tests {
     fn a_storage_adds_its_documents_to_the_start_config() {
         let mut app = app().storage(stored("crm"));
 
-        let live = prepare(&mut app, "").expect("the start succeeds");
+        let (live, _) = prepare(&mut app, "").expect("the start succeeds");
 
         let ids: Vec<_> = live.borrow().sources.iter().map(|source| source.id.clone()).collect();
         assert_eq!(ids, ["crm"]);
@@ -377,15 +380,16 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_gets_the_live_config() {
+    fn an_extension_gets_the_live_config_and_how_each_reload_ended() {
         let listener = Listener::default();
-        let live = Arc::clone(&listener.0);
+        let kept = Arc::clone(&listener.0);
         let mut app = app().extension(listener);
 
-        let sender = prepare(&mut app, "").expect("prepares");
+        let (live, reloads) = prepare(&mut app, "").expect("prepares");
 
-        let live = live.lock().expect("lock").take().expect("init ran");
-        assert!(live.same_channel(&sender.subscribe()));
+        let init = kept.lock().expect("lock").take().expect("init ran");
+        assert!(init.live.same_channel(&live.subscribe()));
+        assert!(init.reloads.same_channel(&reloads.subscribe()));
     }
 
     #[test]
