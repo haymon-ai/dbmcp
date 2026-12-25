@@ -1,4 +1,4 @@
-//! Why [`crate::App`] failed to start or serve.
+//! Why [`crate::App`] failed to start or serve, and why a source failed to build.
 
 use dbmcp_config::LoadError;
 
@@ -55,6 +55,30 @@ pub(crate) enum ErrorKind {
     Privacy(dbmcp_policy::RedactorInitError),
 }
 
+impl From<SourceError> for ErrorKind {
+    fn from(error: SourceError) -> Self {
+        match error {
+            SourceError::Ssh { id, error } => Self::Ssh { id, error },
+            SourceError::Privacy(error) => Self::Privacy(error),
+        }
+    }
+}
+
+/// Why a source could not be built.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SourceError {
+    /// Its SSH tunnel failed to start; `id` is set beside other sources.
+    #[error("{}{error}", named(id.as_deref()))]
+    Ssh {
+        id: Option<Box<str>>,
+        error: Box<dbmcp_ssh::SshError>,
+    },
+
+    /// Its privacy failed to build.
+    #[error(transparent)]
+    Privacy(dbmcp_policy::RedactorInitError),
+}
+
 /// How [`crate::App`] failed, and whether that was answered yet.
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -88,9 +112,7 @@ mod tests {
 
     /// Asserts that no cause in `error`'s source chain repeats in its message.
     #[track_caller]
-    fn assert_cause_shown_once(error: &ErrorKind) {
-        use std::error::Error as _;
-
+    fn assert_cause_shown_once(error: &dyn std::error::Error) {
         let shown = error.to_string();
         let mut cause = error.source();
         while let Some(source) = cause {
@@ -112,13 +134,18 @@ mod tests {
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
             ErrorKind::Task,
-            ErrorKind::Ssh {
+        ] {
+            assert_cause_shown_once(&kind);
+        }
+        for error in [
+            SourceError::Ssh {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
             },
-            ErrorKind::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
+            SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner("model".into())),
         ] {
-            assert_cause_shown_once(&kind);
+            assert_cause_shown_once(&error);
+            assert_cause_shown_once(&ErrorKind::from(error));
         }
     }
 

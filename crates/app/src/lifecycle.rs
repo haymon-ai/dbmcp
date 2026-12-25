@@ -62,7 +62,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
         };
     let (mounts, tunnels, checks) = match sources::build(&process, &config.sources).await {
         Ok(built) => built,
-        Err(error) => return fail(&config, telemetry, error).await,
+        Err(error) => return fail(&config, telemetry, error.into()).await,
     };
     let metrics = Metrics::new(
         config
