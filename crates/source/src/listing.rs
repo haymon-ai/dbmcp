@@ -1,18 +1,8 @@
 //! Cursor pagination and paged listing for tool responses.
 //!
-//! Cursors are opaque tokens (`cursor` / `nextCursor`), base64url-encoded
-//! JSON objects of the form `{"offset": <offset>}`. The encoding is an
-//! implementation detail — clients MUST treat cursors as opaque strings.
-//!
-//! Tool requests declare their cursor as [`Option<Cursor>`]; the custom
-//! `Serialize`/`Deserialize` impls encode to / decode from the base64url
-//! wire string, so sources never see the raw cursor string. Decode
-//! errors surface as serde errors.
-//!
-//! Sources page their results through two entry points: [`objects`]
-//! for a brief/detailed `objects` kind, and [`names`] for a names-only
-//! one. Both hand the fetch closure a [`Page`] to bind as `LIMIT` /
-//! `OFFSET`, then trim the one-row lookahead and derive the next cursor.
+//! A [`Cursor`] is opaque to clients: on the wire it is base64url-encoded
+//! JSON, `{"offset": <offset>}`. Its serde impls encode and decode it, so
+//! sources see only the offset and decode errors surface as serde errors.
 
 use std::borrow::Cow;
 
@@ -25,18 +15,12 @@ use serde_json::Value;
 
 use crate::types::{Detail, ListObjectsResponse};
 
-/// Wire-format payload carried inside an encoded [`Cursor`].
 #[derive(Serialize, Deserialize)]
 struct Payload {
     offset: u64,
 }
 
 /// Opaque pagination cursor carried on paginated tool requests / responses.
-///
-/// On the wire this serialises as a URL-safe base64 string; in Rust code
-/// it is a typed offset. Construct directly (`Cursor { offset: 100 }`) or
-/// receive via serde. The JSON representation is intentionally opaque to
-/// clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     /// Zero-based row offset into the source's sorted item list.
@@ -77,7 +61,6 @@ impl JsonSchema for Cursor {
 
 /// Row window a paginated fetch reads, bound as `LIMIT` / `OFFSET`.
 ///
-/// Handed to the fetch closure of [`objects`] and [`names`].
 /// [`Self::limit`] already includes a one-row lookahead used to detect a
 /// following page, so bind both values unchanged and return every row.
 #[derive(Debug, Clone, Copy)]
@@ -89,24 +72,18 @@ pub struct Page {
 impl Page {
     /// Row offset at which this page starts.
     ///
-    /// Returned as `i64` so the value is directly bindable to sqlx
-    /// LIMIT/OFFSET placeholders across every source. Saturates at
-    /// [`i64::MAX`] for cursor offsets that exceed the signed range.
+    /// `i64`, as sqlx binds it; saturates at [`i64::MAX`] for larger cursor offsets.
     #[must_use]
     pub fn offset(&self) -> i64 {
         i64::try_from(self.offset).unwrap_or(i64::MAX)
     }
 
     /// Row count to fetch from the source (`size + 1`, for lookahead).
-    ///
-    /// Returned as `i64` for direct sqlx binding. Capped at `u16::MAX + 1`
-    /// since `size` is constructed from a `u16`.
     #[must_use]
     pub fn limit(&self) -> i64 {
         i64::from(self.size) + 1
     }
 
-    /// Trims over-fetched items to `size` and derives the next cursor.
     fn split<T>(&self, mut items: Vec<T>) -> (Vec<T>, Option<Cursor>) {
         let size = usize::from(self.size);
         if items.len() > size {
@@ -119,16 +96,6 @@ impl Page {
     }
 }
 
-/// Fetches one page of rows starting at `cursor` and derives the next cursor.
-///
-/// `fetch` receives the [`Page`] to bind as `LIMIT` / `OFFSET` and must
-/// return every row the source produced. When it returns more than
-/// `page_size` rows, the extra lookahead row is dropped and a cursor to
-/// the following page is returned; otherwise the cursor is `None`.
-///
-/// # Errors
-///
-/// Returns whatever error `fetch` returns, unchanged.
 async fn paginate<T, E>(
     cursor: Option<Cursor>,
     page_size: u16,
@@ -179,14 +146,12 @@ pub async fn names<E>(
     Ok(ListObjectsResponse::brief(names, next_cursor))
 }
 
-/// Encodes a zero-based page offset as an opaque cursor string.
 fn encode_cursor(offset: u64) -> String {
     let payload = Payload { offset };
     let json = serde_json::to_vec(&payload).expect("Payload is infallible to serialize");
     URL_SAFE_NO_PAD.encode(&json)
 }
 
-/// Decodes a cursor string produced by [`encode_cursor`] back to its offset.
 fn decode_cursor(raw: &str) -> Result<u64, &'static str> {
     let bytes = URL_SAFE_NO_PAD
         .decode(raw.as_bytes())

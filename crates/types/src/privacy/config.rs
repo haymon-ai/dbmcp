@@ -114,7 +114,7 @@ impl ColumnRule {
 
 /// Privacy settings for query tool responses.
 ///
-/// Present in [`crate::Config`] only when [`Self::mode`] is not [`Mode::None`].
+/// Present on [`Source`](crate::Source) only when [`Self::mode`] is not [`Mode::None`].
 #[derive(Clone, Debug)]
 pub struct Config {
     /// [`Mode::Rules`] or [`Mode::Full`]; never [`Mode::None`].
@@ -126,12 +126,8 @@ pub struct Config {
     /// Set only when [`Self::operator`] or a rule's operator is [`Operator::Hash`].
     pub key: Option<SecretString>,
     /// Optional explicit category set for global detection (`full` only).
-    ///
-    /// Routes the analyzer through `dbmcp_privacy::Analyzer::builder().categories(...)`.
     pub categories: Option<Vec<Category>>,
     /// NER model directory; when set, `full` runs the ML/NER pass.
-    ///
-    /// Ignored under [`Mode::Rules`].
     pub model: Option<PathBuf>,
     /// Column rules, one per kept brace alternative (YAML-only `privacy.rules`).
     pub rules: Rules,

@@ -2,8 +2,7 @@
 //!
 //! Variants map 1:1 to the `SCREAMING_SNAKE` names used in `privacy.rules` and
 //! placeholder tokens (e.g. `Entity::EmailAddress` ↔ `"EMAIL_ADDRESS"` ↔
-//! `"<EMAIL_ADDRESS>"`). [`Entity::ALL`] lists every variant;
-//! [`std::fmt::Display`] and [`std::str::FromStr`] round-trip via [`Entity::as_str`].
+//! `"<EMAIL_ADDRESS>"`).
 
 use std::str::FromStr;
 

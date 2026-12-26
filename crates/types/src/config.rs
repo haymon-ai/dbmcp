@@ -6,11 +6,6 @@ use crate::transport::Transport;
 use crate::{database, http, privacy, ssh, telemetry};
 
 /// Runtime configuration for the MCP server.
-///
-/// Composes the selected [`Transport`] with the [`Source`] list and the
-/// optional [`http::Config`] and [`telemetry::Config`] sections.
-/// HTTP config is present only when `transport` / `DBMCP_TRANSPORT` is `http`;
-/// telemetry config only when telemetry resolves on.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// MCP transport the server runs on.
@@ -30,9 +25,6 @@ pub struct Config {
 }
 
 /// One source to serve: its connection, privacy, and SSH settings.
-///
-/// Privacy config is present only when the source's `privacy.mode` is not
-/// `none`; SSH config only when its `ssh.host` is set.
 #[derive(Clone, Debug)]
 pub struct Source {
     /// Names the source; unique within [`Config::sources`].

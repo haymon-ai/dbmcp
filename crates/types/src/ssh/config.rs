@@ -9,7 +9,7 @@ use super::StrictHostKeyChecking;
 
 /// Resolved SSH tunnel settings.
 ///
-/// Present on [`Config`](crate::Config) only when `ssh.host` / `DBMCP_SSH_HOST` is set.
+/// Present on [`Source`](crate::Source) only when `ssh.host` / `DBMCP_SSH_HOST` is set.
 /// Paths are already `~`-expanded and the `known_hosts` default is resolved.
 #[derive(Clone, Debug)]
 pub struct Config {
