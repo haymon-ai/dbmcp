@@ -2,9 +2,10 @@
 //!
 //! Provides the [`tool`] definitions and routes, [`validate`] argument
 //! checks, the [`Features`] trait, the [`Server`] with its source
-//! [`Mount`]s (swapped by [`Server::remount`]) and the [`CallObserver`]
-//! that may refuse and sees each routed call.
+//! [`Mount`]s (swapped by [`Server::remount`]), the [`CallGuard`]s that may
+//! refuse a routed call and the [`CallObserver`] that may too and sees each one.
 
+mod guard;
 mod observer;
 mod outcome;
 mod schema;
@@ -12,6 +13,7 @@ mod server;
 pub mod tool;
 pub mod validate;
 
+pub use guard::{CallGuard, Check, Verdict};
 pub use observer::{Before, Call, CallObserver, CallRecord, Refusal};
 pub use outcome::Outcome;
 pub use server::{Mount, RemountError, Removed, Server, Slot};
