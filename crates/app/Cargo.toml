@@ -23,6 +23,7 @@ dbmcp-sqlite = { workspace = true }
 dbmcp-ssh = { workspace = true }
 dbmcp-telemetry = { workspace = true }
 dbmcp-types = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
 rmcp = { workspace = true }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
