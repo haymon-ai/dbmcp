@@ -6,7 +6,7 @@
 //! ([`Loaded`], [`LoadError`]).
 //!
 //! [`load_with`] also returns root [`Sections`] a caller owns; [`schema`]
-//! exports the config schema with those sections for editors.
+//! exports the editor schema with them.
 //!
 //! Settings resolve with this precedence: non-empty process env > the
 //! last env file's value, if non-empty > the last config file's value >

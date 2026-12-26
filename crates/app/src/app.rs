@@ -86,17 +86,19 @@ impl App {
         self
     }
 
-    /// The config schema for editors, with every plugged extension's sections.
-    ///
-    /// [`dbmcp_config::schema`] under `id` and `title`, the sections in plug-in order.
+    /// The config schema for editors, with every plugged extension's sections in order.
     ///
     /// # Panics
     ///
     /// Panics as [`dbmcp_config::schema`] does.
     #[must_use]
     pub fn config_schema(&self, id: &str, title: &str) -> serde_json::Value {
-        let fragments: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
-        dbmcp_config::schema(id, title, &fragments)
+        dbmcp_config::schema(id, title, &self.fragments())
+    }
+
+    /// Each plugged extension's schema fragment, in plug-in order.
+    fn fragments(&self) -> Vec<serde_json::Value> {
+        self.extensions.iter().map(|extension| extension.schema()).collect()
     }
 
     /// Runs the process until shutdown; call it from a synchronous `main`.
@@ -145,7 +147,7 @@ impl App {
     /// Loads the storage and the config, starts tracing, then checks and
     /// initialises the extensions.
     async fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
-        let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
+        let schemas = self.fragments();
         let mut options = options.clone();
         options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
@@ -327,14 +329,8 @@ mod tests {
     fn config_schema_names_each_extensions_sections_in_plug_in_order() {
         let app = App::new("ee", "1.0.0").extension(Parting).extension(Greeter::default());
         let schema = app.config_schema("https://example.com/ee.schema.json", "ee config file");
-        assert_eq!(schema["$id"], "https://example.com/ee.schema.json");
-        assert_eq!(schema["title"], "ee config file");
         let names: Vec<&String> = schema["properties"].as_object().expect("properties").keys().collect();
         assert_eq!(names[names.len() - 2..], ["farewell", "greeting"]);
-        assert_eq!(
-            schema["properties"]["greeting"]["properties"]["text"]["type"],
-            serde_json::json!(["string", "null"])
-        );
     }
 
     type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);

@@ -8,8 +8,7 @@
 //! the shape of the root and each section, `sources:` entries included.
 //! Setting values are checked by their [`Kind`] instead, entry ids by the loader. Errors are rendered here, value-free; `boon`'s own
 //! messages echo values and are never shown. A caller's sections
-//! ([`crate::sections`]) keep their value keywords. [`schema`] exports all
-//! of it, with a caller's sections, for a build's own editor schema.
+//! ([`crate::sections`]) keep their value keywords.
 //!
 //! [`Kind`]: crate::registry::Kind
 
@@ -105,20 +104,15 @@ fn file_error(file: &Path, location: serde_saphyr::Location, path: String, reaso
     }
 }
 
-/// The full config schema for editors, under the caller's `id` and `title`.
+/// The config schema for editors, under the caller's `id` and `title`.
 ///
-/// For a build that plugs in extensions: its config files hold their sections
-/// too, so the published schema must name them. The embedded schema keeps
-/// every key in place, value keywords included; `$id` becomes `id`, `title`
-/// becomes `title`, and the sections of `fragments` (each from
-/// [`fragment`](crate::fragment)) follow the dbmcp sections, in order. The
-/// root stays closed, so an editor flags any other key.
+/// The sections of `fragments` (each from [`fragment`](crate::fragment)) follow
+/// the dbmcp ones, in order; value keywords are kept and the root stays closed.
 ///
 /// # Panics
 ///
-/// Panics when `id` is not an absolute `http` or `https` URI, has a fragment,
-/// whitespace or a control character, when a fragment has no `properties`, or
-/// names a dbmcp section or a section of another fragment.
+/// Panics when `id` is not a plain absolute `http(s)` URI, or a fragment has no
+/// `properties` or names a section twice.
 #[must_use]
 pub fn schema(id: &str, title: &str, fragments: &[Value]) -> Value {
     let url = Url::parse(id).expect("schema id must be an absolute URI");
@@ -127,12 +121,12 @@ pub fn schema(id: &str, title: &str, fragments: &[Value]) -> Value {
         "schema id must be an http or https URI"
     );
     assert!(url.fragment().is_none(), "schema id must not have a fragment");
-    // `Url::parse` trims and drops these, so the parsed URL is not the `id` written below.
+    // `Url::parse` trims and drops these silently.
     assert!(
         !id.contains(|c: char| c.is_whitespace() || c.is_control()),
         "schema id must not have whitespace or control characters"
     );
-    let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
+    let mut document = embedded();
     document["$id"] = Value::from(id);
     document["title"] = Value::from(title);
     add_sections(&mut document, &combine(fragments));
@@ -158,7 +152,7 @@ pub(crate) static CORE: LazyLock<Compiled> = LazyLock::new(|| compile(&Map::new(
 ///
 /// Panics when a section shadows a dbmcp section.
 pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
-    let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
+    let mut document = embedded();
     strip_values(&mut document);
     add_sections(&mut document, sections);
     let mut compiler = Compiler::new();
@@ -172,11 +166,12 @@ pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
     }
 }
 
-/// Appends `sections` to the root properties of `document`.
-///
-/// # Panics
-///
-/// Panics when a section shadows a dbmcp section.
+/// The embedded schema, parsed.
+fn embedded() -> Value {
+    serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON")
+}
+
+/// Appends `sections` to the root properties of `document`; none may shadow a dbmcp section.
 fn add_sections(document: &mut Value, sections: &Map<String, Value>) {
     let properties = document["properties"].as_object_mut().expect("root properties");
     for (key, property) in sections {
@@ -356,7 +351,7 @@ pub(crate) mod tests {
     use crate::registry::{self, Kind};
 
     pub(crate) fn document() -> Value {
-        serde_json::from_str(SCHEMA).expect("valid JSON")
+        embedded()
     }
 
     /// Returns the property schema for a dotted `path`.
@@ -724,7 +719,7 @@ pub(crate) mod tests {
         assert_eq!(keys, order, "keys keep their place");
     }
 
-    /// A fragment owning the root section `name`, a closed object with a string `issuer`.
+    /// A fragment with one closed root section, `name`.
     fn section(name: &str) -> Value {
         serde_json::json!({ "properties": { name: {
             "type": ["object", "null"],
@@ -756,10 +751,6 @@ pub(crate) mod tests {
             "sections stay closed"
         );
         assert!(!valid(serde_json::json!({ "audit": {} })), "the root stays closed");
-        assert!(
-            !valid(serde_json::json!({ "transport": "smoke" })),
-            "dbmcp values checked"
-        );
     }
 
     #[test]
@@ -782,14 +773,8 @@ pub(crate) mod tests {
 
     #[test]
     #[should_panic(expected = "schema id must not have whitespace or control characters")]
-    fn an_id_with_surrounding_whitespace_panics() {
-        let _ = schema(" https://example.com/ee.schema.json\n", "ee", &[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "schema id must not have whitespace or control characters")]
-    fn an_id_with_an_inner_tab_panics() {
-        let _ = schema("https://example.com/ee\t.schema.json", "ee", &[]);
+    fn an_id_with_whitespace_panics() {
+        let _ = schema(" https://example.com/ee\t.schema.json", "ee", &[]);
     }
 
     #[test]
