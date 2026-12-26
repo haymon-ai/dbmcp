@@ -10,7 +10,6 @@ pub struct Span<L> {
     pub score: f32,
 }
 
-/// Argmax index plus the softmax probability of that index.
 fn softmax_argmax(logits: &[f32]) -> (usize, f32) {
     if logits.is_empty() {
         return (0, 0.0);

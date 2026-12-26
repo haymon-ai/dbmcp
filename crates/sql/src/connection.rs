@@ -1,8 +1,4 @@
 //! Connection abstraction shared across database backends.
-//!
-//! Defines [`Connection`] — the single trait every backend implements.
-//! Backends provide pool resolution, timeout config, and timeout hooks;
-//! default method implementations handle query execution.
 
 use crate::SqlError;
 use futures_util::TryStreamExt as _;
@@ -14,16 +10,11 @@ use crate::timeout::execute_with_timeout;
 
 /// Splits a query into its SQL text and bound arguments for safe execution.
 ///
-/// Lets [`Connection`] query methods accept either a bindless `&str` — wrapped
-/// as [`sqlx::AssertSqlSafe`] and run through the unprepared text protocol — or a
-/// parameterized `sqlx::query(..).bind(..)` value, without callers writing the
-/// wrapper at every call site. Callers remain responsible for ensuring bindless
-/// strings carry no injection (via read-only validation and identifier quoting).
-///
-/// The returned [`SqlStr`] owns its text, so no input borrow escapes. The
-/// `(SqlStr, Option<_>)` pair is itself an [`sqlx::Execute`] value: a `None`
-/// argument set routes through the unprepared text protocol, `Some` through a
-/// prepared statement.
+/// A bindless `&str` is wrapped as [`sqlx::AssertSqlSafe`], returns `None`
+/// arguments and runs through the unprepared text protocol; a parameterized
+/// `sqlx::query(..).bind(..)` value runs as a prepared statement. Callers
+/// remain responsible for ensuring bindless strings carry no injection (via
+/// read-only validation and identifier quoting).
 pub trait IntoSafeQuery<DB: sqlx::Database> {
     /// Returns the SQL text and the bound arguments, if any.
     ///
@@ -51,20 +42,8 @@ where
 
 /// Unified query surface every backend uses.
 ///
-/// Backends supply the [`DB`](Connection::DB) type, [`pool`](Connection::pool),
-/// [`query_timeout`](Connection::query_timeout), and the timeout hooks
-/// [`is_timeout`](Connection::is_timeout), [`session_id`](Connection::session_id),
-/// [`set_timeout`](Connection::set_timeout), and [`kill`](Connection::kill),
-/// plus their [`readonly`](Connection::readonly) mode, and receive default
-/// implementations for query execution. They may override
-/// [`fetch_readonly`](Connection::fetch_readonly) when they lack read-only
-/// transactions, and [`counts`](Connection::counts) when their query results
-/// do not describe their own statement.
-///
-/// Query methods accept any [`IntoSafeQuery`] value: a bindless `&str` (run
-/// through the unprepared text protocol, which some `MySQL` statements need)
-/// or a parameterized `sqlx::query(sql).bind(...)` value (run as a
-/// prepared statement).
+/// Query methods accept any [`IntoSafeQuery`] value; some `MySQL` statements
+/// need the unprepared text protocol of a bindless `&str`.
 ///
 /// # Errors
 ///
@@ -194,8 +173,7 @@ where
     ///
     /// Succeeds without a query while every pooled connection is busy:
     /// a ping would otherwise queue behind long-running queries and fail
-    /// a healthy server. How often and how long callers ping (rate limit,
-    /// deadline, shutdown) is the caller's policy, not this method's.
+    /// a healthy server. The caller limits how often and how long it pings.
     ///
     /// # Errors
     ///
@@ -364,9 +342,8 @@ where
     /// so a session setting [`lexing_mismatch`](Connection::lexing_mismatch)
     /// reports refuses the statement unrun.
     ///
-    /// Each row reaches `sink` as JSON as soon as the driver yields it, and
-    /// the stream is read to the end inside the timed call. The sink
-    /// decides which rows to keep.
+    /// Rows reach `sink` as in [`fetch_readonly`](Connection::fetch_readonly),
+    /// inside the timed call. The sink decides which rows to keep.
     ///
     /// `timeout_secs` replaces [`query_timeout`](Connection::query_timeout)
     /// for this call (`0` = disabled).

@@ -80,7 +80,6 @@ impl<'a> Layers<'a> {
         self.files.iter().position(|file| file.path() == path)
     }
 
-    /// Returns the value of `name` in the last env file that sets it.
     fn latest(&self, name: &str) -> Option<&str> {
         self.files.iter().rev().find_map(|file| file.get(name))
     }

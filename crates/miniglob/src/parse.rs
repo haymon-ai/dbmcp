@@ -149,7 +149,6 @@ fn lex(key: &str, separator: char) -> Result<Vec<Piece>, GlobError> {
     Ok(pieces)
 }
 
-/// Adds `token` to the open braces' last alternative, else to `pieces`.
 fn push(pieces: &mut Vec<Piece>, braces: &mut Option<Vec<Vec<Token>>>, token: Token) {
     match braces.as_mut().and_then(|alternatives| alternatives.last_mut()) {
         Some(tokens) => tokens.push(token),

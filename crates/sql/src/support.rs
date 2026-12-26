@@ -74,7 +74,6 @@ impl fmt::Display for Line {
     }
 }
 
-/// Lines `PostgreSQL` CI tests.
 const POSTGRES: &[Line] = &[
     Line::major(15),
     Line::major(16),
@@ -83,10 +82,8 @@ const POSTGRES: &[Line] = &[
     Line::major(19),
 ];
 
-/// Lines `MySQL` CI tests.
 const MYSQL: &[Line] = &[Line::new(8, 4), Line::new(9, 7), Line::new(26, 10)];
 
-/// Lines `MariaDB` CI tests.
 const MARIADB: &[Line] = &[
     Line::new(10, 11),
     Line::new(11, 4),
@@ -139,7 +136,6 @@ impl fmt::Display for Variant {
     }
 }
 
-/// Why an upstream server is Best effort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
     /// The line is above every listed one.
@@ -150,18 +146,14 @@ enum Reason {
     PreRelease,
 }
 
-/// The support tier of a running server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tier {
     /// A listed line on the upstream server.
     Supported,
     /// An upstream line that is not listed.
     BestEffort {
-        /// The configured backend.
         backend: database::Backend,
-        /// The server's line.
         line: Line,
-        /// Why the line is not Supported.
         reason: Reason,
     },
     /// A fork or re-implementation.
@@ -169,7 +161,6 @@ enum Tier {
 }
 
 impl Tier {
-    /// Returns the tier spelling: `supported`, `best_effort`, or `unsupported`.
     const fn as_str(&self) -> &'static str {
         match self {
             Self::Supported => "supported",
@@ -178,7 +169,6 @@ impl Tier {
         }
     }
 
-    /// Returns the startup warning, or `None` when Supported.
     fn warning(&self) -> Option<String> {
         let text = match *self {
             Self::Supported => return None,
@@ -219,8 +209,6 @@ impl Tier {
     }
 }
 
-/// Classifies a server by its line, detected variant, and pre-release flag.
-///
 /// A variant is Unsupported whatever line it reports, since forks fake it.
 /// A pre-release is Best effort even on a listed line.
 fn classify(backend: database::Backend, line: Line, variant: Option<Variant>, pre_release: bool) -> Tier {
@@ -342,7 +330,6 @@ impl Observed {
     }
 }
 
-/// Returns the product name of `backend`.
 const fn name(backend: database::Backend) -> &'static str {
     match backend {
         database::Backend::Postgres => "PostgreSQL",

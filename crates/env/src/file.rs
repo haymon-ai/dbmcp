@@ -172,7 +172,6 @@ fn unset_warning(path: &Path, line: usize, key: &str, name: &str) -> String {
     )
 }
 
-/// Skips whitespace and comment lines; returns the next statement's offset.
 fn statement_start(text: &str, mut pos: usize) -> Option<usize> {
     loop {
         let offset = text[pos..].find(|c: char| !c.is_whitespace())?;
@@ -196,7 +195,6 @@ fn line_of(text: &str, pos: usize) -> usize {
     text[..pos].matches('\n').count() + 1
 }
 
-/// Strips a leading `export` followed by whitespace.
 fn strip_export(statement: &str) -> &str {
     match statement.strip_prefix("export") {
         Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start_matches(is_space),

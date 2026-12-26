@@ -19,8 +19,6 @@ pub(crate) fn cut_strings(value: &mut Value, max: usize) -> bool {
 }
 
 /// Counts the serialized chars of `value` as if [`cut_strings`] had cut it to `max`.
-///
-/// Measures in place: nothing is cloned or cut.
 pub(crate) fn cut_len(value: &Value, max: usize, chars: &mut CharCount) {
     match value {
         Value::String(text) => match cut_point(text, max) {
@@ -49,7 +47,6 @@ pub(crate) fn cut_len(value: &Value, max: usize, chars: &mut CharCount) {
     }
 }
 
-/// Cuts `text` to `max` chars plus a marker; returns whether it was cut.
 fn cut(text: &mut String, max: usize) -> bool {
     let Some((end, total)) = cut_point(text, max) else {
         return false;
@@ -70,12 +67,10 @@ fn cut_point(text: &str, max: usize) -> Option<(usize, usize)> {
     Some((end, max + text[end..].chars().count()))
 }
 
-/// Adds the serialized chars of `value` to `chars`.
 pub(crate) fn count(chars: &mut CharCount, value: &(impl Serialize + ?Sized)) {
     serde_json::to_writer(chars, value).expect("a JSON value serializes into a char counter");
 }
 
-/// Marker that ends a cut string, naming its total char count.
 struct Marker(usize);
 
 impl fmt::Display for Marker {
@@ -105,7 +100,6 @@ mod tests {
 
     use super::*;
 
-    /// Serialized chars of `value` after cloning and cutting it, the slow way.
     fn cut_then_count(value: &Value, max: usize) -> usize {
         let mut cut = value.clone();
         cut_strings(&mut cut, max);

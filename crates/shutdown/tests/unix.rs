@@ -12,7 +12,6 @@ const SCENARIO: &str = "DBMCP_SHUTDOWN_TEST_SCENARIO";
 /// How long a child may run before the test kills it and fails.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Sends `signal` to this process.
 #[allow(unsafe_code, reason = "`kill` has no safe wrapper in libc")]
 fn kill_self(signal: libc::c_int) {
     // SAFETY: `kill` and `getpid` take and return plain integers; this only signals this process.
@@ -79,10 +78,6 @@ fn child() {
 }
 
 /// Runs [`child`] with `scenario` and `SIGHUP` starting as `hangup`; returns its status and stdout.
-///
-/// # Panics
-///
-/// Panics if the child still runs after [`CHILD_TIMEOUT`].
 fn run(scenario: &str, hangup: libc::sighandler_t) -> (ExitStatus, String) {
     let mut command = Command::new(std::env::current_exe().expect("test binary path"));
     command

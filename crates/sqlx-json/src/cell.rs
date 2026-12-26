@@ -13,25 +13,18 @@ use sqlx::types::time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset
 /// A single decoded, non-`NULL` column value, independent of its backend.
 #[derive(Debug)]
 pub enum Cell {
-    /// Boolean.
     Bool(bool),
-    /// Signed integer.
     Int(i64),
     /// Unsigned integer that may exceed `i64::MAX`.
     UInt(u64),
-    /// Single-precision float.
     Float32(f32),
-    /// Double-precision float.
     Float64(f64),
     /// Exact fixed-point or arbitrary-precision numeric.
     Decimal(BigDecimal),
-    /// Text.
     Text(String),
-    /// Raw bytes.
     Bytes(Vec<u8>),
     /// Already-parsed JSON document.
     Json(Value),
-    /// Calendar date.
     Date(Date),
     /// Time of day without a zone.
     Time(Time),
@@ -41,8 +34,6 @@ pub enum Cell {
     DateTimeUtc(OffsetDateTime),
 }
 
-/// Converts a [`Cell`] to its JSON shape.
-///
 /// Unsigned integers beyond `i64::MAX` become strings; non-finite floats
 /// become `null`; decimals follow `bigdecimal_to_json`; bytes are
 /// base64-encoded; temporal values are ISO 8601 strings, with a `Z` suffix
@@ -189,8 +180,6 @@ mod tests {
 
     #[test]
     fn integer_value_uses_integer_branch_regardless_of_digit_count() {
-        // i64::MAX has 19 digits but is still an integer that fits, so the
-        // integer fast-path wins over the digit gate.
         let v = bigdecimal_to_json(&dec(&i64::MAX.to_string()));
         assert_eq!(v, Value::Number(i64::MAX.into()));
     }
@@ -209,9 +198,8 @@ mod tests {
 
     #[test]
     fn small_fraction_with_few_digits_is_number() {
-        // 0.1 has 1 significant digit; safe in f64 even though the binary
-        // representation is approximate. JSON serialization is shortest
-        // round-trip via ryu, so the wire form matches the database value.
+        // The binary form of 0.1 is approximate, but shortest round-trip
+        // serialization (ryu) matches the database value.
         assert_eq!(bigdecimal_to_json(&dec("0.1")), Value::from(0.1));
         assert_eq!(bigdecimal_to_json(&dec("0.10")), Value::from(0.1));
         assert_eq!(bigdecimal_to_json(&dec("0.30")), Value::from(0.3));
@@ -265,7 +253,6 @@ mod tests {
 
     #[test]
     fn very_large_integer_is_string() {
-        // 25-digit integer beyond i64 and beyond f64-safe digit count.
         let v = bigdecimal_to_json(&dec("1234567890123456789012345"));
         let Value::String(s) = v else {
             panic!("expected string for huge integer");
@@ -275,9 +262,7 @@ mod tests {
 
     #[test]
     fn tiny_fraction_within_digit_budget_is_number() {
-        // 1e-30 has mantissa "1" (1 digit). f64 can represent this magnitude
-        // (denormal range is ~1e-308), so the value-driven rule emits a
-        // JSON number — not a string — even though it looks "extreme".
+        // One digit, and f64 represents the magnitude, so the digit rule emits a number.
         let v = bigdecimal_to_json(&dec("1e-30"));
         let Value::Number(n) = v else {
             panic!("expected JSON number for tiny fraction");
@@ -288,16 +273,14 @@ mod tests {
 
     #[test]
     fn integer_15_digits_uses_integer_branch() {
-        // 15-digit integer fits in i64 easily; integer fast-path wins.
         let v = bigdecimal_to_json(&dec("123456789012345"));
         assert_eq!(v, Value::Number(123_456_789_012_345_i64.into()));
     }
 
     #[test]
     fn f64_underflow_falls_back_to_string() {
-        // 1e-1000 is below the f64 denormal floor (~5e-324); BigDecimal's
-        // `to_f64` rounds it to 0.0. Without the underflow guard, the
-        // shape rule would emit JSON `0` and silently lose the value.
+        // Below the f64 denormal floor (~5e-324): `to_f64` rounds to 0.0,
+        // which would silently lose the value.
         let v = bigdecimal_to_json(&dec("1e-1000"));
         let Value::String(s) = v else {
             panic!("expected string for f64-underflow tiny fraction, got {v:?}");
@@ -321,8 +304,7 @@ mod tests {
 
     #[test]
     fn near_underflow_within_f64_range_is_number() {
-        // 1e-300 is comfortably within f64's normal range (~2.2e-308 min);
-        // must emit as JSON number — guard must not over-trigger.
+        // Within f64's normal range (~2.2e-308 min): the underflow guard must not trigger.
         let v = bigdecimal_to_json(&dec("1e-300"));
         let Value::Number(n) = v else {
             panic!("1e-300 must emit as JSON number, got {v:?}");
@@ -333,10 +315,7 @@ mod tests {
 
     #[test]
     fn non_integer_with_negative_scale_is_handled() {
-        // 1.23e5 = 123000 — integer-valued after normalisation, so the
-        // integer fast-path applies; verifies that the digit-gate fallback
-        // does not double-count digits for negative-scale representations
-        // that normalise to whole numbers.
+        // Normalizes to the whole number 123000, so the integer fast path applies.
         let v = bigdecimal_to_json(&dec("1.23e5"));
         assert_eq!(v, Value::from(123_000));
     }

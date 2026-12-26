@@ -21,7 +21,6 @@ const STRIDE: usize = 128;
 /// Maximum tokenized windows fed to one batched forward pass.
 const BATCH_SIZE: usize = 16;
 
-/// Returns the process-wide ONNX Runtime environment, creating it on first use.
 fn environment() -> Result<Environment, Error> {
     // ONNX Runtime allows one live environment per process.
     static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
@@ -183,7 +182,6 @@ impl Model {
         Ok(results)
     }
 
-    /// Runs one chunk of windows through the model and routes spans by source.
     fn run_chunk<L: Copy + PartialEq>(
         &self,
         chunk: &[Window],

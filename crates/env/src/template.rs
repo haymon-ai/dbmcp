@@ -159,7 +159,6 @@ fn missing(name: &str, arg: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -
     })
 }
 
-/// Reads a reference without an operator; unset becomes `""` and is recorded.
 fn plain(name: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -> String {
     lookup(name).unwrap_or_else(|| {
         unset.push(name.to_owned());
