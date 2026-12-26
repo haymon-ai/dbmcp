@@ -445,6 +445,9 @@ fn envelope(data: &str) -> String {
 /// Message of a call cancelled before it finished.
 const CANCELLED: &str = "tool call cancelled";
 
+/// Message of a call that did not come through [`crate::Server`].
+const UNROUTED: &str = "tool call not routed";
+
 /// Message of a call that panicked.
 pub(crate) const PANICKED: &str = "internal error";
 
@@ -554,10 +557,11 @@ impl Drop for Report {
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
 /// ends and the client's message: the refusal's, [`PANICKED`] (payload dropped
-/// unread) or [`CANCELLED`].
+/// unread), [`CANCELLED`], or [`UNROUTED`] for a call without the server's
+/// [`Routed`], which has no guards to ask and is refused.
 async fn admit(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'static str)> {
     let Some(routed) = &part.routed else {
-        return Ok(());
+        return Err((Outcome::Refused, UNROUTED));
     };
     let call = Call {
         source: &routed.source,
@@ -884,7 +888,7 @@ mod tests {
     #[tokio::test]
     async fn tool_error_becomes_tool_result_with_is_error() {
         let source = TestSource::new(false);
-        let output = invoke::<TestSource, FailingTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, FailingTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(error_text(&output), ERROR);
     }
@@ -892,7 +896,7 @@ mod tests {
     #[tokio::test]
     async fn tool_error_passes_through_redact_hook() {
         let source = TestSource::new(true);
-        let output = invoke::<TestSource, FailingTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, FailingTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(error_text(&output), REDACTED);
     }
@@ -906,7 +910,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(context),
-                ..CallPart::default()
+                ..routed(())
             },
         )
         .await;
@@ -925,7 +929,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(ErrorContext::new(|_| None)),
-                ..CallPart::default()
+                ..routed(())
             },
         )
         .await;
@@ -940,7 +944,7 @@ mod tests {
 
         let part = || CallPart {
             context: Some(context.clone()),
-            ..CallPart::default()
+            ..routed(())
         };
 
         let offline = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), part()).await;
@@ -991,8 +995,7 @@ mod tests {
     #[tokio::test]
     async fn unserializable_output_becomes_redacted_tool_error() {
         let source = TestSource::new(true);
-        let output =
-            invoke::<TestSource, UnserializableTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, UnserializableTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(
             error_text(&output),
@@ -1003,7 +1006,7 @@ mod tests {
     #[tokio::test]
     async fn tool_output_text_is_wrapped_and_structured_content_kept() {
         let source = TestSource::new(false);
-        let output = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), routed(())).await;
         let expected = serde_json::json!({ "note": NOTE });
 
         let (_, data) = unwrapped(&output);
@@ -1016,8 +1019,8 @@ mod tests {
     #[tokio::test]
     async fn envelope_boundary_differs_per_call() {
         let source = TestSource::new(false);
-        let first = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
-        let second = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let first = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), routed(())).await;
+        let second = invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_ne!(unwrapped(&first).0, unwrapped(&second).0);
     }
@@ -1136,8 +1139,7 @@ mod tests {
             .as_object()
             .cloned()
             .expect("object arguments");
-        let output =
-            invoke::<TestSource, ScopedTool, Request>(&TestSource::new(false), arguments, CallPart::default()).await;
+        let output = invoke::<TestSource, ScopedTool, Request>(&TestSource::new(false), arguments, routed(())).await;
 
         let result = output.expect("tool result");
         assert_eq!(result.is_error, Some(false));
@@ -1150,8 +1152,7 @@ mod tests {
             .as_object()
             .cloned()
             .expect("object arguments");
-        let output =
-            invoke::<TestSource, ScopedTool, Scoped>(&TestSource::new(false), arguments, CallPart::default()).await;
+        let output = invoke::<TestSource, ScopedTool, Scoped>(&TestSource::new(false), arguments, routed(())).await;
 
         let result = output.expect("tool result");
         assert_eq!(
@@ -1274,7 +1275,7 @@ mod tests {
     #[tokio::test]
     async fn a_refusal_skips_the_redact_hook() {
         let source = TestSource::new(true);
-        let output = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, RefusedTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(error_text(&output), ERROR);
     }
@@ -1287,7 +1288,7 @@ mod tests {
             JsonObject::new(),
             CallPart {
                 context: Some(ErrorContext::new(|_| Some("note".into()))),
-                ..CallPart::default()
+                ..routed(())
             },
         )
         .await;
@@ -1334,7 +1335,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_parameters_are_rejected() {
         let source = TestSource::new(false);
-        let output = invoke::<TestSource, RowsTool, Request>(&source, malformed(), CallPart::default()).await;
+        let output = invoke::<TestSource, RowsTool, Request>(&source, malformed(), routed(())).await;
 
         assert_rejected(output);
     }
@@ -1505,8 +1506,7 @@ mod tests {
     #[tokio::test]
     async fn a_panicking_tool_becomes_a_value_free_is_error_result() {
         let source = TestSource::new(false);
-        let output =
-            invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(error_text(&output), PANICKED);
     }
@@ -1514,7 +1514,7 @@ mod tests {
     #[tokio::test]
     async fn is_error_results_carry_no_kind() {
         let source = TestSource::new(false);
-        let output = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+        let output = invoke::<TestSource, OfflineTool, Request>(&source, JsonObject::new(), routed(())).await;
 
         assert_eq!(error_text(&output), "Database error: reset");
         let serialized = serde_json::to_string(&output.expect("tool result")).expect("serializes");
@@ -1675,6 +1675,15 @@ mod tests {
             *panicking.0.0.lock().expect("recorder lock"),
             [("panicking", Outcome::Refused, None, None, false)]
         );
+    }
+
+    #[tokio::test]
+    async fn an_unrouted_call_is_refused_without_running_the_tool() {
+        let source = TestSource::new(false);
+        let output =
+            invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), CallPart::default()).await;
+
+        assert_eq!(error_text(&output), UNROUTED);
     }
 
     #[test]
