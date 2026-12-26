@@ -1,6 +1,24 @@
-//! [`serve`]: builds every configured source and serves them until shutdown.
+//! [`serve`]: builds every configured source, then runs the lifecycle loop until the process ends.
+//!
+//! One loop owns the process once its transport listens. Its [`State`] is
+//! [`Live`] or [`End`]ed, and only the loop publishes the [`Status`]. A live
+//! process is in one [`Step`]: up (running, reloading or retrying, the
+//! [`reload::State`]), then draining, then closing. Each wait returns its own
+//! type: [`Waited`] while running or retrying, [`Raced`] while a reload runs,
+//! so a step sees only the inputs it asks for and no match needs an arm for an
+//! input that cannot come.
+//!
+//! The loop lends [`Live`] to each step inside `catch_unwind`. A step changes
+//! its state only once it is done, so a panic leaves the step it began in, and
+//! what serves still drains and closes in order. A reload runs inside its
+//! step, raced against the stop signal and the transport's end, so neither
+//! waits for it; either drops it.
+#![warn(clippy::wildcard_enum_match_arm)]
 
+use std::convert::Infallible;
 use std::io::Write as _;
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,17 +26,21 @@ use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
+use futures_util::FutureExt as _;
 use rmcp::model::Implementation;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::Interval;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::answer::Answer;
 use crate::contributions::Contributions;
 use crate::error::{ErrorKind, Failure, SourceError};
 use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
-use crate::phase::{self, Phase};
-use crate::reload::{Reloader, Start, blocking};
+use crate::phase::{self, Conditions, Phase, Status};
+use crate::reload::{self, Health, Input, Refused, Reloaded, Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -44,6 +66,14 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
+/// How serving ended so far: `Err` once the transport failed or a step panicked.
+type Served = Result<(), ErrorKind>;
+
+/// The stop signal; dropped before it fires, it restores each signal's previous action.
+type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Builds the sources and the transport, then runs the lifecycle loop until it ends.
+///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
@@ -80,34 +110,58 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
         server = server.enable_tool_list_changed();
     }
     let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
-    let stop = CancellationToken::new();
-    // Cancelled when the reloader task dies early: its tunnels went with it.
-    let died = CancellationToken::new();
-    let watch = tokio::spawn({
-        let (stop, died) = (stop.clone(), died.clone().drop_guard());
-        async move {
-            let reloader = if watching { reloader.watch(stop).await } else { reloader };
-            died.disarm();
-            reloader
-        }
-    });
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
-    let signal = dbmcp_shutdown::signal();
-    let stopping = app.status.clone();
-    let signal = async move {
-        tokio::select! {
-            () = signal => {}
-            () = died.cancelled() => {}
-        }
-        phase::enter(&stopping, Phase::Stopping);
+    let shutdown: Signal = Box::pin(dbmcp_shutdown::signal());
+    let drain = CancellationToken::new();
+    let (listening, listened) = oneshot::channel();
+    let transport = tokio::spawn(transport(
+        server,
+        Arc::clone(&config),
+        contributions,
+        listening,
+        drain.clone(),
+        app.status.subscribe(),
+    ));
+    if listened.await.is_err() {
+        // It ended before it listened, as a failed bind does.
+        let error = joined(transport).await.err().unwrap_or(ErrorKind::Task);
+        drop(shutdown);
+        return fail(&config, telemetry, error).await;
+    }
+    let serving = Serving {
+        transport: Some(transport),
+        drain,
+        shutdown: Some(shutdown),
+        telemetry: Some(telemetry),
+        ticks: watching.then(reload::ticks),
+        reloader,
     };
-    let serving = || phase::enter(&app.status, Phase::Serving);
-    let mut result = match config.transport {
+    drive(&app.status, State::Live(Box::new(Live::up(serving))))
+        .await
+        .map_err(Failure::from)
+}
+
+/// Serves `server` over `config`'s transport until `drain` is cancelled or the transport ends.
+///
+/// Sends on `listening` once a client can connect: for HTTP once the port is bound.
+async fn transport(
+    server: Server,
+    config: Arc<Config>,
+    contributions: Contributions,
+    listening: oneshot::Sender<()>,
+    drain: CancellationToken,
+    status: watch::Receiver<Status>,
+) -> Served {
+    let signal = drain.cancelled_owned();
+    let listened = move || {
+        let _ = listening.send(());
+    };
+    match config.transport {
         Transport::Stdio => {
-            serving();
-            stdio::serve(server.clone(), signal).await
+            listened();
+            stdio::serve(server, signal).await
         }
         Transport::Http => {
             let http_config = config
@@ -115,45 +169,19 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
                 .as_ref()
                 .expect("http config is built when transport is http");
             http::serve(
-                &server.clone().stateless(),
+                &server.stateless(),
                 http_config,
                 &contributions,
-                serving,
+                listened,
                 signal,
-                app.status.subscribe(),
+                status,
             )
             .await
         }
-    };
-
-    phase::enter(&app.status, Phase::Stopping);
-    stop.cancel();
-    let mut reloader = watch.await.ok();
-    if reloader.is_none() {
-        result = result.and(Err(ErrorKind::Reload));
     }
-    let close = async {
-        // Sources a reload replaced may still be closing.
-        let replaced = async {
-            if let Some(reloader) = &mut reloader {
-                reloader.closed().await;
-            }
-        };
-        let closed = async { tokio::join!(server.shutdown(), replaced) };
-        if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_ok() {
-            info!("All connection pools closed.");
-        } else {
-            warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
-        }
-    };
-    tokio::join!(telemetry.shutdown(exit_reason(result.as_ref().err())), close);
-    // Server before tunnels: the pools connect through them.
-    drop(server);
-    drop(reloader);
-    result.map_err(Failure::from)
 }
 
-/// Answers the handshake beside the telemetry close, so the client does not
+/// Answers a failed start beside the telemetry close, so the client does not
 /// wait for the export. A panicked answer counts as answered too: the stderr
 /// line comes first, and a second try from [`App::run_with`] could only write
 /// it again.
@@ -166,6 +194,356 @@ async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result
     Err(Failure { error, answered: true })
 }
 
+/// The lifecycle loop, from `state` until it ends; publishes each state on `status`.
+async fn drive(status: &watch::Sender<Status>, mut state: State) -> Served {
+    loop {
+        let (phase, conditions) = state.status();
+        phase::publish(status, phase, conditions);
+        state = match state {
+            State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
+                Ok(None) => State::Live(live),
+                // What served drops here: server before tunnels.
+                Ok(Some(served)) => State::Ended(End::from(served)),
+                // A panic payload may quote values, so it is dropped unread.
+                Err(_) => {
+                    error!(step = live.step.name(), "a lifecycle step panicked");
+                    live.recover()
+                }
+            },
+            State::Ended(End::Stopped) => return Ok(()),
+            State::Ended(End::Failed(error)) => return Err(error),
+        };
+    }
+}
+
+/// Where the process is once it serves; private, so its names may change. [`Phase`] is the public view.
+enum State {
+    Live(Box<Live>),
+    Ended(End),
+}
+
+#[derive(Debug)]
+enum End {
+    Stopped,
+    Failed(ErrorKind),
+}
+
+/// What serves, and the step it is in.
+struct Live {
+    serving: Serving,
+    step: Step,
+}
+
+#[derive(Debug)]
+enum Step {
+    /// The sources serve: running, reloading or retrying.
+    Up(reload::State),
+    /// The transport drains its connections.
+    Draining(Served),
+    /// The pools close beside the telemetry flush.
+    Closing(Served),
+}
+
+/// What serves; fields drop in declaration order.
+struct Serving {
+    /// `None` once it ended.
+    transport: Option<JoinHandle<Served>>,
+    /// Tells the transport to drain.
+    drain: CancellationToken,
+    /// `None` once the drain starts.
+    shutdown: Option<Signal>,
+    /// `None` once flushed.
+    telemetry: Option<Telemetry>,
+    /// The checks of the watched files; `None` without hotreload.
+    ticks: Option<Interval>,
+    /// Holds the server, then the tunnels its pools connect through: last.
+    reloader: Reloader,
+}
+
+/// What a wait of running or retrying returns; `T` is its own timer's.
+///
+/// `Stop` ends serving: `Ok` for the stop signal, else how the transport ended.
+#[derive(Debug)]
+enum Waited<T> {
+    Stop(Served),
+    Input(Input<T>),
+}
+
+/// What a reload's wait returns.
+#[derive(Debug)]
+enum Raced {
+    Stop(Served),
+    Reloaded(Result<Reloaded, Refused>),
+}
+
+impl State {
+    /// The phase, and the conditions beside it.
+    fn status(&self) -> (Phase, Conditions) {
+        match self {
+            Self::Live(live) => (
+                live.step.phase(),
+                conditions(&live.step, live.serving.reloader.health()),
+            ),
+            Self::Ended(End::Stopped) => (Phase::Stopped, Conditions::default()),
+            Self::Ended(End::Failed(_)) => (Phase::Failed, Conditions::default()),
+        }
+    }
+}
+
+impl From<Served> for End {
+    fn from(served: Served) -> Self {
+        match served {
+            Ok(()) => Self::Stopped,
+            Err(error) => Self::Failed(error),
+        }
+    }
+}
+
+/// The conditions beside the phase: a pure function of the step and the [`Health`].
+fn conditions(step: &Step, health: &Health) -> Conditions {
+    let degraded = health.degraded();
+    let (reload_pending, retry_at) = match step {
+        Step::Up(reload::State::Running { .. }) | Step::Draining(_) | Step::Closing(_) => (false, None),
+        Step::Up(reload::State::Reloading { .. }) => (true, None),
+        Step::Up(reload::State::Retrying { retry, .. }) => (true, Some(retry.at)),
+    };
+    Conditions {
+        reload_pending,
+        degraded,
+        retry_at,
+    }
+}
+
+impl Live {
+    /// Serves with no reload pending.
+    fn up(serving: Serving) -> Self {
+        Self {
+            serving,
+            step: Step::Up(reload::State::Running { pending: None }),
+        }
+    }
+
+    /// Waits for what the step asks for and takes the transition.
+    ///
+    /// Returns how serving ended once the pools are closed. The step changes
+    /// only at the end: a panic leaves the step it began in.
+    async fn step(&mut self) -> Option<Served> {
+        let Self { serving, step } = self;
+        let next = match step {
+            Step::Up(reload::State::Running { pending }) => {
+                match serving
+                    .wait(pending.is_some(), std::future::pending::<Infallible>())
+                    .await
+                {
+                    Waited::Stop(stop) => serving.stop(stop),
+                    Waited::Input(input) => Step::Up(serving.reloader.running(pending.clone(), input)),
+                }
+            }
+            Step::Up(reload::State::Retrying { retry, pending }) => {
+                match serving
+                    .wait(pending.is_some(), tokio::time::sleep_until(retry.at))
+                    .await
+                {
+                    Waited::Stop(stop) => serving.stop(stop),
+                    Waited::Input(input) => Step::Up(serving.reloader.retrying(*retry, pending.clone(), input)),
+                }
+            }
+            Step::Up(reload::State::Reloading { fetch, backoff }) => match serving.race(*fetch).await {
+                Raced::Stop(stop) => serving.stop(stop),
+                Raced::Reloaded(reloaded) => Step::Up(serving.reloader.reloaded(&reloaded, *backoff)),
+            },
+            Step::Draining(served) => {
+                let ended = serving.transport_ended().await;
+                Step::Closing(std::mem::replace(served, Ok(())).and(ended))
+            }
+            Step::Closing(served) => {
+                serving.close(served.as_ref().err()).await;
+                return Some(std::mem::replace(served, Ok(())));
+            }
+        };
+        *step = next;
+        None
+    }
+
+    /// The state after a step panicked: what serves still drains and closes in order.
+    fn recover(mut self: Box<Self>) -> State {
+        let panicked = Err(ErrorKind::Panicked);
+        let next = match std::mem::replace(&mut self.step, Step::Closing(Ok(()))) {
+            Step::Up(_) => {
+                self.serving.start_draining();
+                Step::Draining(panicked)
+            }
+            Step::Draining(served) => Step::Closing(served.and(panicked)),
+            // What served drops here: server before tunnels.
+            Step::Closing(served) => return State::Ended(End::from(served.and(panicked))),
+        };
+        self.step = next;
+        State::Live(self)
+    }
+}
+
+impl Step {
+    /// The step as logged; private names, never a contract.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Up(reload::State::Running { .. }) => "running",
+            Self::Up(reload::State::Reloading { .. }) => "reloading",
+            Self::Up(reload::State::Retrying { .. }) => "retrying",
+            Self::Draining(_) => "draining",
+            Self::Closing(_) => "closing",
+        }
+    }
+
+    const fn phase(&self) -> Phase {
+        match self {
+            Self::Up(_) => Phase::Serving,
+            Self::Draining(_) | Self::Closing(_) => Phase::Stopping,
+        }
+    }
+}
+
+impl Serving {
+    /// Waits for a stop, the transport's end, or an input of the reload: a
+    /// check, a storage change, or `due`; while a file change is `pending`,
+    /// the storage and `due` wait for it.
+    async fn wait<T>(&mut self, pending: bool, due: impl Future<Output = T>) -> Waited<T> {
+        let Self {
+            transport,
+            shutdown,
+            ticks,
+            reloader,
+            ..
+        } = self;
+        let input = async {
+            match ticks {
+                Some(ticks) => reloader.wait(ticks, pending, due).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            stopped = stopped(shutdown, transport) => Waited::Stop(stopped),
+            input = input => Waited::Input(input),
+        }
+    }
+
+    /// Runs a reload, raced against a stop and the transport's end; either
+    /// drops the reload, which awaits nothing after its swap.
+    ///
+    /// No check runs meanwhile: an edit made during the reload is seen at the
+    /// next check, and a storage change after it.
+    async fn race(&mut self, fetch: bool) -> Raced {
+        let Self {
+            transport,
+            shutdown,
+            reloader,
+            ..
+        } = self;
+        tokio::select! {
+            biased;
+            stopped = stopped(shutdown, transport) => Raced::Stop(stopped),
+            reloaded = reloader.reload(fetch) => Raced::Reloaded(reloaded),
+        }
+    }
+
+    fn stop(&mut self, served: Served) -> Step {
+        self.start_draining();
+        Step::Draining(served)
+    }
+
+    /// Tells the transport to drain and lets go of the stop signal, so a
+    /// signal during the drain and close is not swallowed.
+    fn start_draining(&mut self) {
+        self.drain.cancel();
+        self.shutdown = None;
+    }
+
+    /// Waits for the transport to end; `Ok` once it already has.
+    async fn transport_ended(&mut self) -> Served {
+        match self.transport.take() {
+            Some(transport) => joined(transport).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Closes the pools beside the telemetry flush; `error`: why serving failed.
+    async fn close(&mut self, error: Option<&ErrorKind>) {
+        let reason = exit_reason(error);
+        let telemetry = self.telemetry.take();
+        let flush = async move {
+            if let Some(telemetry) = telemetry {
+                telemetry.shutdown(reason).await;
+            }
+        };
+        let server = self.reloader.server().clone();
+        let reloader = &mut self.reloader;
+        let close = async {
+            // Sources a reload replaced may still be closing.
+            let closed = async { tokio::join!(server.shutdown(), reloader.closed()) };
+            if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_ok() {
+                info!("All connection pools closed.");
+            } else {
+                warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
+            }
+        };
+        tokio::join!(flush, close);
+    }
+}
+
+/// Resolves once the stop signal fires (`Ok`) or the transport ends (how it ended); cancel-safe.
+///
+/// Neither resolves once it has, nor once it is `None`.
+async fn stopped(shutdown: &mut Option<Signal>, transport: &mut Option<JoinHandle<Served>>) -> Served {
+    let signal = async {
+        match shutdown {
+            Some(signal) => signal.as_mut().await,
+            None => std::future::pending().await,
+        }
+    };
+    let ended = async {
+        match transport {
+            Some(handle) => {
+                let ended = joined(handle).await;
+                *transport = None;
+                ended
+            }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        () = signal => Ok(()),
+        ended = ended => ended,
+    }
+}
+
+/// How the transport task ended; a panic payload may quote values, so the `JoinError` is dropped.
+async fn joined(transport: impl Future<Output = Result<Served, tokio::task::JoinError>>) -> Served {
+    transport.await.unwrap_or(Err(ErrorKind::Task))
+}
+
+/// A live process serving through `reloader` with `transport`, stopped by `stop`.
+#[cfg(test)]
+fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &CancellationToken) -> Box<Live> {
+    Box::new(Live::up(Serving {
+        transport,
+        drain: CancellationToken::new(),
+        shutdown: Some(Box::pin(stop.clone().cancelled_owned())),
+        telemetry: None,
+        ticks: Some(reload::ticks()),
+        reloader,
+    }))
+}
+
+/// Runs the lifecycle loop over `reloader` with no transport until `stop`.
+#[cfg(test)]
+pub(crate) async fn watch(reloader: Reloader, stop: CancellationToken) {
+    let status = watch::Sender::new(Status::STARTING);
+    drive(&status, State::Live(live(reloader, None, &stop)))
+        .await
+        .expect("a stop ends cleanly");
+}
+
 const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
     match error {
         None => ExitReason::Stopped,
@@ -176,7 +554,7 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
         Some(
             ErrorKind::Io(_)
             | ErrorKind::Task
-            | ErrorKind::Reload
+            | ErrorKind::Panicked
             | ErrorKind::Config(_)
             | ErrorKind::Extension { .. }
             | ErrorKind::Storage(_),
@@ -222,6 +600,7 @@ mod tests {
         let cases = [
             (Ok(()), ExitReason::Stopped),
             (Err(ErrorKind::Task), ExitReason::Other),
+            (Err(ErrorKind::Panicked), ExitReason::Other),
             (
                 Err(ErrorKind::from(SourceError::Ssh {
                     id: None,
@@ -321,23 +700,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dead_hot_reload_task_ends_serving() {
-        use std::time::Duration;
-
+    async fn a_panic_in_a_step_drains_closes_and_fails() {
         use crate::error::ErrorKind;
 
         let app = crate::App::new("dbmcp", "0.0.0");
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(Panicking)));
         let ended = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(10),
             super::serve(&app, start, Contributions::default()),
         )
         .await
-        .expect("serving ends once the hot reload task died")
+        .expect("serving ends once a step panicked")
         .expect_err("serving fails");
 
-        assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Stopping);
+        assert!(matches!(ended.error, ErrorKind::Panicked), "{:?}", ended.error);
+        assert!(!ended.answered, "answered by `App::run_with`");
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
     #[tokio::test]
@@ -359,7 +737,11 @@ mod tests {
 
         failed_start(&app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
 
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Starting);
+        assert_eq!(
+            app.status.borrow().phase(),
+            crate::Phase::Starting,
+            "`App::start` ends it"
+        );
     }
 
     #[derive(Debug, Default)]
@@ -516,6 +898,451 @@ mod tests {
             ErrorKind::Connection,
         ] {
             assert_eq!(Outcome::from_kind(kind.as_str()), Some(counted(kind)), "{kind:?}");
+        }
+    }
+
+    /// One input per test: a state, the input, the next state and its phase.
+    mod transitions {
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, Mutex, Weak};
+        use std::time::Duration;
+
+        use dbmcp_mcp::{CallObserver, CallRecord, Server};
+        use dbmcp_policy::Process;
+        use dbmcp_ssh::TunnelHandle;
+        use dbmcp_types::{Source, database, ssh};
+        use rmcp::model::Implementation;
+        use tokio::sync::{Notify, oneshot, watch};
+        use tokio::task::JoinHandle;
+        use tokio_util::sync::CancellationToken;
+
+        use super::super::{End, Live, Served, State, Step, conditions, drive};
+        use super::{http_start, no_credentials, sqlite};
+        use crate::error::ErrorKind;
+        use crate::metrics::Metrics;
+        use crate::phase::{Phase, Status};
+        use crate::reload::{self, Health, INTERVAL, Reloader, Retry};
+        use crate::storage::{BoxFuture, Storage};
+
+        /// A reloader over `sources` and `storage`.
+        async fn reloader(sources: Vec<Source>, storage: Option<Box<dyn Storage>>) -> Reloader {
+            observed(sources, storage, |_, metrics| metrics.clone()).await
+        }
+
+        /// As [`reloader`], its server observed by what `observer` makes of the tunnels and the metrics.
+        async fn observed<O: CallObserver>(
+            sources: Vec<Source>,
+            storage: Option<Box<dyn Storage>>,
+            observer: impl FnOnce(&BTreeMap<String, Arc<TunnelHandle>>, &Metrics) -> O,
+        ) -> Reloader {
+            let start = http_start(sources, storage);
+            let config = start.live.borrow().clone();
+            let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
+            let (mounts, tunnels, metrics) = crate::sources::split(
+                crate::sources::build(&process, &config.sources)
+                    .await
+                    .expect("sources build"),
+            );
+            let observer = observer(&tunnels, &metrics);
+            let server = Server::new(Implementation::new("test", "0"), observer, mounts);
+            Reloader::new(start, process, server, metrics, tunnels)
+        }
+
+        /// A live process over one in-memory SQLite source with `transport`, and the token that stops it.
+        async fn live(transport: Option<JoinHandle<Served>>) -> (Box<Live>, CancellationToken) {
+            let stop = CancellationToken::new();
+            let reloader = reloader(vec![sqlite("default", None, None)], None).await;
+            (super::super::live(reloader, transport, &stop), stop)
+        }
+
+        /// As [`live`], with no checks of the watched files: only a stop or the transport's end comes.
+        async fn quiet(transport: Option<JoinHandle<Served>>) -> (Box<Live>, CancellationToken) {
+            let (mut live, stop) = live(transport).await;
+            live.serving.ticks = None;
+            (live, stop)
+        }
+
+        fn reloading() -> Step {
+            Step::Up(reload::State::Reloading {
+                fetch: false,
+                backoff: None,
+            })
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_stop_while_running_drains() {
+            let (mut live, stop) = quiet(None).await;
+            stop.cancel();
+
+            assert!(live.step().await.is_none());
+
+            assert!(matches!(live.step, Step::Draining(Ok(()))), "{:?}", live.step);
+            assert_eq!(live.step.phase(), Phase::Stopping);
+            assert!(live.serving.drain.is_cancelled(), "the transport is told to drain");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_transport_ending_while_running_drains_with_its_result() {
+            let (mut live, _stop) = quiet(Some(tokio::spawn(async { Err(ErrorKind::Task) }))).await;
+
+            live.step().await;
+
+            assert!(
+                matches!(live.step, Step::Draining(Err(ErrorKind::Task))),
+                "{:?}",
+                live.step
+            );
+            assert_eq!(live.step.phase(), Phase::Stopping);
+            assert!(
+                live.serving.transport.is_none(),
+                "an ended transport is not awaited again"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_transport_ending_lets_go_of_the_stop_signal() {
+            let (mut live, _stop) = quiet(Some(tokio::spawn(async { Ok(()) }))).await;
+            let held = Arc::new(());
+            let signal = Arc::clone(&held);
+            live.serving.shutdown = Some(Box::pin(async move {
+                std::future::pending::<()>().await;
+                drop(signal);
+            }));
+
+            live.step().await;
+
+            assert!(matches!(live.step, Step::Draining(Ok(()))), "{:?}", live.step);
+            assert_eq!(
+                Arc::strong_count(&held),
+                1,
+                "a signal during the drain takes its previous action again"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_stop_while_retrying_drops_the_retry() {
+            let (mut live, stop) = quiet(None).await;
+            live.step = Step::Up(reload::State::Retrying {
+                retry: Retry::after(None),
+                pending: None,
+            });
+            stop.cancel();
+
+            live.step().await;
+
+            assert!(matches!(live.step, Step::Draining(Ok(()))), "{:?}", live.step);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_stop_while_reloading_wins_and_keeps_the_running_config() {
+            let (mut live, stop) = quiet(None).await;
+            let running = live.serving.reloader.watched();
+            live.step = reloading();
+            stop.cancel();
+
+            live.step().await;
+
+            assert!(matches!(live.step, Step::Draining(Ok(()))), "{:?}", live.step);
+            assert_eq!(live.serving.reloader.watched(), running);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_transport_ending_while_reloading_drains() {
+            let (mut live, _stop) = quiet(Some(tokio::spawn(async { Ok(()) }))).await;
+            live.step = reloading();
+
+            live.step().await;
+
+            assert!(matches!(live.step, Step::Draining(Ok(()))), "{:?}", live.step);
+        }
+
+        #[tokio::test]
+        async fn a_concluded_reload_runs_again() {
+            let (mut live, _stop) = quiet(None).await;
+            let reloads = live.serving.reloader.reloads();
+            live.step = reloading();
+
+            live.step().await;
+
+            assert!(
+                matches!(live.step, Step::Up(reload::State::Running { pending: None })),
+                "{:?}",
+                live.step
+            );
+            assert_eq!(live.step.phase(), Phase::Serving);
+            assert!(
+                reloads.has_changed().expect("reloader lives"),
+                "the outcome is reported"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn draining_waits_for_the_transport_then_closes() {
+            let (mut live, _stop) = quiet(Some(tokio::spawn(async { Err(ErrorKind::Task) }))).await;
+            live.step = Step::Draining(Ok(()));
+
+            live.step().await;
+
+            assert!(
+                matches!(live.step, Step::Closing(Err(ErrorKind::Task))),
+                "{:?}",
+                live.step
+            );
+            assert_eq!(live.step.phase(), Phase::Stopping);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn draining_keeps_the_first_error() {
+            let (mut live, _stop) = quiet(Some(tokio::spawn(async { Err(ErrorKind::Task) }))).await;
+            live.step = Step::Draining(Err(ErrorKind::Panicked));
+
+            live.step().await;
+
+            assert!(
+                matches!(live.step, Step::Closing(Err(ErrorKind::Panicked))),
+                "{:?}",
+                live.step
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn closing_ends_with_how_serving_ended() {
+            let (mut live, _stop) = quiet(None).await;
+            live.step = Step::Closing(Err(ErrorKind::Task));
+
+            let ended = live.step().await;
+
+            assert!(matches!(ended, Some(Err(ErrorKind::Task))), "{ended:?}");
+            let state = State::Ended(End::from(ended.expect("ended")));
+            assert_eq!(state.status().0, Phase::Failed);
+            assert_eq!(State::Ended(End::Stopped).status().0, Phase::Stopped);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_panic_while_up_drains_as_failed() {
+            let (live, _stop) = quiet(None).await;
+
+            let State::Live(live) = live.recover() else {
+                panic!("what serves survives the panic");
+            };
+
+            assert!(
+                matches!(live.step, Step::Draining(Err(ErrorKind::Panicked))),
+                "{:?}",
+                live.step
+            );
+            assert!(live.serving.drain.is_cancelled(), "the transport is told to drain");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_panic_while_draining_closes_keeping_the_first_error() {
+            let (mut live, _stop) = quiet(None).await;
+            live.step = Step::Draining(Err(ErrorKind::Task));
+
+            let State::Live(live) = live.recover() else {
+                panic!("the pools still close");
+            };
+
+            assert!(
+                matches!(live.step, Step::Closing(Err(ErrorKind::Task))),
+                "{:?}",
+                live.step
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_panic_while_closing_ends_failed() {
+            let (mut live, _stop) = quiet(None).await;
+            live.step = Step::Closing(Ok(()));
+
+            let state = live.recover();
+
+            assert!(matches!(state, State::Ended(End::Failed(ErrorKind::Panicked))));
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn the_conditions_follow_the_step() {
+            let health = Health::default();
+            let retry = Retry::after(None);
+            let retrying = Step::Up(reload::State::Retrying { retry, pending: None });
+            let cases = [
+                (Step::Up(reload::State::Running { pending: None }), false, None),
+                (reloading(), true, None),
+                (retrying, true, Some(retry.at)),
+                (Step::Draining(Ok(())), false, None),
+                (Step::Closing(Ok(())), false, None),
+            ];
+
+            for (step, reload_pending, retry_at) in cases {
+                let conditions = conditions(&step, &health);
+                assert_eq!(conditions.reload_pending, reload_pending, "{step:?}");
+                assert_eq!(conditions.retry_at, retry_at, "{step:?}");
+                assert!(!conditions.degraded, "{step:?}");
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_armed_retry_waits_for_its_time() {
+            let (mut live, _stop) = live(None).await;
+            live.step = Step::Up(reload::State::Retrying {
+                retry: Retry::after(None),
+                pending: None,
+            });
+            let retrying = |step: &Step| matches!(step, Step::Up(reload::State::Retrying { .. }));
+
+            tokio::select! {
+                () = async { while retrying(&live.step) { live.step().await; } } => {
+                    panic!("the retry ran early: {:?}", live.step);
+                }
+                () = tokio::time::sleep(INTERVAL / 2) => {}
+            }
+            assert!(retrying(&live.step), "{:?}", live.step);
+            tokio::time::timeout(INTERVAL * 2, async {
+                while retrying(&live.step) {
+                    live.step().await;
+                }
+            })
+            .await
+            .expect("the retry runs once due");
+
+            assert!(
+                matches!(
+                    live.step,
+                    Step::Up(reload::State::Reloading {
+                        fetch: false,
+                        backoff: Some(_)
+                    })
+                ),
+                "{:?}",
+                live.step
+            );
+        }
+
+        /// Records, as the server drops, whether the tunnel still lives.
+        struct Dropped {
+            tunnel: Weak<TunnelHandle>,
+            alive: Arc<Mutex<Option<bool>>>,
+        }
+
+        impl CallObserver for Dropped {
+            fn on_call(&self, _: &CallRecord<'_>) {}
+        }
+
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                *self.alive.lock().expect("alive lock") = Some(self.tunnel.upgrade().is_some());
+            }
+        }
+
+        #[tokio::test]
+        async fn what_serves_drops_the_server_before_the_tunnels() {
+            let source = Source {
+                id: "sales".into(),
+                database: database::Config {
+                    backend: database::Backend::Postgres,
+                    host: "db.internal".into(),
+                    ..database::Config::default()
+                },
+                privacy: None,
+                ssh: Some(ssh::Config {
+                    password: Some("secret".to_owned().into()),
+                    strict_host_key_checking: ssh::StrictHostKeyChecking::No,
+                    ..no_credentials()
+                }),
+            };
+            let alive = Arc::new(Mutex::new(None));
+            let mut tunnel = Weak::new();
+            let reloader = observed(vec![source], None, |tunnels, _| {
+                tunnel = Arc::downgrade(&tunnels["sales"]);
+                Dropped {
+                    tunnel: Weak::clone(&tunnel),
+                    alive: Arc::clone(&alive),
+                }
+            })
+            .await;
+            let live = super::super::live(reloader, None, &CancellationToken::new());
+
+            drop(live);
+
+            assert_eq!(
+                *alive.lock().expect("alive lock"),
+                Some(true),
+                "the tunnel outlives the server"
+            );
+            assert!(tunnel.upgrade().is_none(), "the tunnel drops too");
+        }
+
+        /// A storage that changes once, then hangs in its load.
+        #[derive(Debug, Default)]
+        struct Hanging {
+            loading: Arc<Notify>,
+            changed: bool,
+        }
+
+        impl Storage for Hanging {
+            fn load(&self) -> BoxFuture<'_, Result<Vec<dbmcp_config::Document>, String>> {
+                self.loading.notify_one();
+                Box::pin(std::future::pending())
+            }
+
+            fn changed(&mut self) -> BoxFuture<'_, bool> {
+                let first = !std::mem::replace(&mut self.changed, true);
+                Box::pin(async move {
+                    if !first {
+                        std::future::pending::<()>().await;
+                    }
+                    true
+                })
+            }
+        }
+
+        #[tokio::test]
+        async fn a_shutdown_during_a_reload_drops_it_and_stops() {
+            let storage = Hanging::default();
+            let loading = Arc::clone(&storage.loading);
+            let reloader = reloader(vec![sqlite("default", None, None)], Some(Box::new(storage))).await;
+            let stop = CancellationToken::new();
+            let status = watch::Sender::new(Status::STARTING);
+            let seen = status.subscribe();
+            let state = State::Live(super::super::live(reloader, None, &stop));
+            let running = tokio::spawn(async move { drive(&status, state).await });
+
+            tokio::time::timeout(Duration::from_secs(5), loading.notified())
+                .await
+                .expect("the reload loads the storage");
+            assert!(seen.borrow().reload_pending());
+            stop.cancel();
+            let ended = tokio::time::timeout(Duration::from_secs(5), running)
+                .await
+                .expect("the stop is not held behind the reload")
+                .expect("the loop does not panic");
+
+            assert!(ended.is_ok(), "{ended:?}");
+            assert_eq!(seen.borrow().phase(), Phase::Stopped);
+            assert!(!seen.borrow().reload_pending());
+        }
+
+        #[tokio::test]
+        async fn a_transport_end_drains_closes_and_ends_with_its_result() {
+            for (result, phase) in [(Ok(()), Phase::Stopped), (Err(ErrorKind::Task), Phase::Failed)] {
+                let failed = result.is_err();
+                let (end, ended) = oneshot::channel::<Served>();
+                let transport = tokio::spawn(async move { ended.await.unwrap_or(Ok(())) });
+                let (live, _stop) = live(Some(transport)).await;
+                let status = watch::Sender::new(Status::STARTING);
+                let mut seen = status.subscribe();
+                let running = tokio::spawn(async move { drive(&status, State::Live(live)).await });
+
+                seen.wait_for(|status| status.phase().serves()).await.expect("serves");
+                end.send(result).expect("the transport waits");
+                let served = tokio::time::timeout(Duration::from_secs(5), running)
+                    .await
+                    .expect("the loop ends")
+                    .expect("the loop does not panic");
+
+                assert_eq!(served.is_err(), failed, "{served:?}");
+                assert_eq!(seen.borrow().phase(), phase);
+            }
         }
     }
 }

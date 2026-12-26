@@ -22,7 +22,6 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::check::{CheckError, Drafts};
@@ -33,8 +32,8 @@ use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built, ping_limit};
 use crate::storage::Storage;
 
-/// How often [`Reloader::watch`] reads the config and env files.
-const INTERVAL: Duration = Duration::from_secs(2);
+/// How often the lifecycle loop reads the config and env files.
+pub(crate) const INTERVAL: Duration = Duration::from_secs(2);
 
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
@@ -72,7 +71,7 @@ pub(crate) struct Reloader {
 
 /// What holds for the config beside the [`State`]: facts, never states.
 #[derive(Debug, Default)]
-struct Health {
+pub(crate) struct Health {
     /// The last storage load failed: the next reload loads it again.
     stale: bool,
     /// The storage's last load has not applied yet.
@@ -81,9 +80,16 @@ struct Health {
     broken: BTreeSet<String>,
 }
 
-/// Where [`Reloader::watch`] is.
+impl Health {
+    /// Whether the last storage load failed or a section is half applied.
+    pub(crate) fn degraded(&self) -> bool {
+        self.stale || !self.broken.is_empty()
+    }
+}
+
+/// Where the reload is while the sources serve.
 #[derive(Debug, PartialEq, Eq)]
-enum State {
+pub(crate) enum State {
     /// Waits for a change.
     Running {
         /// What the last check of the watched files read, not yet confirmed by a second.
@@ -105,7 +111,7 @@ enum State {
 
 /// What a wait of [`State::Running`] or [`State::Retrying`] returns; `T` is its own timer's.
 #[derive(Debug)]
-enum Input<T> {
+pub(crate) enum Input<T> {
     /// A check of the watched files: their new contents, or `None` when unchanged.
     Checked(Option<Watched>),
     /// The storage may have changed: `Some(false)` once it never will again.
@@ -115,7 +121,7 @@ enum Input<T> {
 
 /// Source ids per outcome, in config order.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Reloaded {
+pub(crate) struct Reloaded {
     added: Vec<String>,
     changed: Vec<String>,
     kept: Vec<String>,
@@ -127,7 +133,7 @@ struct Reloaded {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Refused {
+pub(crate) enum Refused {
     #[error(transparent)]
     Check(#[from] CheckError),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
@@ -222,62 +228,42 @@ impl Reloader {
         while self.closing.join_next().await.is_some() {}
     }
 
-    /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
-    ///
-    /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
-    /// A storage change waits while a changed file is not yet confirmed.
-    /// A transient refusal is retried with capped, jittered backoff.
-    ///
-    /// Returns the reloader: its tunnels must outlive the server's pools.
-    pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
-        let mut ticks = ticks();
-        let mut state = State::Running { pending: None };
-        loop {
-            state = match state {
-                State::Running { pending } => {
-                    let due = std::future::pending();
-                    let Some(input) = self.wait(&stop, &mut ticks, pending.is_some(), due).await else {
-                        return self;
-                    };
-                    self.running(pending, input)
-                }
-                State::Retrying { retry, pending } => {
-                    let due = tokio::time::sleep_until(retry.at);
-                    let Some(input) = self.wait(&stop, &mut ticks, pending.is_some(), due).await else {
-                        return self;
-                    };
-                    self.retrying(retry, pending, input)
-                }
-                State::Reloading { fetch, backoff } => tokio::select! {
-                    () = stop.cancelled() => return self,
-                    reloaded = self.reload(fetch) => self.reloaded(&reloaded, backoff),
-                },
-            };
-        }
+    pub(crate) fn server(&self) -> &Server {
+        &self.server
     }
 
-    /// Waits for the next tick, storage change or `due`; `None` once `stop` fires.
+    pub(crate) fn health(&self) -> &Health {
+        &self.health
+    }
+
+    /// How the reloads ended, as the extensions see it.
+    #[cfg(test)]
+    pub(crate) fn reloads(&self) -> watch::Receiver<Option<ReloadOutcome>> {
+        self.start.reloads.subscribe()
+    }
+
+    /// Waits for the next tick of `ticks`, a storage change or `due`.
     ///
+    /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
     /// While a file change is `pending`, the storage and `due` wait for it.
-    async fn wait<T>(
+    /// Dropped during a check, it loses only that check's read.
+    pub(crate) async fn wait<T>(
         &mut self,
-        stop: &CancellationToken,
         ticks: &mut Interval,
         pending: bool,
         due: impl Future<Output = T>,
-    ) -> Option<Input<T>> {
-        Some(tokio::select! {
-            () = stop.cancelled() => return None,
+    ) -> Input<T> {
+        tokio::select! {
             _ = ticks.tick() => {
                 let watched = self.watched();
                 Input::Checked(blocking(move || watched.changed()).await)
             }
             changed = self.storage_changed(), if self.has_storage() && !pending => Input::Storage(changed),
             due = due, if !pending => Input::Due(due),
-        })
+        }
     }
 
-    fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
+    pub(crate) fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
         match input {
             Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
             Input::Storage(changed) => self.storage(changed, State::Running { pending }),
@@ -285,7 +271,7 @@ impl Reloader {
         }
     }
 
-    fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
+    pub(crate) fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
         // A fresh change drops the backoff.
         match input {
             Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Retrying { retry, pending }),
@@ -321,7 +307,7 @@ impl Reloader {
     }
 
     /// Reports how a reload ended, then retries a transient refusal.
-    fn reloaded(&mut self, reloaded: &Result<Reloaded, Refused>, backoff: Option<Duration>) -> State {
+    pub(crate) fn reloaded(&mut self, reloaded: &Result<Reloaded, Refused>, backoff: Option<Duration>) -> State {
         let retry = reloaded
             .as_ref()
             .is_err_and(Refused::transient)
@@ -334,7 +320,7 @@ impl Reloader {
     }
 
     /// The watched files' contents as last read.
-    fn watched(&self) -> Watched {
+    pub(crate) fn watched(&self) -> Watched {
         self.start.watched.clone()
     }
 
@@ -425,7 +411,7 @@ impl Reloader {
     ///
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
-    async fn reload(&mut self, fetch: bool) -> Result<Reloaded, Refused> {
+    pub(crate) async fn reload(&mut self, fetch: bool) -> Result<Reloaded, Refused> {
         if (fetch || self.health.stale)
             && let Some(storage) = &self.start.storage
         {
@@ -719,16 +705,18 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     })
 }
 
+/// A transient refusal's next attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Retry {
-    at: Instant,
+pub(crate) struct Retry {
+    /// When it runs.
+    pub(crate) at: Instant,
     /// Backoff before jitter.
     delay: Duration,
 }
 
 impl Retry {
     /// The attempt after one with backoff `previous`.
-    fn after(previous: Option<Duration>) -> Self {
+    pub(crate) fn after(previous: Option<Duration>) -> Self {
         let delay = previous.map_or(INTERVAL, |previous| (previous * 2).min(RETRY_MAX));
         Self {
             at: Instant::now() + jittered(delay),
@@ -743,7 +731,7 @@ impl Retry {
 }
 
 /// Ticks each [`INTERVAL`], the first at once; a late tick delays the ones after it.
-fn ticks() -> Interval {
+pub(crate) fn ticks() -> Interval {
     let mut ticks = tokio::time::interval(INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     ticks
@@ -909,8 +897,8 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{
-        INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched, connection,
-        fingerprint,
+        Health, INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched,
+        connection, fingerprint,
     };
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
@@ -1818,7 +1806,7 @@ mod tests {
     async fn the_watch_reloads_an_edit_and_stops_on_request() {
         let Fixture { dir, server, reloader } = Fixture::start(&sqlite(&["sales"])).await;
         let stop = CancellationToken::new();
-        let watch = tokio::spawn(reloader.watch(stop.clone()));
+        let watch = tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         for _ in 0..3 {
@@ -1833,10 +1821,11 @@ mod tests {
         );
 
         stop.cancel();
-        tokio::time::timeout(INTERVAL, watch)
+        // The paused clock jumps over the pools' close on SQLite's own thread.
+        tokio::time::timeout(INTERVAL * 3, watch)
             .await
-            .expect("the watch stops at once")
-            .expect("the watch ends cleanly");
+            .expect("the loop stops without another check")
+            .expect("the loop ends cleanly");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1849,7 +1838,7 @@ mod tests {
         let documents = watch::Sender::new(Vec::new());
         reloader.start.storage = Some(Box::new(documents.subscribe()));
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
         for _ in 0..3 {
@@ -1887,7 +1876,7 @@ mod tests {
         let stored = watch::Sender::new(Some(Vec::new()));
         reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
         let settings = |ids: &[&str]| Some(vec![Document::new("settings", sqlite(ids))]);
         let reloaded = async |tool: &str| {
             for _ in 0..3 {
@@ -1921,7 +1910,7 @@ mod tests {
         let stored = watch::Sender::new(Some(Vec::new()));
         reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         stored.send_replace(None);
         tick(INTERVAL).await;
@@ -2155,17 +2144,17 @@ mod tests {
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
-        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
+        let mut ticks = ticked().await;
 
         tokio::select! {
-            input = reloader.wait(&stop, &mut ticks, true, std::future::ready(())) => {
+            input = reloader.wait(&mut ticks, true, std::future::ready(())) => {
                 panic!("the retry waits for the pending change, got {input:?}");
             }
             () = tokio::time::sleep(INTERVAL / 2) => {}
         }
-        let input = reloader.wait(&stop, &mut ticks, false, std::future::ready(())).await;
+        let input = reloader.wait(&mut ticks, false, std::future::ready(())).await;
 
-        assert!(matches!(input, Some(Input::Due(()))), "{input:?}");
+        assert!(matches!(input, Input::Due(())), "{input:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -2178,19 +2167,17 @@ mod tests {
         let documents = watch::Sender::new(Vec::new());
         reloader.start.storage = Some(Box::new(documents.subscribe()));
         documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
-        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
+        let mut ticks = ticked().await;
 
         tokio::select! {
-            input = reloader.wait(&stop, &mut ticks, true, std::future::pending::<()>()) => {
+            input = reloader.wait(&mut ticks, true, std::future::pending::<()>()) => {
                 panic!("the storage waits for the pending change, got {input:?}");
             }
             () = tokio::time::sleep(INTERVAL / 2) => {}
         }
-        let input = reloader
-            .wait(&stop, &mut ticks, false, std::future::pending::<()>())
-            .await;
+        let input = reloader.wait(&mut ticks, false, std::future::pending::<()>()).await;
 
-        assert!(matches!(input, Some(Input::Storage(Some(true)))), "{input:?}");
+        assert!(matches!(input, Input::Storage(Some(true))), "{input:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -2203,16 +2190,38 @@ mod tests {
         let storage = Pending::default();
         let calls = Arc::clone(&storage.0);
         reloader.start.storage = Some(Box::new(storage));
-        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
+        let mut ticks = ticked().await;
 
         for _ in 0..2 {
-            let input = reloader
-                .wait(&stop, &mut ticks, false, std::future::pending::<()>())
-                .await;
-            assert!(matches!(input, Some(Input::Checked(None))), "{input:?}");
+            let input = reloader.wait(&mut ticks, false, std::future::pending::<()>()).await;
+            assert!(matches!(input, Input::Checked(None)), "{input:?}");
         }
 
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_failed_storage_load_or_a_broken_section_degrades() {
+        let stale = Health {
+            stale: true,
+            ..Health::default()
+        };
+        let broken = Health {
+            broken: ["greeting".to_owned()].into(),
+            ..Health::default()
+        };
+        let unsettled = Health {
+            unsettled: true,
+            ..Health::default()
+        };
+
+        assert!(stale.degraded());
+        assert!(broken.degraded());
+        assert!(
+            !unsettled.degraded(),
+            "an unsettled storage load is pending, not degraded"
+        );
+        assert!(!Health::default().degraded());
     }
 
     #[tokio::test]
@@ -2290,7 +2299,7 @@ mod tests {
         let (documents, settled) = Recording::plug(&mut reloader);
         let reloads = reloader.start.reloads.subscribe();
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
 
@@ -2309,7 +2318,7 @@ mod tests {
         let (documents, settled) = Recording::plug(&mut reloader);
         let reloads = reloader.start.reloads.subscribe();
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         let restart = format!("log_level: debug\n{}", sqlite(&["sales"]));
         documents.send_replace(vec![Document::new("settings", restart)]);
@@ -2329,7 +2338,7 @@ mod tests {
         let (_documents, settled) = Recording::plug(&mut reloader);
         let reloads = reloader.start.reloads.subscribe();
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         ticks_until(3, || reloads.borrow().is_some()).await;
@@ -2347,7 +2356,7 @@ mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let (documents, settled) = Recording::plug(&mut reloader);
         let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
         std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
@@ -2391,7 +2400,7 @@ mod tests {
                 .with_ansi(false)
                 .without_time()
                 .finish();
-            tokio::spawn(reloader.watch(stop.clone()).with_subscriber(subscriber));
+            tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()).with_subscriber(subscriber));
             (log, stop)
         }
 
@@ -2480,6 +2489,38 @@ mod tests {
         assert!(text.contains(r#"outcome="applied""#), "{text}");
         assert!(!text.contains("kind="), "{text}");
         stop.cancel();
+    }
+
+    #[test]
+    fn every_refusal_kind_is_a_published_reload_error_type() {
+        let refusals = [
+            Refused::Check(CheckError::Storage("unreachable".into())),
+            Refused::Check(CheckError::Sections {
+                problems: Vec::new(),
+                warnings: Vec::new(),
+            }),
+            Refused::Restart(vec!["transport".into()]),
+            Refused::Extension("refused".into()),
+            Refused::Source(SourceError::Ssh {
+                id: None,
+                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
+            }),
+            Refused::Port { id: None, port: 1 },
+            Refused::Source(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(
+                "model".into(),
+            ))),
+            Refused::Remount(dbmcp_mcp::RemountError::Empty),
+            Refused::Unreachable {
+                id: None,
+                after: std::time::Duration::from_secs(1),
+            },
+        ];
+        let mut kinds: Vec<_> = refusals.iter().map(Refused::kind).collect();
+        kinds.sort_unstable();
+        let mut published = dbmcp_telemetry::RELOAD_ERRORS;
+        published.sort_unstable();
+
+        assert_eq!(kinds, published, "a new refusal kind is a telemetry schema change");
     }
 
     /// The waits of `attempts` retries in a row.

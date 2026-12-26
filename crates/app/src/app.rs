@@ -224,8 +224,10 @@ impl App {
             lifecycle::serve(&self, start, contributions).await
         }
         .await;
-        let end = if ended.is_ok() { Phase::Stopped } else { Phase::Failed };
-        phase::enter(&self.status, end);
+        // For a start that never reached the lifecycle loop: the loop sets its own end.
+        if ended.is_err() {
+            phase::enter(&self.status, Phase::Failed);
+        }
         ended
     }
 

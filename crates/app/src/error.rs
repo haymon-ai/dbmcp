@@ -16,14 +16,14 @@ pub(crate) enum ErrorKind {
     #[error(transparent)]
     Config(#[from] LoadError),
 
-    /// The stdio server task panicked or was cancelled; its `JoinError` is
-    /// dropped, since a panic payload may quote values.
-    #[error("stdio server task terminated abnormally")]
+    /// The transport task panicked or was cancelled, or the stdio service
+    /// task did; its `JoinError` is dropped, since a panic payload may quote values.
+    #[error("server transport task terminated abnormally")]
     Task,
 
-    /// The hot reload task panicked; its `JoinError` is dropped as [`Self::Task`]'s is.
-    #[error("hot reload task terminated abnormally")]
-    Reload,
+    /// A lifecycle step panicked; the payload is dropped, as [`Self::Task`]'s is.
+    #[error("a lifecycle step panicked")]
+    Panicked,
 
     /// A source failed to build; its cause shows in the message, not `source()`.
     #[error("server initialisation failed: {0}")]
@@ -114,6 +114,7 @@ mod tests {
             ErrorKind::Io(io()),
             ErrorKind::Config(load_error()),
             ErrorKind::Task,
+            ErrorKind::Panicked,
             ErrorKind::from(SourceError::Ssh {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
