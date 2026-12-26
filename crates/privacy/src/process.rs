@@ -41,7 +41,6 @@ impl Process {
         ner_model(config).is_none_or(|path| self.model(path).is_some())
     }
 
-    /// The model loaded from `path`, if this process loaded it.
     pub(crate) fn model(&self, path: &Path) -> Option<&Arc<dbmcp_ner::Model>> {
         self.models
             .iter()

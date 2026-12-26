@@ -8,7 +8,6 @@ use dbmcp_privacy::{AnalyzeOptions, Analyzer, RecognizerResult};
 /// Input sizes (bytes) swept by the throughput benches.
 pub const SIZES: &[usize] = &[1024, 8 * 1024, 64 * 1024, 512 * 1024];
 
-/// Sample credit card numbers.
 pub const CREDIT_CARD: &[&str] = &[
     "4111-1111-1111-1111",
     "4111111111111111",
@@ -16,24 +15,20 @@ pub const CREDIT_CARD: &[&str] = &[
     "6011000000000004",
 ];
 
-/// Sample email addresses.
 pub const EMAIL: &[&str] = &[
     "jane.doe@example.com",
     "support+tickets@haymon.ai",
     "foo_bar.baz@sub.domain.co",
 ];
 
-/// Sample IBANs.
 pub const IBAN: &[&str] = &[
     "DE89370400440532013000",
     "GB82WEST12345698765432",
     "FR1420041010050500013M02606",
 ];
 
-/// Sample IPv4 and IPv6 addresses.
 pub const IP: &[&str] = &["192.168.1.1", "10.0.0.1", "2001:db8::1", "::1"];
 
-/// Sample URLs.
 pub const URL: &[&str] = &[
     "https://example.com",
     "http://localhost:8080/path?q=1",
@@ -57,7 +52,6 @@ pub fn synth_payload(size_bytes: usize, positives: &[&str]) -> String {
     out
 }
 
-/// Build a mixed payload using samples of every entity above.
 #[must_use]
 pub fn mixed_payload(size_bytes: usize) -> String {
     synth_payload(size_bytes, &[EMAIL, CREDIT_CARD, IBAN, IP, URL].concat())

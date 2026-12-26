@@ -2,8 +2,7 @@
 //!
 //! The DEA number is `<letter><letter|9><7 digits>`. The last digit is a
 //! check digit derived from the first six per Drug Enforcement Administration
-//! spec: `(2·(d1 + d3 + d5) + (d0 + d2 + d4)) mod 10 == check`. Letters and
-//! the optional middle `9` are ignored by the math.
+//! spec; the first two characters are ignored by the math.
 
 use super::prelude::*;
 

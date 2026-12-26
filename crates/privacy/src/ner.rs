@@ -10,7 +10,6 @@ use crate::result::{AnalysisExplanation, Detector, RecognizerResult};
 use crate::score::Score;
 use crate::validation::ValidationOutcome;
 
-/// Recognizer name stamped on every NER-produced [`RecognizerResult`].
 const RECOGNIZER_NAME: &str = "BertNerRecognizer";
 
 /// Entities [`entity_for_core`] can produce; the default allow-set.
@@ -127,7 +126,6 @@ pub struct NerEngine {
     allowed: Vec<Entity>,
 }
 
-/// Loads the model [`NerEngine::load`] wraps; see there for its errors.
 pub(crate) fn load_model(model_dir: &Path) -> Result<Arc<dbmcp_ner::Model>, NerError> {
     let model = dbmcp_ner::Model::load(model_dir)?;
     if !model.label_cores().any(|core| entity_for_core(core).is_some()) {
@@ -149,7 +147,6 @@ impl NerEngine {
         Ok(Self::new(load_model(model_dir)?, threshold))
     }
 
-    /// Wraps a loaded `model`, emitting every NER entity at `threshold` or above.
     pub(crate) fn new(model: Arc<dbmcp_ner::Model>, threshold: Score) -> Self {
         Self {
             model,
@@ -158,7 +155,6 @@ impl NerEngine {
         }
     }
 
-    /// Borrows the shared model.
     #[cfg(test)]
     pub(crate) const fn model(&self) -> &Arc<dbmcp_ner::Model> {
         &self.model

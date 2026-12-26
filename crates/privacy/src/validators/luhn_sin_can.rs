@@ -3,11 +3,8 @@
 use super::luhn::luhn_passes;
 use super::prelude::*;
 
-/// Luhn checksum gated to exactly 9 digits, used by `SIN_CA`.
-///
 /// The card-flavoured [`super::Validator::Luhn`] requires 12–19 digits and would
-/// reject a 9-digit Canadian SIN. This sibling validator runs the same Luhn
-/// algorithm over exactly 9 digits.
+/// reject a 9-digit Canadian SIN.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let Some(digits) = collect_digits::<9>(candidate) else {
         return ValidationOutcome::Invalid;

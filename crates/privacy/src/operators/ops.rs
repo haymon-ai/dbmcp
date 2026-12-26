@@ -60,7 +60,7 @@ pub enum OperatorKind {
 }
 
 impl Operator {
-    /// Default `Mask` per spec clarification: `'*'`, full span, length-preserving.
+    /// Default `Mask`: `'*'`, full span, length-preserving.
     #[must_use]
     pub fn default_mask() -> Self {
         Self::Mask {
@@ -89,10 +89,6 @@ impl Operator {
     /// The subkey is HMAC-SHA-256 under `key` over [`RULE_KEY_LABEL`], so
     /// rule tokens never equal the tokens [`Self::hash`] gives for `key`.
     /// Only the keyed HMAC state is kept, never `key` or the subkey.
-    ///
-    /// # Panics
-    ///
-    /// Never in practice: HMAC accepts keys of any length.
     #[must_use]
     pub(crate) fn rule_hash(key: &[u8]) -> Self {
         let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
@@ -111,11 +107,6 @@ impl Operator {
         }
     }
 
-    /// Apply the operator to one matched span of type `entity`.
-    ///
-    /// Returns `Cow::Borrowed` for `Replace` (the `'static` [`Entity::placeholder`])
-    /// and `Redact` (zero allocation);
-    /// `Cow::Owned` for `Mask` and `Hash` (each writes a fresh String).
     pub(crate) fn apply<'a>(&'a self, entity: Entity, candidate: &str) -> Cow<'a, str> {
         match self {
             Self::Replace => Cow::Borrowed(entity.placeholder()),

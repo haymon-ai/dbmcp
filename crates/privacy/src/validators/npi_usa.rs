@@ -1,11 +1,9 @@
 //! US NPI checksum (CMS Luhn-with-`80840`-prefix) plus degenerate-body filter.
 //!
-//! Per the CMS NPI Standard, a 10-digit National Provider Identifier is
-//! validated by prepending the constant `"80840"` and running the standard
-//! Luhn algorithm over the resulting 15 digits. The validator additionally
-//! rejects "degenerate" numbers whose 9-digit body is a single repeated digit
-//! (e.g. `1111111110`); without this filter the Luhn check passes for several
-//! such sequences and produces noisy false positives.
+//! The CMS NPI Standard prepends the constant `"80840"`. "Degenerate" numbers
+//! have a 9-digit body of a single repeated digit (e.g. `1111111110`); without
+//! this filter the Luhn check passes for several such sequences and produces
+//! noisy false positives.
 
 use super::luhn::luhn_passes;
 use super::prelude::*;

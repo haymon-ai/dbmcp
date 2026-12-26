@@ -5,10 +5,6 @@ use super::prelude::*;
 /// Widely published example SSNs.
 const PLACEHOLDERS: [[u32; 9]; 2] = [[1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 7, 8, 0, 5, 1, 1, 2, 0]];
 
-/// US Social Security Number validator.
-///
-/// Rejects reserved area / group / serial values, one digit repeated, and
-/// [`PLACEHOLDERS`].
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let Some(digits) = collect_digits::<9>(candidate) else {
         return ValidationOutcome::Invalid;

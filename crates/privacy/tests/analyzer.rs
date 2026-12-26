@@ -233,8 +233,6 @@ fn override_semantics_neither_set_equals_with_defaults() {
 
 #[test]
 fn categories_filter_registry() {
-    // categories=[Network] keeps URL/IP_ADDRESS, drops Financial recognizers
-    // like CREDIT_CARD / IBAN_CODE.
     let a = Analyzer::builder()
         .categories([Category::Network])
         .build()

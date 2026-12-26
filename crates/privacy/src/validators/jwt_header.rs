@@ -10,11 +10,6 @@ struct Header {
     alg: Option<String>,
 }
 
-/// JWT header validator.
-///
-/// Accepts the candidate iff splitting on `.` yields three segments and the
-/// first segment base64url-decodes to a JSON object containing a string `alg`
-/// field. Does NOT verify the signature.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let mut parts = candidate.split('.');
     let (Some(header), Some(_), Some(_), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {

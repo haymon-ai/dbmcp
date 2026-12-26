@@ -1,5 +1,4 @@
-//! `anonymize` integration tests: US2 acceptance scenarios (#1..#3),
-//! CT-007 / SC-003 round-trip safety, and CT-008 hash-operator determinism.
+//! `anonymize` integration tests: operators, overlaps, offsets and hash determinism.
 
 use std::borrow::Cow;
 
@@ -9,7 +8,6 @@ use dbmcp_privacy::{
 };
 use dbmcp_types::privacy::Entity;
 
-/// The 32-byte test key from the keyed-token spec vectors.
 const KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
 
 fn make_result(et: Entity, start: usize, end: usize) -> RecognizerResult {
@@ -71,7 +69,6 @@ fn us2_2_mask_chars_to_mask_12_from_end_true() {
 
 #[test]
 fn us2_3_partial_overlap_trims_weaker_span() {
-    // Two overlapping types: the higher score stays whole, the other keeps the rest.
     let s = Score::new(0.5).unwrap();
     let high = Score::new(0.9).unwrap();
     let text = "abcdefghij";
@@ -108,8 +105,7 @@ fn us2_4_hash_deterministic_per_input() {
 #[test]
 fn new_offsets_are_codepoint_aligned() {
     // (label, text, start, end) — start/end MUST be at char boundaries (matches the
-    // contract every recognizer is held to). Spans cover ascii, multibyte, and the
-    // post-multibyte tail that prior bugs surfaced.
+    // contract every recognizer is held to).
     let cases: &[(&str, &str, usize, usize)] = &[
         ("ascii_mid_span", "hello world goodbye", 6, 11),
         ("ascii_full_span", "hello", 0, 5),
@@ -149,10 +145,8 @@ fn new_offsets_are_codepoint_aligned() {
 #[test]
 fn outside_regions_byte_equal_to_input() {
     let text = "hello WORLD goodbye";
-    // Replace WORLD only.
     let r = make_result(Entity::EmailAddress, 6, 11);
     let out = anonymize(text, vec![r], &Operator::Replace);
-    // Prefix and suffix in the rewritten text must match the input outside the span.
     assert!(out.text.starts_with("hello "));
     assert!(out.text.ends_with(" goodbye"));
 }

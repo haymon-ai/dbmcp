@@ -8,9 +8,8 @@ use crate::score::Score;
 
 /// Named regex pattern with a base confidence score.
 ///
-/// Backed by the `fancy-regex` hybrid engine (lookaround supported). Compiled
-/// eagerly so a syntactically bad pattern is rejected at construction;
-/// catastrophic-backtracking errors still surface at match time.
+/// Construction rejects a bad regex; `fancy-regex`'s catastrophic-backtracking
+/// errors still surface at match time.
 #[derive(Clone)]
 pub struct Pattern {
     name: Cow<'static, str>,
@@ -31,7 +30,6 @@ impl fmt::Debug for Pattern {
 }
 
 impl Pattern {
-    /// Build a pattern; errs with [`PatternError::InvalidRegex`] when the source fails to compile.
     pub fn new(
         name: impl Into<Cow<'static, str>>,
         regex_src: impl AsRef<str>,
@@ -54,24 +52,20 @@ impl Pattern {
         self
     }
 
-    /// Whether matches need a supporting context keyword to survive.
     #[must_use]
     pub fn requires_context(&self) -> bool {
         self.requires_context
     }
 
-    /// Pattern's human-readable name; surfaced in [`crate::AnalysisExplanation`].
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Pattern name as a cheap-to-clone [`Cow`]; static literals stay borrowed.
     pub(crate) fn name_cow(&self) -> Cow<'static, str> {
         self.name.clone()
     }
 
-    /// Base confidence score, before any validator promotion.
     #[must_use]
     pub fn score(&self) -> Score {
         self.score

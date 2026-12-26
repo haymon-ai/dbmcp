@@ -11,10 +11,6 @@ use crate::result::RecognizerResult;
 use crate::score::Score;
 
 /// Per-call overrides handed to [`Analyzer::analyze`].
-///
-/// `min_score` defaults to `MIN_SCORE` (via [`Score::default`]); set higher to
-/// drop low-confidence matches before overlap resolution. `context` is
-/// `None` by default — the context-aware boost step does NOT run.
 #[derive(Debug, Clone, Default)]
 pub struct AnalyzeOptions {
     /// Drop results whose score is below this floor before overlap resolution.
@@ -27,9 +23,7 @@ pub struct AnalyzeOptions {
 #[derive(Debug, Default)]
 pub struct Analyzer {
     recognizers: Vec<Recognizer>,
-    /// Optional ML/NER engine, attached by the redactor when enabled.
-    ///
-    /// Invoked per leaf by the redactor, not by [`Analyzer::analyze`].
+    /// Run by the redactor, not by [`Analyzer::analyze`].
     ner: Option<std::sync::Arc<crate::ner::NerEngine>>,
 }
 
@@ -62,12 +56,10 @@ impl Analyzer {
 
     /// Like [`Self::analyze`] with external context words, but returns raw spans.
     ///
-    /// Threads `external_context` into the boost step. Crate-private —
-    /// populated by the redactor's JSON-key path, split into
-    /// [folded](crate::words::fold) words. Spans may overlap: the caller
-    /// resolves them once, over the full span set (regex and NER), via
-    /// [`crate::anonymize`]; resolving the regex spans first would let an NER
-    /// span take over a trimmed pattern span.
+    /// `external_context` is the redactor's key path in [folded](crate::words::fold)
+    /// words. Spans may overlap: the caller resolves them once, over the full
+    /// span set (regex and NER), via [`crate::anonymize`]; resolving the regex
+    /// spans first would let an NER span take over a trimmed pattern span.
     #[must_use]
     pub(crate) fn analyze_with_context(
         &self,
@@ -76,9 +68,7 @@ impl Analyzer {
         opts: &AnalyzeOptions,
     ) -> Vec<RecognizerResult> {
         // Apply boost BEFORE the min_score filter so weak candidates can be
-        // rescued by a supportive keyword. Then drop anything still below
-        // the floor. Boost runs per recognizer so each
-        // batch is paired with its producer — no name-based lookup.
+        // rescued by a supportive keyword.
         self.recognizers
             .iter()
             .flat_map(|rec| {
@@ -103,12 +93,10 @@ impl Analyzer {
         self.recognizers.iter()
     }
 
-    /// Resolve a [`privacy::Config`] to an [`Analyzer`].
+    /// Resolve a [`privacy::Config`] to an [`Analyzer`] for its `categories`; unset means all.
     ///
-    /// - `categories` unset → [`Analyzer::with_defaults`].
-    /// - `categories` set → builder filters the registry by category set.
-    /// - On builder error, falls back to `with_defaults` and logs at `warn`
-    ///   level so a misconfiguration never disables redaction silently.
+    /// On builder error, falls back to [`Analyzer::with_defaults`] and logs at
+    /// `warn` level so a misconfiguration never disables redaction silently.
     #[must_use]
     pub fn from_config(config: &privacy::Config) -> Self {
         let Some(cats) = config.categories.as_ref() else {
@@ -127,12 +115,10 @@ impl Analyzer {
             })
     }
 
-    /// Borrows the attached NER engine, if one was loaded.
     pub(crate) fn ner_engine(&self) -> Option<&crate::ner::NerEngine> {
         self.ner.as_deref()
     }
 
-    /// Attaches a loaded NER engine for the redactor's per-leaf pass.
     pub(crate) fn attach_ner(&mut self, engine: std::sync::Arc<crate::ner::NerEngine>) {
         self.ner = Some(engine);
     }
@@ -258,7 +244,6 @@ mod tests {
             },
         );
         assert_eq!(baseline, same);
-        // No supportive keyword recorded when context disabled.
         assert!(baseline.iter().all(|r| r.explanation.supportive_keyword.is_none()));
     }
 
@@ -282,8 +267,7 @@ mod tests {
 
     #[test]
     fn invalid_validator_dropped_not_rescued() {
-        // Luhn-fail credit card: 4012-8888-8888-1882 (last digit altered).
-        // Without context: dropped by Luhn. With context: still dropped (FR-008).
+        // The last digit is altered, so the Luhn check fails.
         let a = Analyzer::with_defaults();
         let opts = AnalyzeOptions {
             min_score: Score::default(),

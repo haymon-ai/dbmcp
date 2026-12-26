@@ -14,33 +14,23 @@ pub enum Validator {
     Noop,
     /// AWS secret access key: rejects low-entropy strings and AWS's example keys, never accepts.
     AwsSecret,
-    /// US ABA routing-number checksum.
     AbaRoutingUsa,
     /// ISO 9362 BIC country code (ISO 3166 alpha-2 or `XK`).
     BicCountry,
     /// Bitcoin `Base58Check` (P2PKH/P2SH) and Bech32/Bech32m (segwit) checksum.
     Crypto,
-    /// US EIN (employer ID) prefix.
     EinPrefixUsa,
-    /// IBAN mod-97.
     Iban,
-    /// IP-address parse.
     IpAddress,
-    /// JWT header structural.
     JwtHeader,
     /// Luhn checksum (12–19 digits).
     Luhn,
     /// Luhn checksum gated to 9 digits (Canadian SIN).
     LuhnSinCan,
-    /// US DEA Certificate Number Luhn-variant checksum.
     MedicalLicenseUsaDea,
-    /// UK NHS-number mod-11.
     Mod11NhsGbr,
-    /// US NPI Luhn checksum with `"80840"` prefix and degenerate-body filter.
     NpiUsa,
-    /// PEM private-key block type.
     PrivateKeyType,
-    /// US SSN reserved-value filter.
     SsnUsa,
     /// EU/UK VAT-number country-length, plus the German check digit.
     VatCountryLengthEur,
@@ -63,13 +53,6 @@ pub enum Validator {
 }
 
 impl Validator {
-    /// Validate `candidate` without surrounding-text context.
-    ///
-    /// # Panics
-    ///
-    /// Built-in variants never panic. The `#[cfg(test)]`-only `Self::Panic`
-    /// variant intentionally panics so the redactor's `catch_unwind` branch
-    /// can be exercised.
     #[must_use]
     pub fn validate(&self, candidate: &str) -> ValidationOutcome {
         match self {

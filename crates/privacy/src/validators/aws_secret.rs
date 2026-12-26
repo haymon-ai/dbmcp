@@ -14,11 +14,8 @@ const EXAMPLE_KEYS: [&str; 2] = [
 /// only catches runs such as `AAAA…`; hex strings are rejected on their own.
 const MIN_ENTROPY: f64 = 3.5;
 
-/// AWS secret-access-key validator.
-///
 /// `candidate` may hold JSON-escaped slashes (`\/`), which count as `/`.
-/// Rejects all-hex candidates (SHA-1 hashes, git ids), candidates below
-/// [`MIN_ENTROPY`] and [`EXAMPLE_KEYS`]; abstains on the rest. Never returns
+/// All-hex candidates are SHA-1 hashes or git ids. Never returns
 /// [`ValidationOutcome::Valid`]: the context keyword decides.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let candidate = candidate.replace("\\/", "/");
@@ -32,7 +29,6 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     }
 }
 
-/// Shannon entropy of `candidate`'s bytes, in bits per byte.
 fn entropy(candidate: &str) -> f64 {
     let mut counts = [0_u32; 256];
     for byte in candidate.bytes() {

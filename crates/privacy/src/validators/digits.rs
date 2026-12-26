@@ -1,9 +1,6 @@
 //! Digit and alphanumeric extraction helpers shared by validators.
 
 /// Collect exactly `N` ASCII digits from `candidate`; returns `None` for any other count.
-///
-/// Iterates bytes (not chars) since every candidate that reaches a numeric
-/// validator is ASCII-only post-regex-match.
 pub(crate) fn collect_digits<const N: usize>(candidate: &str) -> Option<[u32; N]> {
     let mut out = [0u32; N];
     let mut i = 0usize;

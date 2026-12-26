@@ -2,8 +2,6 @@
 
 use super::prelude::*;
 
-/// PEM private-key block type validator: BEGIN-type MUST equal END-type.
-///
 /// The recognizer regex already enforces that the BEGIN/END labels end in
 /// `PRIVATE KEY`, so this validator only checks the labels match each other.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {

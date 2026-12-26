@@ -14,12 +14,10 @@ use std::path::{Path, PathBuf};
 use dbmcp_privacy::{NerEngine, RecognizerResult, Score};
 use dbmcp_types::privacy::Entity;
 
-/// Returns the configured model directory, or `None` to skip the test.
 fn model_dir() -> Option<PathBuf> {
     std::env::var_os("PRIVACY_TEST_MODEL").map(PathBuf::from)
 }
 
-/// Loads the test engine, or `None` (with a skip note) when no model is set.
 fn engine() -> Option<NerEngine> {
     let dir = model_dir()?;
     Some(NerEngine::load(&dir, Score::from_static(0.5)).expect("model loads"))
@@ -37,22 +35,12 @@ fn sorted_spans(results: &[RecognizerResult]) -> Vec<(Entity, usize, usize, f32)
 
 /// Maximum tolerated score drift between batched and single inference.
 ///
-/// ONNX Runtime does not guarantee bitwise-identical logits across batch shapes
-/// (GEMM tiling and reduction order differ), so softmax probabilities drift. The
-/// drift grows with how different the two batch compositions are: ~1.5e-3 for
-/// simple inputs, but up to ~8e-3 for spans on an overflow-window boundary whose
-/// row sits next to very different neighbours in one run and not the other. `2e-2`
-/// absorbs that with margin while still catching a genuine score regression.
-///
-/// The real equivalence guarantee — and what drives redaction — is the span set
-/// (entity + byte offsets), which must match exactly; an indexing bug would shift
-/// the argmax and so the spans, not merely jitter the scores.
+/// ONNX Runtime does not guarantee bitwise-identical logits across batch shapes:
+/// the drift is ~1.5e-3 for simple inputs, but up to ~8e-3 for spans on an
+/// overflow-window boundary. An indexing bug would shift the spans, which must
+/// match exactly, not merely jitter the scores.
 const SCORE_EPS: f32 = 2e-2;
 
-/// Asserts a batched result equals the single-text result for the same input.
-///
-/// Span sets (entity + byte offsets) must match exactly; scores are compared
-/// within [`SCORE_EPS`].
 fn assert_equivalent(batched: &[RecognizerResult], single: &[RecognizerResult], label: &str) {
     let b = sorted_spans(batched);
     let s = sorted_spans(single);
@@ -67,7 +55,6 @@ fn assert_equivalent(batched: &[RecognizerResult], single: &[RecognizerResult], 
     }
 }
 
-/// Runs `analyze_batch` and asserts each row matches its single-text result.
 fn assert_batch_matches_single(engine: &NerEngine, texts: &[&str]) {
     let batched = engine.analyze_batch(texts).expect("batch inference succeeds");
     assert_eq!(batched.len(), texts.len(), "one result vec per input");
@@ -77,7 +64,6 @@ fn assert_batch_matches_single(engine: &NerEngine, texts: &[&str]) {
     }
 }
 
-/// Returns `true` when `config.json` declares a label containing any needle.
 fn model_exposes_label(dir: &Path, needles: &[&str]) -> bool {
     let config = std::fs::read_to_string(dir.join("config.json")).unwrap_or_default();
     needles.iter().any(|needle| config.contains(needle))
@@ -135,7 +121,6 @@ fn detects_nrp_span() {
         eprintln!("PRIVACY_TEST_MODEL unset; skipping NER integration test");
         return;
     };
-    // Requires an OntoNotes-class model exposing the NORP label.
     if !model_exposes_label(&dir, &["NORP", "NRP"]) {
         eprintln!("model exposes no NORP/NRP label; skipping NRP NER test");
         return;
@@ -156,7 +141,6 @@ fn detects_facility_span() {
         eprintln!("PRIVACY_TEST_MODEL unset; skipping NER integration test");
         return;
     };
-    // Requires an OntoNotes-class model exposing the FAC label.
     if !model_exposes_label(&dir, &["FAC"]) {
         eprintln!("model exposes no FAC label; skipping facility NER test");
         return;
@@ -243,8 +227,6 @@ fn analyze_batch_matches_single() {
         eprintln!("PRIVACY_TEST_MODEL unset; skipping NER integration test");
         return;
     };
-    // Batching several texts together must not change any individual result
-    // versus running each one alone (a batch of one).
     assert_batch_matches_single(
         &engine,
         &[
@@ -300,7 +282,7 @@ fn analyze_batch_larger_than_batch_size() {
         eprintln!("PRIVACY_TEST_MODEL unset; skipping NER integration test");
         return;
     };
-    // More inputs than NER_BATCH_SIZE (16) so the window list spans several
+    // More inputs than `dbmcp_ner`'s batch size (16) so the window list spans several
     // chunks; per-chunk forward passes must still produce per-text results.
     let texts: Vec<&str> = (0..40)
         .map(|i| match i % 3 {

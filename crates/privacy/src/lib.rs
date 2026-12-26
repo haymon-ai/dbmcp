@@ -1,13 +1,10 @@
 //! PII analyzer and anonymizer for `dbmcp`.
 //!
-//! Library-only crate. Regex/pattern recognition with optional checksum
-//! validation, plus four built-in operators (`Replace`, `Mask`, `Redact`,
-//! `Hash`). `Hash` emits a keyed token `<{TYPE}_{16 hex}>` (HMAC-SHA-256),
-//! and is what [`Redactor::new`] uses by default. An optional ML/NER pass detects person, location, organization,
-//! NRP, and facility spans (which entities depend on the model's labels); it
-//! is always compiled and enabled at runtime via `privacy::Config`. Inference runs
-//! locally via ONNX Runtime with no network. Wired into the MCP server's
-//! query tool output via [`Redactor`].
+//! [`Redactor`] applies it to the query tools' output. Detection is regex
+//! recognition with optional checksum validation, plus, in `full` mode, an NER pass when
+//! `privacy::Config` names a model: person, location, organization, NRP, and
+//! facility spans, depending on the model's labels. Inference runs locally
+//! via ONNX Runtime with no network.
 //!
 //! # Quickstart
 //!

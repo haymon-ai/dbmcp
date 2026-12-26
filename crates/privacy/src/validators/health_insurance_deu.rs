@@ -1,11 +1,8 @@
 //! German Krankenversicherungsnummer (KVNR) checksum validator (GKV-Spitzenverband, § 290 SGB V).
 //!
 //! Format: one uppercase letter (birth surname initial) followed by nine
-//! digits, last of which is the check digit. The letter is expanded to its
-//! two-digit ordinal (`A=01 .. Z=26`); alternating weights
-//! `[1, 2, 1, 2, 1, 2, 1, 2, 1, 2]` are applied to the ten resulting digits
-//! plus the first eight body digits; products ≥10 are Quersumme-collapsed;
-//! the sum modulo 10 must equal the trailing check digit.
+//! digits, last of which is the check digit. The checksum counts the letter as
+//! its two-digit ordinal (`A=01 .. Z=26`).
 
 use super::prelude::*;
 

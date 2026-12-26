@@ -175,7 +175,6 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("reisepassnummer", "L01X00T47", "PASSPORT_DE"),
 ];
 
-/// Redacts one `{column: value}` row with the `replace` operator.
 async fn redact(column: &str, value: &str) -> String {
     let config = privacy::Config {
         operator: privacy::Operator::Replace,
@@ -222,7 +221,6 @@ async fn national_phone_number_in_a_longer_digit_run_is_redacted_whole() {
     }
 }
 
-/// Builds the default redactor with the `replace` operator.
 fn replacer() -> Redactor {
     let config = privacy::Config {
         operator: privacy::Operator::Replace,

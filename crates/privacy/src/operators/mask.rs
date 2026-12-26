@@ -4,7 +4,6 @@ use super::ChunkCount;
 
 pub(crate) fn apply(candidate: &str, masking_char: char, chars_to_mask: ChunkCount, from_end: bool) -> String {
     let n = match chars_to_mask {
-        // Single-pass fast path for the common "mask everything" case.
         ChunkCount::All => return candidate.chars().map(|_| masking_char).collect(),
         ChunkCount::N(n) => n,
     };
