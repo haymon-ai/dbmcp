@@ -2,8 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for BIC / SWIFT codes.
-///
 /// A bare `swift` is left out: it also names the programming language
 /// (`swift_version`) and fronts status words (`SWIFT: REQUIRED`) that fit the
 /// BIC shape.
@@ -17,10 +15,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `BIC_CODE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn bic_code() -> Recognizer {
     let pattern = Pattern::new(

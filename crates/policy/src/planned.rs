@@ -169,7 +169,6 @@ mod tests {
 
     use super::*;
 
-    /// A config ruling `shop.public.t.a`.
     fn ruled() -> privacy::Config {
         privacy::Config {
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
@@ -183,7 +182,6 @@ mod tests {
         }
     }
 
-    /// A positional plan with `positions`, in order, names unknown.
     fn plan(positions: &[Position]) -> Plan {
         let columns = positions
             .iter()
@@ -192,17 +190,14 @@ mod tests {
         Plan { columns }
     }
 
-    /// A plan of `mode` under `config` with no inheritance trees.
     fn new_planned(mode: Mode, config: &privacy::Config, withholds: bool) -> Planned<'_> {
         Planned::new(mode, config, Families::new(), withholds)
     }
 
-    /// `count` result column names.
     fn names(count: usize) -> Vec<String> {
         (0..count).map(|i| format!("c{i}")).collect()
     }
 
-    /// One origin at `position` from `shop.public.<table>.<column>`.
     fn origin(position: usize, table: &str, column: Option<&str>) -> (usize, RelationId, Option<String>) {
         (
             position,
@@ -211,7 +206,6 @@ mod tests {
         )
     }
 
-    /// The redactor `config` builds.
     fn redactor(config: &privacy::Config) -> Redactor {
         let process = Process::new([config]).expect("process builds");
         Redactor::new(&process, config).expect("builds")

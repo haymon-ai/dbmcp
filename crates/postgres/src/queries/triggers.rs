@@ -6,14 +6,8 @@ use serde_json::Value;
 
 use crate::connection::PostgresConnection;
 
-/// Brief-mode SQL: `pg_trigger` join with optional `ILIKE` filter on trigger name.
-///
-/// `'public'::regnamespace` casts the schema name to a `pg_namespace.oid`
-/// at plan time, replacing what would otherwise be a `pg_namespace` join.
-/// Trigger names are not globally unique on Postgres — the same trigger
-/// name can appear on multiple relations — so `c.relname` is the secondary
-/// sort key, matching the detailed-mode `ORDER BY` and keeping `OFFSET`
-/// pagination stable across duplicate names.
+/// Trigger names are not unique on `PostgreSQL` (one name can appear on several
+/// relations), so `c.relname` breaks ties and keeps `OFFSET` pages stable.
 const NAMES: &str = r"
     SELECT t.tgname
     FROM pg_trigger t
@@ -24,11 +18,6 @@ const NAMES: &str = r"
     ORDER BY t.tgname, c.relname
     LIMIT $2 OFFSET $3";
 
-/// Lists one `page` of trigger names, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &PostgresConnection,
     page: Page,
@@ -43,15 +32,6 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL: per-trigger `json_build_object` projection.
-///
-/// `'public'::regnamespace` casts the schema name to a `pg_namespace.oid`
-/// at plan time, eliminating the otherwise-needed `pg_namespace` join.
-/// `schema` is hard-coded `'public'` in the output since the WHERE filter
-/// already pins it to that one namespace. Postgres defers SELECT-list
-/// evaluation past `LIMIT`, so `pg_get_triggerdef` and the events array
-/// only run for the page's rows.
-///
 /// `tgtype` bitmask values are stable since 8.4 and defined in
 /// `src/include/catalog/pg_trigger.h`:
 /// `TRIGGER_TYPE_ROW`=1, `TRIGGER_TYPE_BEFORE`=2, `TRIGGER_TYPE_INSERT`=4,
@@ -93,11 +73,6 @@ const DETAILS: &str = r"
     ORDER BY t.tgname, c.relname
     LIMIT $2 OFFSET $3";
 
-/// Lists one `page` of trigger entries with details, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &PostgresConnection,
     page: Page,

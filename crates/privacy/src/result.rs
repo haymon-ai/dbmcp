@@ -14,7 +14,7 @@ pub struct RecognizerResult {
     pub start: usize,
     /// Exclusive end byte offset into the original input.
     pub end: usize,
-    /// Post-validator confidence score.
+    /// Confidence score after the validator and the context boost.
     pub score: Score,
     /// Audit trail describing why this span was flagged.
     pub explanation: AnalysisExplanation,
@@ -42,7 +42,7 @@ pub struct AnalysisExplanation {
     pub original_score: Score,
     /// Validator outcome applied to the candidate.
     pub validation: ValidationOutcome,
-    /// Final score after validator adjustment; equals `RecognizerResult.score`.
+    /// Equals [`RecognizerResult::score`].
     pub final_score: Score,
     /// Context keyword found near the match; it boosted the score unless the
     /// score was already [`crate::MAX_SCORE`].

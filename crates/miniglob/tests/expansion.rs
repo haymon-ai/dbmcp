@@ -2,7 +2,6 @@
 
 use dbmcp_miniglob::{MAX_ALTERNATIVES, parse};
 
-/// Renders each alternative's segments, exact text as is and patterns as `<glob>`.
 fn expanded(key: &str) -> Vec<String> {
     parse(key, '.')
         .expect(key)

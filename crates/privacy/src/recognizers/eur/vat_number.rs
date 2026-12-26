@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for VAT identifiers, in the languages of the supported countries.
 const CONTEXT: &[&str] = &[
     "vat",
     "ust-idnr",
@@ -27,10 +26,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `VAT_NUMBER` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn vat_number_eur() -> Recognizer {
     let pattern = Pattern::new(

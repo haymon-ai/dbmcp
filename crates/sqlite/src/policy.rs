@@ -70,12 +70,6 @@ impl SqliteSource {
     ///
     /// `sql` is the text that runs. The window holds each row as a JSON
     /// array of its values; the kept rows come back redacted, as objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, the reason the column rules stopped the statement, or the
-    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
         ruled: Ruled<'_>,
@@ -97,7 +91,6 @@ impl SqliteSource {
     }
 }
 
-/// Plans and executes one statement inside a transaction on `conn`.
 async fn run<'c>(
     conn: &mut sqlx::SqliteConnection,
     readonly: bool,
@@ -438,7 +431,6 @@ mod tests {
         .collect()
     }
 
-    /// A reference to `name`, in `schema` when given.
     fn reference(schema: Option<&str>, name: &str) -> RelationRef {
         RelationRef {
             schema: schema.map(Into::into),
@@ -471,7 +463,6 @@ mod tests {
         }
     }
 
-    /// Builds a source on a fresh in-memory database holding [`SETUP`] when writable.
     async fn source(readonly: bool, privacy: privacy::Config) -> SqliteSource {
         let process = Process::new([&privacy]).expect("process builds");
         let source = new_source(

@@ -192,13 +192,13 @@ pub async fn settle<'c, DB: Database, E>(
     Ok(Run { planned, executed })
 }
 
-/// A statement the guards let run: rules can redact, and it may write.
+/// A statement the guards let run: rules can redact it, and a write is allowed.
 #[derive(Debug)]
 pub struct Admitted<'r> {
     redactor: &'r Redactor,
 }
 
-/// The column rules of a process and the redactor that always comes with them.
+/// The column rules of a source and the redactor that always comes with them.
 #[derive(Debug, Clone, Copy)]
 pub struct Ruled<'p> {
     pub(crate) policy: &'p privacy::Config,

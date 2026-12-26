@@ -54,8 +54,7 @@ pub struct Config {
 
     /// Query execution timeout in seconds.
     ///
-    /// Defaults to [`Self::DEFAULT_QUERY_TIMEOUT_SECS`]. `0` disables dbmcp's
-    /// server and client timeouts; server defaults apply.
+    /// `0` disables dbmcp's server and client timeouts; server defaults apply.
     pub query_timeout: u64,
 
     /// Largest per-call `read` or `explain` timeout in seconds (`0` = no cap).
@@ -65,7 +64,7 @@ pub struct Config {
 
     /// Maximum items returned in a single paginated tool response.
     ///
-    /// Applies uniformly to every paginated tool (currently `list_tables`).
+    /// Applies to `objects` and to a paged `SELECT` in `read`.
     /// Range `1..=500`, enforced by the loader.
     pub page_size: u16,
 

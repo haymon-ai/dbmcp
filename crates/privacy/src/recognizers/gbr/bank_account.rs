@@ -3,14 +3,9 @@
 use crate::recognizers::families::{BANK_ACCOUNT_CONTEXT, BANK_ACCOUNT_WEAK_CONTEXT};
 use crate::recognizers::prelude::*;
 
-/// Country cues for UK bank account.
 const CUES: &[&str] = &["sort code", "sortcode", "building society", "current account"];
 
 /// Build the `BANK_ACCOUNT_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn bank_account_gbr() -> Recognizer {
     let pattern = Pattern::new("UK bank account (8 digits)", r"\b\d{8}\b", Score::from_static(0.05))

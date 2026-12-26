@@ -4,11 +4,7 @@ use sha2::{Digest, Sha256};
 
 use super::prelude::*;
 
-/// Validate a Bitcoin address candidate by checksum.
-///
-/// `1`/`3` prefix → `Base58Check` (double SHA-256 checksum and version byte);
-/// `bc1` prefix → Bech32/Bech32m (verified via `bech32::decode`);
-/// anything else (including ETH `0x...`) returns [`ValidationOutcome::Unknown`].
+/// A prefix other than `1`, `3` or `bc1` (ETH `0x...`) returns [`ValidationOutcome::Unknown`].
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     if candidate.starts_with("bc1") {
         return ValidationOutcome::from_bool(bech32_passes(candidate));

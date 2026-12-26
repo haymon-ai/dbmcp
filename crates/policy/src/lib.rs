@@ -8,7 +8,9 @@
 //! `privacy.rules` of a [`privacy::Config`]: one [`Position`] per output column saying
 //! how its values are redacted, bound to those rules as a [`Planned`], which
 //! checks, withholds errors for, and redacts the result. Planning rejects the
-//! statement instead, before it runs, when any gate fails. The gates run in this order, all fail closed:
+//! statement instead, before it runs, when any gate fails.
+//! The gates run in this order, all fail closed, after [`Analysis::step`] has
+//! refused a variable the backend reported:
 //!
 //! 1. Lineage errors reject, and so do names still missing after
 //!    [`CATALOG_PASSES`] analysis passes.
@@ -60,8 +62,8 @@
 //! rules on the same-named column of its ancestors, its descendants, and
 //! their other ancestors, never its siblings, so rows read through a parent
 //! follow the rules of the member they live in. The planner is pure and sync: it never
-//! touches a database. Rejection messages name only catalog identifiers,
-//! never a rule's name, entity, or operator, nor a value.
+//! touches a database. Rejection messages name only identifiers and SQL
+//! variables, never a rule's name, entity, or operator, nor a value.
 //!
 //! [`Privacy`] carries the redactor and the ruled `privacy` section into a
 //! backend.

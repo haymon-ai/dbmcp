@@ -16,10 +16,8 @@ pub enum PatternError {
     },
 }
 
-/// Errors that surface when constructing a [`crate::Recognizer`].
 #[derive(Debug, Error)]
 pub(crate) enum RecognizerError {
-    /// Caller supplied no regexes.
     #[error("recognizer requires at least one regex")]
     EmptyPatternList,
 }
@@ -27,7 +25,7 @@ pub(crate) enum RecognizerError {
 /// Errors that surface from [`crate::analyzer::Builder::build`].
 #[derive(Debug, Error)]
 pub enum AnalyzerBuildError {
-    /// A requested category resolved to zero recognizers in the merged registry.
+    /// A requested category has no recognizer.
     #[error("category {0:?} requested but no recognizer in registry tags it")]
     EmptyCategory(crate::Category),
 }
@@ -49,8 +47,7 @@ pub enum RedactionError {
 /// Error returned by [`Process::new`](crate::Process::new) and
 /// [`Redactor::new`](crate::Redactor::new) when initialisation fails.
 ///
-/// Surfacing this aborts server startup — the redactor is fail-closed: it
-/// never starts in a degraded state.
+/// The redactor is fail-closed: it never starts in a degraded state.
 #[derive(Debug, Error)]
 pub enum RedactorInitError {
     /// The optional NER engine failed to load.

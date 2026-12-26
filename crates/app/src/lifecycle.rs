@@ -43,8 +43,6 @@ const _: () = assert!(
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
 
-/// Serves `config`'s sources over its transport as `app`, then closes the pools.
-///
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
@@ -139,11 +137,10 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
     result.map_err(Failure::from)
 }
 
-/// Answers the handshake with a failed start beside the telemetry close.
-///
-/// The client gets the error without waiting for the export. A panicked
-/// answer counts as answered too: the stderr line comes first, and a second
-/// try from [`App::run`] could only write it again.
+/// Answers the handshake beside the telemetry close, so the client does not
+/// wait for the export. A panicked answer counts as answered too: the stderr
+/// line comes first, and a second try from [`App::run_with`] could only write
+/// it again.
 async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), Failure> {
     let answer = Answer::new(&error, Some(config));
     let respond = async move {
@@ -153,7 +150,6 @@ async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result
     Err(Failure { error, answered: true })
 }
 
-/// Classifies how [`serve`] ended (`None`: stopped) as a closed `dbmcp.exit.reason`.
 const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
     match error {
         None => ExitReason::Stopped,
@@ -232,7 +228,6 @@ mod tests {
         }
     }
 
-    /// Starts `sources` over HTTP with `storage` and returns how the start failed.
     async fn start_failure(
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
@@ -250,7 +245,6 @@ mod tests {
         .error
     }
 
-    /// A start serving `sources` over HTTP on a free port, hot reloading from `storage` when set.
     fn http_start(
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
@@ -289,7 +283,6 @@ mod tests {
         }
     }
 
-    /// A storage whose change signal panics, so the hot reload task dies.
     #[derive(Debug)]
     struct Panicking;
 
@@ -322,7 +315,6 @@ mod tests {
         assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
     }
 
-    /// A storage that never changes, recording how its load settled.
     #[derive(Debug, Default)]
     struct Recording(Arc<Mutex<Vec<ReloadOutcome>>>);
 
@@ -377,7 +369,6 @@ mod tests {
         assert!(settled.lock().expect("settled lock").is_empty());
     }
 
-    /// An in-memory SQLite source `id`, with `privacy` and `ssh`.
     fn sqlite(
         id: &str,
         privacy: Option<dbmcp_types::privacy::Config>,

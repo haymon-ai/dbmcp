@@ -15,7 +15,6 @@ use crate::Entity;
 /// Digest bytes kept in the token suffix (16 hex chars).
 const SUFFIX_BYTES: usize = 8;
 
-/// Lowercase hex digits, indexed by nibble.
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 pub(crate) fn apply(mac: &Hmac<Sha256>, entity: Entity, candidate: &str) -> String {

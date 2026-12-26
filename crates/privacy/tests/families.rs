@@ -72,7 +72,6 @@ const NESTED: &[(&str, &str, &str, &str)] = &[
     ("payment", "bank_routing_number", "123456789", "<BANK_CODE>"),
 ];
 
-/// Builds the default redactor with `operator` and, for `hash`, a fixed key.
 fn redactor(operator: privacy::Operator) -> Redactor {
     let config = privacy::Config {
         operator,
@@ -83,7 +82,6 @@ fn redactor(operator: privacy::Operator) -> Redactor {
     Redactor::new(&process, &config).expect("redactor builds")
 }
 
-/// Redacts one row with the `replace` operator.
 fn replace(row: Value) -> Value {
     let mut rows = [row];
     redactor(privacy::Operator::Replace).apply(&mut rows).expect("redacts");

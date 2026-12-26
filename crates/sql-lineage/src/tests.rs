@@ -27,7 +27,6 @@ fn relation(name: &str, kind: RelationKind, columns: &[&str]) -> Relation {
     }
 }
 
-/// Builds a catalog of tables keyed by their unquoted single-part name.
 fn catalog(tables: &[(&str, &[&str])]) -> Catalog {
     let mut catalog = Catalog::new();
     for (name, columns) in tables {
@@ -39,7 +38,6 @@ fn catalog(tables: &[(&str, &[&str])]) -> Catalog {
     catalog
 }
 
-/// The standard fixture: `users`, `orders`, `a`, `b`.
 fn fixture() -> Catalog {
     catalog(&[
         ("users", &["id", "email", "ssn", "~secret"]),
@@ -49,12 +47,10 @@ fn fixture() -> Catalog {
     ])
 }
 
-/// Analyzes against the fixture on `PostgreSQL`.
 fn pg(sql: &str) -> Result<Lineage, LineageError> {
     analyze(sql, Dialect::Postgres, &fixture())
 }
 
-/// Renders sources as sorted `relation.column` strings.
 fn names(sources: &BTreeSet<SourceRef>) -> Vec<String> {
     sources
         .iter()
@@ -62,7 +58,6 @@ fn names(sources: &BTreeSet<SourceRef>) -> Vec<String> {
         .collect()
 }
 
-/// Renders each output column as `(name, sources)`.
 fn columns(lineage: &Lineage) -> Vec<(String, Vec<String>)> {
     lineage
         .columns
@@ -71,12 +66,10 @@ fn columns(lineage: &Lineage) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Returns each output column's flow, in result order.
 fn flows(lineage: &Lineage) -> Vec<Flow> {
     lineage.columns.iter().map(|c| c.flow).collect()
 }
 
-/// Renders references as sorted `(relation.column, role)` pairs.
 fn refs(lineage: &Lineage) -> Vec<(String, Role)> {
     lineage
         .references
@@ -85,17 +78,14 @@ fn refs(lineage: &Lineage) -> Vec<(String, Role)> {
         .collect()
 }
 
-/// Shorthand for an expected output column.
 fn col(name: &str, sources: &[&str]) -> (String, Vec<String>) {
     (name.to_string(), sources.iter().map(ToString::to_string).collect())
 }
 
-/// Shorthand for an expected reference.
 fn r(source: &str, role: Role) -> (String, Role) {
     (source.to_string(), role)
 }
 
-/// Asserts that analyzing `sql` fails with `Unsupported`.
 fn assert_unsupported(sql: &str, dialect: Dialect, catalog: &Catalog) {
     let result = analyze(sql, dialect, catalog);
     assert_matches!(
@@ -492,7 +482,6 @@ fn built_ins_that_read_state_or_time_are_classified_apart() {
     }
 }
 
-/// Returns the class of each recorded function.
 fn builtins(lineage: &Lineage) -> Vec<Builtin> {
     lineage.functions.iter().map(|f| f.builtin).collect()
 }
@@ -1757,7 +1746,6 @@ fn ambiguous_whole_row_name_falls_back_to_output_alias() {
     assert_eq!(grouped, vec!["users.id"]);
 }
 
-/// Returns the identity of fixture relation `name`.
 fn id(name: &str) -> RelationId {
     RelationId::new("db", "public", name)
 }
@@ -2069,7 +2057,6 @@ fn create_fixture() -> Catalog {
     catalog
 }
 
-/// Renders writes as `(target column, sources)`.
 fn writes(lineage: &Lineage) -> Vec<(String, Vec<String>)> {
     lineage
         .writes
@@ -2083,12 +2070,10 @@ fn on(sql: &str, dialect: Dialect) -> Result<Lineage, LineageError> {
     analyze(sql, dialect, &create_fixture())
 }
 
-/// Returns the target relation's name.
 fn target(lineage: &Lineage) -> Option<&str> {
     lineage.target.as_ref().map(|t| t.name.as_str())
 }
 
-/// Renders touched relations as sorted `(name, kind)` pairs.
 fn relations(lineage: &Lineage) -> Vec<(String, RelationKind)> {
     lineage.relations.iter().map(|r| (r.id.name.clone(), r.kind)).collect()
 }
@@ -2776,7 +2761,6 @@ fn statements_the_parser_rejects_fail_closed() {
     }
 }
 
-/// Inserts a table under a multi-part written name with an explicit identity.
 fn insert_qualified(catalog: &mut Catalog, parts: &[&str], id: RelationId, cols: &[&str]) {
     catalog.insert(
         WrittenName::query(parts.iter().map(|p| NamePart::bare(*p)).collect()),
@@ -3280,7 +3264,6 @@ fn explain_of_an_update_carries_its_writes() {
     assert_eq!(writes(&lineage), vec![col("email", &["users.ssn"])]);
 }
 
-/// Renders writes as `(target column, named)`.
 fn named(lineage: &Lineage) -> Vec<(String, bool)> {
     lineage.writes.iter().map(|w| (w.name.clone(), w.named)).collect()
 }
@@ -3350,12 +3333,10 @@ fn ctas_with_constraints_is_unsupported() {
 
 // Flow: how each value reaches its column.
 
-/// Analyzes `sql` against [`create_fixture`] in `dialect` and returns the output flows.
 fn flows_of(sql: &str, dialect: Dialect) -> Vec<Flow> {
     flows(&on(sql, dialect).expect(sql))
 }
 
-/// Analyzes `sql` against [`create_fixture`] in `dialect` and returns each write's `(column, flow)`.
 fn write_flows(sql: &str, dialect: Dialect) -> Vec<(String, Flow)> {
     on(sql, dialect)
         .expect(sql)
@@ -3365,7 +3346,6 @@ fn write_flows(sql: &str, dialect: Dialect) -> Vec<(String, Flow)> {
         .collect()
 }
 
-/// Every modeled dialect.
 const DIALECTS: [Dialect; 4] = [Dialect::Postgres, Dialect::Mysql, Dialect::Mariadb, Dialect::Sqlite];
 
 #[test]

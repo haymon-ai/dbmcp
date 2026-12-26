@@ -35,10 +35,7 @@ impl Score {
         self.0
     }
 
-    /// Compile-time-checked constructor for static literals; panics on invalid input.
-    ///
-    /// Use only with constant literals where the validity is obvious by inspection
-    /// (e.g. `Score::from_static(0.5)`). For dynamic input prefer [`Score::new`].
+    /// Constructor for static literals; for dynamic input prefer [`Score::new`].
     ///
     /// # Panics
     ///

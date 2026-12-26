@@ -16,8 +16,8 @@
 //! the analyzer pipeline at any depth is caught and surfaced as
 //! [`RedactionError::Internal`], so no rows leak to the client when the
 //! pipeline misbehaves. One `tracing::info!` event with target
-//! `dbmcp::pii` is emitted per [`Redactor::apply`] call when at least
-//! one span was rewritten.
+//! `dbmcp::pii` is emitted per redaction call when at least one span was
+//! rewritten.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -41,12 +41,7 @@ pub struct RedactionStats {
     pub total: u64,
     /// Per-entity-type counts; `BTreeMap` keeps tracing output stable.
     pub by_entity: BTreeMap<Entity, u64>,
-    /// Number of `Value::String` leaves examined by the analyzer.
-    ///
-    /// Counts every leaf the walker reached, even ones that produced no
-    /// PII spans. Operators can use it to distinguish "scanned 0 leaves"
-    /// (e.g. row was a top-level number) from "scanned N, redacted 0"
-    /// (no PII present).
+    /// Number of `Value::String` leaves examined, those without PII included.
     pub string_leaves_scanned: u64,
     /// Number of integer `Value::Number` leaves examined by the analyzer.
     pub number_leaves_scanned: u64,
@@ -98,13 +93,11 @@ pub struct Redactor {
 const TEST_KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
 
 impl Redactor {
-    /// Builds a `Replace` redactor over the built-in recognizer set.
     #[cfg(test)]
     pub(crate) fn with_defaults() -> Self {
         Self::with_analyzer(Analyzer::with_defaults())
     }
 
-    /// Builds a `Replace` redactor over `analyzer`.
     #[cfg(test)]
     pub(crate) fn with_analyzer(analyzer: Analyzer) -> Self {
         Self::from_parts(Some(analyzer), privacy::Operator::Replace, TEST_KEY)
@@ -138,9 +131,6 @@ impl Redactor {
     /// `min_score_with_context` floor — so weak-pattern recognizers (CVV,
     /// AWS secret, bank account, …) surface only when a nearby keyword
     /// lifts them.
-    ///
-    /// Column rules hash under a key derived from the `hash` key, so their
-    /// tokens never equal global detection's.
     ///
     /// # Errors
     ///
@@ -197,17 +187,11 @@ impl Redactor {
             .is_some_and(|analyzer| analyzer.ner_engine().is_some())
     }
 
-    /// Walks every reachable string leaf in `rows` through the analyzer pipeline.
+    /// Redacts `rows` in place with global detection.
     ///
-    /// Mutates `rows` in place. Recurses into [`Value::Object`] values
-    /// and [`Value::Array`] elements at any depth using an iterative
-    /// heap stack — call-stack depth does not scale with payload depth.
-    /// Column names are kept; nested object keys are renamed over regex
-    /// spans. An integer is rewritten (into a string) only when one span
-    /// covers it and a keyword in its nearest key supports that span; booleans and nulls pass through unchanged. When an NER engine is attached, each leaf is
-    /// also run through it and its spans merged with the regex hits. Emits
-    /// one `tracing::info!` event per call when at least one span was
-    /// rewritten.
+    /// The module docs say what is scanned and what is kept. With an NER engine
+    /// attached, each string leaf also runs through it and its spans merge with the
+    /// regex hits.
     ///
     /// # Errors
     ///
@@ -246,17 +230,13 @@ impl Redactor {
         let operator = self.operator(self.global);
         let mut infer_err: Option<String> = None;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            // When NER is attached, defer inference: collect every leaf during the
-            // walk and run one batched forward pass afterwards, instead of one pass
-            // per leaf. Without NER, anonymize inline (regex-only).
+            // With NER, collect every leaf and run one batched pass after the walk
+            // instead of one pass per leaf.
             let ner_engine = analyzer.ner_engine();
             let mut slots: Vec<LeafSlot<'_>> = Vec::new();
 
-            // Shared key-path stack. Each `Frame::KeyedChild` carries the tokens
-            // to push when entered; a `Frame::Pop` queued before its children
-            // restores the path after the subtree is done. This keeps path
-            // mutations O(depth) instead of O(depth²) per leaf (no per-child
-            // path clone).
+            // One key path shared by the walk; `Frame::Pop` restores it after each
+            // subtree, so no child clones it.
             let mut path: Vec<String> = Vec::new();
             let mut key_lens: Vec<usize> = Vec::new();
             let mut stack = roots;
@@ -294,9 +274,6 @@ impl Redactor {
                         stats.string_leaves_scanned += 1;
                         let regex = analyzer.analyze_with_context(s, &path, &self.opts);
                         if ner_engine.is_some() {
-                            // Move the leaf's text out as batch input (no clone),
-                            // leaving the leaf empty; the merge pass restores it
-                            // before rewriting. `s` stays as the write-back handle.
                             let text = std::mem::take(s);
                             slots.push(LeafSlot { slot: s, text, regex });
                         } else {
@@ -315,8 +292,7 @@ impl Redactor {
                         }
                     }
                     Value::Array(arr) => {
-                        // Array index does NOT inject context (sibling values
-                        // are independent — FR-020 / spec edge case).
+                        // An array index gives no context: sibling values are independent.
                         for child in arr.iter_mut() {
                             stack.push(Frame::Root(child));
                         }
@@ -335,9 +311,7 @@ impl Redactor {
                 match engine.analyze_batch(&texts) {
                     Ok(per_leaf) => {
                         for (leaf, ner) in slots.into_iter().zip(per_leaf) {
-                            // Restore the moved-out text into the emptied leaf, so a
-                            // no-PII leaf keeps its original value and redact_spans
-                            // rewrites in place.
+                            // Restored first, so a leaf without PII keeps its value.
                             *leaf.slot = leaf.text;
                             redact_spans(leaf.slot, leaf.regex, ner, self.opts.min_score, &operator, stats);
                         }
@@ -356,10 +330,8 @@ impl Redactor {
 
     /// Redacts `rows`, keeping the heavier NER pass off the async runtime.
     ///
-    /// Regex-only redaction runs inline on the caller's task; when an NER
-    /// engine is attached the CPU-bound inference is moved to a blocking
-    /// thread via [`tokio::task::spawn_blocking`] so it never stalls the
-    /// async executor. Returns the (possibly rewritten) rows.
+    /// Regex-only redaction runs inline; with an NER engine attached, the
+    /// CPU-bound inference moves to a blocking thread.
     ///
     /// # Errors
     ///
@@ -618,7 +590,6 @@ mod tests {
     use crate::validators::Validator;
     use serde_json::json;
 
-    /// The 32-byte test key from the keyed-token spec vectors.
     const KEY: &str = "0123456789abcdef0123456789abcdef";
 
     fn hash_config(key: Option<&str>) -> privacy::Config {
@@ -633,7 +604,6 @@ mod tests {
         build_all(&[cfg]).remove(0)
     }
 
-    /// Builds the redactors of `cfgs` from one shared [`Process`].
     fn build_all(cfgs: &[&privacy::Config]) -> Vec<Redactor> {
         let process = Process::new(cfgs.iter().copied()).expect("process builds");
         cfgs.iter()
@@ -784,8 +754,8 @@ mod tests {
             v = Value::Object(map);
         }
         let mut rows = vec![v];
-        // Either Ok(_) (redacted/no-PII) or Err(Internal) acceptable per SC-005.
-        // What MUST NOT happen: process crash or stack overflow inside `apply`.
+        // Redacted rows and `Err(Internal)` are both fine; a crash or a stack
+        // overflow inside `apply` is not.
         let outcome = r.apply(&mut rows);
 
         // serde_json's derived `Drop for Value` walks recursively; flatten
@@ -859,19 +829,16 @@ mod tests {
         assert_eq!(stats.string_leaves_scanned, 1);
     }
 
-    /// A default-analyzer redactor under global `operator` and the test key.
     fn under(operator: privacy::Operator) -> Redactor {
         Redactor::from_parts(Some(Analyzer::with_defaults()), operator, KEY.as_bytes())
     }
 
-    /// Redacts one row holding `doc` under column `doc` and returns the cell.
     fn redact_doc(r: &Redactor, doc: Value) -> Value {
         let mut rows = vec![Value::Object(Map::from_iter([("doc".to_owned(), doc)]))];
         r.apply(&mut rows).expect("apply ok");
         rows.remove(0)["doc"].take()
     }
 
-    /// The keys of a JSON object, in map order.
     fn keys(value: &Value) -> Vec<String> {
         value.as_object().expect("object").keys().cloned().collect()
     }
@@ -1064,7 +1031,6 @@ mod tests {
         let r = Redactor::from_parts(Some(Analyzer::with_defaults()), privacy::Operator::Redact, TEST_KEY);
         let mut rows = vec![json!({"v": "x@y.com"})];
         let _ = r.apply(&mut rows).expect("apply ok");
-        // Whole-leaf match under `redact` → "" (Value::String, key preserved).
         assert_eq!(rows[0]["v"], "");
         assert!(rows[0]["v"].is_string());
         assert!(rows[0].get("v").is_some());
@@ -1103,8 +1069,6 @@ mod tests {
         assert_eq!(rows[0]["text_col"], "<EMAIL_ADDRESS>");
     }
 
-    /// Build a rule whose validator panics on first invocation — used to
-    /// exercise the fail-closed `catch_unwind` branch.
     fn panicking_rule() -> Recognizer {
         let regex = Pattern::new("anything", r".+", Score::from_static(0.9)).expect("static panic-rule regex compiles");
         Recognizer::new(Entity::EmailAddress, vec![regex])
@@ -1194,9 +1158,7 @@ mod tests {
             {"phone": "415 555 9999"}
         ])];
         let stats = r.apply(&mut rows).expect("apply ok");
-        // First element: "name" doesn't match recognizer context → no boost → no redaction.
         assert_eq!(rows[0][0]["name"], "415 555 0142");
-        // Second element: "phone" matches → boosted → redacted.
         assert_eq!(rows[0][1]["phone"], "<PHONE_NUMBER>");
         assert_eq!(stats.total, 1);
     }
@@ -1504,7 +1466,6 @@ mod tests {
         assert!(!build(&privacy::Config::default()).uses_ner());
     }
 
-    /// A `rules`-mode config with no rules.
     fn rules_config() -> privacy::Config {
         privacy::Config {
             mode: privacy::Mode::Rules,
@@ -1592,10 +1553,8 @@ mod tests {
 
     #[test]
     fn ner_redactor_preserves_non_pii_leaves() {
-        // Exercises the batched-NER deferral in `apply`: a leaf whose text is
-        // moved out for inference must be restored verbatim when it yields no
-        // spans. Dropping the restore would silently blank every non-PII string
-        // under NER, so this guards that invariant. Skips without a local model.
+        // A leaf moved out for batched inference must come back verbatim when it
+        // yields no spans. Skips without a local model.
         let Some(dir) = std::env::var_os("PRIVACY_TEST_MODEL").map(std::path::PathBuf::from) else {
             eprintln!("PRIVACY_TEST_MODEL unset; skipping NER redactor test");
             return;
@@ -1611,10 +1570,8 @@ mod tests {
             "n": 42,
         })];
         r.apply(&mut rows).expect("apply ok");
-        // Non-PII leaf survives verbatim (the moved-out text was restored).
         assert_eq!(rows[0]["clean"], "status code 200 returned");
         assert_eq!(rows[0]["n"], 42);
-        // The person name is redacted (changed from the original).
         assert_ne!(rows[0]["name"], "Alice Johnson");
     }
 

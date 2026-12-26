@@ -13,14 +13,9 @@ use dbmcp_env::Layers;
 use crate::error::LoadErrorKind;
 use crate::source::Source;
 
-/// Stacks the env `files`, in order, above the `process` env.
+/// Stacks the env `files`, in order, below the `process` env.
 ///
-/// Each item is a picked file's path and text, or the error reading it.
 /// The warnings of the files parsed so far go to `warnings`, even on failure.
-///
-/// # Errors
-///
-/// Returns the first read or parse failure.
 pub(super) fn read<'a>(
     process: &'a HashMap<String, String>,
     files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
@@ -65,7 +60,6 @@ pub(super) fn candidates<'l>(
     process.into_iter().chain(files)
 }
 
-/// Returns the value of `name` in `environment`, unless unset or empty.
 pub(super) fn non_empty<'a>(environment: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
     environment.get(name).map(String::as_str).filter(|v| !v.is_empty())
 }
@@ -75,12 +69,10 @@ mod tests {
     use super::*;
     use std::assert_matches;
 
-    /// Returns the path of the picked file `name`.
     fn path(name: &str) -> PathBuf {
         Path::new("dir").join(name)
     }
 
-    /// The process env and the picked env files' paths and texts.
     #[derive(Default)]
     struct Fixture {
         process: HashMap<String, String>,

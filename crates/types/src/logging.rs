@@ -1,8 +1,6 @@
 //! Log severity selector.
 
 /// Log severity levels for the MCP server.
-///
-/// Parsed from the `log_level` setting; the CLI maps it to a tracing level.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     /// Only errors.

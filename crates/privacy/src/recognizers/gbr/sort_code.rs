@@ -2,14 +2,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK sort code.
 const CONTEXT: &[&str] = &["sort", "sortcode"];
 
 /// Build the `SORT_CODE_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn sort_code_gbr() -> Recognizer {
     let pattern = Pattern::new(

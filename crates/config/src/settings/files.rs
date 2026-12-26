@@ -1,15 +1,9 @@
 //! The config files: each YAML file read, interpolated, and structure-checked.
 //!
-//! [`ConfigFiles::read`] handles the files [`read`](super::read) picked one
-//! at a time in order: parse into an untyped tree, `${}`-interpolate
-//! against the variable view of the env layers, and check against the
-//! config schema alone. A read, parse, or interpolation failure aborts the load. The first
-//! file with structure errors is the last file read: its errors are kept
-//! for `check` to report beside every
-//! value error, so one load reports every problem at once.
-//!
-//! [`ConfigFiles::candidates`] then yields a setting's value from each file,
-//! the last file first, and [`ConfigFiles::entries`] the `sources:` ids.
+//! A read, parse, or interpolation failure aborts the load. The first file
+//! with structure errors is the last file read: its errors are kept for
+//! `check` to report beside every value error, so one load reports every
+//! problem at once.
 
 use std::path::{Path, PathBuf};
 
@@ -34,13 +28,8 @@ pub(super) struct ConfigFiles {
 impl ConfigFiles {
     /// Parses, interpolates, and structure-checks the config `files`, in order.
     ///
-    /// Each item is a picked file's path and text, or the error reading it.
     /// `${}` reads `lookup` and its warnings go to `warnings`, prefixed with
     /// the file path.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first read, parse, or interpolation failure.
     pub(super) fn read(
         files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
         lookup: Lookup<'_>,
@@ -86,7 +75,6 @@ impl ConfigFiles {
         })
     }
 
-    /// Returns the structure errors of the file that stopped the read, if any.
     pub(super) fn structure(&self) -> &[InputError] {
         &self.structure
     }
@@ -148,18 +136,15 @@ impl ConfigFiles {
         merged
     }
 
-    /// The config files read, in list order.
     pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|(path, _)| path.as_path())
     }
 
-    /// Returns the list position of the first config file read from `path`.
     pub(super) fn position(&self, path: &Path) -> Option<usize> {
         self.files.iter().position(|(file, _)| file == path)
     }
 }
 
-/// Merges `node` into `map[key]`: mappings per key, null a no-op, anything else replaces.
 fn merge_into(map: &mut Map<String, Value>, key: &str, node: &Node) {
     match node {
         Node::Null => {}
@@ -181,7 +166,6 @@ fn merge_into(map: &mut Map<String, Value>, key: &str, node: &Node) {
     }
 }
 
-/// Returns the node at the dotted `path`, if every key on the way is a mapping entry.
 fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
     path.split('.').try_fold(root, |node, key| match &node.value {
         Node::Map(entries) => entries.get(key).map(|(_, value)| value),
@@ -194,12 +178,10 @@ mod tests {
     use super::*;
     use crate::schema::CORE;
 
-    /// Returns the path of the picked file `name`.
     fn path(name: &str) -> PathBuf {
         Path::new("dir").join(name)
     }
 
-    /// The picked config files' paths and texts.
     #[derive(Default)]
     struct Fixture {
         files: Vec<(PathBuf, String)>,
@@ -221,7 +203,6 @@ mod tests {
         }
     }
 
-    /// Returns each candidate's source and directory.
     fn sources(files: &ConfigFiles, path: &str) -> Vec<(Source, PathBuf)> {
         files
             .candidates(path)

@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK NHS number.
 const CONTEXT: &[&str] = &[
     "national health service",
     "nhs",
@@ -11,10 +10,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `NHS_NUMBER` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn nhs_number_gbr() -> Recognizer {
     let pattern = Pattern::new(

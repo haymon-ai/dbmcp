@@ -2,8 +2,7 @@
 //!
 //! German passport and ID card numbers are nine characters with no check digit
 //! of their own; the machine-readable zone appends one as a tenth. A ten-character
-//! candidate is checked (weights `[7, 3, 1]`, letters `A=10 .. Z=35`, sum
-//! modulo 10); any other length abstains.
+//! candidate is checked; any other length abstains.
 
 use super::prelude::*;
 

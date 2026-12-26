@@ -110,13 +110,11 @@ mod tests {
     use super::*;
     use crate::privacy::{Entity, Operator};
 
-    /// Splits a dotted name into its `N` parts.
     fn dotted<const N: usize>(text: &str) -> [&str; N] {
         let parts: Vec<&str> = text.split('.').collect();
         parts.try_into().expect("N parts")
     }
 
-    /// A rule named `name` over the full `key`.
     fn rule(name: &str, key: &str) -> ColumnRule {
         let segments: Vec<Segment> = parse(key, '.').expect("valid key").remove(0);
         ColumnRule {
@@ -128,7 +126,6 @@ mod tests {
         }
     }
 
-    /// The name of the first rule matching `key`.
     fn first<'a>(rules: &'a Rules, key: &str) -> Option<&'a str> {
         rules.first(dotted(key)).map(|rule| rule.name.as_str())
     }

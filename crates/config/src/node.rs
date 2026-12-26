@@ -1,8 +1,7 @@
 //! Untyped YAML tree with source locations, parsed by `serde-saphyr`.
 //!
-//! The loader parses the config file into a [`Node`] tree first: `${}`
-//! interpolation and the `DBMCP_*` overlay run on this tree before anything
-//! is cast to its type.
+//! The loader parses each config file into a [`Node`] tree first: `${}`
+//! interpolation runs on this tree before anything is cast to its type.
 
 use std::fmt;
 
@@ -17,15 +16,11 @@ pub(crate) enum Node {
     Null,
     /// A YAML 1.2 boolean (`true` / `false`).
     Bool(bool),
-    /// A signed integer.
     Int(i64),
     /// An unsigned integer too large for [`Node::Int`].
     UInt(u64),
-    /// A floating-point number.
     Float(f64),
-    /// A string scalar.
     Str(String),
-    /// A sequence.
     Seq(Vec<Spanned<Node>>),
     /// A mapping with string keys, in file order, each with its key's location.
     Map(IndexMap<String, (Location, Spanned<Node>)>),
@@ -49,7 +44,6 @@ impl Node {
     }
 }
 
-/// A [`Node`] that remembers where it was written.
 pub(crate) type SpannedNode = Spanned<Node>;
 
 /// Parses YAML `text` into a tree; an empty document yields [`Node::Null`].
@@ -58,7 +52,7 @@ pub(crate) type SpannedNode = Spanned<Node>;
 /// unquoted `strict_host_key_checking: no` keeps its enum meaning. Core
 /// schema tags (`!!str`, `!!int`, …) are kept; a node with any other tag,
 /// YAML 1.1 types such as `!!binary` included, becomes [`Node::Unsupported`],
-/// wherever it sits. A tagged mapping key makes its entry unsupported.
+/// wherever it sits.
 ///
 /// # Errors
 ///
@@ -91,7 +85,6 @@ pub(crate) fn is_type_tag(tag: &str) -> bool {
         .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// Returns `tag` when it lies outside the core schema.
 fn unsupported(tag: Option<String>) -> Option<String> {
     tag.filter(|tag| !CORE_TAGS.contains(&tag.as_str()))
 }

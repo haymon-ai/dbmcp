@@ -8,7 +8,6 @@ use super::report::Report;
 use super::respond;
 use crate::error::ErrorKind;
 
-/// One failed start's stderr line and client report.
 #[derive(Debug)]
 pub(crate) struct Answer {
     /// The stderr line, the error's full text.
@@ -18,7 +17,7 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    /// Builds the answer to `kind`; `config` is `Some` once loaded.
+    /// `config` is `Some` once loaded.
     pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
         let report = match config {
             None => Report::early(kind).filter(|_| !http_selected(kind)),
@@ -30,10 +29,9 @@ impl Answer {
         }
     }
 
-    /// Writes the stderr line, then answers the handshake unless stdin is a terminal.
-    ///
-    /// Returns once stdin closes, the client is gone, or a deadline passes;
-    /// at once when there is no report.
+    /// Blocks until stdin closes, the client is gone, or a deadline passes;
+    /// returns at once when there is no report or
+    /// stdin is a terminal.
     pub(crate) fn send(self) {
         // A panic here would skip the answer that follows.
         let _ = writeln!(std::io::stderr(), "{}", self.line);
@@ -61,8 +59,6 @@ fn stdin_is_terminal() -> bool {
     std::io::stdin().is_terminal()
 }
 
-/// Whether the failed start selected the HTTP transport.
-///
 /// A failed load or an extension's refusal names the transport selected so
 /// far; for an earlier failure only the raw process env is known.
 fn http_selected(kind: &ErrorKind) -> bool {
@@ -73,7 +69,6 @@ fn http_selected(kind: &ErrorKind) -> bool {
     }
 }
 
-/// Whether the raw process env selects the HTTP transport.
 fn http_in_env() -> bool {
     std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str())
 }
@@ -105,7 +100,6 @@ mod tests {
         }
     }
 
-    /// A load failure whose process env selects `transport`.
     fn load_error(transport: Transport) -> ErrorKind {
         let environment = HashMap::from([
             ("DBMCP_TRANSPORT".to_owned(), transport.as_str().to_owned()),

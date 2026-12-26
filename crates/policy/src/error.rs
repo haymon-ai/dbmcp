@@ -11,7 +11,7 @@ use thiserror::Error;
 /// and need no fetch; a view nests one more pass.
 pub const CATALOG_PASSES: usize = 16;
 
-/// A statement the column policy refuses to run, one variant per gate.
+/// A statement the column policy refuses to run, one variant per reason.
 ///
 /// Messages start with `column policy:` and name only the gate, catalog
 /// identifiers (columns, roles, functions, relations, views), and SQL

@@ -47,9 +47,8 @@ impl Config {
 
     /// Return default allowed CORS origins.
     ///
-    /// Covers every loopback host in [`Self::default_allowed_hosts`], each
-    /// with the `:*` port wildcard so local browser clients on any port
-    /// (e.g. `http://localhost:5173`) are accepted.
+    /// Every loopback host with the `:*` port wildcard, so local browser
+    /// clients on any port are accepted.
     #[must_use]
     pub fn default_allowed_origins() -> Vec<String> {
         vec![

@@ -6,7 +6,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Reisepass.
 const CONTEXT: &[&str] = &[
     "reisepass",
     "passnummer",
@@ -21,10 +20,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `PASSPORT_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if either bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport_deu() -> Recognizer {
     let patterns = vec![

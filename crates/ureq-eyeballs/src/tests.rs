@@ -352,7 +352,6 @@ enum Mode {
     KeepAlive,
     /// Closes the socket after each response without saying so.
     SilentClose,
-    /// Reads the request, never answers.
     Hang,
     /// Answers with a body of this many bytes.
     Big(usize),

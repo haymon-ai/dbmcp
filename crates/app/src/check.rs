@@ -77,7 +77,7 @@ impl Drafts {
         }))
     }
 
-    /// Records whether an extension authenticates HTTP requests, once every `init` returned.
+    /// Records whether an extension authenticates HTTP requests.
     pub(crate) fn authenticated(&self, by_extension: bool) {
         let _ = self.0.authenticated.set(by_extension);
     }
@@ -136,7 +136,6 @@ impl Inputs {
     }
 }
 
-/// Prints how a `--check` ended: the verdict on stdout, warnings and problems on stderr.
 pub(crate) fn report(checked: &Result<(Loaded, Sections), CheckError>) -> ExitCode {
     let warnings = match checked {
         Ok((loaded, _)) => &loaded.warnings,

@@ -8,7 +8,6 @@ use crate::error::LineageError;
 use crate::model::{Builtin, Withheld};
 use crate::resolve::idents;
 
-/// Returns the dialect's built-in function names.
 const fn names(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Postgres => postgres::NAMES,
@@ -18,7 +17,6 @@ const fn names(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
-/// Returns the dialect's built-in set-returning function names.
 const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Postgres => postgres::SET_RETURNING,
@@ -27,7 +25,6 @@ const fn set_returning(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
-/// Returns the dialect's built-ins that report the server or the connection.
 const fn session(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Postgres => postgres::SESSION,
@@ -37,7 +34,6 @@ const fn session(dialect: Dialect) -> &'static [&'static str] {
     }
 }
 
-/// Returns the dialect's built-ins refused by name.
 const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
     match dialect {
         Dialect::Postgres => postgres::WITHHELD,
@@ -47,7 +43,6 @@ const fn withheld(dialect: Dialect) -> &'static [(&'static str, Withheld)] {
     }
 }
 
-/// Returns the dialect's built-ins the server also calls without parentheses.
 const fn keywords(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Mysql => mysql::KEYWORDS,
@@ -80,10 +75,6 @@ fn fold(dialect: Dialect, ident: &Ident) -> String {
 /// Matching is by name only, so a same-named user function is classed as
 /// the built-in. A session built-in counts only when written unquoted:
 /// several exist only as grammar, so a quoted name calls a user function.
-///
-/// # Errors
-///
-/// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Builtin, bool), LineageError> {
     let (recorded, bare, quoted) = folded(dialect, name)?;
     let bare = bare.as_deref();
@@ -100,10 +91,6 @@ pub(crate) fn resolve(dialect: Dialect, name: &ObjectName) -> Result<(String, Bu
 }
 
 /// Looks up a written name in `table`, returning its recorded name and whether it is listed.
-///
-/// # Errors
-///
-/// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn lookup(dialect: Dialect, name: &ObjectName, table: &[&str]) -> Result<(String, bool), LineageError> {
     let (recorded, bare, _) = folded(dialect, name)?;
     Ok((recorded, bare.is_some_and(|bare| table.contains(&bare.as_str()))))
@@ -130,10 +117,6 @@ fn folded(dialect: Dialect, name: &ObjectName) -> Result<(String, Option<String>
 /// Returns the `OUT` column names of a called `PostgreSQL` built-in that returns a record.
 ///
 /// `None` for any other function or dialect. Matching is as in [`lookup`].
-///
-/// # Errors
-///
-/// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn record(dialect: Dialect, name: &ObjectName) -> Result<Option<&'static [&'static str]>, LineageError> {
     if dialect != Dialect::Postgres {
         return Ok(None);
@@ -278,7 +261,6 @@ mod tests {
         ),
     ];
 
-    /// Resolves a name written as `parts`, returning its recorded name and verdict.
     fn call(dialect: Dialect, parts: &[Ident]) -> (String, bool) {
         let (name, builtin, _) = resolve(dialect, &ObjectName::from(parts.to_vec())).expect("resolve");
         (name, builtin == Builtin::Listed)

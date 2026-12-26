@@ -7,10 +7,6 @@ use crate::recognizers::families::PASSPORT_CONTEXT;
 use crate::recognizers::prelude::*;
 
 /// Build the `PASSPORT` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport() -> Recognizer {
     let pattern = Pattern::new("Passport (weak)", r"(?i)\b[A-Z]{2}\d{7}\b", Score::from_static(0.1))

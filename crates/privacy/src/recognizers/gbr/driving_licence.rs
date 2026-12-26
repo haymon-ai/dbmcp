@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK driving licence.
 const CONTEXT: &[&str] = &[
     "driving licence",
     "driving license",
@@ -15,15 +14,10 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `DRIVING_LICENCE_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn driving_licence_gbr() -> Recognizer {
     // Surname is 1–5 leading A–Z padded with trailing 9s (never 99999, no
-    // non-trailing 9 in the surname). Encoded directly into the regex so the
-    // recognizer stays regex-only.
+    // non-trailing 9 in the surname).
     let pattern = Pattern::new(
         "UK Driving Licence",
         r"(?i)\b(?:[A-Z]{5}|[A-Z]{4}9|[A-Z]{3}9{2}|[A-Z]{2}9{3}|[A-Z]9{4})[0-9](?:0[1-9]|1[0-2]|5[1-9]|6[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9][A-Z9]{2}[A-Z0-9][A-Z]{2}\b",

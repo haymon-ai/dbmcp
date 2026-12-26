@@ -6,7 +6,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Personalausweis.
 const CONTEXT: &[&str] = &[
     "personalausweis",
     "ausweis",
@@ -24,10 +23,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `ID_CARD_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if either bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn id_card_deu() -> Recognizer {
     let patterns = vec![

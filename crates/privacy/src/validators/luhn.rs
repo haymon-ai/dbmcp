@@ -2,13 +2,8 @@
 
 use super::prelude::*;
 
-/// Luhn checksum validator for credit-card numbers.
-///
-/// Strips spaces and dashes before checking.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     // Buffer fits the longest valid card (19 digits); avoids a heap allocation.
-    // Iterates bytes — credit-card candidates are ASCII-only after the regex match,
-    // so the `chars()` decode is unnecessary work.
     let mut digits = [0u32; 19];
     let mut len = 0usize;
     for &b in candidate.as_bytes() {
@@ -24,7 +19,6 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     ValidationOutcome::from_bool((12..=19).contains(&len) && luhn_passes(digits[..len].iter().copied()))
 }
 
-/// Returns true iff the right-to-left Luhn weighted sum over `digits` is divisible by 10.
 pub(super) fn luhn_passes<I: IntoIterator<Item = u32>>(digits: I) -> bool
 where
     I::IntoIter: DoubleEndedIterator,

@@ -79,7 +79,6 @@ mod tests {
         }
     }
 
-    /// Settings for the user's collector with `resource_attributes`.
     fn own(resource_attributes: &[(&str, &str)]) -> telemetry::Config {
         config(Destination::Own {
             endpoint: "https://collector.example/v1/metrics".to_owned(),

@@ -134,12 +134,6 @@ impl PostgresSource {
     /// `sql` is the text that runs, on one connection to `database`. The
     /// window holds each row as a JSON array of its values; the kept rows
     /// come back redacted, as objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, the reason the column rules stopped the statement, or the
-    /// [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
         ruled: Ruled<'_>,
@@ -160,7 +154,6 @@ impl PostgresSource {
     }
 }
 
-/// Plans and executes one statement inside a transaction on `conn`.
 async fn run<'c>(
     conn: &mut sqlx::PgConnection,
     config: &'c privacy::Config,
@@ -275,10 +268,6 @@ async fn execute(
 /// Translates each result column's OID and attribute number into its origin.
 ///
 /// A view column reports the view; a whole-row reference has no column.
-///
-/// # Errors
-///
-/// Returns [`Refusal::Unresolved`] for an origin the catalog reads did not describe.
 fn origins(columns: &[PgColumn], owners: &Owners) -> Result<Vec<(usize, RelationId, Option<String>)>, Stop> {
     let mut origins = Vec::new();
     for column in columns {
@@ -489,7 +478,6 @@ fn triggers_and_cascades(probe: &Probe, writes: Writes) -> (bool, Vec<Cascade>) 
     (triggers, cascades)
 }
 
-/// Builds the catalog entry of one resolved row.
 fn entry(
     probe: &Probe,
     name: &WrittenName,
@@ -668,7 +656,6 @@ mod tests {
 
     const DB: &str = "app";
 
-    /// A reference to `name`, in `schema` when given.
     fn reference(schema: Option<&str>, name: &str) -> RelationRef {
         RelationRef {
             schema: schema.map(Into::into),
@@ -812,17 +799,14 @@ mod tests {
         row
     }
 
-    /// `app.public.<name>`.
     fn id(name: &str) -> RelationId {
         RelationId::new(DB, "public", name)
     }
 
-    /// The identities of `names`.
     fn ids(names: &[&str]) -> BTreeSet<RelationId> {
         names.iter().map(|name| id(name)).collect()
     }
 
-    /// `app.public.<name>` as a [`Member`] below `ancestors`.
     fn member(name: &str, partitioned: bool, ancestors: &[&str]) -> Member {
         Member {
             id: id(name),
@@ -1016,7 +1000,6 @@ mod tests {
 
         use super::*;
 
-        /// Connects to the seeded `app` database that `./tests/run.sh` starts.
         async fn seeded() -> sqlx::PgConnection {
             let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
             let port = std::env::var("DBMCP_DB_PORT")
@@ -1033,7 +1016,6 @@ mod tests {
                 .expect("connect to the seeded database")
         }
 
-        /// Fetches the family of `public.<name>` from the seeded database.
         async fn seeded_relation(conn: &mut sqlx::PgConnection, name: &str) -> Relation {
             let probe = probe(Some("public"));
             let names = vec![(WrittenName::query(vec![NamePart::bare(name)]), reference(None, name))];

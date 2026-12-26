@@ -1,9 +1,8 @@
 //! Health probes for the HTTP transport, and [`probe_source`].
 //!
-//! Serves `GET /healthz` (liveness) and `GET /readyz` (readiness) for
-//! Kubernetes probes, load balancers, and gateways. The probes are
-//! unauthenticated, so readiness bounds how often and how long it reaches
-//! the database, and its bodies never carry a failure cause.
+//! `/healthz` and `/readyz` are unauthenticated, so readiness bounds how
+//! often and how long it reaches the database, and its bodies never carry a
+//! failure cause.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,10 +25,6 @@ use crate::sources;
 /// Boxed future resolving to whether the database is reachable.
 pub(crate) type PingFuture = Pin<Box<dyn Future<Output = bool> + Send>>;
 
-/// Builds the router serving `/healthz` and `/readyz`.
-///
-/// `ping` checks the database; it is called at most once a second and
-/// cut off after two seconds, whatever the database timeouts.
 /// Readiness fails once `shutdown` is cancelled, so orchestrators stop
 /// routing before the pools drain.
 pub(crate) fn router<F>(ping: F, shutdown: CancellationToken) -> axum::Router
@@ -46,12 +41,10 @@ where
         })
 }
 
-/// Liveness probe: answers `200 ok` while the process serves requests.
 async fn healthz() -> &'static str {
     "ok"
 }
 
-/// Readiness probe: `200 ok` when the database answers, else `503`.
 async fn readyz(State(readiness): State<Readiness>) -> (StatusCode, &'static str) {
     if readiness.check().await {
         (StatusCode::OK, "ok")
@@ -60,11 +53,7 @@ async fn readyz(State(readiness): State<Readiness>) -> (StatusCode, &'static str
     }
 }
 
-/// Shared, rate-limited readiness check behind [`readyz`].
-///
-/// Concurrent requests share one in-flight ping and reuse its result
-/// for [`Readiness::CACHE_TTL`], so a flood costs at most one database
-/// query per window.
+/// A flood of probes costs at most one ping per [`Readiness::CACHE_TTL`].
 #[derive(Clone)]
 struct Readiness {
     ping: Arc<dyn Fn() -> PingFuture + Send + Sync>,
@@ -197,7 +186,6 @@ mod tests {
     use tokio::time::timeout;
     use tower::ServiceExt;
 
-    /// Returns a probe router whose ping sleeps `delay`, answers `ready`, and counts calls.
     fn scripted(ready: bool, delay: Duration) -> (axum::Router, Arc<AtomicUsize>, CancellationToken) {
         let calls = Arc::new(AtomicUsize::new(0));
         let shutdown = CancellationToken::new();
@@ -307,7 +295,6 @@ mod tests {
         assert_eq!(probe_source(&source).await, Err(ProbeError::Unreachable));
     }
 
-    /// PostgreSQL on `port`, giving up after a second.
     fn postgres(port: u16) -> Source {
         draft(database::Config {
             backend: database::Backend::Postgres,
@@ -340,7 +327,6 @@ mod tests {
         (listener, port)
     }
 
-    /// Reads until the peer closes its end.
     async fn closed(mut stream: TcpStream) {
         let mut sink = Vec::new();
         timeout(Duration::from_secs(10), stream.read_to_end(&mut sink))

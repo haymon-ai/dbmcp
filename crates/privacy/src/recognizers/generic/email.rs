@@ -2,15 +2,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for email.
 const CONTEXT: &[&str] = &["email"];
 
 /// Build the `EMAIL_ADDRESS` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction;
-/// both are unit-tested.
 #[must_use]
 pub fn email() -> Recognizer {
     let pattern = Pattern::new(

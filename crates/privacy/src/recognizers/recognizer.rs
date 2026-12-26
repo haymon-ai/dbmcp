@@ -22,7 +22,7 @@ fn debug_assert_keywords(words: &[&str], caller: &str) {
     );
 }
 
-/// Generic regex/checksum recognizer used by every built-in entity type.
+/// Finds one entity type by regex and an optional checksum.
 #[derive(Debug)]
 pub struct Recognizer {
     entity_type: Entity,
@@ -58,21 +58,18 @@ impl Recognizer {
         })
     }
 
-    /// Override the recognizer's display name (used in [`AnalysisExplanation::recognizer_name`]).
     #[must_use]
     pub(crate) fn with_name(mut self, name: impl Into<Cow<'static, str>>) -> Self {
         self.name = name.into();
         self
     }
 
-    /// Attach a validator hook that runs against every regex match.
     #[must_use]
     pub(crate) fn with_validator(mut self, validator: Validator) -> Self {
         self.validator = validator;
         self
     }
 
-    /// Tag this recognizer with the given category.
     #[must_use]
     pub(crate) fn with_category(mut self, category: Category) -> Self {
         self.category = category;
@@ -82,11 +79,7 @@ impl Recognizer {
     /// Attach a context keyword list used by the context-aware boost step.
     ///
     /// Each entry MUST be non-empty, lowercase and free of accents on Latin
-    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
-    ///
-    /// # Panics
-    ///
-    /// Debug-asserts every keyword is non-empty and folded.
+    /// letters (`numero`, `strasse`).
     #[must_use]
     pub(crate) fn with_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_context");
@@ -99,12 +92,7 @@ impl Recognizer {
     /// A cue alone supports no match: next to a [context keyword](Self::with_context)
     /// it adds [`ContextSettings::cue_factor`](crate::context::ContextSettings::cue_factor),
     /// so on a tie this member wins over the other members of its family.
-    /// Each entry MUST be non-empty, lowercase and free of accents on Latin
-    /// letters (`numero`, `strasse`). Calling twice overwrites — last call wins.
-    ///
-    /// # Panics
-    ///
-    /// Debug-asserts every cue is non-empty and folded.
+    /// Same entry rules as [`Self::with_context`].
     #[must_use]
     pub(crate) fn with_cues(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_cues");
@@ -116,10 +104,6 @@ impl Recognizer {
     ///
     /// A weak word supports a match only together with a [country cue](Self::with_cues),
     /// and the cue then adds its factor as usual. Same entry rules as [`Self::with_context`].
-    ///
-    /// # Panics
-    ///
-    /// Debug-asserts every word is non-empty and folded.
     #[must_use]
     pub(crate) fn with_weak_context(mut self, words: &'static [&'static str]) -> Self {
         debug_assert_keywords(words, "Recognizer::with_weak_context");
@@ -173,28 +157,24 @@ impl Recognizer {
         &self.regexes
     }
 
-    /// Configured context keyword list, or an empty slice when not configured.
+    /// Context keywords; empty when none are configured.
     #[must_use]
     pub fn context(&self) -> &'static [&'static str] {
         self.context
     }
 
-    /// Country cues set by [`Self::with_cues`], or an empty slice.
     pub(crate) fn cues(&self) -> &'static [&'static str] {
         self.cues
     }
 
-    /// Weak context words set by [`Self::with_weak_context`], or an empty slice.
     pub(crate) fn weak_context(&self) -> &'static [&'static str] {
         self.weak_context
     }
 
-    /// Keyword window override set by [`Self::with_prefix_words`].
     pub(crate) fn prefix_words(&self) -> Option<u16> {
         self.prefix_words
     }
 
-    /// Window stop words set by [`Self::with_window_stops`].
     pub(crate) fn window_stops(&self) -> &'static [&'static str] {
         self.window_stops
     }

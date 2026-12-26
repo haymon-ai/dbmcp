@@ -1,10 +1,11 @@
 //! `MySQL`-family flavour detection: `MySQL` or `MariaDB`, from a `VERSION()` string.
 //!
-//! Also reads the release [`line`] and a fork's [`variant`] from it.
+//! Also reads the release [`line()`] and a fork's [`variant`] from it.
 //!
 //! Callers read `VERSION()` themselves (sqlx keeps the handshake version
-//! private): [`MysqlConnection`](crate::connection::MysqlConnection) once per
-//! process to warn, the column policy on every statement to refuse.
+//! private): [`MysqlConnection`](crate::connection::MysqlConnection) on new
+//! connections until the source's version check settles, to warn; the column
+//! policy on every statement, to refuse.
 
 use dbmcp_sql::support::{Line, Variant};
 use dbmcp_types::database;

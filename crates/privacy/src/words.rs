@@ -20,7 +20,6 @@ pub(crate) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || (!c.is_ascii() && is_combining_mark(c))
 }
 
-/// Split `text` into Unicode word runs (`\w+`-style), case kept.
 pub(crate) fn words(text: &str) -> impl DoubleEndedIterator<Item = &str> {
     text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
@@ -60,8 +59,6 @@ pub(crate) fn fold(word: &str) -> String {
     if out.is_ascii() { out } else { out.nfc().collect() }
 }
 
-/// Push each folded word from `key` onto `path`.
-///
 /// Returns the number of words pushed so the caller can `truncate` the
 /// path back to its pre-call length when the subtree is done.
 pub(crate) fn push_key_words(path: &mut Vec<String>, key: &str) -> usize {
@@ -77,7 +74,6 @@ fn is_latin(c: char) -> bool {
     c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c)
 }
 
-/// Push the folded words of `tok`, split at camelCase and where Latin meets another script.
 fn push_camel_words(out: &mut Vec<String>, tok: &str) {
     let mut start = 0;
     let mut prev = None;

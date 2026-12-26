@@ -9,10 +9,6 @@ const EIN_VALID_PREFIXES: &[u32] = &[
     71, 72, 73, 74, 75, 76, 77, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 98, 99,
 ];
 
-/// US EIN (employer ID) prefix validator.
-///
-/// Format `NN-NNNNNNN`. The first two digits MUST appear in the IRS-published
-/// valid-prefix list. Out-of-list prefixes are rejected.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let Some(d) = collect_digits::<9>(candidate) else {
         return ValidationOutcome::Invalid;

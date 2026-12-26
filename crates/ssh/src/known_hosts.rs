@@ -13,9 +13,6 @@ use russh::keys::ssh_key::known_hosts::{Entry, HostPatterns, Marker};
 use russh::keys::{Algorithm, PublicKey};
 use tracing::debug;
 
-/// Parsed `known_hosts` file.
-///
-/// Malformed lines are skipped; every kept entry remembers its line number.
 #[derive(Debug, Default)]
 pub(crate) struct KnownHosts {
     entries: Vec<Line>,
@@ -28,7 +25,6 @@ struct Line {
     entry: Entry,
 }
 
-/// Result of looking up a presented host key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Check {
     /// The key is marked `@revoked` for this host on `line`.
@@ -44,20 +40,14 @@ pub(crate) enum Check {
     Unknown,
 }
 
-/// Returns the name `known_hosts` records for `host:port`.
-///
-/// Port 22 is the bare lowercase host; any other port is `[host]:port`.
+/// As OpenSSH records it: the bare lowercase host on port 22, else `[host]:port`.
 pub(crate) fn host_name(host: &str, port: u16) -> String {
     let host = host.to_ascii_lowercase();
     if port == 22 { host } else { format!("[{host}]:{port}") }
 }
 
 impl KnownHosts {
-    /// Reads and parses `path`; a missing file has no entries.
-    ///
-    /// # Errors
-    ///
-    /// Returns the I/O error when the file exists but cannot be read.
+    /// A missing file has no entries.
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
         match std::fs::read(path) {
             Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes))),
@@ -86,8 +76,6 @@ impl KnownHosts {
         Self { entries }
     }
 
-    /// Looks up `key` presented by the host recorded as `name`.
-    ///
     /// `name` comes from [`host_name`], so it is lowercase. Revocation wins over a match, and a
     /// match against any recorded key wins over a change.
     pub(crate) fn check(&self, name: &str, key: &PublicKey) -> Check {
@@ -112,7 +100,6 @@ impl KnownHosts {
         }
     }
 
-    /// Keeps only the entries whose host patterns match `name`.
     pub(crate) fn for_host(mut self, name: &str) -> Self {
         self.entries
             .retain(|line| hosts_match(line.entry.host_patterns(), name));
@@ -127,7 +114,6 @@ impl KnownHosts {
             .collect()
     }
 
-    /// Iterates entries whose host patterns match `name`.
     fn lines_for<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Line> {
         self.entries
             .iter()
@@ -153,11 +139,6 @@ pub(crate) fn preferred(recorded: &[Algorithm], default: &[Algorithm]) -> Vec<Al
 /// Creates the file and its parent directories when missing (0600 and
 /// 0700 on unix; elsewhere they inherit the parent's permissions). A
 /// newline is written first when the file does not end with one.
-///
-/// # Errors
-///
-/// Returns the I/O error when the directory or file cannot be created,
-/// read, or written.
 pub(crate) fn append(path: &Path, name: &str, key: &PublicKey) -> io::Result<()> {
     let entry = entry(name, key).map_err(io::Error::other)?;
 
@@ -190,10 +171,6 @@ pub(crate) fn append(path: &Path, name: &str, key: &PublicKey) -> io::Result<()>
 }
 
 /// Renders the unhashed, comment-free `known_hosts` entry for `name` and `key`.
-///
-/// # Errors
-///
-/// Returns the encoding error when `key` cannot be serialised.
 pub(crate) fn entry(name: &str, key: &PublicKey) -> russh::keys::ssh_key::Result<String> {
     let key = PublicKey::new(key.key_data().clone(), "").to_openssh()?;
     Ok(format!("{name} {key}"))
@@ -256,7 +233,6 @@ fn glob(pattern: &str, text: &str) -> bool {
     pattern[p..].iter().all(|&c| c == '*')
 }
 
-/// Formats `key`'s SHA-256 fingerprint as `SHA256:<base64>`.
 pub(crate) fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(russh::keys::HashAlg::Sha256).to_string()
 }

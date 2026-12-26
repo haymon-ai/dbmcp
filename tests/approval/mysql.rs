@@ -23,9 +23,6 @@ fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
     MysqlSource::new(database, privacy, mode, Arc::default())
 }
 
-/// Creates a `MySQL`-backed [`Server`] from `DBMCP_DB_HOST` and `DBMCP_DB_PORT` environment variables.
-///
-/// `pinned` sets `database` to `"app"`; otherwise it stays `None`.
 fn server(readonly: bool, pinned: bool) -> Server {
     common::new_server(new_source(&job(readonly, pinned), Privacy::default()))
 }

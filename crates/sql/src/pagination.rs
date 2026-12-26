@@ -1,8 +1,5 @@
 //! Page window planning for server-side `SELECT` pagination.
 //!
-//! MCP cursor decoding and offset arithmetic live in the server crate;
-//! this module owns the SQL side, [`paginate`].
-//!
 //! The splice never re-renders the statement through `Display`: every
 //! byte before the limit keyword is the caller's own, so column names,
 //! literals, comments, and hints stay exact.
@@ -59,7 +56,6 @@ pub fn paginate(sql: &str, dialect: Dialect, kind: StatementKind, page_size: u16
     }
 }
 
-/// How to run one page of a caller-owned statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Page {
     /// The statement with the page window spliced into its top-level `LIMIT`.
@@ -190,7 +186,6 @@ fn literal(expr: &Expr) -> Option<u64> {
     digits.parse::<u64>().ok().filter(|&value| i64::try_from(value).is_ok())
 }
 
-/// Builds an integer literal expression.
 fn number(value: u64) -> Expr {
     Expr::value(Value::Number(value.to_string(), false))
 }

@@ -23,16 +23,13 @@ const DURATION_BOUNDS: [f64; 17] = [
     0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
 ];
 
-/// Upper bounds, in chars, of the `dbmcp.tool.output.size` buckets.
-///
-/// Changing one is a schema change for the published histogram.
+/// Upper bounds, in chars, of the `dbmcp.tool.output.size` buckets; same schema rule as [`DURATION_BOUNDS`].
 const OUTPUT_BOUNDS: [u32; 8] = [64, 256, 1024, 4096, 16384, 65536, 262_144, 1_048_576];
 
-/// Upper bounds, in rounds, of the `dbmcp.policy.catalog.rounds` buckets.
+/// Upper bounds, in rounds, of the `dbmcp.policy.catalog.rounds` buckets; same schema rule as [`DURATION_BOUNDS`].
 ///
-/// Changing one is a schema change for the published histogram. The last is
-/// `dbmcp_policy::CATALOG_PASSES`, the most fetches a statement can take, so
-/// the bucket above it stays empty; change it with that cap.
+/// The last is `dbmcp_policy::CATALOG_PASSES`, the most fetches a statement
+/// can take, so the bucket above it stays empty; change it with that cap.
 const ROUNDS_BOUNDS: [u32; 7] = [0, 1, 2, 3, 4, 8, 16];
 
 /// The size recorded for a result past the last [`OUTPUT_BOUNDS`] bound.
@@ -100,7 +97,6 @@ pub(crate) struct Exits {
 }
 
 impl Exits {
-    /// Builds the counter from `meter` for `transport`.
     pub(crate) fn new(meter: &Meter, transport: Transport) -> Self {
         Self {
             counter: meter.u64_counter("dbmcp.process.exits").with_unit("{exit}").build(),
@@ -128,21 +124,14 @@ pub struct Server<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Instruments {
-    /// `dbmcp.process.starts`: +1 per start, with the source count and one sampled setting.
     starts: Counter<u64>,
-    /// `dbmcp.process.ready`: +1 on the first `Ok` tool call.
     ready: Counter<u64>,
-    /// `dbmcp.tool.calls`: +1 per counted tool call.
     calls: Counter<u64>,
-    /// `dbmcp.tool.duration`: seconds per counted tool call.
     duration: Histogram<f64>,
-    /// `dbmcp.tool.output.size`: chars per successful tool call's result.
     output: Histogram<u64>,
-    /// `dbmcp.policy.catalog.rounds`: catalog fetches per statement checked against column rules.
+    /// Catalog fetches per statement checked against column rules.
     rounds: Histogram<u64>,
-    /// `dbmcp.policy.refusals`: +1 per statement a column-rule check refused.
     refusals: Counter<u64>,
-    /// `dbmcp.uptime`: seconds since telemetry start, observed at each export.
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
     network: KeyValue,
@@ -152,7 +141,6 @@ pub(crate) struct Instruments {
 }
 
 impl Instruments {
-    /// Builds every instrument from `meter` for `transport`; uptime counts from now.
     pub(crate) fn new(meter: &Meter, transport: Transport, wake: Arc<Wake>) -> Self {
         let started = Instant::now();
         let network = KeyValue::new("network.transport", network_transport(transport));
@@ -199,7 +187,6 @@ impl Instruments {
         INSTRUMENTS.get_or_init(|| self).count_start(sources, sample);
     }
 
-    /// Counts one `dbmcp.process.starts` with `sample`.
     pub(crate) fn count_start(&self, sources: usize, sample: Option<[KeyValue; 3]>) {
         let mut attributes = vec![
             KeyValue::new("dbmcp.source.count", source_count(sources)),
@@ -209,7 +196,6 @@ impl Instruments {
         self.starts.add(1, &attributes);
     }
 
-    /// Counts and times one tool call, then asks for an early export.
     #[expect(clippy::too_many_arguments, reason = "mirrors the public `tool_call`")]
     pub(crate) fn tool_call(
         &self,
@@ -264,12 +250,10 @@ impl Instruments {
         self.output.record(rounded, &attributes);
     }
 
-    /// Records the catalog rounds one statement's analysis took.
     pub(crate) fn record_catalog_rounds(&self, backend: Backend, rounds: u64) {
         self.rounds.record(rounds, &[db_system(backend), self.network.clone()]);
     }
 
-    /// Counts one refusal of tool `name` at `gate`; an unknown gate counts nothing.
     pub(crate) fn record_refusal(&self, name: Cow<'static, str>, backend: Backend, gate: &str) {
         let Some(gate) = Gate::ALL.iter().find(|known| known.as_str() == gate) else {
             return;
@@ -283,7 +267,6 @@ impl Instruments {
         self.refusals.add(1, &attributes);
     }
 
-    /// Asks for an early export.
     pub(crate) fn connected(&self) {
         self.wake.trigger();
     }
@@ -309,7 +292,7 @@ impl Instruments {
 /// call's `error.type` (`None` on success). `client` is the raw client name,
 /// guarded to a bounded label set. The first successful call also counts
 /// `dbmcp.process.ready`, the only instrument carrying `protocol`.
-/// Asks for an early export; a no-op while telemetry is off.
+/// Asks for an early export.
 pub fn tool_call(
     name: Cow<'static, str>,
     backend: Backend,
@@ -326,7 +309,7 @@ pub fn tool_call(
 
 /// Records the size, in chars, of a successful `name` call's result at a `backend` source.
 ///
-/// `truncated` tells whether a size cap cut it. A no-op while telemetry is off.
+/// `truncated` tells whether a size cap cut it.
 pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, truncated: bool) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.tool_output(name, backend, chars, truncated);
@@ -334,8 +317,6 @@ pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, trun
 }
 
 /// Records one statement's catalog rounds at a `backend` source.
-///
-/// A no-op while telemetry is off.
 pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_catalog_rounds(backend, rounds);
@@ -344,7 +325,7 @@ pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
 
 /// Counts one `privacy.rules` refusal of tool `name` at `gate` on a `backend` source.
 ///
-/// Records nothing for an unknown gate; a no-op while telemetry is off.
+/// Records nothing for an unknown gate.
 pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: &str) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_refusal(name, backend, gate);
@@ -353,15 +334,13 @@ pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: &str) {
 
 /// Asks for an early export when a client finishes connecting.
 ///
-/// Call it on the MCP `initialized` notification. A no-op while telemetry
-/// is off.
+/// Call it on the MCP `initialized` notification.
 pub fn connected() {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.connected();
     }
 }
 
-/// Spells `transport` as its semconv `network.transport` value.
 const fn network_transport(transport: Transport) -> &'static str {
     match transport {
         Transport::Stdio => "pipe",
@@ -369,7 +348,6 @@ const fn network_transport(transport: Transport) -> &'static str {
     }
 }
 
-/// The `db.system.name` attribute spelling `backend`.
 pub(crate) fn db_system(backend: Backend) -> KeyValue {
     KeyValue::new(
         "db.system.name",
@@ -382,7 +360,6 @@ pub(crate) fn db_system(backend: Backend) -> KeyValue {
     )
 }
 
-/// Buckets a count of configured sources as its `dbmcp.source.count` value.
 const fn source_count(sources: usize) -> &'static str {
     match sources {
         ..=1 => "1",
@@ -476,9 +453,7 @@ mod tests {
             }
         }
 
-        /// Flushes and returns each instrument's metric since the last export.
-        ///
-        /// A histogram point's value is its count.
+        /// Each instrument's metric since the last export; a histogram point's value is its count.
         fn export(&self) -> BTreeMap<String, Metric> {
             self.provider.force_flush().expect("flush succeeds");
             let mut seen: BTreeMap<String, Metric> = BTreeMap::new();
@@ -525,7 +500,6 @@ mod tests {
         }
     }
 
-    /// One exported instrument.
     #[derive(Default)]
     struct Metric {
         kind: &'static str,
@@ -535,7 +509,6 @@ mod tests {
         sums: Vec<f64>,
     }
 
-    /// Adds `histogram`'s points to its metric, each sum as `f64`.
     fn add_histogram<T: Copy>(
         entry: Entry<'_, String, Metric>,
         unit: &str,

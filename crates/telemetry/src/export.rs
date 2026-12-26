@@ -14,7 +14,6 @@ pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 // Room for a failed exit export to log its error inside the bound.
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
 
-/// Owns the meter provider; runs early flushes and the exit export off Tokio's pools.
 #[derive(Debug, Clone)]
 pub(crate) struct Lane {
     provider: SdkMeterProvider,
@@ -23,7 +22,6 @@ pub(crate) struct Lane {
 }
 
 impl Lane {
-    /// A lane exporting through `provider`.
     pub(crate) fn new(provider: SdkMeterProvider) -> Self {
         Self {
             provider,
@@ -31,9 +29,7 @@ impl Lane {
         }
     }
 
-    /// Runs one early flush on a detached thread and waits for it.
-    ///
-    /// The thread holds the flush lock, so a dropped wait leaves it to finish.
+    /// The thread holds the flush lock, so a dropped wait leaves the flush to finish.
     pub(crate) async fn flush(&self) {
         let held = Arc::clone(&self.flushing).lock_owned().await;
         let provider = self.provider.clone();
@@ -73,7 +69,7 @@ impl Lane {
     }
 }
 
-/// Runs `job` on a detached thread named `name`; `None` without a thread.
+/// Returns `None` when no thread could start.
 ///
 /// Not Tokio's blocking pool: a runtime drop waits for its tasks without limit.
 fn detached<T, F>(name: &str, job: F) -> Option<oneshot::Receiver<T>>
@@ -102,14 +98,12 @@ mod tests {
     use crate::collector::{self, Answer, Collector, Gate, capture, count, next, ours, provider};
     use crate::instruments::SCOPE;
 
-    /// A provider sending to `url` as `start` builds it.
     fn otlp(url: &str) -> SdkMeterProvider {
         crate::telemetry::provider(&collector::config(url), None)
             .expect("provider builds")
             .0
     }
 
-    /// Closes a lane over `provider` the way `main` does and returns how long it took.
     fn closed(provider: SdkMeterProvider) -> Duration {
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         let started = Instant::now();
@@ -185,7 +179,6 @@ mod tests {
         }
     }
 
-    /// Answers `200` only after the shutdown bound.
     #[derive(Debug)]
     struct Slow;
 

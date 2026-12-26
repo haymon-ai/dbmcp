@@ -68,7 +68,6 @@ impl Window {
         self.items.push(item);
     }
 
-    /// Serialized chars of `item` once [`fit`](crate::fit) cuts its long strings.
     fn estimate(&self, item: &Value) -> usize {
         let mut chars = CharCount(0);
         cut_len(item, self.caps.string.unwrap_or(usize::MAX), &mut chars);
@@ -86,7 +85,6 @@ mod tests {
         Caps { string, budget }
     }
 
-    /// Pushes `items` into `window` and returns it.
     fn filled(mut window: Window, items: impl IntoIterator<Item = Value>) -> Window {
         for item in items {
             window.push(item);

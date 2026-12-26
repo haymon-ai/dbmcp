@@ -1,25 +1,18 @@
 //! `PASSWORD_HASH` recognizer (modular-crypt / PHC password-hash strings).
 //!
-//! Strong, value-only: the modular-crypt format is unmistakable, so no context
-//! gating is needed. Covers the three families found in the wild — bcrypt
-//! (`$2a$`/`$2b$`/`$2x$`/`$2y$`), the `crypt(3)` sha family (md5 `$1$`,
+//! The modular-crypt format is unmistakable, so no context keyword is needed.
+//! Covers bcrypt (`$2a$`/`$2b$`/`$2x$`/`$2y$`), the `crypt(3)` family (md5 `$1$`,
 //! sha256 `$5$`, sha512 `$6$`), and argon2 (`$argon2i$`/`$argon2d$`/`$argon2id$`).
 //! Lengths follow each scheme's spec; no lookaround, so the fast regex engine
 //! is used and a hash-shaped prefix of an over-long value still redacts.
 
 use crate::recognizers::prelude::*;
 
-/// Build the `PASSWORD_HASH` recognizer (bcrypt, sha-crypt, argon2).
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
+/// Build the `PASSWORD_HASH` recognizer.
 #[must_use]
 pub fn password_hash() -> Recognizer {
     let s = Score::from_static(0.7);
-    // One pass over the value: the three families share the `$…$` modular-crypt
-    // shape and have mutually-exclusive scheme prefixes, so a single alternation
-    // is unambiguous (and `(?x)` keeps it readable).
+    // The scheme prefixes are mutually exclusive, so a single alternation is unambiguous.
     let pattern = Pattern::new(
         "modular-crypt / PHC hash",
         r"(?x)

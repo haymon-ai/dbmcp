@@ -2,8 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for card security codes.
-///
 /// Left out: `cid` (customer or client id), `card id`, and `verification
 /// code` (one-time passcodes), which label far more non-CVV digits than CVVs.
 const CONTEXT: &[&str] = &[
@@ -35,10 +33,6 @@ const WINDOW_STOPS: &[&str] = &[
 ];
 
 /// Build the `CVV` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn cvv() -> Recognizer {
     let pattern = Pattern::new("CVV (3-4 digits)", r"\b\d{3,4}\b", Score::from_static(0.3))

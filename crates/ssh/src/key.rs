@@ -1,8 +1,4 @@
 //! Private-key loading with clear errors for russh's format gaps.
-//!
-//! Wraps [`russh::keys::decode_secret_key`] so every supported format
-//! loads with or without a stray passphrase, and every failure maps to a
-//! single, actionable [`SshError`].
 
 use std::path::Path;
 
@@ -19,7 +15,6 @@ const LEGACY_ENCRYPTED: &str = "Proc-Type: 4,ENCRYPTED";
 /// The only legacy PEM cipher russh can decrypt.
 const LEGACY_SUPPORTED_CIPHER: &str = "DEK-Info: AES-128-CBC,";
 
-/// PEM header of an encrypted PKCS#8 key.
 const PKCS8_ENCRYPTED_BEGIN: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
 
 /// PEM header of an RSA (PKCS#1) key, the only legacy-encrypted type russh decodes.
@@ -28,18 +23,7 @@ const PKCS1_BEGIN: &str = "-----BEGIN RSA PRIVATE KEY-----";
 /// DER encoding of the PBES2 OID (1.2.840.113549.1.5.13).
 const PBES2_OID: &[u8] = &[0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x05, 0x0D];
 
-/// Loads and decrypts the private key at `path`.
-///
 /// A passphrase given for an unencrypted key is ignored.
-///
-/// # Errors
-///
-/// - [`SshError::KeyRead`] when the file cannot be read.
-/// - [`SshError::KeyUnsupportedEncryption`] for encryption russh cannot
-///   decrypt (legacy PEM other than AES-128-CBC, encrypted SEC1, PKCS#8 PBES1).
-/// - [`SshError::KeyEncrypted`] when the key is encrypted and no passphrase is set.
-/// - [`SshError::KeyDecrypt`] when decryption with the passphrase fails.
-/// - [`SshError::KeyParse`] when an unencrypted key cannot be parsed.
 pub(crate) fn load_private_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
     let text = std::fs::read_to_string(path).map_err(|source| SshError::KeyRead {
         path: path.to_owned(),
@@ -90,8 +74,6 @@ pub(crate) fn load_private_key(path: &Path, passphrase: Option<&str>) -> Result<
     })
 }
 
-/// Logs a warning when group or others have any access to the key file.
-///
 /// Never fails: secret mounts in Docker and Kubernetes are often 0644.
 #[cfg(unix)]
 pub(crate) fn warn_if_key_exposed(path: &Path) {
@@ -119,12 +101,11 @@ pub(crate) fn warn_if_key_exposed(_path: &Path) {}
 struct Pem {
     /// The armour declares the key encrypted.
     encrypted: bool,
-    /// The key uses encryption russh cannot decrypt.
+    /// Legacy PEM other than AES-128-CBC, encrypted SEC1, or PKCS#8 PBES1: russh cannot decrypt these.
     unsupported_encryption: bool,
 }
 
 impl Pem {
-    /// Inspects PEM headers and, for encrypted PKCS#8, the algorithm OID.
     fn sniff(text: &str) -> Self {
         let lines = || text.lines().map(str::trim);
 
@@ -278,7 +259,6 @@ mod tests {
 
         use super::*;
 
-        /// Captures log output written by `tracing_subscriber::fmt`.
         #[derive(Clone, Default)]
         struct Capture(Arc<Mutex<Vec<u8>>>);
 
@@ -293,7 +273,6 @@ mod tests {
             }
         }
 
-        /// Runs the permission check on a key with `mode` and returns the log.
         fn logs_for_mode(mode: u32) -> String {
             let path = std::env::temp_dir().join(format!("dbmcp-ssh-key-{}-{mode:o}", std::process::id()));
             std::fs::File::create(&path)

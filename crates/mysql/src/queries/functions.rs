@@ -6,11 +6,6 @@ use serde_json::Value;
 
 use crate::connection::MysqlConnection;
 
-/// Brief-mode SQL: name-only column with optional case-insensitive `LIKE` filter.
-///
-/// `CAST(ROUTINE_NAME AS CHAR)` forces a `VARCHAR` decode — `MySQL` 9 reports
-/// `information_schema` text columns as `VARBINARY`. `LOWER(...)` on both sides
-/// of the `LIKE` makes the match case-insensitive regardless of column collation.
 const NAMES: &str = r"
     SELECT CAST(ROUTINE_NAME AS CHAR)
     FROM information_schema.ROUTINES
@@ -20,11 +15,6 @@ const NAMES: &str = r"
     ORDER BY ROUTINE_NAME
     LIMIT ? OFFSET ?";
 
-/// Lists one `page` of function names in `database`, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &MysqlConnection,
     page: Page,
@@ -44,31 +34,13 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL — single SELECT against `information_schema.ROUTINES`.
+/// `ORDINAL_POSITION > 0` skips the `RETURN` row that `information_schema.PARAMETERS`
+/// holds at ordinal 0. An empty `ROUTINE_COMMENT` becomes `null`, as a missing
+/// comment is on `PostgreSQL`.
 ///
-/// `JSON_OBJECT(...)` projects fourteen fields per row. The argument list is
-/// assembled by a correlated subquery against `information_schema.PARAMETERS`
-/// filtered to the row's `(SPECIFIC_SCHEMA, SPECIFIC_NAME)` and to
-/// `ROUTINE_TYPE='FUNCTION'`, `ORDINAL_POSITION > 0` (excluding the synthetic
-/// RETURN row at ordinal 0). The reconstructed `definition` produces the
-/// canonical `CREATE FUNCTION` text. The five comma-separated `CONCAT`
-/// chunks at the top of the `definition` rebuild the canonical
-/// `DEFINER=` `` `<user>`@`<host>` `` opener inline; the user portion may
-/// itself contain `@` (e.g. `'foo@bar'@'localhost'`), so the host segment is
-/// taken after the **last** `@` (`SUBSTRING_INDEX(..., '@', -1)`) and the
-/// user is everything before it (`LEFT(..., LENGTH - host_len - 1)`), with
-/// embedded backticks doubled in both components. Parameter names in the
-/// argument list are backtick-quoted with embedded backticks doubled.
-/// `SQL_DATA_ACCESS` is stored with spaces (`'READS SQL DATA'` etc.); the
-/// embedded DDL emits the column directly while the structured
-/// `sqlDataAccess` field substitutes underscores for programmatic
-/// comparison. `QUOTE(...)` on `ROUTINE_COMMENT` produces a properly escaped
-/// single-quoted SQL string literal (handles embedded `'` and `\`). The
-/// `''` → `null` coercion on `description` mirrors the Postgres detailed-payload contract.
-///
-/// `LIMIT` pushes down before the JSON projection and the correlated
-/// subqueries, so per-page work scales with `page_size + 1` rows regardless
-/// of how many functions the schema holds in total.
+/// `LIMIT` applies before the JSON projection and the correlated subqueries,
+/// so per-page work scales with `page_size + 1` rows regardless of how many
+/// functions the schema holds.
 const DETAILS: &str = r"
     SELECT
         CAST(r.ROUTINE_NAME AS CHAR) AS name,
@@ -137,11 +109,6 @@ const DETAILS: &str = r"
     ORDER BY r.ROUTINE_NAME
     LIMIT ? OFFSET ?";
 
-/// Lists one `page` of detailed function entries in `database`, filtered by `pattern`.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &MysqlConnection,
     page: Page,

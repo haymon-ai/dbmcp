@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Krankenversicherungsnummer.
 const CONTEXT: &[&str] = &[
     "krankenversicherungsnummer",
     "krankenversichertennummer",
@@ -25,10 +24,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `HEALTH_INSURANCE_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn health_insurance_deu() -> Recognizer {
     let pattern = Pattern::new(

@@ -6,11 +6,6 @@ use serde_json::Value;
 
 use crate::connection::MysqlConnection;
 
-/// Brief-mode SQL: name-only column with optional case-insensitive `LIKE` filter.
-///
-/// `CAST(TRIGGER_NAME AS CHAR)` forces a `VARCHAR` decode — `MySQL` 9 reports
-/// `information_schema` text columns as `VARBINARY`. `LOWER(...)` on both sides
-/// of the `LIKE` makes the match case-insensitive regardless of column collation.
 const NAMES: &str = r"
     SELECT CAST(TRIGGER_NAME AS CHAR)
     FROM information_schema.TRIGGERS
@@ -19,11 +14,6 @@ const NAMES: &str = r"
     ORDER BY TRIGGER_NAME
     LIMIT ? OFFSET ?";
 
-/// Lists one `page` of trigger names in `database`, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &MysqlConnection,
     page: Page,
@@ -43,22 +33,9 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL — single SELECT against `information_schema.TRIGGERS`.
-///
-/// `JSON_OBJECT(...)` projects ten fields per row. Identifiers in the
-/// reconstructed `definition` are backtick-quoted with embedded backticks
-/// doubled. The `DEFINER` column stores `user@host` unquoted; the user
-/// portion can itself contain `@` (e.g. `'foo@bar'@'localhost'`), so the
-/// host is the segment after the **last** `@` and the user is everything
-/// before it (`SUBSTRING_INDEX(..., '@', -1)` for host, `LEFT(...)` for
-/// user). The five comma-separated `CONCAT` chunks rebuild the canonical
-/// `SHOW CREATE TRIGGER` `DEFINER=` `` `<user>`@`<host>` `` opener inline
-/// so identifier escaping and the last-`@` split live next to the rest of
-/// the projection. `events` is always a single-element array on
-/// `MySQL`/`MariaDB` (the engine fires one event per definition);
-/// `activationLevel` is always `ROW`. `ORDER BY TRIGGER_NAME` is sufficient —
-/// `(TRIGGER_SCHEMA, TRIGGER_NAME)` is the table's primary key, and the
-/// `WHERE` clause already pins `TRIGGER_SCHEMA`.
+/// `events` holds `EVENT_MANIPULATION` as one element; newer `MariaDB` can
+/// list several events in it (`INSERT,UPDATE`). `activationLevel` is always `ROW`. Trigger names are unique
+/// per schema, so `ORDER BY TRIGGER_NAME` needs no tiebreaker.
 const DETAILS: &str = r"
     SELECT
         CAST(TRIGGER_NAME AS CHAR) AS name,
@@ -92,11 +69,6 @@ const DETAILS: &str = r"
     ORDER BY TRIGGER_NAME
     LIMIT ? OFFSET ?";
 
-/// Lists one `page` of detailed trigger entries in `database`, filtered by `pattern`.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &MysqlConnection,
     page: Page,

@@ -5,17 +5,6 @@ use dbmcp_types::ssh;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
 
-/// Validates the `ssh` section.
-///
-/// Rules enforced:
-/// - `host` and `user` must not be empty.
-/// - a password or a key is required; a passphrase requires a key.
-/// - a set `key` path must be an existing file.
-/// - `known_hosts` must be resolved unless host-key checking is `no`.
-///
-/// # Errors
-///
-/// Returns one [`Diagnostic`] per failing rule.
 pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
 

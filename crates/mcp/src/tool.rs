@@ -1,14 +1,9 @@
 //! MCP tool definitions and the manager that holds a source's tools.
 //!
-//! A tool implements [`ToolDefinition`] for what every argument type shares,
-//! its description rendered for the server [`Mode`], and [`ToolExecution`] once
-//! per argument type it accepts. A source builds its [`ToolManager`] in
-//! [`Features::tools`] with [`ToolManager::register`], naming the mode and
-//! the argument type for that mode itself.
-//!
 //! [`ObjectsTool`], [`ReadTool`], [`WriteTool`] and [`ExplainTool`] are the
 //! four tools every source shares; a source adds a [`ToolDescription`] and
-//! one [`ToolExecution`] per argument type.
+//! one [`ToolExecution`] per argument type, and registers them in
+//! [`Features::tools`].
 //!
 //! A registered tool runs only through the [`crate::Server`]'s call pipeline,
 //! which adds the guards, redaction, the untrusted-data envelope and the
@@ -39,7 +34,6 @@ use crate::schema::{input_schema, output_schema};
 #[derive(Clone)]
 pub struct ErrorContext(Arc<ContextFn>);
 
-/// Callback behind [`ErrorContext`]: returns context for a tool error, if any.
 type ContextFn = dyn Fn(Outcome) -> Option<String> + Send + Sync;
 
 impl ErrorContext {
@@ -48,7 +42,6 @@ impl ErrorContext {
         Self(Arc::new(context))
     }
 
-    /// The context for an error that ended as `outcome`, if any.
     pub(crate) fn note(&self, outcome: Outcome) -> Option<String> {
         (self.0)(outcome)
     }
@@ -61,8 +54,6 @@ impl std::fmt::Debug for ErrorContext {
 }
 
 /// The part of an MCP tool on source `S` shared by every argument type.
-///
-/// [`ToolExecution`] adds the call arguments and the invocation.
 pub trait ToolDefinition<S: Source>: 'static {
     /// Structured result.
     type Output: Serialize + JsonSchema + 'static;
@@ -117,7 +108,6 @@ pub(crate) enum Ran {
 
 type Runner<S> = for<'a> fn(&'a S, JsonObject) -> BoxFuture<'a, Ran>;
 
-/// Parses `arguments` as `P`, runs tool `T` on `source` and serializes its output.
 fn run<S, T, P>(source: &S, arguments: JsonObject) -> BoxFuture<'_, Ran>
 where
     S: Source,
@@ -191,9 +181,6 @@ impl<S: Source> ToolManager<S> {
     }
 
     /// An empty manager naming its tools for source `id` among several.
-    ///
-    /// Each tool is named `{id}_{name}`, titled `{title} ({id})`, and its
-    /// description opens with the source's id and `backend`.
     pub(crate) fn named(id: &str, backend: &str) -> Self {
         Self {
             tools: BTreeMap::new(),
@@ -264,7 +251,6 @@ impl<S: Source> ToolManager<S> {
         Some((bare, (entry.run)(source, arguments)))
     }
 
-    /// The tool advertised as `name`, after its unprefixed name.
     fn entry(&self, name: &str) -> Option<(&'static str, &Entry<S>)> {
         let bare = name.strip_prefix(self.naming.prefix.as_str())?;
         self.tools.get_key_value(bare).map(|(bare, entry)| (*bare, entry))
@@ -303,7 +289,7 @@ pub trait Features: Source + Sized {
     /// Registers the tools this source offers in its mode onto `tools`.
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self>;
 
-    /// Server instructions for this source's mode, sent on `initialize`.
+    /// Server instructions for this source's mode, sent when it is the only source.
     fn instructions(&self) -> String;
 
     /// The mode this source's tools and instructions are built for.
@@ -448,7 +434,6 @@ fn outcome(error: &ErrorData) -> Outcome {
         .unwrap_or(Outcome::ToolError)
 }
 
-/// Returns the column-rule check marked on a refused `error`, if any.
 fn gate(error: &ErrorData, outcome: Outcome) -> Option<&str> {
     if outcome != Outcome::Refused {
         return None;
@@ -494,7 +479,6 @@ mod tests {
         database: Option<String>,
     }
 
-    /// A mode with no rules, masking or `timeout`.
     const fn mode(readonly: bool, pinned: bool) -> Mode {
         Mode {
             readonly,
@@ -505,7 +489,6 @@ mod tests {
         }
     }
 
-    /// An internal error marked with the value-free `kind`.
     fn kinded(message: &str, kind: &str) -> ErrorData {
         marked_error(message.to_owned(), Some(kind), None)
     }

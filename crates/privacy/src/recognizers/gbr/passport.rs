@@ -3,7 +3,6 @@
 use crate::recognizers::families::PASSPORT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Country cues for UK passport.
 const CUES: &[&str] = &[
     "uk passport",
     "british passport",
@@ -15,10 +14,6 @@ const CUES: &[&str] = &[
 ];
 
 /// Build the `PASSPORT_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport_gbr() -> Recognizer {
     let pattern = Pattern::new("UK Passport (very weak)", r"\b\d{9}\b", Score::from_static(0.05))

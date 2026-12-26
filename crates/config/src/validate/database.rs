@@ -5,15 +5,6 @@ use dbmcp_types::database;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
 
-/// Validates the `database` section.
-///
-/// Rules enforced:
-/// - `backend == Sqlite` requires `name` to be `Some(non-empty)`.
-/// - `ssl == true` requires every set `ssl_ca` / `ssl_cert` / `ssl_key` path to exist.
-///
-/// # Errors
-///
-/// Returns one [`Diagnostic`] per failing rule.
 pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
 

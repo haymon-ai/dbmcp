@@ -11,7 +11,6 @@ use crate::recognizers::prelude::*;
 const CONTEXT: &[&str] =
     &concat::<{ GENERIC_CONTEXT.len() + POSTCODE_DE_CONTEXT.len() }>(GENERIC_CONTEXT, POSTCODE_DE_CONTEXT);
 
-/// Context keywords for a postcode of any country.
 const GENERIC_CONTEXT: &[&str] = &[
     "zip",
     "postcode",
@@ -39,10 +38,6 @@ const fn concat<const N: usize>(a: &[&'static str], b: &[&'static str]) -> [&'st
 }
 
 /// Build the `POSTCODE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn postcode() -> Recognizer {
     // Every 5-digit code but `00000`, plus an optional ZIP+4 suffix after a dash, a

@@ -6,26 +6,16 @@ use dbmcp_types::database;
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlDatabaseError;
 
-/// Makes every later transaction of the session read-only.
 const READONLY: &str = "SET SESSION TRANSACTION READ ONLY";
 
-/// Makes the session of `conn` read-only, so the server rejects writes.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed statement.
+/// Makes every later transaction of the session read-only, so the server rejects writes.
 pub(crate) async fn readonly(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(READONLY).execute(conn).await.map(|_| ())
 }
 
-/// Reads the server version text.
 const VERSION: &str = "SELECT CAST(VERSION() AS CHAR)";
 
 /// Reads the server version text, such as `8.4.5` or `11.4.7-MariaDB`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn version(conn: &mut sqlx::MySqlConnection) -> Result<String, sqlx::Error> {
     sqlx::query_scalar(VERSION).fetch_one(conn).await
 }
@@ -33,35 +23,19 @@ pub(crate) async fn version(conn: &mut sqlx::MySqlConnection) -> Result<String, 
 /// Lists Aurora's `aurora_version` variable, which only Aurora `MySQL` defines.
 const AURORA_VERSION: &str = "SHOW VARIABLES LIKE 'aurora_version'";
 
-/// Tells whether the server defines `aurora_version`, as Aurora `MySQL` does.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn aurora_version(conn: &mut sqlx::MySqlConnection) -> Result<bool, sqlx::Error> {
     Ok(sqlx::raw_sql(AURORA_VERSION).fetch_optional(conn).await?.is_some())
 }
 
-/// Reads the session's `sql_mode` and client charset.
 const LEXING: &str = "SELECT CAST(@@sql_mode AS CHAR), CAST(@@character_set_client AS CHAR)";
 
 /// Reads the `sql_mode` and client charset `conn` lexes SQL under.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn lexing(conn: &mut sqlx::MySqlConnection) -> Result<(String, String), sqlx::Error> {
     sqlx::query_as(LEXING).fetch_one(conn).await
 }
 
-/// Reads the connection id of the session.
 const ID: &str = "SELECT CONNECTION_ID()";
 
-/// Reads the connection id serving `conn`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn id(conn: &mut sqlx::MySqlConnection) -> Result<u64, sqlx::Error> {
     sqlx::query_scalar(ID).fetch_one(conn).await
 }
@@ -72,11 +46,6 @@ const SET_TIMEOUT_MARIADB: &str = "SET SESSION max_statement_time = ?";
 /// Sets the `MySQL` session statement timeout, in milliseconds.
 const SET_TIMEOUT: &str = "SET SESSION max_execution_time = ?";
 
-/// Sets the session statement timeout of `conn` to `limit`, in `backend`'s variable.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed statement.
 pub(crate) async fn set_timeout(
     conn: &mut sqlx::MySqlConnection,
     backend: database::Backend,
@@ -89,14 +58,9 @@ pub(crate) async fn set_timeout(
     query.execute(conn).await.map(|_| ())
 }
 
-/// Statement prefix of `kill`; the connection id follows.
 const KILL: &str = "KILL QUERY";
 
 /// Stops the running statement of connection `id`; an ended session is no error.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed statement other than unknown thread id (1094).
 pub(crate) async fn kill(conn: &mut sqlx::MySqlConnection, id: u64) -> Result<(), sqlx::Error> {
     // `id` is a server-returned integer, not user input. MySQL 9 prepares
     // `KILL QUERY ?`, but sqlx can't decode its parameter type (0xf3).

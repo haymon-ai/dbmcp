@@ -36,10 +36,8 @@ where
 
 /// Extracts the affected row count and insert id from a backend query result.
 ///
-/// sqlx's `Database::QueryResult` associated type exposes these as
-/// inherent methods on each concrete backend type.  This trait provides
-/// a single generic bound so the blanket `Connection` impl can call them
-/// without knowing the concrete type.
+/// sqlx exposes these only as inherent methods on each concrete backend type;
+/// this trait lets the default methods of `dbmcp-sql`'s `Connection` call them.
 pub trait QueryResult {
     /// Returns the number of rows affected by the executed statement.
     fn rows_affected(&self) -> u64;

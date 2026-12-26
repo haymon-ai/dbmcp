@@ -1,13 +1,8 @@
 //! Loading and validation errors, and the settings they involve.
 //!
-//! [`ConfigError`] says what is wrong. [`Diagnostic`] wraps one with the
-//! settings its producer knows are involved: the ones whose values caused
-//! it and the required ones that are unset. Activation rules in the loader
-//! and every section's `validate()` share this one type; the loader attaches
-//! each involved value's [`Source`] before rendering.
-//!
-//! [`LoadError`] is what `load` returns; an [`InputError`] is one invalid
-//! input found earlier, by the settings check.
+//! Activation rules in the loader and every section's `validate()` share
+//! [`Diagnostic`]; the loader attaches each involved value's [`Source`]
+//! before rendering. An [`InputError`] is found earlier, by the settings check.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -17,125 +12,94 @@ use crate::registry::Setting;
 use crate::source::Source;
 use dbmcp_types::{Transport, database};
 
-/// What is wrong with the configuration.
-///
 /// Each message names the setting by its dotted YAML key path.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// `database.name` is required for `SQLite`.
     #[error("database.name (file path) is required for sqlite")]
     MissingSqliteDatabase,
 
-    /// `database.max_query_timeout` caps a disabled `database.query_timeout`.
     #[error("database.max_query_timeout requires database.query_timeout to be set above 0")]
     MaxQueryTimeoutWithoutTimeout,
 
-    /// `database.max_query_timeout` is below `database.query_timeout`.
     #[error("database.max_query_timeout ({0}) must not be below database.query_timeout ({1})")]
     MaxQueryTimeoutBelowTimeout(u64, u64),
 
-    /// A configured file (SSL certificate, SSH key) was not found.
     #[error("{0}: file not found: {1}")]
     FileNotFound(&'static str, String),
 
-    /// A list setting was set to an empty list.
     #[error("{0} must not be empty when set")]
     EmptyList(&'static str),
 
-    /// A list setting repeats an entry.
     #[error("{0}: duplicate entry '{1}'")]
     DuplicateListEntry(&'static str, String),
 
-    /// HTTP bind host is empty or whitespace.
     #[error("http.host must not be empty")]
     EmptyHttpHost,
 
-    /// HTTP bearer token was supplied but is empty or whitespace.
     #[error("http.auth_token must not be empty when set")]
     EmptyHttpAuthToken,
 
-    /// HTTP bind host is not loopback and no bearer token is configured.
     #[error("http.host: refusing to bind non-loopback host '{0}' without authentication")]
     UnauthenticatedNonLoopbackBind(String),
 
-    /// An allowed-origins entry is not a valid origin.
     #[error(
         "http.allowed_origins: entry '{0}' is not a valid origin; \
          expected `<scheme>://<host>[:<port>|:*]` or `null`"
     )]
     InvalidAllowedOrigin(String),
 
-    /// Privacy hash key was supplied but is empty or whitespace.
     #[error("privacy.key must not be empty when set")]
     EmptyPrivacyKey,
 
-    /// Privacy hash key is shorter than the minimum length, in bytes.
     #[error("privacy.key must be at least 32 bytes, got {0}")]
     PrivacyKeyTooShort(usize),
 
-    /// A rule's catalog segment does not fit the backend.
     #[error("privacy.rules: {rule}: columns: {items}: catalog segment must be {expected} on {backend}")]
     PrivacyRuleCatalog {
-        /// The rule's name.
         rule: String,
         /// The offending items, e.g. `item 0, item 2`.
         items: String,
         /// What the segment must be: `def`, `main`, or `database.name`.
         expected: String,
-        /// The configured backend.
         backend: database::Backend,
     },
 
     /// A shortened rule key needs `database.name` to fill its database.
     #[error("privacy.rules: {rule}: columns: {items}: a key without its database requires database.name on {backend}")]
     PrivacyRuleNeedsDatabase {
-        /// The rule's name.
         rule: String,
         /// The offending items, e.g. `item 0, item 2`.
         items: String,
-        /// The configured backend.
         backend: database::Backend,
     },
 
-    /// A rule lists the same column twice.
     #[error("privacy.rules: {rule}: columns: {} repeats item {first}", subject(*item, *whole))]
     PrivacyRuleRepeat {
-        /// The rule's name.
         rule: String,
-        /// The repeated item.
         item: usize,
         /// Whether every alternative of the item repeats `first`, not only some.
         whole: bool,
-        /// The item it repeats.
         first: usize,
     },
 
-    /// A rule lists a column an earlier rule lists too.
     #[error("privacy.rules: {rule}: columns: {} is also in rule {other}", subject(*item, *whole))]
     PrivacyRuleShared {
-        /// The rule's name.
         rule: String,
-        /// The shared item.
         item: usize,
         /// Whether every alternative of the item is in `other`, not only some.
         whole: bool,
-        /// The earlier rule's name.
         other: String,
     },
 
-    /// `telemetry.endpoint` is not an absolute `http` or `https` URL.
     #[error("telemetry.endpoint: must be a valid absolute http or https URL")]
     TelemetryEndpointNotHttp,
 
-    /// `telemetry.endpoint` carries a user name or password.
     #[error("telemetry.endpoint: must not contain a user name or password")]
     TelemetryEndpointUserinfo,
 
-    /// `telemetry.endpoint` already ends in the `/v1/metrics` dbmcp appends.
     #[error("telemetry.endpoint: must be a base URL; dbmcp appends /v1/metrics itself")]
     TelemetryEndpointSignalPath,
 
-    /// `telemetry.headers` sets a header the client owns.
     #[error("telemetry.headers: header {0} is set by dbmcp")]
     ReservedTelemetryHeader(&'static str),
 
@@ -145,27 +109,21 @@ pub enum ConfigError {
     #[error("telemetry.headers: an entry is not a valid HTTP header")]
     InvalidTelemetryHeader,
 
-    /// `telemetry.resource_attributes` sets a `dbmcp.` key.
     #[error("telemetry.resource_attributes: keys starting with dbmcp. are reserved")]
     ReservedTelemetryAttribute,
 
-    /// SSH tunnelling was requested for the `SQLite` backend.
     #[error("ssh.host: not supported with the sqlite backend")]
     SshSqliteUnsupported,
 
-    /// Other SSH settings were set without `ssh.host`.
     #[error("ssh.host is required when other ssh settings are set")]
     MissingSshHost,
 
-    /// `ssh.host` was set to an empty string.
     #[error("ssh.host must not be empty")]
     EmptySshHost,
 
-    /// `ssh.host` was set without `ssh.user`.
     #[error("ssh.user is required when ssh.host is set")]
     MissingSshUser,
 
-    /// `ssh.host` was set without a password or key.
     #[error("ssh.password or ssh.key is required when ssh.host is set")]
     MissingSshAuth,
 
@@ -173,7 +131,6 @@ pub enum ConfigError {
     #[error("ssh.local_port repeats the port of source {0}")]
     SharedSshLocalPort(String),
 
-    /// `ssh.key_passphrase` was set without `ssh.key`.
     #[error("ssh.key_passphrase requires ssh.key")]
     SshKeyPassphraseWithoutKey,
 
@@ -191,7 +148,6 @@ pub enum ConfigError {
 /// problem starts with `sources.<id>.` and its hint names the entry's own keys.
 #[derive(Debug)]
 pub struct Diagnostic {
-    /// What is wrong.
     pub error: ConfigError,
     /// Settings whose values caused the problem, each with its source once known.
     pub involved: Vec<(Setting, Option<Source>)>,
@@ -202,7 +158,6 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    /// Wraps `error` with no involved or missing settings.
     #[must_use]
     pub fn new(error: ConfigError) -> Self {
         Self {
@@ -213,28 +168,24 @@ impl Diagnostic {
         }
     }
 
-    /// Adds settings whose values caused the problem.
     #[must_use]
     pub fn involving(mut self, settings: &[Setting]) -> Self {
         self.involved.extend(settings.iter().map(|setting| (*setting, None)));
         self
     }
 
-    /// Adds required settings that are unset.
     #[must_use]
     pub fn missing(mut self, settings: &[Setting]) -> Self {
         self.missing.extend_from_slice(settings);
         self
     }
 
-    /// Names the source `id` the problem belongs to.
     #[must_use]
     pub fn entry(mut self, id: &str) -> Self {
         self.entry = Some(id.to_owned());
         self
     }
 
-    /// Fills each involved setting's source from `sources`, keeping known ones.
     pub fn attach_sources(&mut self, sources: &HashMap<&'static str, Source>) {
         for (setting, source) in &mut self.involved {
             if source.is_none() {
@@ -254,7 +205,7 @@ impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let prefix = self.entry.as_ref().map_or_default(|id| format!("sources.{id}."));
         write!(f, "{prefix}{}", self.error)?;
-        // Each missing setting's env name, if any, and key; entries are YAML only.
+        // `sources:` entries are YAML only.
         let routes: Vec<(Option<&str>, String)> = self
             .missing
             .iter()
@@ -297,11 +248,6 @@ impl fmt::Display for Diagnostic {
     }
 }
 
-/// Converts collected diagnostics into a `validate()` result.
-///
-/// # Errors
-///
-/// Returns `diagnostics` when it is not empty.
 pub(crate) fn into_result(diagnostics: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
     if diagnostics.is_empty() {
         Ok(())
@@ -319,7 +265,6 @@ fn subject(item: usize, whole: bool) -> String {
     }
 }
 
-/// Reports each entry of `list` that repeats an earlier one.
 pub(crate) fn duplicates<T: PartialEq + fmt::Display>(
     setting: Setting,
     list: &[T],
@@ -387,7 +332,6 @@ impl LoadError {
     }
 }
 
-/// Why loading failed; each variant renders one user-facing message.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LoadErrorKind {
     #[error("{origin}: {problem}")]

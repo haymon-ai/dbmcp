@@ -2,11 +2,6 @@
 
 use super::prelude::*;
 
-/// UK NHS number mod-11 validator.
-///
-/// Strips spaces / dashes; expects exactly 10 digits. Weights `[10..=2]` over
-/// the first 9 digits; check digit = `(11 - sum%11) % 11`. A computed check
-/// of `10` invalidates per the NHS specification (occurs when `sum % 11 == 1`).
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let Some(digits) = collect_digits::<10>(candidate) else {
         return ValidationOutcome::Invalid;

@@ -2,7 +2,6 @@
 
 use super::prelude::*;
 
-/// IBAN mod-97 validator. Accepts upper-case input; whitespace stripped before checking.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     // Longest legal IBAN is 34 chars; stack-buffer the cleaned form.
     let mut buf = [0u8; 34];

@@ -18,9 +18,6 @@ impl SqliteSource {
     /// Validates that the query is read-only and runs it under
     /// `query_only`, so `SQLite` rejects writes the validator misses.
     /// `SELECT` rows come back in pages ([`paginate`]); `EXPLAIN` in one.
-    /// A malformed `cursor` is rejected by the serde deserializer before
-    /// this method is called, which rmcp reports as a tool result with
-    /// `isError: true`.
     ///
     /// # Errors
     ///

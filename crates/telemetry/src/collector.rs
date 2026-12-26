@@ -26,7 +26,6 @@ use secrecy::SecretString;
 use crate::instruments::SCOPE;
 use crate::telemetry::meter_provider;
 
-/// `otlp` settings for [`own`]`(endpoint)`.
 pub(crate) fn config(endpoint: &str) -> telemetry::Config {
     telemetry::Config {
         sink: Sink::Otlp,
@@ -35,12 +34,10 @@ pub(crate) fn config(endpoint: &str) -> telemetry::Config {
     }
 }
 
-/// The user's collector at `endpoint`, without extras.
 pub(crate) fn own(endpoint: &str) -> Destination {
     own_with(endpoint, &[], None)
 }
 
-/// The user's collector at `endpoint` with `headers` and `ssl_ca`.
 pub(crate) fn own_with(endpoint: &str, headers: &[(&str, &str)], ssl_ca: Option<PathBuf>) -> Destination {
     Destination::Own {
         endpoint: endpoint.to_owned(),
@@ -53,7 +50,6 @@ pub(crate) fn own_with(endpoint: &str, headers: &[(&str, &str)], ssl_ca: Option<
     }
 }
 
-/// Keeps every request body the exporter hands over; answers `200`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Capture(pub(crate) Arc<Mutex<Vec<Vec<u8>>>>);
 
@@ -65,9 +61,7 @@ impl HttpClient for Capture {
     }
 }
 
-/// Hands each request body to the test, then answers `200` once released.
-///
-/// Dropping the release sender opens the gate for good.
+/// Holds each request until released; dropping the release sender opens the gate for good.
 #[derive(Debug)]
 pub(crate) struct Gate {
     entered: Sender<Vec<u8>>,
@@ -96,14 +90,12 @@ impl HttpClient for Gate {
     }
 }
 
-/// Waits up to 10 s for the next body `entered` receives from a [`Gate`].
 pub(crate) fn next(entered: &Receiver<Vec<u8>>) -> Vec<u8> {
     entered
         .recv_timeout(Duration::from_secs(10))
         .expect("an export within 10s")
 }
 
-/// A provider exporting through `client` hourly, without retries.
 pub(crate) fn provider<C: HttpClient + 'static>(client: C) -> SdkMeterProvider {
     meter_provider(
         client,
@@ -115,7 +107,6 @@ pub(crate) fn provider<C: HttpClient + 'static>(client: C) -> SdkMeterProvider {
     .expect("provider builds")
 }
 
-/// Counts one `dbmcp.process.starts` on `provider`.
 pub(crate) fn count(provider: SdkMeterProvider) -> SdkMeterProvider {
     provider
         .meter(SCOPE)
@@ -207,7 +198,6 @@ impl Collector {
         self.seen.lock().expect("seen lock").clone()
     }
 
-    /// Connections accepted so far.
     pub(crate) fn accepted(&self) -> usize {
         self.accepted.load(Ordering::SeqCst)
     }
@@ -291,7 +281,6 @@ pub(crate) fn capture() -> Arc<Mutex<Vec<u8>>> {
     buffer
 }
 
-/// A writer appending to a shared buffer.
 struct Buffer(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Buffer {
@@ -304,7 +293,6 @@ impl std::io::Write for Buffer {
     }
 }
 
-/// The `dbmcp_telemetry` lines logged so far.
 pub(crate) fn ours(buffer: &Mutex<Vec<u8>>) -> Vec<String> {
     String::from_utf8_lossy(&buffer.lock().expect("buffer"))
         .lines()

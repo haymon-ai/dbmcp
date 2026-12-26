@@ -1,15 +1,7 @@
 //! Cell decoder for `MySQL` rows.
 //!
-//! Maps each column's `type_info().name()` to a [`Cell`]; JSON shapes are
-//! owned by [`encode`](crate::cell::encode). `DECIMAL` decodes to
-//! `Cell::Decimal`, `FLOAT` to `Cell::Float32` (sqlx-mysql strict-checks the
-//! column type), `TIMESTAMP` to `Cell::DateTimeUtc`, and binary-collation `BLOB`
-//! and `GEOMETRY` to `Cell::Bytes`. Text-like columns, including `MySQL` 9's
-//! `VARBINARY` `information_schema` columns, decode as `Cell::Text` when
-//! valid UTF-8 and `Cell::Bytes` otherwise. `MySQL` 9's `VECTOR` decodes to a
-//! `Cell::Json` array of numbers, or `Cell::Bytes` when its bytes are not
-//! whole finite `f32` values. `MariaDB` sends `VECTOR` as plain `VARBINARY`, so
-//! it stays bytes.
+//! `MySQL` 9 names `VECTOR` columns; `MariaDB` sends them as plain
+//! `VARBINARY`, so they decode as text when valid UTF-8, else bytes.
 
 use serde_json::Value;
 use sqlx::mysql::MySqlRow;

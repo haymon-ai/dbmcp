@@ -1,19 +1,10 @@
 //! `IP_ADDRESS` recognizer (IPv4 + IPv6) with parse-validation.
-//!
-//! Shape filtering happens at the regex layer; [`IpAddressValidator`] delegates
-//! the precise validity check to [`std::net::IpAddr::from_str`]. False
-//! positives the regex lets through are dropped by the parser.
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for IP addresses.
 const CONTEXT: &[&str] = &["ip", "ipv4", "ipv6"];
 
 /// Build the `IP_ADDRESS` recognizer.
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn ip_address() -> Recognizer {
     let s06 = Score::from_static(0.6);

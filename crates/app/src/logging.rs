@@ -16,8 +16,6 @@ pub(crate) fn init(log_level: LogLevel) {
         .try_init();
 }
 
-/// Builds the stderr filter for the configured log level.
-///
 /// Dependencies log at WARN at most; targets that log user SQL, values, or
 /// client strings never log.
 fn filter(level: LogLevel) -> Targets {

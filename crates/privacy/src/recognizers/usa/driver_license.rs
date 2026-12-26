@@ -1,13 +1,12 @@
 //! `DRIVER_LICENSE_US` recognizer.
 //!
-//! Two patterns: a 23-alternation alphanumeric shape covering documented
-//! per-state formats (score `0.3`) and a digit-only shape for states whose
-//! licence is purely numeric (score `0.01`). Both are gated by a keyword
-//! context validator because the regex alone matches too many false positives.
+//! Two patterns: the documented alphanumeric per-state formats, and a digit-only
+//! shape for states whose licence is purely numeric. Both score below the
+//! redactor's floor, so only a context keyword lets them through: the regex
+//! alone matches too many false positives.
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US driver licence.
 const CONTEXT: &[&str] = &["driver", "license", "permit", "lic", "dls", "cdls", "driving"];
 
 const ALPHANUMERIC_PATTERN: &str = concat!(
@@ -41,10 +40,6 @@ const ALPHANUMERIC_PATTERN: &str = concat!(
 const DIGIT_PATTERN: &str = r"\b(?:[0-9]{6,14}|[0-9]{16})\b";
 
 /// Build the `DRIVER_LICENSE_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex sources or score literals are rejected at construction.
 #[must_use]
 pub fn driver_license_usa() -> Recognizer {
     let alphanumeric = Pattern::new(

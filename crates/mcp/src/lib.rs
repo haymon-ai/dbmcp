@@ -1,9 +1,7 @@
 //! MCP adapter for dbmcp: tool routes and the server fronting the sources.
 //!
-//! Provides the [`tool`] definitions and routes, [`validate`] argument
-//! checks, the [`Features`] trait, the [`Server`] with its source
-//! [`Mount`]s (swapped by [`Server::remount`]), the [`CallGuard`]s that may
-//! refuse a routed call and the [`CallObserver`] that may too and sees each one.
+//! [`Server::remount`] swaps [`Mount`]s while serving. A [`CallGuard`] may
+//! refuse a routed call; the [`CallObserver`] may too and sees each one.
 
 mod guard;
 mod observer;

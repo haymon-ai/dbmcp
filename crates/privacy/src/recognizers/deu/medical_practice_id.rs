@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Betriebsstättennummer (BSNR).
 const CONTEXT: &[&str] = &[
     "betriebsstaettennummer",
     "betriebsstattennummer",
@@ -29,10 +28,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `MEDICAL_PRACTICE_ID_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn medical_practice_id_deu() -> Recognizer {
     let pattern = Pattern::new("DE Medical Practice ID", r"\b\d{9}\b", Score::from_static(0.2))

@@ -1,19 +1,10 @@
 //! `API_KEY` recognizer (5 fixed-format providers + keyword-gated AWS secret).
 //!
-//! Per FR-204 / clarification 2026-05-06 Q5: five named providers only — AWS
-//! access key, AWS secret access key, `GitHub` PAT, Stripe live keys, Google
-//! API, `OpenAI`. No generic high-entropy fallback. AWS secret is weak on its
-//! own (the regex alone matches any 40-char base64 run), so it counts only
-//! after a secret-key keyword such as `aws_secret_access_key`, and its
-//! validator skips low-entropy values and AWS's documented example keys.
+//! Named providers only: there is no generic high-entropy fallback.
 
 use crate::recognizers::prelude::*;
 
-/// Build the strongly-anchored `API_KEY` recognizer (AWS access, `GitHub`, Stripe, Google, `OpenAI`).
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
+/// Build the strongly-anchored `API_KEY` recognizer.
 #[must_use]
 pub fn api_key_strong() -> Recognizer {
     let s = Score::from_static(0.6);
@@ -30,8 +21,6 @@ pub fn api_key_strong() -> Recognizer {
         .with_category(Category::DigitalIdentity)
 }
 
-/// Context keywords for AWS secret access keys.
-///
 /// Spaced forms match column names, JSON keys, prose, and snake case or
 /// camelCase text such as `AWS_SECRET_ACCESS_KEY=…` or `aws.secretKey=…`;
 /// glued forms match all-lowercase column names and text.
@@ -52,10 +41,6 @@ const AWS_SECRET_CONTEXT: &[&str] = &[
 /// [`Validator::AwsSecret`] rejects low-entropy values (hex hashes included)
 /// and AWS's example keys. A JSON-escaped slash (`\/`, as MariaDB and SQLite
 /// JSON text may hold) counts as one character of the run.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn api_key_aws_secret() -> Recognizer {
     let pattern = Pattern::new(

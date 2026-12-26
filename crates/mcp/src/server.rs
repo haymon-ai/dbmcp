@@ -173,7 +173,6 @@ impl Server {
         tokio::join!(closes.join_all(), self.notifiers.wait());
     }
 
-    /// The instructions for `caller`; an error once `cancel` fires.
     async fn instructions(&self, caller: &Caller, cancel: &CancellationToken) -> Result<Option<String>, ErrorData> {
         let snapshot = self.current();
         let visible = snapshot.visible(&self.guards, caller, cancel).await?;
@@ -247,7 +246,6 @@ impl Removed {
     }
 }
 
-/// The routes a [`Server`] serves.
 struct Snapshot {
     routes: Box<[Route]>,
 }
@@ -278,7 +276,6 @@ impl Snapshot {
         (Self { routes }, left)
     }
 
-    /// Every route's tools, in route order.
     fn tools(&self) -> Vec<&Tool> {
         self.offered().map(|(_, _, tool)| tool).collect()
     }
@@ -291,7 +288,6 @@ impl Snapshot {
         })
     }
 
-    /// The tools `guards` let `caller` call.
     async fn visible(
         &self,
         guards: &Guards,
@@ -432,8 +428,6 @@ impl ServerHandler for Server {
             .map(Into::into)
     }
 
-    /// Lists the tools the caller may call.
-    ///
     /// The list depends on the caller and changes on remount, so no cache
     /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
@@ -452,13 +446,11 @@ impl ServerHandler for Server {
         self.current().route(name)?.source.get(name).cloned()
     }
 
-    /// Accepts `tools_list_changed` once [opted in](Server::enable_tool_list_changed).
     fn accepted_subscription_filter(&self, _requested: &SubscriptionFilter) -> Option<SubscriptionFilter> {
         self.list_changed
             .then(|| SubscriptionFilter::builder().tools_list_changed().build())
     }
 
-    /// Sends `notifications/tools/list_changed` on each change until the stream ends.
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
         if context.accepted().tools_list_changed != Some(true) {
             context.cancelled().await;
@@ -487,8 +479,6 @@ impl ServerHandler for Server {
     }
 
     /// Logs the handshake, as rmcp's default does, and tells the observer.
-    ///
-    /// Opted in, also spawns this session's list-changed notifier.
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
         self.observer.on_initialized();
@@ -651,7 +641,6 @@ trait Mounted: Redact + Send + Sync + 'static {
     fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted>;
 }
 
-/// [`Mounted`] over source `S`.
 struct Erased<S> {
     source: Arc<S>,
     tools: ToolManager<S>,
@@ -751,7 +740,6 @@ mod tests {
         dropped: Probe,
     }
 
-    /// Sets its flag when dropped.
     #[derive(Default)]
     struct Probe(Arc<AtomicBool>);
 
@@ -840,7 +828,6 @@ mod tests {
         echoed: String,
     }
 
-    /// Returns its argument.
     struct Echo;
 
     impl ToolDefinition<Fixture> for Echo {
@@ -874,7 +861,6 @@ mod tests {
         }
     }
 
-    /// Returns nothing of its argument.
     struct Hush;
 
     impl ToolDefinition<Fixture> for Hush {
@@ -917,7 +903,6 @@ mod tests {
         (context, running)
     }
 
-    /// What the sender of `context` reads on `initialize`.
     async fn initialized(
         server: &Server,
         (context, _running): (RequestContext<RoleServer>, RunningService<RoleServer, Bare>),
@@ -935,7 +920,6 @@ mod tests {
         CallToolRequestParams::new(name.to_owned()).with_arguments(arguments.as_object().expect("object").clone())
     }
 
-    /// What a completed call echoed.
     fn echoed(called: CallToolResponse) -> Option<serde_json::Value> {
         let CallToolResponse::Complete(result) = called else {
             panic!("a completed call");
@@ -946,7 +930,6 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct Identity(&'static str);
 
-    /// Observer keeping what each call reports, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
@@ -1364,7 +1347,6 @@ mod tests {
         );
     }
 
-    /// Observer whose `before` keeps what it was asked and refuses all but `jane`.
     #[derive(Clone, Default)]
     struct Gate(Arc<Mutex<Vec<Asked>>>);
 
@@ -1385,7 +1367,6 @@ mod tests {
         fn on_call(&self, _: &crate::CallRecord<'_>) {}
     }
 
-    /// A request context over HTTP from `name`; keep the service while it is used.
     fn as_caller(name: &'static str) -> (RequestContext<RoleServer>, RunningService<RoleServer, Bare>) {
         let (mut context, running) = request();
         let (mut parts, ()) = http::Request::new(()).into_parts();
@@ -1426,7 +1407,6 @@ mod tests {
     const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
     const DENIED: Verdict = Verdict::deny(NO_ROLE);
 
-    /// Guard keeping the call id it sees.
     #[derive(Clone, Default)]
     struct Ids(Arc<Mutex<Vec<Option<crate::CallId>>>>);
 
@@ -1448,7 +1428,6 @@ mod tests {
         assert_eq!(*ids.0.lock().expect("ids lock"), [None, None]);
     }
 
-    /// Guard that allows each call once told to.
     struct Waiting(Arc<tokio::sync::Notify>);
 
     impl CallGuard for Waiting {
@@ -1494,7 +1473,6 @@ mod tests {
         }
     }
 
-    /// Sources `sales`, `crm` and `broken`, each offering `echo` and `hush`.
     fn granting(grants: &'static [(&'static str, &'static str, &'static str)]) -> (Server, Recorder) {
         let recorder = Recorder::default();
         let both = || Fixture {
@@ -1597,7 +1575,6 @@ mod tests {
         assert_eq!(names(&server).await, Vec::<String>::new());
     }
 
-    /// Guard allowing only calls that name a protocol revision.
     struct Versioned;
 
     impl CallGuard for Versioned {
@@ -1627,7 +1604,6 @@ mod tests {
         assert_eq!(error, ErrorData::internal_error("request cancelled", None));
     }
 
-    /// The text of a call answered with a tool error.
     fn refused(called: CallToolResponse) -> String {
         let CallToolResponse::Complete(result) = called else {
             panic!("a completed call");
@@ -1648,7 +1624,6 @@ mod tests {
         listed(server, request()).await
     }
 
-    /// The names of the tools the sender of `context` lists.
     async fn listed(
         server: &Server,
         (context, _running): (RequestContext<RoleServer>, RunningService<RoleServer, Bare>),
@@ -1901,7 +1876,6 @@ mod tests {
             self.writer.write_all(line.as_bytes()).await.expect("message sent");
         }
 
-        /// The next message the server writes.
         async fn next(&mut self) -> serde_json::Value {
             let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
                 .await
@@ -1911,7 +1885,6 @@ mod tests {
             serde_json::from_str(&line).expect("one JSON-RPC message")
         }
 
-        /// Runs the classic `initialize` handshake.
         async fn initialize(&mut self) -> serde_json::Value {
             self.send(serde_json::json!({
                 "jsonrpc": "2.0",
@@ -2007,7 +1980,6 @@ mod tests {
         );
     }
 
-    /// Yields until `condition` holds, for at most 5 s.
     async fn eventually(condition: impl Fn() -> bool) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !condition() {
@@ -2018,7 +1990,6 @@ mod tests {
         .expect("condition met in time");
     }
 
-    /// Waits until `count` subscribers watch the server's tool list.
     async fn subscribed(server: &Server, count: usize) {
         eventually(|| server.tool_list.receiver_count() == count).await;
     }

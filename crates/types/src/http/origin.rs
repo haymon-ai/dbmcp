@@ -3,13 +3,13 @@
 //! [`is_valid_origin`] checks an entry; the HTTP transport's CORS layer uses
 //! [`AllowedOrigins`] to match request origins. Mirrors the private
 //! `(scheme, host, port)` matching rules rmcp applies in its Streamable HTTP
-//! Origin validator (rmcp 3.5), so the CORS preflight
+//! Origin validator (checked against rmcp 3.17), so the CORS preflight
 //! layer and rmcp's server-side check share one interpretation of the
 //! configured `allowed_origins` list. Re-check these rules when upgrading
 //! rmcp: a port-less entry currently matches any port, but rmcp has
 //! announced it will match only the scheme default port in a future release.
-//! `cors_and_rmcp_agree_on_origin_matching` in the binary's HTTP command
-//! tests fails when the two layers drift apart.
+//! `cors_and_rmcp_agree_on_origin_matching` in `crates/app/src/http.rs`
+//! fails when the two layers drift apart.
 
 use ::http::{HeaderValue, Uri};
 
@@ -121,7 +121,7 @@ fn default_port(scheme: &str) -> Option<u16> {
 mod tests {
     use super::*;
 
-    // Matching semantics are covered against rmcp by the binary's
+    // Matching semantics are covered against rmcp by the app crate's
     // `cors_and_rmcp_agree_on_origin_matching`; these cover only inputs
     // that table cannot express.
 

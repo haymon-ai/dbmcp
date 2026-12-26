@@ -53,11 +53,9 @@ pub(crate) struct Start {
     /// In plug-in order.
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
     pub(crate) watched: Watched,
-    /// Each change loads it again, then reloads.
     pub(crate) storage: Option<Box<dyn Storage>>,
 }
 
-/// Reloads the config with the start options and swaps in the sources that changed.
 pub(crate) struct Reloader {
     start: Start,
     process: Arc<Process>,
@@ -88,7 +86,6 @@ struct Reloaded {
     pending_restart: Vec<String>,
 }
 
-/// Why a reload left the running sources as they were.
 #[derive(Debug, thiserror::Error)]
 enum Refused {
     #[error(transparent)]
@@ -104,13 +101,11 @@ enum Refused {
     Source(#[from] SourceError),
     #[error(transparent)]
     Remount(RemountError),
-    /// A pinged source's database did not answer.
     #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
     Unreachable { id: Option<Box<str>>, after: Duration },
 }
 
 impl Refused {
-    /// The value-free refusal kind, logged as `kind`.
     fn kind(&self) -> &'static str {
         match self {
             Self::Check(CheckError::Storage(_)) => "storage",
@@ -125,7 +120,6 @@ impl Refused {
         }
     }
 
-    /// What waits for a restart, if that refused the reload.
     fn pending_restart(&self) -> Option<&[String]> {
         match self {
             Self::Restart(keys) => Some(keys),
@@ -160,7 +154,6 @@ impl Refused {
 }
 
 impl Reloader {
-    /// Takes over `start`'s sources and their `tunnels`.
     pub(crate) fn new(
         start: Start,
         process: Arc<Process>,
@@ -181,7 +174,7 @@ impl Reloader {
         }
     }
 
-    /// Waits for replaced sources to close. Unbounded: the caller times it out.
+    /// Unbounded: the caller times it out.
     pub(crate) async fn closed(&mut self) {
         while self.closing.join_next().await.is_some() {}
     }
@@ -374,7 +367,6 @@ impl Reloader {
             };
             let running = old.iter().find(|running| running.id == source.id);
             let ping = running.is_none_or(|running| connection(running) != connection(source));
-            // Same connection: reuse its settled version check.
             let settled = self
                 .metrics
                 .source(&source.id)
@@ -478,7 +470,6 @@ impl Reloader {
         }
     }
 
-    /// Restart-only settings that differ in `loaded`.
     fn restart_only(&self, loaded: &Loaded) -> Vec<String> {
         let old = self.start.live.borrow();
         let (old, new) = (&**old, &loaded.config);
@@ -598,7 +589,6 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     })
 }
 
-/// A transient refusal's next attempt.
 #[derive(Clone, Copy)]
 struct Retry {
     at: Instant,
@@ -631,12 +621,10 @@ enum Step {
 pub(crate) struct Watched(Vec<(PathBuf, Option<[u8; 32]>)>);
 
 impl Watched {
-    /// Reads what `files` hold now.
     pub(crate) fn new(files: &[PathBuf]) -> Self {
         Self(files.iter().map(|path| (path.clone(), contents(path))).collect())
     }
 
-    /// Whether no file is watched.
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -673,7 +661,6 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
 }
 
-/// SHA-256 over `configured`'s settings and secrets.
 fn fingerprint(configured: &Source) -> [u8; 32] {
     digest(configured, configured.secrets())
 }
@@ -778,7 +765,6 @@ mod tests {
         pending_restart: Vec::new(),
     };
 
-    /// A running server over `dbmcp.yaml` in a temp dir, and its reloader.
     struct Fixture {
         dir: TempDir,
         server: Server,
@@ -790,7 +776,6 @@ mod tests {
             Self::extended(yaml, Vec::new()).await
         }
 
-        /// As [`Fixture::start`], with `extensions` plugged in.
         async fn extended(yaml: &str, extensions: Vec<Box<dyn Plugged>>) -> Self {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
@@ -844,7 +829,6 @@ mod tests {
         super::blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await;
     }
 
-    /// `server`'s tool names, sorted.
     async fn tools(server: &Server) -> Vec<String> {
         let server = server.clone();
         let config = http::Config {
@@ -879,7 +863,6 @@ mod tests {
         names
     }
 
-    /// `sources:` YAML for in-memory SQLite sources `ids`.
     fn sqlite(ids: &[&str]) -> String {
         let entries = ids
             .iter()
@@ -893,7 +876,6 @@ mod tests {
         list.iter().map(|&id| id.to_owned()).collect()
     }
 
-    /// `database`, `privacy` and `ssh` under the default id.
     fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
@@ -1245,7 +1227,6 @@ mod tests {
         }
     }
 
-    /// `greeting` over the SQLite sources `ids`.
     fn greeting(greeting: u8, ids: &[&str]) -> String {
         format!("greeting: {greeting}\n{}", sqlite(ids))
     }
@@ -1304,7 +1285,6 @@ mod tests {
 
     impl Configuration for Farewell {}
 
-    /// Refuses any `farewell`.
     #[derive(Debug)]
     struct Refuser;
 
@@ -1860,7 +1840,6 @@ mod tests {
         stop.cancel();
     }
 
-    /// Storage holding `documents`, counting its loads.
     #[derive(Debug)]
     struct Counted {
         documents: watch::Receiver<Vec<Document>>,
@@ -1938,7 +1917,6 @@ mod tests {
         stop.cancel();
     }
 
-    /// Storage holding `documents`, recording how each of its loads settled.
     #[derive(Debug)]
     struct Recording {
         documents: watch::Receiver<Vec<Document>>,
@@ -1971,7 +1949,6 @@ mod tests {
         }
     }
 
-    /// Ticks until `done`, at most `ticks` intervals.
     async fn ticks_until(ticks: usize, done: impl Fn() -> bool) {
         for _ in 0..ticks {
             tick(INTERVAL).await;
@@ -1981,7 +1958,6 @@ mod tests {
         }
     }
 
-    /// Ticks until `settled` holds an outcome; returns them.
     async fn settle(settled: &Mutex<Vec<ReloadOutcome>>) -> Vec<ReloadOutcome> {
         ticks_until(3, || !settled.lock().expect("settled lock").is_empty()).await;
         settled.lock().expect("settled lock").clone()
@@ -2075,7 +2051,6 @@ mod tests {
         stop.cancel();
     }
 
-    /// What a watch logged, as plain text.
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -2091,7 +2066,6 @@ mod tests {
     }
 
     impl Log {
-        /// Spawns `reloader`'s watch, logging into a new log.
         fn watch(reloader: Reloader) -> (Self, CancellationToken) {
             let (log, stop) = (Self::default(), CancellationToken::new());
             let writer = log.clone();

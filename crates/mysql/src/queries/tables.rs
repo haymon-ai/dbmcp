@@ -6,13 +6,6 @@ use serde_json::Value;
 
 use crate::connection::MysqlConnection;
 
-/// Brief-mode SQL: `information_schema.TABLES` filtered to `BASE TABLE` rows.
-///
-/// `CAST(... AS CHAR)` forces a `VARCHAR` decode — `MySQL` 9 reports
-/// `information_schema` text columns as `VARBINARY`, which the `String`
-/// decoder rejects. `LOWER(...)` on both sides of `LIKE` makes the match
-/// case-insensitive regardless of column collation (`MySQL` 9 reports
-/// `TABLE_NAME` as `VARBINARY` — binary collation is case-sensitive).
 const NAMES: &str = r"
     SELECT CAST(TABLE_NAME AS CHAR)
     FROM information_schema.TABLES
@@ -22,11 +15,6 @@ const NAMES: &str = r"
     ORDER BY TABLE_NAME
     LIMIT ? OFFSET ?";
 
-/// Lists one `page` of table names in `database`, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &MysqlConnection,
     page: Page,
@@ -46,24 +34,15 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL: per-table `JSON_OBJECT` projection over a CTE chain.
-///
-/// Bind order: `database`, `pattern`, `pattern`, `limit`, `offset`, `database`.
 /// `MySQL`/`MariaDB` lack `QUOTE_IDENT`; backtick-quoting is inlined per identifier.
 /// `MySQL` 9 rejects inline `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust. `CAST(... AS JSON)` is
 /// avoided because `MariaDB` rejects it (its `JSON` type is a `LONGTEXT` alias,
 /// not a CAST target); `JSON_EXTRACT(text, '$')` re-parses to JSON on both.
-/// `JSON_QUOTE` inside `GROUP_CONCAT` returns empty on `MySQL` 9 (`information_schema`
-/// text columns are `VARBINARY`-typed), so column names are wrapped via plain
-/// `CONCAT('"', x, '"')` — safe because identifiers cannot contain `"` or `\`.
+/// `JSON_QUOTE` inside `GROUP_CONCAT` returned empty on `MySQL` 9, so column names are
+/// wrapped via plain
+/// `CONCAT('"', x, '"')`, which escapes nothing: a name holding `"` or `\`,
+/// allowed in backticks, gives invalid JSON.
 /// JSON booleans are produced via `JSON_EXTRACT(IF(cond, 'true', 'false'), '$')`.
-/// The `triggers_info` CTE renders the `DEFINER` clause in canonical
-/// `SHOW CREATE TRIGGER` form with each component backtick-quoted. The
-/// `DEFINER` column stores `user@host` unquoted and `user` may itself
-/// contain `@` (e.g. `'foo@bar'@'localhost'`), so the host is the
-/// segment after the **last** `@` (`SUBSTRING_INDEX(..., '@', -1)`) and the
-/// user is everything before it (`LEFT(..., LENGTH - host_len - 1)`), with
-/// embedded backticks doubled in both components.
 const DETAILS: &str = r#"
 WITH table_info AS (
     SELECT
@@ -309,13 +288,6 @@ LEFT JOIN partitions_info pi
  AND pi.TABLE_NAME   = ti.table_name
 ORDER BY ti.table_name"#;
 
-/// Lists one `page` of detailed table entries in `database`, filtered by `pattern`.
-///
-/// Each entry's arrays come back sorted by [`order_arrays`].
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &MysqlConnection,
     page: Page,

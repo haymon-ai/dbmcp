@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK postcode.
 const CONTEXT: &[&str] = &[
     "postcode",
     "post code",
@@ -16,10 +15,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `POSTCODE_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn postcode_gbr() -> Recognizer {
     let pattern = Pattern::new(

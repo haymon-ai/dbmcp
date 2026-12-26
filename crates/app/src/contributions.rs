@@ -27,7 +27,6 @@ impl Contributor {
     }
 }
 
-/// What one extension gives.
 pub(crate) struct Contribution {
     name: &'static str,
     authenticates: bool,
@@ -36,7 +35,6 @@ pub(crate) struct Contribution {
     hooks: Arc<dyn Hooks>,
 }
 
-/// [`Extension`]'s hooks, type-erased.
 trait Hooks: Send + Sync {
     fn name(&self) -> &'static str;
 
@@ -88,7 +86,6 @@ impl FromIterator<Contribution> for Contributions {
 }
 
 impl Contributions {
-    /// The type names of the extensions that authenticate HTTP requests.
     pub(crate) fn authenticators(&self) -> Vec<&'static str> {
         self.0
             .iter()
@@ -127,7 +124,7 @@ impl Contributions {
         !self.0.is_empty()
     }
 
-    /// Runs each extension's HTTP hooks; the last plugged in is outermost.
+    /// The last extension plugged in is outermost.
     pub(crate) fn mount(&self, mut mcp: axum::Router, mut open: axum::Router) -> (axum::Router, axum::Router) {
         for contribution in &self.0 {
             mcp = contribution.hooks.route(mcp);
@@ -146,7 +143,7 @@ impl CallGuard for Shared {
     }
 }
 
-/// Test helper: skips `check` and `init`.
+/// Skips `check` and `init`.
 #[cfg(test)]
 pub(crate) fn contribution(extension: impl Extension) -> Contribution {
     Contributor::new(Arc::new(extension)).read()

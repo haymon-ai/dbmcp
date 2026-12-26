@@ -30,7 +30,6 @@ fn command(config: &Path) -> Command {
     command
 }
 
-/// Writes `yaml` as the config file in `dir` and returns its path.
 fn config(dir: &Path, yaml: &str) -> PathBuf {
     let path = dir.join("dbmcp.yaml");
     std::fs::write(&path, yaml).expect("write config");
@@ -46,13 +45,11 @@ fn database(dir: &Path, name: &str) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// Starts `dbmcp` over stdio with `config` and completes the handshake.
 async fn connect(config: &Path) -> RunningService<RoleClient, ()> {
     let transport = TokioChildProcess::new(command(config)).expect("spawn dbmcp");
     ().serve(transport).await.expect("mcp handshake")
 }
 
-/// Calls `tool` with `query`.
 async fn call(client: &RunningService<RoleClient, ()>, tool: &str, query: &str) -> CallToolResult {
     let arguments = json!({ "query": query });
     client
@@ -63,7 +60,6 @@ async fn call(client: &RunningService<RoleClient, ()>, tool: &str, query: &str) 
         .unwrap_or_else(|error| panic!("{tool}: {error}"))
 }
 
-/// Returns the result's text content.
 fn text(result: &CallToolResult) -> &str {
     &result.content[0].as_text().expect("text content").text
 }

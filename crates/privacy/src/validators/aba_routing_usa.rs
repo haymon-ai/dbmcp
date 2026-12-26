@@ -2,9 +2,6 @@
 
 use super::prelude::*;
 
-/// US ABA routing-number checksum.
-///
-/// Nine digits required; valid iff `(3·d1 + 7·d2 + d3 + 3·d4 + 7·d5 + d6 + 3·d7 + 7·d8 + d9) % 10 == 0`.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let Some(d) = collect_digits::<9>(candidate) else {
         return ValidationOutcome::Invalid;

@@ -28,13 +28,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Unanswered keepalives tolerated before the session is considered dead.
 const KEEPALIVE_MAX: usize = 3;
 
-/// Pause after a failed `accept` before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 /// Wait after a first failed connect before the next one may dial.
 const CONNECT_BACKOFF_MIN: Duration = Duration::from_secs(1);
 
-/// Longest wait between failed connects.
 const CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Key exchanges offered after russh's defaults, for hardened or FIPS-mode servers.
@@ -191,14 +189,12 @@ impl LastError {
         self.0.lock().expect("last error lock is not poisoned").clone()
     }
 
-    /// Records `error` with its full cause chain and returns the message.
     fn set(&self, error: &SshError) -> String {
         let message = error_chain(error);
         *self.0.lock().expect("last error lock is not poisoned") = Some(message.clone());
         message
     }
 
-    /// Marks the tunnel healthy again.
     fn clear(&self) {
         *self.0.lock().expect("last error lock is not poisoned") = None;
     }
@@ -229,7 +225,6 @@ impl Drop for TunnelHandle {
     }
 }
 
-/// State shared between the accept loop and channel tasks.
 struct Inner {
     ssh_target: String,
     ssh_host: String,
@@ -277,8 +272,6 @@ impl std::fmt::Debug for Inner {
 }
 
 impl Inner {
-    /// Returns the shared SSH session, (re)opening it when absent or closed.
-    ///
     /// Single-flight: callers queue on the session lock. After a failed
     /// connect, callers get [`SshError::Unavailable`] until the backoff ends.
     async fn session(&self) -> Result<Arc<client::Handle<Client>>, SshError> {
@@ -324,8 +317,6 @@ impl Inner {
         Ok(session)
     }
 
-    /// Dials the SSH server, verifies its host key, and authenticates.
-    ///
     /// Runs under the session lock, which also serialises `accept-new`
     /// appends to `known_hosts`. Also returns the session's `established`
     /// flag, which the caller sets once the session is in use.
@@ -437,7 +428,6 @@ impl Inner {
         })
     }
 
-    /// Offers `key` and returns whether the server accepted it.
     async fn authenticate_key(
         &self,
         session: &mut client::Handle<Client>,
@@ -457,8 +447,6 @@ impl Inner {
     }
 }
 
-/// Builds the russh client config with keepalive and no inactivity timeout.
-///
 /// A zero `keepalive_interval` disables keepalive. The inactivity timeout
 /// stays off so idle pooled connections never tear the session down.
 fn client_config(keepalive_interval: Duration, preferred: Preferred) -> client::Config {
@@ -471,8 +459,6 @@ fn client_config(keepalive_interval: Duration, preferred: Preferred) -> client::
     config
 }
 
-/// Accepts loopback sockets and forwards each on its own task.
-///
 /// Channel tasks live in a [`JoinSet`] owned by this future, so aborting
 /// the accept task also aborts every in-flight channel.
 async fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
@@ -494,7 +480,6 @@ async fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
     }
 }
 
-/// Pipes one accepted socket through a new `direct-tcpip` channel.
 async fn forward(inner: Arc<Inner>, mut socket: TcpStream, peer: SocketAddr) {
     let session = match inner.session().await {
         Ok(session) => session,
@@ -537,8 +522,6 @@ async fn forward(inner: Arc<Inner>, mut socket: TcpStream, peer: SocketAddr) {
     }
 }
 
-/// Renders `error` followed by every source its message does not end with.
-///
 /// Many messages already end in `: {source}`; those sources are not repeated.
 fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
     let mut rendered = error.to_string();
@@ -553,10 +536,8 @@ fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
     rendered
 }
 
-/// Errors raised during the SSH handshake.
 #[derive(Debug, thiserror::Error)]
 enum ClientError {
-    /// Transport or protocol failure.
     #[error(transparent)]
     Ssh(#[from] russh::Error),
     /// The host key was rejected or could not be recorded.
@@ -564,7 +545,6 @@ enum ClientError {
     HostKey(Box<SshError>),
 }
 
-/// russh client callbacks verifying the host key against `known_hosts`.
 #[derive(Debug)]
 struct Client {
     /// Snapshot of `known_hosts`, read just before this connect.
@@ -578,7 +558,6 @@ struct Client {
     key_changed: Arc<AtomicBool>,
     /// Set once the session is authenticated and in use.
     established: Arc<AtomicBool>,
-    /// Set when the tunnel shuts down.
     closing: Arc<AtomicBool>,
     last_error: LastError,
     /// `known_hosts` path; empty only when checking is `no`.
@@ -653,7 +632,6 @@ impl Client {
     }
 }
 
-/// Runs blocking file I/O off the async runtime.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
     tokio::task::spawn_blocking(f)
         .await
@@ -674,8 +652,6 @@ impl client::Handler for Client {
         result.map(|()| true).map_err(|e| ClientError::HostKey(Box::new(e)))
     }
 
-    /// Records the loss of an established session in the tunnel's last error.
-    ///
     /// Sessions that never finished authenticating and the shutdown
     /// disconnect are ignored.
     async fn disconnected(&mut self, reason: DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
@@ -797,12 +773,10 @@ mod tests {
         }
     }
 
-    /// Ed25519 host key of the default test server.
     fn host_key() -> PrivateKey {
         PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))
     }
 
-    /// Starts the SSH test server on an ephemeral loopback port.
     async fn start_ssh_server() -> (SocketAddr, TestServer) {
         start_ssh_server_with(vec![host_key()], Duration::from_millis(10)).await
     }
@@ -817,7 +791,6 @@ mod tests {
         serve_ssh(config).await
     }
 
-    /// Runs the SSH test server under `config` on an ephemeral loopback port.
     async fn serve_ssh(config: server::Config) -> (SocketAddr, TestServer) {
         let config = Arc::new(config);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bind ssh");
@@ -1086,7 +1059,6 @@ mod tests {
         assert_matches!(err, SshError::MissingCredentials);
     }
 
-    /// Returns a config verifying host keys against `known_hosts` under `mode`.
     fn verifying_config(ssh: SocketAddr, known_hosts: &Path, mode: ssh::StrictHostKeyChecking) -> ssh::Config {
         ssh::Config {
             known_hosts: Some(known_hosts.to_path_buf()),
@@ -1095,7 +1067,6 @@ mod tests {
         }
     }
 
-    /// Renders a `known_hosts` line recording `key` for the test server.
     fn known_hosts_line(ssh: SocketAddr, key: &PublicKey) -> String {
         let name = known_hosts::host_name(&ssh.ip().to_string(), ssh.port());
         format!("{}\n", known_hosts::entry(&name, key).expect("encode"))
@@ -1212,7 +1183,6 @@ mod tests {
         open_session(&config).await.expect("key auth still allowed");
     }
 
-    /// Exercises `Client::verify` for every check result and mode.
     #[tokio::test]
     async fn verify_follows_outcome_table() {
         use ssh::StrictHostKeyChecking::{AcceptNew, No, Yes};
@@ -1308,7 +1278,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).expect("read"), seeded, "nothing learned");
     }
 
-    /// H4: russh prefers Ed25519 unless the recorded algorithms come first.
+    /// russh prefers Ed25519 unless the recorded algorithms come first.
     #[tokio::test]
     async fn connects_to_host_recorded_only_with_ecdsa_or_rsa() {
         for name in ["openssh_ecdsa", "openssh_rsa"] {
@@ -1385,7 +1355,6 @@ mod tests {
         addr
     }
 
-    /// Connects `count` sockets at once and round-trips a byte on each.
     async fn concurrent_round_trips(addr: SocketAddr, count: usize) -> Vec<std::io::Result<Vec<u8>>> {
         let mut set = JoinSet::new();
         for _ in 0..count {
@@ -1470,7 +1439,6 @@ mod tests {
         assert_eq!(server.sessions.load(Ordering::SeqCst), 1, "no second dial");
     }
 
-    /// Moves the clock forward by `duration` without waiting.
     async fn pass(duration: Duration) {
         tokio::time::pause();
         tokio::time::advance(duration).await;
@@ -1560,7 +1528,6 @@ mod tests {
         assert!(last.starts_with("failed to open SSH channel to 127.0.0.1:"), "{last}");
     }
 
-    /// Waits up to 1s for `condition`.
     async fn eventually(mut condition: impl FnMut() -> bool) -> bool {
         for _ in 0..100 {
             if condition() {

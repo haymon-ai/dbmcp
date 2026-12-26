@@ -10,8 +10,6 @@ use dbmcp_types::database::Backend;
 
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
 
-/// Records every tool call and client handshake in `dbmcp-telemetry`.
-///
 /// A call to an unknown source id records nothing. Clones share their sources.
 #[derive(Clone, Debug)]
 pub(crate) struct Metrics {
@@ -19,19 +17,16 @@ pub(crate) struct Metrics {
 }
 
 impl Metrics {
-    /// Builds the observer from each source's id, backend and version check.
     pub(crate) fn new(sources: impl IntoIterator<Item = (String, (Backend, Arc<Check>))>) -> Self {
         Self {
             sources: Arc::new(RwLock::new(sources.into_iter().collect())),
         }
     }
 
-    /// Records source `id`'s calls under `backend` and `check` from now on.
     pub(crate) fn insert(&self, id: String, backend: Backend, check: Arc<Check>) {
         self.write().insert(id, (backend, check));
     }
 
-    /// Stops recording source `id`'s calls.
     pub(crate) fn remove(&self, id: &str) {
         self.write().remove(id);
     }
@@ -41,7 +36,6 @@ impl Metrics {
         self.sources.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Source `id`'s backend and version check.
     pub(crate) fn source(&self, id: &str) -> Option<(Backend, Arc<Check>)> {
         let sources = self.sources.read().unwrap_or_else(PoisonError::into_inner);
         let (backend, check) = sources.get(id)?;
@@ -49,7 +43,6 @@ impl Metrics {
     }
 }
 
-/// The server `check` classified, once it has.
 fn server(check: &Check) -> Option<Server<'_>> {
     check.observed().map(|observed| Server {
         line: observed.line.as_deref(),

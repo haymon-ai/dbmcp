@@ -1,13 +1,8 @@
 //! Casts one config file's `privacy.rules` map and resolves the winning rules.
 //!
-//! `privacy.rules` is a map of named rules; each lists column keys of two to
-//! four segments (`[[catalog.]schema.]table.column`) with an entity and an
-//! optional operator. [`cast`] checks a file's value whole: names, fields,
-//! key shape, the entity, and the operator. [`resolve`] turns the winning
-//! rules into [`privacy::ColumnRule`]s once the backend is known: it fills each short
-//! key's leading segments, checks written catalogs, and finds repeats.
-//! Reasons are value-free: they name the rule and the item index, never a
-//! column key.
+//! [`cast`] checks all it can without the backend; [`resolve`] does the rest
+//! once the backend is known. Reasons are value-free: they name the rule and
+//! the item index, never a column key.
 
 use std::collections::HashMap;
 
@@ -25,11 +20,9 @@ use dbmcp_types::{database, privacy};
 /// One named rule as a config file wrote it, with folded keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rule {
-    /// The rule's name.
     pub name: String,
     /// Each listed column's keys, one per brace alternative, in bash order.
     pub columns: Vec<Vec<Key>>,
-    /// The entity the columns hold.
     pub entity: Entity,
     /// The rule's operator; `None` inherits `privacy.operator`.
     pub operator: Option<privacy::Operator>,
@@ -46,17 +39,13 @@ pub(crate) enum Key {
     Full([Segment; 4]),
 }
 
-/// The fields a rule may set.
 const FIELDS: &str = "columns, entity, operator";
 
 /// Casts a `privacy.rules` mapping into its rules, in file order.
 ///
-/// # Errors
-///
-/// Returns the first value-free reason, prefixed with the rule's name, or
-/// with `rule <index>` when the name itself is invalid (a misplaced column
-/// key must not be echoed): a bad name, a rule that is not a mapping, an unknown or missing field, an
-/// empty or malformed column list, or an unknown entity or operator.
+/// Returns the first reason, prefixed with the rule's name, or with
+/// `rule <index>` when the name itself is invalid: a misplaced column key
+/// must not be echoed.
 pub(crate) fn cast(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Result<Vec<Rule>, String> {
     let mut rules = Vec::with_capacity(entries.len());
     for (index, (name, (_, node))) in entries.iter().enumerate() {
@@ -75,13 +64,7 @@ pub(crate) fn cast(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Res
 /// Segments drop from the left, as in the engine's own qualified names:
 /// `MySQL`/`MariaDB` fill catalog `def` and schema `database.name`;
 /// `PostgreSQL` fills catalog `database.name` and schema `public`; `SQLite`
-/// fills `main.main`. A rule's own operator wins over `operator`.
-///
-/// # Errors
-///
-/// Returns every value-free problem: per rule, the items whose missing
-/// segment needs an unset `database.name`, and the full keys whose catalog
-/// does not fit the backend; then each column listed again.
+/// fills `main.main`.
 pub(crate) fn resolve(
     rules: &[Rule],
     database: &database::Config,
@@ -219,7 +202,6 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
     let mut errors = Vec::new();
     for (at, item) in items.iter().enumerate() {
         let column = &columns[item[0]];
-        // Each repeated alternative names the first earlier item holding its key.
         let holders: Vec<Option<usize>> = item.iter().map(|&own| holding.get(&keys[own]).copied()).collect();
         let mut firsts: Vec<usize> = holders.iter().flatten().copied().collect();
         firsts.sort_unstable();
@@ -260,7 +242,6 @@ fn repeats(columns: Vec<privacy::ColumnRule>, catalog: Option<&str>) -> (Vec<pri
     (kept, errors)
 }
 
-/// Returns whether a rule name is non-empty `a-z`, `0-9`, `_`, and `-`.
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -301,7 +282,6 @@ fn rule(name: &str, node: &Node) -> Result<Rule, String> {
     })
 }
 
-/// Casts a rule's `columns` list into each item's folded alternatives.
 fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
     let items = match node {
         Node::Seq(items) => items,
@@ -370,7 +350,6 @@ fn operator(node: &Node) -> Result<Option<privacy::Operator>, String> {
     }
 }
 
-/// Renders the reason for a node of the wrong type.
 fn unexpected(expected: &str, found: &Node) -> String {
     match found {
         Node::Unsupported(tag) => registry::unsupported_tag(tag),
@@ -391,7 +370,6 @@ mod tests {
             .collect()
     }
 
-    /// Casts a `columns` list of `items`; the reason for the first bad one.
     fn columns_error(items: Vec<Node>) -> String {
         let items = items
             .into_iter()
@@ -427,7 +405,6 @@ mod tests {
             .map_err(|errors| errors.iter().map(|error| error.error.to_string()).collect())
     }
 
-    /// Resolves one `emails` rule over `keys`.
     fn emails(backend: database::Backend, name: Option<&str>, keys: &[&str]) -> Result<Vec<Vec<Segment>>, Vec<String>> {
         resolved(backend, name, &[("emails", keys)])
     }

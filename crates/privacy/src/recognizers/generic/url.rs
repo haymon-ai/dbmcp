@@ -2,14 +2,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for URLs.
 const CONTEXT: &[&str] = &["url", "website", "link"];
 
 /// Build the `URL` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score constant is rejected at construction.
 #[must_use]
 pub fn url() -> Recognizer {
     let pattern = Pattern::new(

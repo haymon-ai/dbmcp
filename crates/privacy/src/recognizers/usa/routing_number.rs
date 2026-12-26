@@ -6,14 +6,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US routing numbers.
 const CONTEXT: &[&str] = &["aba", "routing", "abarouting", "bankrouting"];
 
 /// Build the `ROUTING_NUMBER_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn routing_number_usa() -> Recognizer {
     let pattern = Pattern::new("US ABA routing", r"\b\d{9}\b", Score::from_static(0.4))
@@ -31,10 +26,6 @@ pub fn routing_number_usa() -> Recognizer {
 const BANK_CODE_WINDOW_STOPS: &[&str] = &["account", "acct"];
 
 /// Build the `BANK_CODE` recognizer for routing-shaped values with no ABA checksum.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn bank_code_usa() -> Recognizer {
     let pattern = Pattern::new("US routing (unvalidated)", r"\b\d{9}\b", Score::from_static(0.1))

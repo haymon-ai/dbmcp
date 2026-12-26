@@ -44,14 +44,6 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// A backend timeout error ([`Connection::is_timeout`]) also maps to
 /// [`SqlError::QueryTimeout`]; a `0` timeout skips the arm and every timer,
 /// not the kill of a cancelled call.
-///
-/// # Errors
-///
-/// * [`SqlError::QueryTimeout`] — the backend or client-side timeout fired.
-/// * [`SqlError::Connection`] — the database could not be reached
-///   (I/O, TLS, protocol, or connection pool failure).
-/// * [`SqlError::Query`] — the underlying query failed for any other
-///   reason (e.g. syntax error, or a result column type sqlx cannot decode).
 pub(crate) async fn execute_with_timeout<C, Q, T>(
     connection: &C,
     database: Option<&str>,
@@ -221,19 +213,14 @@ mod tests {
 
     use super::*;
 
-    /// Session id the [`Mode::Server`] stub reports.
     const SESSION: u64 = 7;
 
-    /// Session id the [`Mode::Unarmed`] stub reports.
     const UNARMED_SESSION: u64 = 8;
 
-    /// Session id the [`Mode::Cancelled`] stub reports.
     const CANCELLED_SESSION: u64 = 9;
 
-    /// Session id the [`Mode::Unlimited`] stub reports.
     const UNLIMITED_SESSION: u64 = 10;
 
-    /// Session id the [`Mode::Overflow`] stub reports.
     const OVERFLOW_SESSION: u64 = 11;
 
     /// Bit `1 << id` is set once [`Stub::kill`] received session `id`.
@@ -252,27 +239,20 @@ mod tests {
     enum Mode {
         /// No session id, so nothing to kill; the timeout is still set.
         NoSession,
-        /// Reports [`SESSION`] with the server timeout set.
         Server,
         /// Reports [`UNARMED_SESSION`], but the server timeout `SET` fails.
         Unarmed,
-        /// The session id lookup fails.
         FailedLookup,
-        /// The session id lookup never answers.
         SlowLookup,
         /// The server timeout `SET` never answers.
         SlowSet,
         /// No session id, and arming the timeout never answers.
         NoSessionSlowSet,
-        /// Reports [`CANCELLED_SESSION`] with the server timeout set.
         Cancelled,
-        /// Reports [`UNLIMITED_SESSION`].
         Unlimited,
-        /// Reports [`OVERFLOW_SESSION`].
         Overflow,
     }
 
-    /// Stub backend with a fixed pool, query timeout, and arm behaviour.
     struct Stub {
         pool: sqlx::SqlitePool,
         mode: Mode,
@@ -290,7 +270,6 @@ mod tests {
             }
         }
 
-        /// Returns the limit [`Connection::set_timeout`] received, if it was called.
         fn set_limit(&self) -> Option<Duration> {
             *self.set_limit.lock().expect("set_limit lock")
         }
@@ -347,7 +326,6 @@ mod tests {
         }
     }
 
-    /// Opens a one-connection in-memory pool.
     async fn pool() -> sqlx::SqlitePool {
         SqlitePoolOptions::new()
             .max_connections(1)
@@ -411,7 +389,6 @@ mod tests {
         false
     }
 
-    /// SQL text and arguments `op` receives.
     type Query = (SqlStr, Option<sqlx::sqlite::SqliteArguments>);
 
     async fn never(_conn: &mut sqlx::SqliteConnection, _query: Query) -> Result<i32, sqlx::Error> {

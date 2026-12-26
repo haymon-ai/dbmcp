@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Steueridentifikationsnummer.
 const CONTEXT: &[&str] = &[
     "steueridentifikationsnummer",
     "steuer-id",
@@ -19,10 +18,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `TAX_ID_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn tax_id_deu() -> Recognizer {
     let patterns = vec![

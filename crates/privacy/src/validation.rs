@@ -13,9 +13,6 @@ pub enum ValidationOutcome {
 
 impl ValidationOutcome {
     /// Map a boolean check to [`Self::Valid`] / [`Self::Invalid`].
-    ///
-    /// Use this when a validator's only outcomes are accept/reject — never
-    /// abstain. Reduces the `if cond { Valid } else { Invalid }` boilerplate.
     #[must_use]
     pub const fn from_bool(valid: bool) -> Self {
         if valid { Self::Valid } else { Self::Invalid }

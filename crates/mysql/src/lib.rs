@@ -1,7 +1,4 @@
-//! MySQL/MariaDB source crate.
-//!
-//! Provides [`MysqlSource`] for database operations, served as an MCP
-//! [`Server`](dbmcp_mcp::Server).
+//! MySQL/MariaDB source crate: [`MysqlSource`], served as an MCP [`Server`](dbmcp_mcp::Server).
 
 mod connection;
 mod flavour;

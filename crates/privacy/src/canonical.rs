@@ -63,7 +63,6 @@ fn string_end(bytes: &[u8], start: usize) -> usize {
     i
 }
 
-/// Counts the keys of every object in `value`, at any depth.
 fn object_keys(value: &Value) -> usize {
     match value {
         Value::Object(map) => map.len() + map.values().map(object_keys).sum::<usize>(),

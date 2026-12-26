@@ -6,13 +6,8 @@ use serde_json::Value;
 
 use crate::connection::PostgresConnection;
 
-/// Brief-mode SQL: `pg_proc` scan with `ILIKE` filter on function name.
-///
-/// `n.nspname = 'public'` plus `p.prokind = 'f'` keep aggregates / window
-/// functions / procedures out of the result. The `($1::text IS NULL OR ...)`
-/// trinary lets one statement cover both filtered and unfiltered cases.
-/// `(p.proname, p.oid)` is the sort key — `oid` is the unique tiebreaker
-/// across overloaded names so `OFFSET` pagination is deterministic.
+/// `prokind = 'f'` leaves out aggregates, window functions, and procedures.
+/// Overloads share a name, so `oid` breaks ties and keeps `OFFSET` pages stable.
 const NAMES: &str = r"
     SELECT p.proname
     FROM pg_proc p
@@ -23,11 +18,6 @@ const NAMES: &str = r"
     ORDER BY p.proname, p.oid
     LIMIT $2 OFFSET $3";
 
-/// Lists one `page` of function names, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &PostgresConnection,
     page: Page,
@@ -42,24 +32,7 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL: per-function `json_build_object` projection.
-///
-/// `n.nspname = 'public'` and `p.prokind = 'f'` filter to user-defined
-/// functions in the `public` schema. Three small lookup joins (`pg_namespace`,
-/// `pg_language`, `pg_roles`) supply the language and owner names. Postgres
-/// defers SELECT-list evaluation past `LIMIT`, so the expensive `pg_get_*`
-/// projections (`pg_get_functiondef`, `pg_get_function_arguments`,
-/// `pg_get_function_result`) and `obj_description` only run for the page's
-/// rows — never the full schema.
-///
-/// A `CROSS JOIN LATERAL` materialises `pg_get_function_arguments(p.oid)`
-/// into `args.text` so it is computed once per row and reused both in the
-/// keyed signature `name(args)` and in the JSON `arguments` field — no
-/// double-call, no Rust-side json lookup.
-///
-/// `provolatile`, `proisstrict`, `prosecdef`, `proparallel` are stable
-/// `pg_proc` columns. `provolatile` is `'i'`/`'s'`/`'v'`; `proparallel` is
-/// `'s'`/`'r'`/`'u'`; `prosecdef` is a boolean.
+/// Keyed by `name(arguments)`, so overloads keep apart.
 const DETAILS: &str = r"
     SELECT
         p.proname || '(' || args.text || ')' AS name,
@@ -96,11 +69,6 @@ const DETAILS: &str = r"
     ORDER BY p.proname, p.oid
     LIMIT $2 OFFSET $3";
 
-/// Lists one `page` of function entries with details, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &PostgresConnection,
     page: Page,

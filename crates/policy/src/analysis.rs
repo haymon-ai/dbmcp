@@ -23,21 +23,14 @@ use crate::relation::RelationRef;
 /// rejects with [`Rejection::CatalogPasses`].
 #[derive(Debug)]
 pub struct Analysis<'a> {
-    /// The statement under analysis.
     sql: &'a str,
-    /// The dialect the statement is parsed in.
     dialect: Dialect,
-    /// Every entry the backend supplied so far.
     catalog: Catalog,
     /// Passes that reported missing names so far, fetched or not.
     passes: usize,
-    /// See [`Analysis::rounds`].
     rounds: u64,
-    /// The database names are read against; see [`Analysis::connected_to`].
     database: Option<String>,
-    /// See [`Names`].
     names: Names,
-    /// The variable the statement reads; see [`Analysis::variable`].
     variable: Option<(Variable, String)>,
 }
 
@@ -59,11 +52,8 @@ pub enum Step {
 /// analyzed statement.
 #[derive(Debug)]
 pub struct Analyzed {
-    /// The statement's lineage.
     lineage: Box<Lineage>,
-    /// The dialect it was analyzed in.
     dialect: Dialect,
-    /// See [`Names`].
     names: Names,
 }
 
@@ -248,7 +238,6 @@ mod tests {
     use crate::{Cascade, CascadeAction, CatalogColumn, Family, Member, Relation};
     use crate::{LineageClass, Unfit};
 
-    /// A visible column with every write fact `true`.
     fn column(name: &str) -> CatalogColumn {
         CatalogColumn {
             name: name.into(),
@@ -260,7 +249,6 @@ mod tests {
         }
     }
 
-    /// A relation with triggers and every write fact `true`, no view body, family, or cascades.
     fn relation(id: RelationId, kind: RelationKind, columns: &[&str]) -> Relation {
         Relation {
             id,
@@ -280,7 +268,6 @@ mod tests {
         Entry::Resolved(relation(id, RelationKind::Table, &["a", "b"]))
     }
 
-    /// Analyzes `sql`, creating in `creation` and resolving names with `entry`.
     fn analyzed_with(
         backend: database::Backend,
         sql: &str,
@@ -293,7 +280,6 @@ mod tests {
         drive(&mut analysis, entry).expect("analysis")
     }
 
-    /// Steps `analysis` to its end, answering each missing name with `entry`.
     fn drive(analysis: &mut Analysis<'_>, entry: impl Fn(&WrittenName) -> Entry) -> Result<Analyzed, Rejection> {
         let mut entries = Vec::new();
         loop {
@@ -312,17 +298,14 @@ mod tests {
         }
     }
 
-    /// Analyzes `sql` on `backend`, resolving every missing name with [`table`].
     fn analyzed_on(backend: database::Backend, sql: &str) -> Analyzed {
         analyzed_with(backend, sql, Some("public"), table)
     }
 
-    /// Analyzes `sql` on `PostgreSQL`.
     fn analyzed(sql: &str) -> Analyzed {
         analyzed_on(database::Backend::Postgres, sql)
     }
 
-    /// A rule on `shop.public.t.a` with `mask` as `US_SSN`.
     fn rule() -> privacy::ColumnRule {
         privacy::ColumnRule {
             name: "r".into(),
@@ -333,7 +316,6 @@ mod tests {
         }
     }
 
-    /// A config holding `rule` alone.
     fn ruled_by(rule: privacy::ColumnRule) -> privacy::Config {
         privacy::Config {
             rules: privacy::Rules::new(vec![rule]),
@@ -341,7 +323,6 @@ mod tests {
         }
     }
 
-    /// A config ruling `shop.public.t.a` with `mask` as `US_SSN`.
     fn ruled() -> privacy::Config {
         ruled_by(rule())
     }
@@ -442,7 +423,6 @@ mod tests {
         }
     }
 
-    /// The origin `shop.public.t.a` at `position`.
     fn ruled_origin(position: usize) -> (usize, RelationId, Option<String>) {
         (position, RelationId::new("shop", "public", "t"), Some("a".into()))
     }
@@ -466,7 +446,6 @@ mod tests {
         }
     }
 
-    /// Plans `analyzed` under [`ruled`] and redacts one `PostgreSQL` plan holding a `Filter`.
     async fn explain_output(analyzed: &Analyzed) -> Vec<serde_json::Value> {
         let config = ruled();
         let process = Process::new([&config]).expect("process builds");
@@ -511,7 +490,6 @@ mod tests {
         assert_eq!(other.withheld(Some("23505")), None);
     }
 
-    /// The insert id the plan of `sql` on `MySQL` keeps when the database reported 7.
     fn reported_insert_id(sql: &str, config: &privacy::Config) -> Option<u64> {
         let planned = analyzed_on(database::Backend::Mysql, sql).plan(config).expect("plan");
         planned.insert_id(Some(7))
@@ -565,7 +543,6 @@ mod tests {
         assert!(plans("CREATE TABLE public.c AS SELECT a FROM t", Some("app"), table));
     }
 
-    /// The relation the first step of `sql` on `backend` denies, if any.
     fn denied_first(backend: database::Backend, sql: &str) -> Option<String> {
         let mut analysis = Analysis::new(sql, backend);
         analysis.connected_to(Some("app".into()));
@@ -709,7 +686,6 @@ mod tests {
         Entry::Resolved(Relation { family, ..relation })
     }
 
-    /// A config ruling `shop.public.t_1.a` with `mask` as `US_SSN`.
     fn child_ruled() -> privacy::Config {
         let mut rule = rule();
         rule.key[2] = Segment::exact("t_1");
@@ -740,7 +716,6 @@ mod tests {
         assert_eq!(planned.withheld(Some("23505")), Some("23505"));
     }
 
-    /// A config hashing `shop.public.<table>.a` as `EMAIL_ADDRESS`.
     fn hashed(table: &str) -> privacy::Config {
         let mut rule = rule();
         rule.key[2] = Segment::exact(table);

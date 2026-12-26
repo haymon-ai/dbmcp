@@ -11,7 +11,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords used by the boost step.
 const CONTEXT: &[&str] = &[
     "phone",
     "phonenumber",
@@ -62,10 +61,6 @@ const LEADING_ZERO: &str = concat!(
 const GROUP: &str = r"[(\d](?:[\d().\-/]*[\d)])?";
 
 /// Build the `PHONE_NUMBER` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score constant is rejected at construction.
 #[must_use]
 pub fn phone_number() -> Recognizer {
     let pattern = Pattern::new(

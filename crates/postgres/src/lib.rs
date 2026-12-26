@@ -1,7 +1,4 @@
-//! `PostgreSQL` source crate.
-//!
-//! Provides [`PostgresSource`] for database operations, served as an MCP
-//! [`Server`](dbmcp_mcp::Server).
+//! `PostgreSQL` source crate: [`PostgresSource`], served as an MCP [`Server`](dbmcp_mcp::Server).
 
 mod connection;
 mod mcp;

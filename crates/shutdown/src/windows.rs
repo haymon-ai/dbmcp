@@ -39,7 +39,6 @@ pub fn signal() -> impl Future<Output = ()> + Send + 'static {
     }
 }
 
-/// The installed Windows console event handlers.
 struct ConsoleEvents {
     ctrl_c: tokio::signal::windows::CtrlC,
     ctrl_break: tokio::signal::windows::CtrlBreak,
@@ -49,7 +48,6 @@ struct ConsoleEvents {
 }
 
 impl ConsoleEvents {
-    /// Resolves on the next console event, naming it.
     async fn next(&mut self) -> &'static str {
         std::future::poll_fn(|cx| {
             use std::task::Poll;

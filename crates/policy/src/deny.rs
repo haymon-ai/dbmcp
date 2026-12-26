@@ -15,11 +15,8 @@ use crate::relation::RelationRef;
 
 /// How a deny entry matches a relation name.
 enum Name {
-    /// Every relation in the schema.
     Any,
-    /// Exactly this name.
     Is(&'static str),
-    /// Names starting with this prefix.
     Prefix(&'static str),
 }
 
@@ -82,10 +79,6 @@ const SQLITE: &[&str] = &[
 ];
 
 /// Rejects the first missing name whose reading the deny tables name.
-///
-/// # Errors
-///
-/// Returns [`Rejection::DeniedRelation`] with the name as written.
 pub(crate) fn names(dialect: Dialect, names: &[(WrittenName, RelationRef)]) -> Result<(), Rejection> {
     let Some((name, _)) = names
         .iter()
@@ -104,12 +97,6 @@ pub(crate) fn names(dialect: Dialect, names: &[(WrittenName, RelationRef)]) -> R
 /// Every `SQLite` virtual table is denied. Every `PostgreSQL` `SHOW` reads
 /// a setting; `MySQL` and `MariaDB` allow the listed [`Show`] forms that
 /// neither replay values nor follow row data.
-///
-/// # Errors
-///
-/// Returns [`Rejection::DeniedRelation`] with the relation as `schema.name`,
-/// [`Rejection::DeniedColumn`] with the column as `schema.table.column`,
-/// [`Rejection::SessionVariables`], or [`Rejection::DeniedStatement`].
 pub(crate) fn lineage(dialect: Dialect, lineage: &Lineage) -> Result<(), Rejection> {
     if let Some(relation) = lineage.relations.iter().find(|relation| {
         (dialect == Dialect::Sqlite && relation.kind == RelationKind::Virtual)
@@ -151,7 +138,6 @@ pub(crate) fn lineage(dialect: Dialect, lineage: &Lineage) -> Result<(), Rejecti
     }
 }
 
-/// Reports whether `source` is one of the [`TABLE_SIZE_COLUMNS`].
 fn denied_column(source: &SourceRef) -> bool {
     source.relation.schema.eq_ignore_ascii_case("information_schema")
         && ["tables", "partitions"]

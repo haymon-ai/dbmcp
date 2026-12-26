@@ -1,16 +1,14 @@
 //! Context-aware confidence boost engine.
 //!
-//! Lifts a [`crate::RecognizerResult`] score when one of its source
-//! recognizer's context keywords sits in the prefix / suffix word window
-//! around the match, or in an external context list supplied by the
-//! integration layer (e.g. the redactor's JSON key path split into
-//! folded words), plus [`ContextSettings::cue_factor`] when one of the
-//! recognizer's country cues is there too; a cue alone lifts nothing, but a
-//! cue and one of its weak words together count as a keyword. Word boundaries come from `words`'s Unicode
-//! `\w+`-style scan; a keyword matches a window word whole or split at `_`
-//! and camelCase, as a key is (`nhs_number` supports `nhs`). Words are
-//! lowercased and accents on Latin letters dropped, so `Straße` matches
-//! `strasse`. No lemmatisation step.
+//! Lifts a [`crate::RecognizerResult`] score when one of its recognizer's
+//! context keywords sits in the word window around the match, or in the
+//! external context (the redactor's key path), plus
+//! [`ContextSettings::cue_factor`] when one of the recognizer's country cues
+//! is there too; a cue alone lifts nothing, but a cue and one of its weak
+//! words together count as a keyword. A keyword matches a window word whole
+//! or split at `_` and camelCase, as a key is (`nhs_number` supports `nhs`).
+//! Words are lowercased and accents on Latin letters dropped, so `Straße`
+//! matches `strasse`. No lemmatisation step.
 
 use std::borrow::Cow;
 
@@ -21,9 +19,7 @@ use crate::words::{fold, is_word_char, push_key_words, words};
 
 /// Per-call tuning for the boost pass.
 ///
-/// Constructed via [`Default::default`] — values are not user-tunable today.
-/// `similarity_factor=0.35`, `cue_factor=0.02`, `min_score_with_context=0.4`,
-/// `prefix_words=5`, `suffix_words=0`. Keyword comparison is whole-word (case-insensitive).
+/// No setting reaches these values: use [`Default::default`].
 #[derive(Debug, Clone)]
 pub struct ContextSettings {
     /// Score increment applied on a successful keyword match.
@@ -55,12 +51,10 @@ const CUE_CAP: f32 = 0.99;
 
 /// Apply the context boost pass to `results`, returning the kept results.
 ///
-/// All `results` MUST originate from `recognizer` — the caller pairs each
-/// per-recognizer batch with its producer. `external_context` is a slice
-/// of already-folded word tokens supplied by the integration layer
-/// (e.g. the redactor's JSON key path). A result whose pattern
-/// [requires context](crate::Pattern::requiring_context) is dropped when no
-/// keyword supports it, whatever its score.
+/// All `results` MUST originate from `recognizer`, and `external_context` must
+/// be folded. A result whose pattern
+/// [requires context](crate::pattern::Pattern::requiring_context) is dropped
+/// when no keyword supports it, whatever its score.
 #[must_use]
 pub(crate) fn apply_context_boost(
     text: &str,
@@ -107,7 +101,6 @@ pub(crate) fn apply_context_boost(
         .collect()
 }
 
-/// Lifts `result` for the keyword `hit`, by `cue` more when `hit` is a country cue.
 fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, settings: &ContextSettings) {
     let mut boosted = boost_score(
         result.score,
@@ -132,8 +125,7 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let safe_start = safe_left_boundary(text, start);
     let safe_end = safe_right_boundary(text, end);
 
-    // Prefix: walk backward from `start` taking up to `prefix + 1` words.
-    // The extra slot accommodates concatenated forms (FR-019).
+    // One word more than `prefix`: a keyword may be glued to the match (`card4012`).
     let take = usize::from(prefix).saturating_add(1);
     let mut tokens: Vec<&str> = words(&text[..safe_start]).rev().take(take).collect();
     tokens.reverse();
@@ -143,9 +135,8 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
         folded.drain(..=i);
     }
 
-    // Slack-slot reaches into the leading characters of the match itself
-    // (covers concatenated forms like "card4012..."): include the first
-    // word of the match's own text, whole only, so its fragments are no keywords.
+    // The first word of the match's own text counts too, whole only, so its
+    // fragments are no keywords.
     let slack = words(&text[safe_start..safe_end]).next();
     let suffix_words: Vec<&str> = words(&text[safe_end..]).take(usize::from(suffix)).collect();
 
@@ -175,8 +166,7 @@ fn safe_right_boundary(text: &str, end: usize) -> usize {
 }
 
 fn find_supportive_keyword(lists: &[&[String]], keywords: &[&'static str]) -> Option<&'static str> {
-    // Every list is already folded; recognizer keywords are
-    // pre-folded (debug_asserted by `with_context`).
+    // Both sides are already folded; `with_context` debug_asserts the keywords.
     keywords
         .iter()
         .copied()
@@ -191,7 +181,6 @@ fn in_row(list: &[String], keyword: &str) -> bool {
 }
 
 fn boost_score(current: Score, factor: Score, floor: Score) -> Score {
-    // current, factor, floor are all in [0, 1] → sum is non-negative; clamp the top.
     let raw = current.as_f32() + factor.as_f32();
     let clamped = raw.max(floor.as_f32()).min(MAX_SCORE.as_f32());
     Score::new(clamped).expect("clamp guarantees [0, 1]")
@@ -377,7 +366,6 @@ mod tests {
         let rec = dummy_recognizer("R", &["phone"]);
         let text = "my phone 415";
         let out = apply_context_boost(text, vec![result(0.1, "R", 9, 12)], &rec, &[], &default_settings());
-        // 0.1 + 0.35 = 0.45, floor 0.4 → 0.45.
         assert!(out[0].score.as_f32() >= 0.4);
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
     }
@@ -400,7 +388,6 @@ mod tests {
 
     #[test]
     fn whole_word_excludes_substring() {
-        // "discard" must NOT satisfy the "card" keyword — whole-word only.
         let rec = dummy_recognizer("R", &["card"]);
         let text = "discard 4012";
         let out = apply_context_boost(text, vec![result(0.1, "R", 8, 12)], &rec, &[], &default_settings());
@@ -427,25 +414,21 @@ mod tests {
         let rec = dummy_recognizer("R", &["phone"]);
         let text = "415 555 0142";
         let out = apply_context_boost(text, vec![result(0.1, "R", 0, 3)], &rec, &[], &default_settings());
-        // No preceding context → no boost.
         assert!(out[0].explanation.supportive_keyword.is_none());
     }
 
     #[test]
     fn concatenated_form_resolved_via_slack_slot() {
         let rec = dummy_recognizer("R", &["card"]);
-        // "card4012" — match starts at digit boundary; slack slot covers
-        // the leading word of the match's own text.
         let text = "card4012";
         let out = apply_context_boost(text, vec![result(0.1, "R", 4, 8)], &rec, &[], &default_settings());
-        // Slack slot picks up the leading "card" via prefix word split.
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("card"));
     }
 
     #[test]
     fn external_context_alone_can_trigger_boost() {
         let rec = dummy_recognizer("R", &["phone"]);
-        let text = "415"; // no surrounding text
+        let text = "415";
         let external = [String::from("phone")];
         let out = apply_context_boost(text, vec![result(0.1, "R", 0, 3)], &rec, &external, &default_settings());
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
@@ -466,14 +449,13 @@ mod tests {
 
     #[test]
     fn score_never_decreases() {
-        let rec = dummy_recognizer("R", &["zzz"]); // never matches
+        let rec = dummy_recognizer("R", &["zzz"]);
         let text = "no keywords here 415";
         let out = apply_context_boost(text, vec![result(0.3, "R", 17, 20)], &rec, &[], &default_settings());
         assert_eq!(out[0].score, Score::from_static(0.3));
         assert!(out[0].explanation.supportive_keyword.is_none());
     }
 
-    /// A result whose pattern requires context.
     fn gated(score: f32, start: usize, end: usize) -> RecognizerResult {
         let mut r = result(score, "R", start, end);
         r.explanation.requires_context = true;

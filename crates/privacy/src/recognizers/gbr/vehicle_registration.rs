@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK vehicle registration.
 const CONTEXT: &[&str] = &[
     "vehicle",
     "registration",
@@ -20,14 +19,9 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `VEHICLE_REGISTRATION_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn vehicle_registration_gbr() -> Recognizer {
     // Current-format age IDs are March (02-29) or September (51-79).
-    // Encoded directly into the regex so the recognizer stays regex-only.
     let patterns = vec![
         Pattern::new(
             "UK Vehicle Registration (current)",

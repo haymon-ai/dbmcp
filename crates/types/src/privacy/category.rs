@@ -1,8 +1,4 @@
 //! Top-level category tag attached to every recognizer.
-//!
-//! Categories partition the catalog so consumers can request a tailored
-//! recognizer subset (`Category::Financial`, `Category::Government`, …) without
-//! enumerating every entity type.
 
 /// Closed set of PII categories tagging every built-in recognizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,7 +31,7 @@ impl Category {
         Category::Crypto,
     ];
 
-    /// Stable kebab-case identifier used as wire format on CLI / env / config.
+    /// Returns the setting value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

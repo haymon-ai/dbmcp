@@ -6,10 +6,8 @@
 //! match together with a weak context word (`Recognizer::with_weak_context`).
 //! A cue that names the entity itself (`checking`, `hmpo`) is a context word as well.
 
-/// Generic context words of the `PASSPORT` family.
 pub(crate) const PASSPORT_CONTEXT: &[&str] = &["passport", "travel", "document", "hmpo"];
 
-/// Generic context words of the `BANK_ACCOUNT` family.
 pub(crate) const BANK_ACCOUNT_CONTEXT: &[&str] = &[
     "bank account",
     "account number",
@@ -24,5 +22,5 @@ pub(crate) const BANK_ACCOUNT_CONTEXT: &[&str] = &[
     "building society",
 ];
 
-/// Weak context words of the `BANK_ACCOUNT` family: too common to support a match without a country cue.
+/// Too common to support a match without a country cue.
 pub(crate) const BANK_ACCOUNT_WEAK_CONTEXT: &[&str] = &["account"];

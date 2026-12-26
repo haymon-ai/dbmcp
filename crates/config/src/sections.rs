@@ -1,10 +1,6 @@
 //! Root config sections a caller owns, beside the dbmcp settings.
 //!
-//! A [`Configuration`] derives its schema [`fragment`]. [`load_with`] checks
-//! the sections with the dbmcp schema, merges them over every config file
-//! like dbmcp settings, and returns [`Sections`] for each owner to
-//! [`Sections::take`]. YAML only; `${}` yields text, so only string fields
-//! interpolate.
+//! YAML only; `${}` yields text, so only string fields interpolate.
 
 use std::collections::BTreeSet;
 

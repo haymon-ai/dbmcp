@@ -104,7 +104,6 @@ impl<'a> Call<'a> {
     }
 }
 
-/// Ignores every call.
 impl CallObserver for () {
     fn on_call(&self, _: &CallRecord<'_>) {}
 }
@@ -120,17 +119,15 @@ pub struct CallRecord<'a> {
     /// The id of the source the call was routed to.
     pub source: &'a str,
     pub tool: &'static str,
-    /// The HTTP request's extensions, where a layer around `/mcp` puts who is
-    /// calling; empty over stdio.
+    /// As [`Call::caller`].
     pub caller: &'a http::Extensions,
     /// What the guards decided, [`Decision::Unguarded`] without any; `None`
     /// when the call ended before they decided.
     pub verdict: Option<Decision>,
     pub outcome: Outcome,
-    /// The request's `_meta` client name, else the peer's `initialize` one;
-    /// stateless HTTP reports rmcp's own name.
+    /// As [`Call::client`].
     pub client: Option<&'a str>,
-    /// The call's protocol revision, when real and in rmcp's known versions.
+    /// As [`Call::protocol`].
     pub protocol: Option<&'static str>,
     /// The column-rule gate the tool error names; unchecked.
     pub gate: Option<&'a str>,

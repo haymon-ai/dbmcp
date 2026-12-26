@@ -160,7 +160,6 @@ impl Show {
         }
     }
 
-    /// Classifies the first `SHOW` in `tokens`, as [`Show::classify`] does.
     pub(crate) fn of(tokens: &[Token]) -> Self {
         let words = keywords(tokens);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -250,7 +249,6 @@ fn after_show(tokens: &[Token]) -> impl Iterator<Item = &Token> {
         .skip(1)
 }
 
-/// Returns an unquoted word's text.
 fn unquoted(token: &Token) -> Option<&str> {
     match token {
         Token::Word(word) if word.quote_style.is_none() => Some(&word.value),

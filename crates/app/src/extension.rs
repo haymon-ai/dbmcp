@@ -196,7 +196,6 @@ pub(crate) trait Plugged: Debug + Send + Sync {
 
     fn name(&self) -> &'static str;
 
-    /// Prepares the extension's sections; see [`Extension::reconfigure`].
     fn reconfigure<'a>(
         &'a self,
         sections: &'a Sections,

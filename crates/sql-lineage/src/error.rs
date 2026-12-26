@@ -6,8 +6,6 @@ use crate::catalog::WrittenName;
 
 /// Failure raised while analyzing column lineage from SQL.
 ///
-/// Analysis is fail-closed: any name, column, or construct that cannot be
-/// bound to a concrete source aborts the whole analysis.
 /// [`LineageError::Missing`] is not a failure but the catalog-loop signal.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LineageError {
@@ -23,7 +21,7 @@ pub enum LineageError {
     #[error("multi-statement SQL is not supported")]
     MultiStatement,
 
-    /// A relation the catalog marks as absent.
+    /// A relation the catalog marks as absent or vacant, or a write target no relation answers to.
     #[error("unknown relation `{name}`")]
     UnknownRelation {
         /// The relation name as written.

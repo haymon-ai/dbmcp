@@ -1,9 +1,7 @@
 //! German lifetime physician number (Lebenslange Arztnummer / LANR) checksum validator (KBV spec).
 //!
-//! Nine digits total. Weights `[4, 9, 4, 9, 4, 9]` are applied to the first
-//! six digits; the seventh digit must equal `(10 - sum mod 10) mod 10`.
-//! Digits 8 and 9 encode the medical specialty and are not part of the
-//! checksum.
+//! The seventh of nine digits checks the first six. Digits 8 and 9 encode the
+//! medical specialty and are not part of the checksum.
 
 use super::prelude::*;
 

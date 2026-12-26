@@ -220,10 +220,6 @@ const SQLITE_COLUMNS: [&str; 4] = ["id", "parent", "notused", "detail"];
 /// Prunes an `EXPLAIN` result to the dialect's value-free plan keys.
 ///
 /// `SQLite` rows only have their shape checked.
-///
-/// # Errors
-///
-/// Returns [`RedactionError::Internal`] when the result's outer shape is not the dialect's.
 pub(crate) fn prune(dialect: Dialect, names: &[String], rows: &mut [Vec<Value>]) -> Result<(), RedactionError> {
     match dialect {
         Dialect::Mysql => mysql(MYSQL, names, rows),
@@ -295,7 +291,6 @@ fn walk(value: &mut Value, keys: &[&str]) {
     }
 }
 
-/// The refusal for a result whose outer shape is not the dialect's.
 fn unexpected() -> RedactionError {
     RedactionError::Internal("column policy: EXPLAIN plan has an unexpected shape".into())
 }
@@ -306,7 +301,6 @@ mod tests {
 
     use super::*;
 
-    /// Prunes one `MySQL`-family cell holding `plan` as text and returns the parsed result.
     fn pruned_text(dialect: Dialect, plan: &Value) -> Value {
         let mut rows = vec![vec![Value::String(plan.to_string())]];
         prune(dialect, &["EXPLAIN".into()], &mut rows).expect("pruned");
@@ -364,7 +358,6 @@ mod tests {
         );
     }
 
-    /// Asserts that pruning `rows` named `names` on `dialect` fails on its shape.
     fn refused(dialect: Dialect, names: &[&str], mut rows: Vec<Vec<Value>>) {
         let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
         match prune(dialect, &names, &mut rows) {

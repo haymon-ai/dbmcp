@@ -1,7 +1,6 @@
 //! Functional tests for `MySQL`/`MariaDB`.
 //!
-//! Tests exercise the source methods directly, which is the same code
-//! path the per-tool ZSTs delegate to.
+//! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
 //!
 //! ```bash
 //! ./tests/run.sh --filter mariadb    # MariaDB
@@ -50,7 +49,6 @@ fn database_backend() -> database::Backend {
     }
 }
 
-/// Reads the server's release line from `VERSION()`.
 async fn server_version() -> Line {
     let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .read(
@@ -133,7 +131,6 @@ async fn assert_statement_gone(marker: &str) {
     }
 }
 
-/// Reads the session statement timeout variable for the backend under test.
 async fn session_timeout(source: &MysqlSource) -> f64 {
     let variable = match database_backend() {
         database::Backend::Mariadb => "max_statement_time",
@@ -156,7 +153,6 @@ async fn session_timeout(source: &MysqlSource) -> f64 {
         .unwrap_or_else(|| panic!("unexpected {variable} value: {value}"))
 }
 
-/// Returns a size-1 pool config with the given query timeout.
 fn single_connection_config(query_timeout: u64) -> database::Config {
     database::Config {
         query_timeout,
@@ -166,7 +162,6 @@ fn single_connection_config(query_timeout: u64) -> database::Config {
     }
 }
 
-/// Builds a size-1 pool source with the given query timeout.
 fn single_connection_source(query_timeout: u64) -> MysqlSource {
     source_with(&single_connection_config(query_timeout))
 }
@@ -205,7 +200,6 @@ async fn test_write_query_insert_and_verify() {
         .await
         .unwrap();
 
-    // Verify the row was inserted
     let rows = source
         .read(
             ReadRequest {
@@ -220,7 +214,6 @@ async fn test_write_query_insert_and_verify() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["name"], "WriteTest");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -236,7 +229,6 @@ async fn test_write_query_insert_and_verify() {
 async fn test_write_query_update() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    // Insert a row
     source
         .write(
             WriteRequest {
@@ -247,7 +239,6 @@ async fn test_write_query_update() {
         .await
         .unwrap();
 
-    // Update it
     source
         .write(
             WriteRequest {
@@ -258,7 +249,6 @@ async fn test_write_query_update() {
         .await
         .unwrap();
 
-    // Verify
     let rows = source
         .read(
             ReadRequest {
@@ -272,7 +262,6 @@ async fn test_write_query_update() {
     let arr = &rows.rows;
     assert_eq!(arr[0]["name"], "After");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -378,7 +367,6 @@ async fn test_executes_sql() {
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
 }
 
-/// Asserts that `read`, `explain`, and `write` refuse `query` as unreadable.
 async fn assert_nul_refused(source: &MysqlSource, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
     let error = source
@@ -1185,7 +1173,6 @@ async fn test_write_query_cross_database() {
     let arr = &rows.rows;
     assert!(!arr.is_empty(), "Cross-database write should persist");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -1200,7 +1187,6 @@ async fn test_write_query_cross_database() {
 #[tokio::test]
 async fn test_read_query_null_values() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    // posts.body can be NULL, and published defaults to 0
 
     let response = source
         .read(
@@ -1214,7 +1200,6 @@ async fn test_read_query_null_values() {
         .unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
-    // body should be present (even if not null in seed data, the column exists)
     assert!(rows[0].get("body").is_some(), "body column should be present");
 }
 
@@ -1864,8 +1849,6 @@ async fn test_read_query_pagination_preserves_inner_limit() {
 
 #[tokio::test]
 async fn test_read_query_non_select_show_tables_single_page() {
-    // SHOW TABLES is NonSelect; cursor must be ignored (no error, no nextCursor,
-    // response identical to the no-cursor call) and all rows returned.
     use dbmcp_source::listing::Cursor;
     let source = source(false, true, 2);
 
@@ -1898,18 +1881,7 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // SHOW TABLES in `app` returns 25 seeded base tables (users, posts, tags,
-    // post_tags, temporal, binary_samples, posts_audit, events_by_year,
-    // numeric_samples, audit, orders, policy_hashed, policy_hashed_copy,
-    // policy_hashed_default, policy_hashed_generated, policy_hashed_on_update,
-    // policy_cascade_parent, policy_cascade_child, policy_hashed_trigger,
-    // policy_masked, policy_masked_copy, policy_json, policy_ruled_id,
-    // policy_ruled_id_copy, policy_unruled_id) plus
-    // 10 seeded views (active_users, active_users_v2, active_orders,
-    // active_users_with_check_cascaded, active_users_with_check_local,
-    // archived_users, archived_users_invoker, user_metrics_cte,
-    // published_posts, users_with_ssn); MySQL's SHOW TABLES lists both. Must
-    // not be paginated even with page_size=2.
+    // 25 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
     let rows = &without_cursor.rows;
     assert_eq!(
         rows.len(),
@@ -1936,8 +1908,7 @@ async fn test_read_query_non_select_describe_users_single_page() {
         .expect("DESCRIBE users should succeed");
 
     assert!(response.next_cursor.is_none(), "DESCRIBE must not paginate");
-    // users has 4 columns (id, name, email, created_at); DESCRIBE must not be
-    // capped by page_size=2.
+    // `users` has more columns than one page holds.
     let rows = &response.rows;
     assert!(
         rows.len() >= 4,
@@ -1948,7 +1919,6 @@ async fn test_read_query_non_select_describe_users_single_page() {
 
 #[tokio::test]
 async fn test_read_query_returns_non_null_temporal_columns() {
-    // Feature 038: MySQL temporal columns must round-trip as ISO 8601 strings.
     // TIMESTAMP is stored in UTC, so it carries a Z like PostgreSQL's
     // TIMESTAMPTZ; DATE, TIME, and DATETIME are naive (no offset).
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -2394,9 +2364,7 @@ async fn test_list_triggers_search_no_match_returns_empty() {
 
 #[tokio::test]
 async fn test_list_triggers_search_supports_wildcard_semantics() {
-    // Mirrors the `listTables` contract: LIKE wildcards (`%`, `_`) are exposed
-    // as pattern semantics. `%audit%` and the implicit `%term%` produce the
-    // same match set.
+    // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let plain = source
         .objects(
@@ -2492,10 +2460,8 @@ async fn test_list_triggers_search_paginates_filtered_results() {
 
 #[tokio::test]
 async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() {
-    // The database value is parameter-bound to `TRIGGER_SCHEMA = ?` and never
-    // interpolated into SQL. SQL meta-characters (`;`, `'`, `"`, `` ` ``)
-    // therefore reach the engine as literal schema names and produce empty
-    // results. This test pins the parameter-binding path against injection.
+    // The database value is bound (`TRIGGER_SCHEMA = ?`), so SQL metacharacters
+    // only name a schema that does not exist.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     for bound in ["shop;DROP", "shop'", "shop\"", "shop`"] {
         let result = source
@@ -2604,7 +2570,6 @@ async fn test_list_triggers_detailed_definition_uses_canonical_definer_form() {
         .and_then(Value::as_str)
         .expect("definition string");
 
-    // Canonical form: starts with `CREATE DEFINER=` followed by backtick-quoted user/host.
     assert!(
         definition.starts_with("CREATE DEFINER=`"),
         "expected canonical DEFINER form, got: {definition:?}"
@@ -2617,7 +2582,6 @@ async fn test_list_triggers_detailed_definition_uses_canonical_definer_form() {
         definition.contains(" TRIGGER `posts_audit_after_insert`"),
         "expected backtick-quoted trigger name, got: {definition:?}"
     );
-    // Must not be the legacy single-quoted form.
     assert!(
         !definition.starts_with("CREATE DEFINER='"),
         "legacy single-quoted DEFINER form leaked: {definition:?}"
@@ -2626,16 +2590,10 @@ async fn test_list_triggers_detailed_definition_uses_canonical_definer_form() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_definition_matches_canonical_create_trigger() {
-    // Asserts the structural shape of the reconstructed `definition` against
-    // a known fixture — every component (DEFINER, TRIGGER name, timing/event,
-    // ON table, FOR EACH ROW, body) is present in the expected order.
-    //
-    // Note: full byte-identity with `SHOW CREATE TRIGGER` is **not** asserted
-    // here because MySQL 9 and MariaDB 12 disagree on the engine-emitted
-    // form (MariaDB qualifies trigger and table names with the schema and
-    // adds whitespace before `FOR EACH ROW`; MySQL emits the unqualified
-    // single-line form). The reconstruction matches MySQL's canonical form;
-    // both engines accept it as a valid `CREATE TRIGGER` body.
+    // Not compared byte for byte with `SHOW CREATE TRIGGER`: MariaDB 12 qualifies
+    // trigger and table names with the schema and adds whitespace before
+    // `FOR EACH ROW`, MySQL 9 does neither. The definition follows MySQL's form,
+    // which both engines accept.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -2745,9 +2703,7 @@ async fn test_list_triggers_detailed_session_context_fields_are_populated() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
-    // The seeded `users_audit_after_insert` carries a multi-statement body
-    // containing a literal newline and a single-quote — covers spec Edge Case
-    // "trigger body contains literal newlines or quote characters".
+    // The seeded body holds a string literal with a newline in it.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -2769,9 +2725,8 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
         .and_then(Value::as_str)
         .expect("definition string");
 
-    // Engine divergence: MySQL 9 stores `ACTION_STATEMENT` with the literal
-    // newline; MariaDB 12 stores it as the escape sequence `\n`. Both forms
-    // are valid round-trips of the seeded body. Accept either presentation.
+    // MySQL 9 stores the newline in `ACTION_STATEMENT` as is; MariaDB 12 stores
+    // the escape sequence `\n`.
     let has_real_newline = definition.contains("a note\nspans two lines");
     let has_escape = definition.contains("a note\\nspans two lines");
     assert!(
@@ -2807,7 +2762,6 @@ async fn test_list_triggers_detailed_search_narrows_payload() {
             "non-matching trigger {name:?} appeared in audit-filtered detailed payload"
         );
     }
-    // Non-audit triggers must NOT appear.
     for forbidden in ["users_before_insert", "posts_before_update", "posts_after_insert"] {
         assert!(
             !objects.contains_key(forbidden),
@@ -2870,12 +2824,8 @@ async fn test_list_triggers_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_triggers_detailed_sort_is_deterministic() {
-    // MySQL/MariaDB enforce per-schema trigger-name uniqueness via the
-    // `(TRIGGER_SCHEMA, TRIGGER_NAME)` primary key on
-    // `information_schema.TRIGGERS`, so `ORDER BY TRIGGER_NAME` alone is a
-    // total order for a single-schema listing. This test asserts
-    // deterministic name-ordering across consecutive calls (cursor stability
-    // depends on it).
+    // Trigger names are unique per schema, so `ORDER BY TRIGGER_NAME` is a total
+    // order. Cursors depend on it.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let mut calls = Vec::new();
     for _ in 0..3 {
@@ -2907,9 +2857,6 @@ async fn test_list_triggers_detailed_sort_is_deterministic() {
 
 #[tokio::test]
 async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
-    // Cross-tool regression: the list_tables `triggers_info` CTE was migrated
-    // from `QUOTE(tr.DEFINER)` to canonical `DEFINER=`<user>`@`<host>`` form
-    // as part of Clarification Q1. Verify here so a future revert is caught.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -3053,7 +3000,7 @@ async fn test_list_routines_empty_for_empty_database() {
     );
 }
 
-// ----- listTables enrichment (spec 047) -----
+// ----- Tables: search and detailed mode -----
 
 async fn brief_tables(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -3117,15 +3064,15 @@ async fn list_tables_brief_search_is_case_insensitive() {
 #[tokio::test]
 async fn list_tables_brief_search_wildcards() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // `_` matches any single char — `post_` would match "posts" (s) and "posts_audit" up to underscore? actually
-    // LIKE 'post_' matches exactly 5 chars starting with "post". Use CONCAT('%', ?, '%') so 'post_' embeds.
+    // The search is wrapped in `%…%`, so `post_` matches any name with one more
+    // character after `post`.
     let underscore = brief_tables(&source, Some("post_")).await;
     assert!(
         underscore.iter().any(|n| n == "post_tags" || n == "posts_audit"),
         "underscore wildcard should match `post_tags` or `posts_audit`: {underscore:?}",
     );
 
-    // Literal `%` is *not* escaped — passing '%post%' is the same as 'post' wrapped in CONCAT.
+    // `%` is not escaped, so `%post%` matches what `post` does.
     let pct = brief_tables(&source, Some("%post%")).await;
     assert!(
         pct.iter().any(|n| n == "posts"),
@@ -3166,9 +3113,9 @@ async fn list_tables_brief_pagination_under_search() {
         collected.contains(&"posts".to_string()) && collected.contains(&"post_tags".to_string()),
         "paged search must yield expected matches: {collected:?}",
     );
-    // Order is server-determined (collation: utf8mb4_general_ci on MariaDB
-    // sorts `_` after letters; binary collation sorts it before). Just check
-    // the collected sequence has no duplicates and matches the engine's sort.
+    // The order depends on the server's collation (utf8mb4_general_ci on MariaDB
+    // sorts `_` after letters, a binary collation before), so only duplicates are
+    // checked.
     let mut dedup = collected.clone();
     dedup.sort();
     dedup.dedup();
@@ -3388,9 +3335,8 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 
 #[tokio::test]
 async fn list_tables_detailed_excludes_system_schemas_passes_through_validation() {
-    // The active-database identifier reaches the SQL via per-backend quoting;
-    // `information_schema` is a normal name and the call succeeds, returning
-    // whatever metadata that schema's TABLE rows expose. Regression pin.
+    // `information_schema` is an ordinary database name here: the call succeeds.
+    // It holds system views, not base tables, so the list may be empty.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -3446,7 +3392,7 @@ async fn list_tables_detailed_empty_page_is_empty_object() {
     );
 }
 
-// ----- listFunctions enrichment (spec 058) -----
+// ----- Functions: search and detailed mode -----
 
 #[tokio::test]
 async fn test_list_functions_search_filter_returns_only_matches() {
@@ -3639,9 +3585,7 @@ async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
         .expect("list_functions");
 
     let objects = response.objects.as_detailed().expect("detailed mode");
-    // Search "calc_order_total" matches both `calc_order_total` and
-    // `recalc_order_total_v2` because the latter contains the former as a
-    // substring. Field-shape assertions only need the calc_order_total entry.
+    // The search also matches `recalc_order_total_v2`.
     let entry = objects.get("calc_order_total").expect("calc_order_total key present");
 
     let obj = entry.as_object().expect("entry is object");
@@ -3726,7 +3670,6 @@ async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
         !definition.starts_with("CREATE DEFINER='"),
         "legacy single-quoted DEFINER form leaked: {definition:?}"
     );
-    // Reconstructed text must include the declared characteristics in keyword form.
     for needle in [
         " RETURNS decimal(12,2)",
         " DETERMINISTIC",
@@ -3745,7 +3688,6 @@ async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
 async fn test_list_functions_detailed_two_field_safety_split() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    // recalc_order_total_v2 — NOT DETERMINISTIC + MODIFIES SQL DATA + DEFINER security.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3772,7 +3714,6 @@ async fn test_list_functions_detailed_two_field_safety_split() {
     );
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("DEFINER"));
 
-    // current_pricing_version — NO_SQL.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3796,7 +3737,7 @@ async fn test_list_functions_detailed_two_field_safety_split() {
     assert_eq!(entry.get("sqlDataAccess").and_then(Value::as_str), Some("NO_SQL"));
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("INVOKER"));
 
-    // double_it — CONTAINS_SQL (default for declarations without an access clause).
+    // `CONTAINS SQL` is the default for a declaration without an access clause.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3823,7 +3764,6 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    // Multi-parameter function — `arguments` follows ORDINAL_POSITION ASC.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3847,8 +3787,7 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
         .get("arguments")
         .and_then(Value::as_str)
         .expect("arguments string");
-    // Engine casing of identifier names varies (MySQL preserves declaration case;
-    // MariaDB lowercases). Compare case-insensitively.
+    // MySQL keeps the declared case of parameter names; MariaDB lowercases them.
     let lower = arguments.to_lowercase();
     assert!(
         lower.contains("order_id") && lower.contains("exclude_title"),
@@ -3858,7 +3797,6 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
         lower.contains("int") && lower.contains("varchar"),
         "expected both DTD types in arguments, got {arguments:?}"
     );
-    // ORDINAL_POSITION ASC: order_id (pos 1) appears before exclude_title (pos 2).
     let order_id_pos = lower.find("order_id").expect("order_id present");
     let exclude_pos = lower.find("exclude_title").expect("exclude_title present");
     assert!(
@@ -3866,7 +3804,6 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
         "arguments must be ordered by ORDINAL_POSITION; got {arguments:?}"
     );
 
-    // Zero-parameter function — `arguments` is empty string, not null.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3898,7 +3835,6 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
 async fn test_list_functions_detailed_description_null_coercion() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    // Function with no COMMENT — description must be JSON null (NOT empty string).
     let resp = source
         .objects(
             ObjectsRequest {
@@ -3924,7 +3860,6 @@ async fn test_list_functions_detailed_description_null_coercion() {
         entry.get("description")
     );
 
-    // Function with a COMMENT — description carries the text.
     let resp = source
         .objects(
             ObjectsRequest {
@@ -4010,7 +3945,6 @@ async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
         .expect("definition string")
         .to_string();
 
-    // Body must contain the literal newline + escaped quote round-tripped.
     assert!(
         definition.contains("note: contains a quote"),
         "body content missing from definition: {definition:?}"
@@ -4106,8 +4040,6 @@ async fn test_list_functions_detailed_paginates() {
 
 #[tokio::test]
 async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
-    // Procedures (existing seed: `archive_user`, `touch_post`) must not surface
-    // through listFunctions — ROUTINE_TYPE='FUNCTION' filter enforces this.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -4131,10 +4063,6 @@ async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
 
 #[tokio::test]
 async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction() {
-    // Cross-tool regression guard for the spec-053-canonical DEFINER fragment
-    // extraction performed in spec 058. Both `listTriggers` detailed mode and
-    // `listTables` (`triggers_info` CTE inside detailed mode) must continue to
-    // emit the canonical `CREATE DEFINER=`<u>`@`<h>`` form byte-identically.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let triggers = source
@@ -4199,7 +4127,7 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
     }
 }
 
-// ----- listProcedures enrichment (spec 062) -----
+// ----- Procedures: search and detailed mode -----
 
 async fn brief_procedures(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -4263,15 +4191,11 @@ async fn test_list_procedures_search_no_match_returns_empty() {
 #[tokio::test]
 async fn test_list_procedures_search_keeps_like_wildcards() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // `_` is a `LIKE` single-char wildcard — `archive_user` matches but so do
-    // any other procedure with a single char between `archive` and `user`.
-    // The seed only contains `archive_user`, so the match set is `[archive_user]`.
     let underscore = brief_procedures(&source, Some("archive_user")).await;
     assert!(
         underscore.contains(&"archive_user".to_string()),
         "underscore wildcard should match archive_user: {underscore:?}"
     );
-    // `%` matches everything — must be a superset of the unfiltered list size.
     let pct = brief_procedures(&source, Some("%")).await;
     let unfiltered = brief_procedures(&source, None).await;
     assert_eq!(pct, unfiltered, "% must match every procedure");
@@ -4303,8 +4227,7 @@ async fn test_list_procedures_search_resists_sql_meta_chars() {
 async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_procedure_objects(&source, "archive_order").await;
-    // search "archive_order" matches both `archive_order` and
-    // `archive_order_history`. Field-shape assertions only need archive_order.
+    // The search also matches `archive_order_history`.
     let entry = objects.get("archive_order").expect("archive_order key present");
 
     let obj = entry.as_object().expect("entry is object");
@@ -4525,17 +4448,14 @@ async fn test_list_procedures_detailed_round_trips_body_with_quotes_and_newlines
         .and_then(Value::as_str)
         .expect("definition");
 
-    // MySQL 9 interprets `\n` in the source as a literal newline char in
-    // ROUTINE_DEFINITION; MariaDB 12 preserves the two-byte `\n` escape
-    // sequence verbatim. Accept either form — the contract is "body content
-    // round-trips without truncation".
+    // MySQL 9 keeps the newline in ROUTINE_DEFINITION; MariaDB 12 returns the
+    // two-byte escape `\n`.
     assert!(
         definition.contains('\n') || definition.contains("\\n"),
         "expected newline (literal or escape) in body round-trip: {definition:?}"
     );
-    // MySQL 9 strips SQL-escape doubling on stored bodies (returns `'here'`);
-    // MariaDB 12 preserves the doubled form (returns `''here''`). Both
-    // contain `'here'` as a substring — assert that.
+    // MySQL 9 returns `'here'`; MariaDB 12 keeps the doubled quotes (`''here''`),
+    // which contain it.
     assert!(
         definition.contains("'here'"),
         "expected `'here'` in body round-trip: {definition:?}"
@@ -4569,9 +4489,7 @@ async fn test_list_procedures_detailed_definition_uses_canonical_definer_form() 
     );
 }
 
-// ---------------------------------------------------------------------------
-// `listViews` — search + detailed (spec 064)
-// ---------------------------------------------------------------------------
+// ----- Views: search and detailed mode -----
 
 async fn brief_views(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -4639,8 +4557,7 @@ async fn test_list_views_search_keeps_like_wildcards() {
         "wildcard `%users%` must only return `*users*`, got {pct:?}"
     );
 
-    // `_` matches a single character; `active_` followed by `%` matches every
-    // view whose name begins with `active_`.
+    // `\_` is a literal underscore.
     let underscore = brief_views(&source, Some("active\\_%")).await;
     assert!(
         !underscore.is_empty(),
@@ -4700,7 +4617,6 @@ async fn test_list_views_detailed_returns_keyed_object_with_all_fields() {
         assert!(entry.get(key).is_some(), "missing field {key}: {entry:?}");
     }
 
-    // Forbidden fields — divergence from Postgres / MySQL list_procedures.
     for forbidden in [
         "description",
         "algorithm",
@@ -4831,7 +4747,6 @@ async fn test_list_views_detailed_combined_with_search_filters_before_metadata()
             name.to_lowercase().contains("active"),
             "non-matching key returned: {name}"
         );
-        // Each entry is fully detailed.
         assert!(
             value.get("schema").is_some() && value.get("definition").is_some(),
             "entry must carry detailed fields, got {value:?}"
@@ -4899,7 +4814,7 @@ fn source_with_redaction(redact_privacy: bool) -> MysqlSource {
     )
 }
 
-/// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
+/// HMAC key for the `hash` operator, at the 32-byte minimum.
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn source_with_operator(operator: privacy::Operator) -> MysqlSource {
@@ -5074,8 +4989,6 @@ async fn read_query_applies_each_operator() {
     }
 }
 
-// Numeric columns round-trip through readQuery without silent nulls or
-// precision loss, following the value-driven JSON shape rule from data-model.md.
 #[tokio::test]
 async fn test_read_numeric_columns_round_trip() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -5156,7 +5069,6 @@ async fn test_read_numeric_columns_round_trip() {
     }
 }
 
-// Spec 092 US2 — DECIMAL aggregation preserves precision end-to-end (SC-003).
 #[tokio::test]
 async fn test_read_decimal_aggregation_exact_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -5165,13 +5077,12 @@ async fn test_read_decimal_aggregation_exact_precision() {
                 .into(), ..Default::default() }, Some("app".into()))
         .await
         .unwrap();
-    // 123.45 + 1.20 + 0.01 = 124.66 — fits in f64 → JSON number.
+    // 123.45 + 1.20 + 0.01
     assert_eq!(rows.rows[0]["total"], serde_json::json!(124.66));
 }
 
-// AVG over DECIMAL widens scale per MySQL rules (DECIMAL(M+4, D+4)).
-// Verifies the digit-gate handles the resulting higher-precision result
-// correctly and integer-valued averages still take the integer fast-path.
+// AVG over DECIMAL adds four scale digits (`26.0000`), which must not turn the
+// integer into a fraction or a string.
 #[tokio::test]
 async fn test_read_decimal_avg_preserves_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -5187,13 +5098,12 @@ async fn test_read_decimal_avg_preserves_precision() {
         )
         .await
         .unwrap();
-    // (42 + 10) / 2 = 26 — integer-valued → integer fast-path.
+    // (42 + 10) / 2
     assert_eq!(rows.rows[0]["avg_int"], serde_json::json!(26));
 }
 
-// MySQL rejects NaN/Inf for FLOAT/DOUBLE storage and produces NULL (not
-// NaN) for invalid math like 0/0. Verifies the wire shape is consistent
-// regardless of how the engine arrives at the missing value.
+// MySQL cannot store NaN or infinity in FLOAT/DOUBLE and returns NULL, not NaN,
+// for invalid math.
 #[tokio::test]
 async fn test_read_float_invalid_math_emits_null() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -5215,10 +5125,7 @@ async fn test_read_float_invalid_math_emits_null() {
     assert_eq!(rows.rows[0]["sqrt_neg"], Value::Null);
 }
 
-// FLOAT (sqlx-mysql strict-checks the column type) was previously decoded
-// as f64 and silently emitted Null for every row. Asserts the FLOAT path
-// works for negative, zero, and large magnitudes — a regression test for
-// issue #141.
+// Regression: every FLOAT value once came back as null.
 #[tokio::test]
 async fn test_read_float_column_full_range() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -6466,7 +6373,6 @@ async fn column_rules_leave_unruled_explain_plans_whole() {
     assert!(plan.to_string().contains("'x'"), "{plan}");
 }
 
-/// Parses the single `EXPLAIN` cell of a `FORMAT=JSON` plan.
 fn explain_plan(rows: &[Value]) -> Value {
     assert_eq!(rows.len(), 1, "{rows:?}");
     let text = rows[0]["EXPLAIN"].as_str().expect("EXPLAIN cell is a string");
@@ -6520,13 +6426,11 @@ async fn column_rules_redact_returning_rows() {
     }
 }
 
-/// Counts the rows of `table` whose `id` is `id`.
 async fn count_id(source: &MysqlSource, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
     ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
 }
 
-/// The token `SELECT email FROM <table> WHERE id = <id>` reads.
 async fn stored_token(source: &MysqlSource, table: &str, id: i64) -> Value {
     let query = format!("SELECT email FROM {table} WHERE id = {id}");
     ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
@@ -6567,7 +6471,6 @@ async fn column_rules_refuse_derived_copies_into_hashed_columns() {
     assert_eq!(count_id(&source, "policy_hashed_copy", 900).await, 0);
 }
 
-/// The values of `<table>.<column>`, ordered by `id`.
 async fn masked_rows(source: &MysqlSource, table: &str, column: &str) -> Vec<Value> {
     let query = format!("SELECT {column} FROM {table} ORDER BY id");
     let rows = ruled_read(source, &query).await.expect(&query);
@@ -6656,7 +6559,6 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     }
 }
 
-/// Counts the rows of `policy_cascade_parent` whose `k` is `k`.
 async fn count_parent(source: &MysqlSource, k: &str) -> Value {
     let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
     ruled_read(source, &query).await.expect(&query)[0]["n"].clone()

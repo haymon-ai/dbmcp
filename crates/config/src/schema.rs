@@ -1,14 +1,10 @@
 //! The config schema: the JSON Schema every config file is validated against.
 //!
-//! The schema is hand-written in `assets/dbmcp.schema.json` and embedded in
-//! the binary. Editors use all of it; the loader uses only its structure.
-//! [`compile`] strips the value keywords (`type`, `enum`, `minimum`,
-//! `maximum`, `minLength`, `items`, `additionalProperties`, `propertyNames`)
-//! from every setting, then checks the file's keys and
-//! the shape of the root and each section, `sources:` entries included.
-//! Setting values are checked by their [`Kind`] instead, entry ids by the loader. Errors are rendered here, value-free; `boon`'s own
-//! messages echo values and are never shown. A caller's sections
-//! ([`crate::sections`]) keep their value keywords.
+//! The schema is hand-written. Editors use all of it; the loader uses only its
+//! structure: [`compile`] strips the [`VALUE_KEYWORDS`] from every setting, as
+//! its [`Kind`] checks the value instead. A caller's sections
+//! ([`crate::sections`]) keep theirs. Errors are rendered here, value-free;
+//! `boon`'s own messages echo values and are never shown.
 //!
 //! [`Kind`]: crate::registry::Kind
 
@@ -30,7 +26,6 @@ use crate::source::Source;
 pub(crate) const URL: &str =
     "https://raw.githubusercontent.com/haymon-ai/dbmcp/master/crates/config/assets/dbmcp.schema.json";
 
-/// The schema text.
 pub(crate) const SCHEMA: &str = include_str!("../assets/dbmcp.schema.json");
 
 /// Keywords that check a setting's value; [`Kind`](crate::registry::Kind) owns these rules.
@@ -53,7 +48,7 @@ const VALUE_KEYWORDS: [&str; 8] = [
 /// Returns one error per unknown key, at the key, and per root or section
 /// that is not a mapping or null, or carries an unsupported YAML tag, at its
 /// value. Tags on settings are rejected by their [`Kind`] instead; tags in a
-/// caller's sections here. Empty when valid.
+/// caller's sections here.
 pub(crate) fn validate(root: &SpannedNode, file: &Path, schema: &Compiled) -> Vec<InputError> {
     let mut errors = Vec::new();
     if let Err(error) = schema.schemas.validate(&to_json(&root.value), schema.index) {
@@ -91,7 +86,6 @@ fn tagged(node: &SpannedNode, path: String, file: &Path, errors: &mut Vec<InputE
     }
 }
 
-/// An error at `location` in `file`.
 fn file_error(file: &Path, location: serde_saphyr::Location, path: String, reason: String) -> InputError {
     InputError {
         from: Source::File {
@@ -147,10 +141,6 @@ pub(crate) static CORE: LazyLock<Compiled> = LazyLock::new(|| compile(&Map::new(
 /// Compiles the embedded schema without its value keywords, plus `sections`.
 ///
 /// `sections` are a caller's root properties, value keywords kept.
-///
-/// # Panics
-///
-/// Panics when a section shadows a dbmcp section.
 pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
     let mut document = embedded();
     strip_values(&mut document);
@@ -166,7 +156,6 @@ pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
     }
 }
 
-/// The embedded schema, parsed.
 fn embedded() -> Value {
     serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON")
 }
@@ -225,7 +214,6 @@ pub(crate) fn to_json(node: &Node) -> Value {
     }
 }
 
-/// Walks `error` down to its leaves and records one error per leaf.
 fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, errors: &mut Vec<InputError>) {
     if !error.causes.is_empty() {
         for cause in &error.causes {
@@ -301,7 +289,6 @@ fn reason(kind: &ErrorKind<'_, '_>, value: &Node) -> String {
     }
 }
 
-/// Names the expected YAML types for a type error, leaving out `null`.
 fn expected_types(want: Types) -> String {
     let names: Vec<&str> = want
         .iter()
@@ -354,7 +341,6 @@ pub(crate) mod tests {
         embedded()
     }
 
-    /// Returns the property schema for a dotted `path`.
     pub(crate) fn property<'a>(document: &'a Value, path: &str) -> Option<&'a Value> {
         path.split('.')
             .try_fold(document, |schema, key| schema.get("properties")?.get(key))
@@ -369,7 +355,6 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// Collects the dotted path of every leaf property.
     fn leaves(schema: &Value, prefix: &str, out: &mut Vec<String>) {
         let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
             out.push(prefix.to_owned());
@@ -461,7 +446,6 @@ pub(crate) mod tests {
         assert_eq!(document()["$id"], URL);
     }
 
-    /// Collects every keyword used by the schema at any depth.
     fn keywords(schema: &Value, out: &mut HashSet<String>) {
         let Some(object) = schema.as_object() else {
             return;
@@ -719,7 +703,6 @@ pub(crate) mod tests {
         assert_eq!(keys, order, "keys keep their place");
     }
 
-    /// A fragment with one closed root section, `name`.
     fn section(name: &str) -> Value {
         serde_json::json!({ "properties": { name: {
             "type": ["object", "null"],

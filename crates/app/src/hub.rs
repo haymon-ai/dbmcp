@@ -69,7 +69,6 @@ impl Hub {
         Err(reason)
     }
 
-    /// Starts the turn of the extension with this type name.
     pub(crate) fn enter(&mut self, extension: &'static str) {
         self.extension = extension;
         self.missed = None;
@@ -83,7 +82,6 @@ impl Hub {
             .map(|(id, _)| *id)
     }
 
-    /// The type name of the extension that provided `id`.
     pub(crate) fn provider(&self, id: TypeId) -> Option<&'static str> {
         self.provided.get(&id).map(|provided| provided.by)
     }

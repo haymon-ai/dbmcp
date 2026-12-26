@@ -1,22 +1,15 @@
 //! `BANK_ACCOUNT_US` recognizer.
 //!
 //! Pure digit run of 8–17 chars; the regex on its own is too broad to be
-//! useful. Weak base score paired with context keywords: the context-aware
-//! scoring pass lifts matches whose surrounding window or owning JSON key
-//! contains a banking keyword. Matches without a nearby keyword fall below
-//! the redactor's `min_score` floor and are dropped.
+//! useful, so its low score keeps a match under the redactor's floor unless a
+//! context keyword lifts it.
 
 use crate::recognizers::families::{BANK_ACCOUNT_CONTEXT, BANK_ACCOUNT_WEAK_CONTEXT};
 use crate::recognizers::prelude::*;
 
-/// Country cues for US bank account.
 const CUES: &[&str] = &["checking", "aba", "routing"];
 
 /// Build the `BANK_ACCOUNT_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn bank_account_usa() -> Recognizer {
     let pattern = Pattern::new("US Bank Account", r"\b\d{8,17}\b", Score::from_static(0.05))

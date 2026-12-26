@@ -3,10 +3,8 @@
 //! Twelve characters: eight digits + one uppercase letter + three digits.
 //! Positions 3-4 encode the birth day (01-31 or 51-81 with the
 //! Ergänzungsmerkmal offset); positions 5-6 the birth month (01-12). The
-//! letter at position 9 is expanded to its two-digit ordinal (`A=01..Z=26`);
-//! weights `[2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1]` are applied to the twelve
-//! resulting digits; each product is Quersumme-collapsed; sum modulo 10
-//! must equal the trailing check digit.
+//! checksum counts the letter at position 9 as its two-digit ordinal
+//! (`A=01..Z=26`); the last digit is the check digit.
 
 use super::prelude::*;
 

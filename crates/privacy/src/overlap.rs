@@ -580,7 +580,6 @@ mod tests {
         assert_eq!(resolve(text, out.clone()), out, "not idempotent: {:?}", spans(input));
     }
 
-    /// All spans `start..end` with both bounds in `bounds`.
     fn extents(bounds: &[usize]) -> Vec<(usize, usize)> {
         let mut v = Vec::new();
         for (i, &s) in bounds.iter().enumerate() {

@@ -18,9 +18,7 @@ impl PostgresSource {
     /// Validates that the query is read-only and runs it in a read-only
     /// transaction, so the database rejects writes the validator misses.
     /// `SELECT` rows come back in pages ([`paginate`]); `SHOW` and `EXPLAIN`
-    /// in one. A malformed `cursor` is rejected by the serde deserializer
-    /// before this method is called, which rmcp reports as a tool result
-    /// with `isError: true`.
+    /// in one.
     ///
     /// # Errors
     ///

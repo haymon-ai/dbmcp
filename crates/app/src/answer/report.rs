@@ -1,10 +1,7 @@
 //! The startup error as an MCP client shows it.
 //!
-//! [`Report`] holds a failure's class, its problems, and the load
-//! warnings; [`Report::render`] turns them into the JSON-RPC error message
-//! the responder sends. The first line stands alone, since Claude
-//! Code shows a model only its first 200 characters. Client text is
-//! value-filtered; stderr keeps the full text.
+//! The first line stands alone, since Claude Code shows a model only its
+//! first 200 characters. Client text is value-filtered; stderr keeps the full text.
 
 use std::path::Path;
 
@@ -17,19 +14,16 @@ use crate::error::{ErrorKind, SourceError, named};
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;
 
-/// The fix hint closing every message.
 const HINT: &str = "Fix the problem above, then restart the dbmcp server in your MCP client.";
 
 /// Where a required variable's message starts in a rendered problem.
 const REQUIRED: &str = "is missing a value";
 
-/// Points to the full text a fixed reason replaces.
 const SEE_LOG: &str = "details in the server log";
 
-/// A startup failure, split for the client's message.
 #[derive(Debug)]
 pub(super) struct Report {
-    /// The failure's class, e.g. `invalid settings`.
+    /// E.g. `invalid settings`.
     pub(super) class: String,
     /// One line per problem, unfiltered.
     pub(super) problems: Vec<String>,
@@ -38,7 +32,6 @@ pub(super) struct Report {
 }
 
 impl Report {
-    /// Builds the report for a config, extension or storage failure; `None` otherwise.
     pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
         match kind {
             ErrorKind::Config(error) => Some(Self {
@@ -61,7 +54,6 @@ impl Report {
         }
     }
 
-    /// Builds the report for a failure the caller already classified.
     pub(super) fn stated(class: &str, problem: String) -> Self {
         Self {
             class: class.into(),
@@ -70,7 +62,6 @@ impl Report {
         }
     }
 
-    /// Builds the report for an SSH or privacy init failure; `None` otherwise.
     pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
         let (class, problem) = match kind {
             ErrorKind::Source(SourceError::Ssh { id, error }) => {
@@ -82,7 +73,6 @@ impl Report {
         Some(Self::stated(class, problem))
     }
 
-    /// Renders the client's message, folding `home` and its canonical path to `~`.
     pub(super) fn render(&self, home: Option<&Path>) -> String {
         // A symlinked home, or Windows' `\\?\` form, shows as its canonical path.
         let canonical = home
@@ -111,7 +101,6 @@ impl Report {
     }
 }
 
-/// Builds the standalone first line, at most [`FIRST_LINE`] characters.
 fn first_line(class: &str, problems: &[String]) -> String {
     let first = problems.first().map_or_default(String::as_str);
     let more = match problems.len() {
@@ -129,7 +118,7 @@ fn first_line(class: &str, problems: &[String]) -> String {
     format!("{head}{first}{more}")
 }
 
-/// Renders an SSH start failure, replacing russh's text with a fixed reason.
+/// Replaces russh's text with a fixed reason.
 fn ssh(error: &SshError) -> String {
     match error {
         SshError::KeyParse { path, .. } => format!("failed to parse SSH key {}; {SEE_LOG}", path.display()),

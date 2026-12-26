@@ -4,7 +4,7 @@ use crate::types::timeout_cap;
 
 /// Which tools a source registers, and what its instructions and tool texts say.
 ///
-/// Built once at startup; the tool list never changes for the life of the process.
+/// Fixed for a built source; a hotreload that changes it builds the source anew.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mode {
     /// No `write` tool.

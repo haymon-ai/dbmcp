@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for Canadian SIN.
 const CONTEXT: &[&str] = &[
     "sin",
     "sin number",
@@ -15,10 +14,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `SIN_CA` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source, score literal, or keyword set is rejected at construction.
 #[must_use]
 pub fn sin_can() -> Recognizer {
     let pattern = Pattern::new(

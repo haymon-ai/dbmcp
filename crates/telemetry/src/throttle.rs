@@ -17,13 +17,11 @@ pub(crate) struct Wake {
 }
 
 impl Wake {
-    /// Records one trigger and wakes the driver; never blocks.
     pub(crate) fn trigger(&self) {
         self.pending.store(true, Ordering::Release);
         self.notify.notify_one();
     }
 
-    /// Whether a trigger arrived since the last take.
     fn take(&self) -> bool {
         self.pending.swap(false, Ordering::AcqRel)
     }
@@ -67,7 +65,6 @@ pub(crate) async fn drive(wake: Arc<Wake>, lane: Lane, longest: Duration) {
 #[derive(Debug)]
 pub(crate) struct Throttle {
     deadline: Option<Instant>,
-    /// A trigger arrived inside the open window.
     dirty: bool,
     /// Length of the next window.
     window: Duration,
@@ -77,7 +74,6 @@ pub(crate) struct Throttle {
 }
 
 impl Throttle {
-    /// A quiet throttle whose windows grow up to `longest`.
     pub(crate) fn new(longest: Duration) -> Self {
         Self {
             deadline: None,
@@ -123,7 +119,6 @@ impl Throttle {
         false
     }
 
-    /// Opens a window at `now` for a flush starting then, and doubles the next.
     fn open(&mut self, now: Instant) {
         self.deadline = Some(now + self.window);
         self.window = (self.window * 2).min(self.longest);
@@ -190,8 +185,6 @@ mod tests {
         assert!(!throttle.trigger(start + FLUSH_WINDOW / 2));
         assert!(!throttle.trigger(start + FLUSH_WINDOW / 2));
 
-        // The first flush ran past the window: the follow-up starts at once
-        // and opens a fresh window from there.
         let late = start + FLUSH_WINDOW + FLUSH_WINDOW / 2;
         assert!(throttle.window_end(late));
         assert_eq!(throttle.deadline(), Some(late + FLUSH_WINDOW * 2));

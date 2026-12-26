@@ -47,7 +47,6 @@ fn dbmcp(home: &Path) -> Command {
     command
 }
 
-/// Spawns `command` with piped stdio and writes `input` to its stdin.
 async fn spawn(mut command: Command, input: &str) -> (Child, ChildStdin) {
     command
         .stdin(Stdio::piped())
@@ -109,7 +108,6 @@ async fn assert_skips_the_answer(command: Command) {
     assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
 }
 
-/// Returns the last reply's error message.
 fn last_message(output: &Output) -> String {
     replies(output)
         .last()
@@ -184,8 +182,6 @@ async fn rmcp_client_receives_the_error() {
     }
 }
 
-/// Pins the condition under which Codex falls back to the legacy handshake.
-///
 /// Codex probes in auto mode and restarts in legacy mode only when discover
 /// failed with `-32601`.
 #[tokio::test]

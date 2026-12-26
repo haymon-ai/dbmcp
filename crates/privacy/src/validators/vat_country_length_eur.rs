@@ -35,16 +35,9 @@ const VAT_COUNTRY_LENGTHS: &[([u8; 2], usize, usize)] = &[
     (*b"XI", 9, 12), // Northern Ireland post-Brexit
 ];
 
-/// EU / UK VAT validator: prefix, body length, digits, German check digit.
-///
-/// Format `<ISO2><alphanumeric>`. Returns [`ValidationOutcome::Valid`] only
-/// when the prefix is in the EU / UK / XI table, the body length matches
-/// the per-country window, the body contains at least one ASCII digit, and
-/// the body does not start with four letters (no VAT format does; BICs do).
-/// A `DE` body must also carry a valid ISO 7064 Mod 11, 10 check digit.
-/// All other cases return [`ValidationOutcome::Invalid`]. Unknown prefixes
-/// and digit-less bodies are rejected to avoid all-uppercase English words
-/// (e.g. `CERTIFICATE`, `INFRASTRUCTURE`) being tagged as VAT identifiers.
+/// Unknown prefixes and digit-less bodies are rejected to avoid all-uppercase
+/// English words (e.g. `CERTIFICATE`, `INFRASTRUCTURE`) being tagged as VAT
+/// identifiers; no VAT body starts with four letters, but BICs do.
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     // Candidate is the regex match: 9–14 ASCII uppercase alphanumeric bytes.
     let Some((prefix, body)) = candidate.as_bytes().split_first_chunk::<2>() else {

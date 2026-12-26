@@ -1,13 +1,8 @@
 //! Cell decoder for `PostgreSQL` rows.
 //!
-//! Maps each column's type name to a [`Cell`]; JSON shapes are owned by
-//! [`encode`](crate::cell::encode). Type names are normalized to uppercase
-//! because sqlx may return either case depending on the query context.
-//! Integer types use size-specific Rust types (`i16`, `i32`, `i64`) because
-//! sqlx enforces strict type matching for `PostgreSQL`. `TIMESTAMPTZ` is
-//! parsed from its text form, offset included, into `Cell::DateTimeUtc`. `MONEY` arrives as text (sqlx uses
-//! simple-query for parameterless statements) and is parsed locale-aware
-//! into `Cell::Decimal`, like `NUMERIC`.
+//! Type names are normalized to uppercase because sqlx may return either
+//! case depending on the query context. Integer types use size-specific Rust
+//! types (`i16`, `i32`, `i64`) because sqlx enforces strict type matching.
 
 use std::str::FromStr;
 
@@ -72,7 +67,6 @@ fn parse_pg_timestamptz_text(text: &str) -> Option<OffsetDateTime> {
         .checked_to_offset(UtcOffset::UTC)
 }
 
-/// Reads the `HH:MM:SS` fields of a time.
 fn fields(clock: &str) -> Option<[u8; 3]> {
     let mut parts = clock.split(':');
     let mut field = || u8::try_from(number(parts.next()?)?).ok();
@@ -103,10 +97,8 @@ impl DecodeCell for PgRow {
 
             "NUMERIC" => self.try_get(idx).ok().map(Cell::Decimal),
 
-            // dbmcp passes raw `&str` queries → sqlx uses Postgres' simple-query
-            // (text) protocol, where `PgMoney` errors out (binary-only). Parse the
-            // locale-formatted text form ($1,234.56, -$99.99) directly — assumes the
-            // en_US.UTF-8 lc_monetary default (`$` symbol, `.` decimal).
+            // Raw `&str` queries use Postgres' simple-query (text) protocol, where
+            // sqlx's `PgMoney` errors out (binary-only).
             "MONEY" => text_value(self, idx).and_then(parse_pg_money_text).map(Cell::Decimal),
 
             "FLOAT4" => self.try_get(idx).ok().map(Cell::Float32),
@@ -123,7 +115,6 @@ impl DecodeCell for PgRow {
 
             "TIMESTAMP" => self.try_get(idx).ok().map(Cell::DateTime),
 
-            // sqlx's text decoder fails on whole seconds and drops the offset.
             "TIMESTAMPTZ" => text_value(self, idx)
                 .and_then(parse_pg_timestamptz_text)
                 .map(Cell::DateTimeUtc),
@@ -223,9 +214,6 @@ mod tests {
 
     #[test]
     fn parses_money_with_thousand_separators() {
-        // Postgres MONEY in en_US.UTF-8 emits grouping commas in output:
-        // `$1,234,567.89`. The filter drops everything but digits/`.`/`-`,
-        // so commas vanish before parsing.
         assert_eq!(parse_pg_money_text("$1,234.56"), Some(dec("1234.56")));
         assert_eq!(parse_pg_money_text("$1,234,567.89"), Some(dec("1234567.89")));
     }
@@ -237,14 +225,12 @@ mod tests {
 
     #[test]
     fn parses_negative_money_leading_minus_outside_symbol() {
-        // Default en_US.UTF-8 form: `-$99.99`.
         assert_eq!(parse_pg_money_text("-$99.99"), Some(dec("-99.99")));
     }
 
     #[test]
     fn parses_negative_money_with_minus_after_symbol() {
-        // Some locales render as `$-99.99`; filter retains `-` so the parse
-        // still produces a negative value.
+        // Some locales render `$-99.99`.
         assert_eq!(parse_pg_money_text("$-99.99"), Some(dec("-99.99")));
     }
 
@@ -262,12 +248,8 @@ mod tests {
 
     #[test]
     fn accounting_parens_misparsed_as_positive() {
-        // Documents a known limitation: locales that wrap negatives in
-        // parentheses ($99.99) lose the negative sign because the filter
-        // strips `(` and `)`. Postgres en_US.UTF-8 default does not use
-        // this form; if a deployment customises lc_monetary to one that
-        // does, the wire form will be wrong. Test pins behaviour so any
-        // future fix surfaces as an obvious diff.
+        // Known limitation: the filter strips the parentheses some `lc_monetary`
+        // locales put around negatives, so the sign is lost.
         assert_eq!(parse_pg_money_text("($99.99)"), Some(dec("99.99")));
     }
 

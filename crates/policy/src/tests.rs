@@ -21,12 +21,10 @@ use crate::{Cascade, CascadeAction, CatalogColumn, Family, LineageClass, Member,
 const DB: &str = "shop";
 const SCHEMA: &str = "public";
 
-/// Builds `shop.public.<table>`.
 fn table(name: &str) -> RelationId {
     RelationId::new(DB, SCHEMA, name)
 }
 
-/// Builds `shop.public.<table>.<column>`.
 fn col(table_name: &str, column: &str) -> SourceRef {
     SourceRef::new(table(table_name), column)
 }
@@ -48,7 +46,6 @@ fn ssn(key: &str) -> privacy::ColumnRule {
     rule(key, privacy::Operator::Mask, "US_SSN")
 }
 
-/// Builds a config holding `rules`, with global defaults.
 fn config(rules: Vec<privacy::ColumnRule>) -> privacy::Config {
     privacy::Config {
         rules: privacy::Rules::new(rules),
@@ -88,39 +85,32 @@ fn select(columns: Vec<Vec<SourceRef>>) -> Lineage {
     }
 }
 
-/// Plans `lineage` without bare names.
 fn plan_on(lineage: &Lineage, dialect: Dialect, config: &privacy::Config) -> Result<Plan, Rejection> {
     plan(lineage, dialect, config, &Names::default())
 }
 
-/// Plans `lineage` on `PostgreSQL`.
 fn pg(lineage: &Lineage, config: &privacy::Config) -> Result<Plan, Rejection> {
     plan_on(lineage, Dialect::Postgres, config)
 }
 
-/// Analyzes `sql` on `PostgreSQL` against `catalog` and plans it.
 fn pg_sql(sql: &str, catalog: &Catalog, config: &privacy::Config) -> Result<Plan, Rejection> {
     pg(&analyze(sql, Dialect::Postgres, catalog).expect(sql), config)
 }
 
-/// Plans `lineage` on `PostgreSQL` under `names`.
 fn pg_with(lineage: &Lineage, config: &privacy::Config, names: &Names) -> Result<Plan, Rejection> {
     plan(lineage, Dialect::Postgres, config, names)
 }
 
-/// The single position of a one-column plan.
 fn only(lineage: &Lineage, config: &privacy::Config) -> Position {
     let positions = positions(pg(lineage, config).expect("plan"));
     assert_eq!(positions.len(), 1);
     positions.into_iter().next().expect("one position")
 }
 
-/// The positions of `plan`, in output order.
 fn positions(plan: Plan) -> Vec<Position> {
     plan.columns.into_iter().map(|column| column.position).collect()
 }
 
-/// The masked `US_SSN` position.
 const MASKED_SSN: Position = Position::Action(privacy::Operator::Mask, privacy::Entity::UsSsn);
 
 // Rule match.
@@ -160,7 +150,7 @@ fn rule_for_another_engine_tuple_never_matches() {
     assert_eq!(positions(plan), [Position::Global]);
 }
 
-// Wildcard rules : `*` matches any run in a segment.
+// Wildcard rules: `*` matches any run in a segment.
 
 #[test]
 fn wildcard_rules_match_across_tables_and_column_suffixes() {
@@ -405,7 +395,6 @@ fn known_type_passes() {
 
 // Denied relations.
 
-/// Plans a lineage touching one relation.
 fn touching(dialect: Dialect, id: RelationId, kind: RelationKind) -> Result<Plan, Rejection> {
     let mut lineage = select(vec![vec![]]);
     lineage.relations.insert(RelationUse {
@@ -745,7 +734,6 @@ fn explain_of_unruled_relation_passes() {
     assert!(pg(&lineage, &config).is_ok());
 }
 
-/// An `EXPLAIN` in `form` of a query selecting `users.name`.
 fn explained_users(form: ExplainForm) -> Lineage {
     let mut lineage = select(vec![vec![col("users", "name")]]);
     lineage.statement = StatementKind::Explain(form, Box::new(StatementKind::Query));
@@ -816,7 +804,6 @@ fn touches_ruled_needs_a_ruled_relation() {
 
 // CREATE INDEX.
 
-/// A relations-only lineage of `statement` on `target`.
 fn ddl(statement: StatementKind, target: &str) -> Lineage {
     let mut lineage = select(vec![]);
     lineage.relations.insert(RelationUse {
@@ -855,14 +842,12 @@ fn relations_only_ddl_on_unruled_relation_plans_empty() {
 
 // References.
 
-/// A lineage selecting `users.id` and using `source` as `role`.
 fn referencing(source: SourceRef, role: Role, origin: Origin) -> Lineage {
     let mut lineage = select(vec![vec![col("users", "id")]]);
     lineage.references.insert(Reference { source, role, origin });
     lineage
 }
 
-/// Every role with its SQL wording.
 const ROLES: [(Role, &str); 5] = [
     (Role::Join, "JOIN"),
     (Role::Filter, "WHERE"),
@@ -986,7 +971,6 @@ fn hashed_emails() -> Vec<privacy::ColumnRule> {
     ]
 }
 
-/// A one-column query lineage over `sources`, reaching the output by `flow`.
 fn flowed(sources: Vec<SourceRef>, flow: Flow) -> Lineage {
     let mut lineage = select(vec![sources]);
     lineage.columns[0].flow = flow;
@@ -1106,7 +1090,6 @@ fn derived_output_without_ruled_source_stays_global() {
     );
 }
 
-/// A catalog of `shop.public` tables keyed by their bare names.
 fn tables(tables: &[(&str, &[&str])]) -> Catalog {
     let mut catalog = Catalog::new();
     for (name, columns) in tables {
@@ -1238,7 +1221,6 @@ fn conflict_message_omits_output_name() {
 
 // Shadowed create targets.
 
-/// Plans a create of `public.copy` with `names`, without rules.
 fn create(statement: StatementKind, names: &Names) -> Result<Plan, Rejection> {
     let lineage = write("copy", "x", vec![col("users", "name")], statement);
     pg_with(&lineage, &config(vec![]), names)
@@ -1608,7 +1590,6 @@ fn hashed_target() -> privacy::Config {
     ])
 }
 
-/// Plans a one-column write into `hashed.email` reaching it by `flow` from `sources`.
 fn into_hashed(
     statement: StatementKind,
     sources: Vec<SourceRef>,
@@ -1621,14 +1602,12 @@ fn into_hashed(
     pg_with(&lineage, &hashed_target(), &names)
 }
 
-/// The `Chosen` rejection of `public.hashed.email`.
 fn chosen() -> Result<Plan, Rejection> {
     Err(Rejection::Chosen {
         column: "public.hashed.email".into(),
     })
 }
 
-/// The `Computed` rejection of `public.hashed.email`.
 fn computed() -> Result<Plan, Rejection> {
     computed_at("hashed.email")
 }
@@ -1858,7 +1837,6 @@ fn hash_rules_on_a_landing_member_gate_writes_through_the_parent() {
 
 // Cascades and triggers.
 
-/// The `Trigger` rejection of `public.<relation>`.
 fn trigger(relation: &str) -> Result<Plan, Rejection> {
     Err(Rejection::Trigger {
         relation: format!("public.{relation}"),
@@ -1900,7 +1878,6 @@ fn through_parent(
     pg_with(&lineage, config, &names)
 }
 
-/// The `Computed` rejection of `public.<column>`.
 fn computed_at(column: &str) -> Result<Plan, Rejection> {
     Err(Rejection::Computed {
         column: format!("public.{column}"),
@@ -2302,7 +2279,6 @@ fn names_are_known_only_for_single_same_name_sources() {
 
 // Inheritance and partition families.
 
-/// A descendant `name` with `ancestors`.
 fn member(name: &str, partitioned: bool, ancestors: &[&str]) -> Member {
     Member {
         id: table(name),
@@ -2354,7 +2330,6 @@ fn tree() -> Names {
     }
 }
 
-/// The single position of a one-column plan under [`tree`].
 fn only_in_tree(lineage: &Lineage, config: &privacy::Config) -> Position {
     let positions = positions(pg_with(lineage, config, &tree()).expect("plan"));
     assert_eq!(positions.len(), 1);

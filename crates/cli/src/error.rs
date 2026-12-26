@@ -42,7 +42,6 @@ impl Error {
     }
 }
 
-/// Why the process environment could not be read before loading.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum EnvironmentError {
     #[error("{0} is not valid UTF-8")]
@@ -52,16 +51,12 @@ pub(crate) enum EnvironmentError {
     WorkingDir(std::io::Error),
 }
 
-/// Internal causes of an [`Error`].
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ErrorKind {
-    /// Command-line arguments could not be parsed.
-    ///
     /// clap's rendered message ends with a newline, which is trimmed here.
     #[error("{}", .0.to_string().trim_end())]
     Arguments(clap::Error),
 
-    /// The process environment could not be read before loading.
     #[error(transparent)]
     Environment(#[from] EnvironmentError),
 }

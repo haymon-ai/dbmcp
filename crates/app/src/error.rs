@@ -2,13 +2,11 @@
 
 use dbmcp_config::LoadError;
 
-/// Why [`crate::App`] failed to start or serve.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ErrorKind {
     #[error("transport error: {0}")]
     Transport(Box<rmcp::service::ServerInitializeError>),
 
-    /// The HTTP listener could not bind.
     #[error(transparent)]
     Bind(std::io::Error),
 
@@ -23,8 +21,7 @@ pub(crate) enum ErrorKind {
     #[error("stdio server task terminated abnormally")]
     Task,
 
-    /// The hot reload task panicked while serving; its `JoinError` is
-    /// dropped, since a panic payload may quote values.
+    /// The hot reload task panicked; its `JoinError` is dropped as [`Self::Task`]'s is.
     #[error("hot reload task terminated abnormally")]
     Reload,
 
@@ -43,7 +40,7 @@ pub(crate) enum ErrorKind {
         warnings: Vec<String>,
     },
 
-    /// The build's storage failed its first load; the reason is value-free.
+    /// The reason is value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
 }
@@ -54,22 +51,19 @@ impl From<SourceError> for ErrorKind {
     }
 }
 
-/// Why the sources could not be built.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SourceError {
-    /// Its SSH tunnel failed to start; `id` is set beside other sources.
+    /// `id` is set beside other sources.
     #[error("{}{error}", named(id.as_deref()))]
     Ssh {
         id: Option<Box<str>>,
         error: Box<dbmcp_ssh::SshError>,
     },
 
-    /// Privacy failed to initialise (NER model load or random key).
     #[error(transparent)]
     Privacy(dbmcp_policy::RedactorInitError),
 }
 
-/// How [`crate::App`] failed, and whether that was answered yet.
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub(crate) error: ErrorKind,
@@ -82,7 +76,6 @@ impl From<ErrorKind> for Failure {
     }
 }
 
-/// The `` source `id`: `` prefix of a named source's problem; empty without one.
 pub(crate) fn named(id: Option<&str>) -> String {
     id.map_or_default(|id| format!("source `{id}`: "))
 }
@@ -98,7 +91,6 @@ mod tests {
         dbmcp_config::load(&options).expect_err("missing config file")
     }
 
-    /// Asserts that no cause in `error`'s source chain repeats in its message.
     #[track_caller]
     fn assert_cause_shown_once(error: &dyn std::error::Error) {
         let shown = error.to_string();

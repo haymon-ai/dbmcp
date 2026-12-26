@@ -3,10 +3,6 @@
 use crate::recognizers::prelude::*;
 
 /// Build the `JWT_TOKEN` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn jwt_token() -> Recognizer {
     let pattern = Pattern::new(

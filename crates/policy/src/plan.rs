@@ -18,11 +18,7 @@ use crate::error::Rejection;
 /// `lineage` must come from a successful analysis; map a failed one with
 /// [`reject_lineage`](crate::error::reject_lineage). Each rejection is
 /// logged under the `dbmcp::policy` target.
-///
-/// # Errors
-///
-/// Returns the first failing gate's [`Rejection`]; the crate docs list the gates in order.
-///
+/// The crate docs list the gates in order.
 pub(crate) fn plan(
     lineage: &Lineage,
     dialect: Dialect,
@@ -88,7 +84,6 @@ fn built_ins(lineage: &Lineage) -> Result<(), Rejection> {
     Ok(())
 }
 
-/// Runs every gate in order.
 fn gate(lineage: &Lineage, dialect: Dialect, config: &privacy::Config, names: &Names) -> Result<Plan, Rejection> {
     built_ins(lineage)?;
     deny::lineage(dialect, lineage)?;
@@ -622,7 +617,6 @@ pub(crate) fn is_ruled(relation: &RelationId, config: &privacy::Config) -> bool 
     config.rules.names(parts(relation))
 }
 
-/// Returns `relation`'s catalog, schema, and name.
 fn parts(relation: &RelationId) -> [&str; 3] {
     [&relation.catalog, &relation.schema, &relation.name]
 }
@@ -681,7 +675,6 @@ fn combine(
     }))
 }
 
-/// Returns a rule's `(operator, entity)` pair.
 fn pair(rule: &ColumnRule) -> (privacy::Operator, privacy::Entity) {
     (rule.operator, rule.entity)
 }
@@ -699,12 +692,10 @@ fn merge(mut pairs: impl Iterator<Item = (privacy::Operator, privacy::Entity)>) 
     Some(Position::Action(first.0, first.1))
 }
 
-/// Renders a relation as `schema.name`.
 pub(crate) fn relation_name(id: &RelationId) -> String {
     format!("{}.{}", id.schema, id.name)
 }
 
-/// Renders a column as `schema.table.column`.
 pub(crate) fn column_name(source: &SourceRef) -> String {
     format!("{}.{}.{}", source.relation.schema, source.relation.name, source.column)
 }

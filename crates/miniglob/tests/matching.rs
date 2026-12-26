@@ -2,7 +2,6 @@
 
 use dbmcp_miniglob::{Segment, parse};
 
-/// Parses `pattern` as a one-segment, one-alternative key.
 fn segment(pattern: &str) -> Segment {
     let mut alternatives = parse(pattern, '.').expect("valid key");
     assert_eq!(alternatives.len(), 1, "{pattern}");

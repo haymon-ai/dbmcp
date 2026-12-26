@@ -43,17 +43,14 @@ const PROVIDER_SEARCH: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 #[must_use]
 pub struct App {
-    /// For `--help`, `--version` and `serverInfo`.
     pub(crate) name: &'static str,
 
-    /// For `--version` and `serverInfo`.
     pub(crate) version: &'static str,
 
     pub(crate) description: Option<&'static str>,
 
     pub(crate) homepage: Option<&'static str>,
 
-    /// YAML read after the config files.
     pub(crate) storage: Option<Box<dyn Storage>>,
 
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
@@ -120,7 +117,6 @@ impl App {
         dbmcp_config::schema(id, title, &self.fragments())
     }
 
-    /// Each plugged extension's schema fragment, in plug-in order.
     fn fragments(&self) -> Vec<serde_json::Value> {
         self.extensions.iter().map(|extension| extension.schema()).collect()
     }
@@ -490,14 +486,12 @@ mod tests {
 
     type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);
 
-    /// Prepares `app` from `yaml` beside an in-memory SQLite source; returns its senders.
     fn prepare(app: &mut App, yaml: &str) -> Result<Senders, ErrorKind> {
         start(app, yaml).map(|start| (start.live, start.reloads))
     }
 
     const SQLITE: &str = "database:\n  backend: sqlite\n  name: ':memory:'\n";
 
-    /// Prepares `app` from `yaml` beside an in-memory SQLite source.
     fn start(app: &mut App, yaml: &str) -> Result<Start, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
@@ -525,7 +519,6 @@ mod tests {
             .description("test")
     }
 
-    /// A storage holding `sources:` YAML for an in-memory SQLite source `id`.
     fn stored(id: &str) -> watch::Receiver<Vec<Document>> {
         let text = format!("sources:\n  {id}:\n    database:\n      backend: sqlite\n      name: ':memory:'\n");
         watch::Sender::new(vec![Document::new("stored.yaml", text)]).subscribe()
@@ -541,7 +534,6 @@ mod tests {
         assert_eq!(ids, ["crm"]);
     }
 
-    /// A storage whose load always fails.
     #[derive(Debug)]
     struct Unreachable;
 
@@ -792,7 +784,6 @@ mod tests {
         );
     }
 
-    /// Goes without a [`Badge`], then refuses for its own reason.
     #[derive(Debug)]
     struct Loner;
 
@@ -819,7 +810,6 @@ mod tests {
         assert!(seen.lock().expect("lock").is_empty());
     }
 
-    /// Authenticates only when its `greeting:` section is set.
     #[derive(Debug, Default)]
     struct Doorman {
         on: bool,
@@ -868,7 +858,6 @@ mod tests {
         );
     }
 
-    /// HTTP on every interface, without a token.
     const EXPOSED: &str = "transport: http\nhttp:\n  host: 0.0.0.0\n";
 
     #[test]
@@ -893,7 +882,6 @@ mod tests {
         }
     }
 
-    /// Checks `yaml` beside an in-memory SQLite source.
     fn checked(app: &App, yaml: &str) -> Result<(Loaded, Sections), CheckError> {
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{yaml}"))];
