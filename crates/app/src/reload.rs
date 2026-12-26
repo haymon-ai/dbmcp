@@ -189,6 +189,7 @@ impl Reloader {
     /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
     /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
+    /// A storage change waits for that too: its reload reads the files again.
     /// A transient refusal is retried with capped, jittered backoff.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
@@ -214,7 +215,7 @@ impl Reloader {
                     retry = None;
                     false
                 }
-                changed = self.storage_changed(), if self.has_storage() => {
+                changed = self.storage_changed(), if self.has_storage() && pending.is_none() => {
                     if changed != Some(true) {
                         self.drop_storage();
                         continue;
@@ -1794,6 +1795,38 @@ mod tests {
             }
         }
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_storage_change_waits_for_a_file_still_being_written() {
+        let full = sqlite(&["sales", "crm", "hr"]);
+        let Fixture {
+            dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&full).await;
+        let documents = watch::Sender::new(Vec::new());
+        reloader.start.storage = Some(Box::new(documents.subscribe()));
+        let stop = CancellationToken::new();
+        tokio::spawn(reloader.watch(stop.clone()));
+        tick(INTERVAL / 2).await;
+
+        let path = dir.path().join("dbmcp.yaml");
+        std::fs::write(&path, sqlite(&["sales", "crm"])).expect("write the first part");
+        tick(INTERVAL).await;
+        documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
+        tick(INTERVAL / 4).await;
+        assert!(
+            tools(&server).await.contains(&"hr_read".to_owned()),
+            "a storage change between two writes applies nothing"
+        );
+
+        std::fs::write(&path, &full).expect("write the rest");
+        for _ in 0..3 {
+            tick(INTERVAL).await;
+        }
+        assert!(tools(&server).await.contains(&"hr_read".to_owned()));
         stop.cancel();
     }
 
