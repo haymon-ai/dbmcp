@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use dbmcp_source::Mode;
 use futures_util::FutureExt as _;
+use futures_util::future::join_all;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, Implementation, InitializeRequestParams, InitializeResult,
+    CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
 };
 use rmcp::service::{NotificationContext, RequestContext, ServiceError, SubscriptionContext, SubscriptionSendError};
@@ -22,9 +23,9 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::guard::CallGuard;
+use crate::guard::{CallGuard, authorize};
 use crate::observer::CallObserver;
-use crate::tool::{ErrorContext, Features, PANICKED, Routed, ToolManager};
+use crate::tool::{Caller, ErrorContext, Features, PANICKED, Routed, ToolManager};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -80,7 +81,10 @@ impl Server {
     /// Adds a guard asked before each tool call.
     ///
     /// Without guards every call may run; with any, a call runs only if at
-    /// least one allows it and none denies it. `tools/list` is not filtered.
+    /// least one allows it and none denies it. `tools/list` lists only the
+    /// tools the caller may call, and the instructions name only their
+    /// sources. Their text may still mention a tool the caller may not call.
+    /// A client is not notified when a guard changes its mind.
     #[must_use]
     pub fn guard(mut self, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
@@ -165,6 +169,13 @@ impl Server {
         tokio::join!(closes.join_all(), self.notifiers.wait());
     }
 
+    /// The instructions for `caller`, unless `cancel` ends the wait for the guards.
+    async fn instructions(&self, caller: &Caller, cancel: &CancellationToken) -> Result<Option<String>, ErrorData> {
+        let snapshot = self.current();
+        let visible = snapshot.visible(&self.guards, caller, cancel).await?;
+        Ok(snapshot.instructions(&visible))
+    }
+
     fn current(&self) -> Arc<Snapshot> {
         let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&snapshot)
@@ -232,10 +243,9 @@ impl Removed {
     }
 }
 
-/// The routes a [`Server`] serves, and their merged instructions.
+/// The routes a [`Server`] serves.
 struct Snapshot {
     routes: Box<[Route]>,
-    instructions: Arc<str>,
 }
 
 impl Snapshot {
@@ -261,16 +271,59 @@ impl Snapshot {
                 Slot::Mount(mount) => mount.route(prefixed),
             })
             .collect();
-        let snapshot = Self {
-            instructions: instructions(&routes).into(),
-            routes,
-        };
-        (snapshot, left)
+        (Self { routes }, left)
     }
 
-    /// Every route's tools, in route order, as `tools/list` lists them.
-    fn tools(&self) -> Vec<Tool> {
-        self.routes.iter().flat_map(|route| route.source.list()).collect()
+    /// Every route's tools, in route order.
+    fn tools(&self) -> Vec<&Tool> {
+        self.offered().map(|(_, _, tool)| tool).collect()
+    }
+
+    /// Every tool after its route and its unprefixed name, in route order.
+    fn offered(&self) -> impl Iterator<Item = (&Route, &'static str, &Tool)> {
+        self.routes.iter().flat_map(|route| {
+            let tools = route.source.list();
+            tools.into_iter().map(move |(name, tool)| (route, name, tool))
+        })
+    }
+
+    /// The [offered](Self::offered) tools `guards` let `caller` call.
+    ///
+    /// Asks about every tool at once; one whose guard panics or takes longer
+    /// than [`LIST_TIMEOUT`] is left out.
+    async fn visible(
+        &self,
+        guards: &[Arc<dyn CallGuard>],
+        caller: &Caller,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<(&Route, &Tool)>, ErrorData> {
+        let asked = join_all(self.offered().map(|(route, name, tool)| async move {
+            let call = caller.call(&route.id, name);
+            let asked = AssertUnwindSafe(async { authorize(guards, &call).await }).catch_unwind();
+            let allowed = tokio::time::timeout(LIST_TIMEOUT, asked).await;
+            matches!(allowed, Ok(Ok(Ok(())))).then_some((route, tool))
+        }));
+        tokio::select! {
+            biased;
+            visible = asked => Ok(visible.into_iter().flatten().collect()),
+            () = cancel.cancelled() => Err(ErrorData::internal_error("request cancelled", None)),
+        }
+    }
+
+    /// Server instructions naming only the sources of `visible`; `None` without any.
+    ///
+    /// The only mount's own, else shared rules and one line per source.
+    fn instructions(&self, visible: &[(&Route, &Tool)]) -> Option<String> {
+        let mut mounts: Vec<&Route> = visible.iter().map(|(route, _)| *route).collect();
+        mounts.dedup_by_key(|route| &route.id);
+        if mounts.is_empty() {
+            return None;
+        }
+        if let [only] = &*self.routes {
+            return Some(only.source.instructions());
+        }
+        let instructions = Instructions { mounts: &mounts };
+        Some(instructions.render_once().expect("instructions template renders"))
     }
 
     /// The route offering tool `name`, and the tool.
@@ -312,31 +365,43 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
 }
 
 impl ServerHandler for Server {
+    /// The server's config without instructions: they depend on the caller, so
+    /// [`initialize`](Self::initialize) and [`discover`](Self::discover) add them.
     fn get_info(&self) -> ServerConfig {
-        let snapshot = self.current();
         let mut capabilities = ServerCapabilities::builder().enable_tools().build();
         if let Some(tools) = &mut capabilities.tools {
             tools.list_changed = self.list_changed.then_some(true);
         }
-        ServerConfig::new(capabilities)
-            .with_server_info(Implementation::clone(&self.info))
-            .with_instructions(&*snapshot.instructions)
+        ServerConfig::new(capabilities).with_server_info(Implementation::clone(&self.info))
     }
 
     /// Negotiates as rmcp's default does; a [stateless](Server::stateless) server drops `tools.listChanged`.
     async fn initialize(
         &self,
         request: InitializeRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
         let mut result = self.negotiate_initialize(&request)?;
+        let caller = Caller::take(&mut context).negotiated(&result.protocol_version);
+        result.instructions = self.instructions(&caller, &context.ct).await?;
         if self.stateless
             && let Some(tools) = &mut result.capabilities.tools
         {
             tools.list_changed = None;
         }
         Ok(result)
+    }
+
+    /// Answers as rmcp's default does, with the caller's instructions and no cache hints.
+    async fn discover(&self, mut context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
+        let mut config = self.get_info();
+        let caller = Caller::take(&mut context);
+        config.instructions = self.instructions(&caller, &context.ct).await?;
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            config,
+        ))
     }
 
     /// Routes the call to its source; a panic outside the tool (such as in
@@ -368,16 +433,20 @@ impl ServerHandler for Server {
             .unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))
     }
 
-    /// Lists every mounted source's tools without cache hints.
+    /// Lists the tools the caller may call, without cache hints.
     ///
-    /// The tool list depends on server config and changes on remount, so no
+    /// The tool list depends on the caller and changes on remount, so no
     /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.current().tools()))
+        let snapshot = self.current();
+        let caller = Caller::take(&mut context);
+        let visible = snapshot.visible(&self.guards, &caller, &context.ct).await?;
+        let tools = visible.into_iter().map(|(_, tool)| tool.clone()).collect();
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -442,6 +511,11 @@ impl ServerHandler for Server {
     }
 }
 
+/// How long the guards may take to decide on one tool for a listing or handshake.
+///
+/// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// How long one `notifications/tools/list_changed` may take to send.
 const NOTIFY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -472,20 +546,10 @@ fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-/// Server instructions: the only mount's own, else shared rules and one line per mount.
-fn instructions(mounts: &[Route]) -> String {
-    if let [only] = mounts {
-        return only.source.instructions();
-    }
-    Instructions { mounts }
-        .render_once()
-        .expect("instructions template renders")
-}
-
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
 struct Instructions<'a> {
-    mounts: &'a [Route],
+    mounts: &'a [&'a Route],
 }
 
 /// One source to be served by a [`Server`], under its id.
@@ -582,7 +646,8 @@ trait Mounted: Send + Sync + 'static {
     fn backend(&self) -> &'static str;
     fn mode(&self) -> Mode;
     fn instructions(&self) -> String;
-    fn list(&self) -> Vec<Tool>;
+    /// Each tool after its unprefixed name.
+    fn list(&self) -> Vec<(&'static str, &Tool)>;
     fn get(&self, name: &str) -> Option<&Tool>;
     fn call(
         &self,
@@ -627,8 +692,8 @@ impl<S: Features> Mounted for Erased<S> {
         self.source.instructions()
     }
 
-    fn list(&self) -> Vec<Tool> {
-        self.tools.list_all()
+    fn list(&self) -> Vec<(&'static str, &Tool)> {
+        self.tools.offered()
     }
 
     fn get(&self, name: &str) -> Option<&Tool> {
@@ -666,7 +731,7 @@ mod tests {
 
     use dbmcp_source::Source;
     use rmcp::ServiceExt as _;
-    use rmcp::model::{ContentBlock, NumberOrString, ToolAnnotations};
+    use rmcp::model::{CacheScope, ClientCapabilities, ContentBlock, NumberOrString, ToolAnnotations};
     use rmcp::service::{RunningService, ServerInitializeError, serve_directly};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
@@ -690,6 +755,8 @@ mod tests {
         gate: Option<Arc<tokio::sync::Notify>>,
         /// Whether `echo` panics with its text.
         panics: bool,
+        /// Whether it offers `hush` too.
+        hushes: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
@@ -725,6 +792,7 @@ mod tests {
                 meet: None,
                 gate: None,
                 panics: false,
+                hushes: false,
                 dropped: Probe::default(),
             }
         }
@@ -755,7 +823,12 @@ mod tests {
         type Error = ErrorData;
 
         fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
-            tools.register::<Echo, Request>(self.mode)
+            let tools = tools.register::<Echo, Request>(self.mode);
+            if self.hushes {
+                tools.register::<Hush, Request>(self.mode)
+            } else {
+                tools
+            }
         }
 
         fn mode(&self) -> Mode {
@@ -811,6 +884,36 @@ mod tests {
         }
     }
 
+    /// Returns nothing of its argument.
+    struct Hush;
+
+    impl ToolDefinition<Fixture> for Hush {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "hush"
+        }
+
+        fn title() -> &'static str {
+            "Hush"
+        }
+
+        fn description(_: Mode, _: &str) -> String {
+            "Drops its text.".to_owned()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new().read_only(true)
+        }
+    }
+
+    impl ToolExecution<Fixture, Request> for Hush {
+        async fn invoke(_: &Fixture, _: Request) -> Result<Response, ErrorData> {
+            Ok(Response { echoed: String::new() })
+        }
+    }
+
     /// Server with rmcp's default handlers, to own a test peer.
     struct Bare;
 
@@ -822,6 +925,15 @@ mod tests {
         let running = serve_directly::<RoleServer, _, _, _, _>(Bare, io, None);
         let context = RequestContext::new(NumberOrString::Number(1), running.peer().clone());
         (context, running)
+    }
+
+    /// What the sender of `context` reads on `initialize`.
+    async fn initialized(
+        server: &Server,
+        (context, _running): (RequestContext<RoleServer>, RunningService<RoleServer, Bare>),
+    ) -> InitializeResult {
+        let params = InitializeRequestParams::new(ClientCapabilities::default(), info());
+        server.initialize(params, context).await.expect("initializes")
     }
 
     fn echo(text: &str) -> CallToolRequestParams {
@@ -871,19 +983,19 @@ mod tests {
         Implementation::new("dbmcp", "1.2.3").with_description("SQL databases")
     }
 
-    #[test]
-    fn one_mount_advertises_its_instructions_and_the_server_info() {
+    #[tokio::test]
+    async fn one_mount_advertises_its_instructions_and_the_server_info() {
         let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
 
-        let config = server.get_info();
+        let config = initialized(&server, request()).await;
 
         assert_eq!(config.instructions.as_deref(), Some(INSTRUCTIONS));
         assert_eq!(config.server_info, info());
         assert!(config.capabilities.tools.is_some(), "tools capability");
     }
 
-    #[test]
-    fn two_mounts_merge_their_instructions_with_one_line_per_source() {
+    #[tokio::test]
+    async fn two_mounts_merge_their_instructions_with_one_line_per_source() {
         let server = Server::new(
             info(),
             (),
@@ -894,7 +1006,7 @@ mod tests {
             ],
         );
 
-        let config = server.get_info();
+        let config = initialized(&server, request()).await;
 
         assert_eq!(
             config.instructions.as_deref(),
@@ -917,8 +1029,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn merged_instructions_leave_out_modes_no_source_has() {
+    #[tokio::test]
+    async fn merged_instructions_leave_out_modes_no_source_has() {
         let server = Server::new(
             info(),
             (),
@@ -928,7 +1040,7 @@ mod tests {
             ],
         );
 
-        let config = server.get_info();
+        let config = initialized(&server, request()).await;
 
         assert_eq!(
             config.instructions.as_deref(),
@@ -1509,6 +1621,165 @@ mod tests {
         assert_eq!(*recorder.outcomes.lock().expect("outcomes lock"), [Outcome::Cancelled]);
     }
 
+    /// Guard allowing each named caller its `(source, tool)` pairs; panics on source `broken`.
+    struct Grants(&'static [(&'static str, &'static str, &'static str)]);
+
+    impl CallGuard for Grants {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            assert_ne!(call.source, "broken");
+            let caller = call.caller.get::<Identity>().map_or("", |identity| identity.0);
+            let granted = self.0.contains(&(caller, call.source, call.tool));
+            Box::pin(std::future::ready(if granted { Verdict::Allow } else { DENIED }))
+        }
+    }
+
+    /// Sources `sales`, `crm` and `broken`, each offering `echo` and `hush`.
+    fn granting(grants: &'static [(&'static str, &'static str, &'static str)]) -> (Server, Recorder) {
+        let recorder = Recorder::default();
+        let both = || Fixture {
+            hushes: true,
+            ..Fixture::default()
+        };
+        let mounts = ["sales", "crm", "broken"].map(|id| Mount::new(id, both()));
+        let server = Server::new(info(), recorder.clone(), mounts.into()).guard(Grants(grants));
+        (server, recorder)
+    }
+
+    async fn names_for(server: &Server, name: &'static str) -> Vec<String> {
+        let (context, _running) = as_caller(name);
+        let listed = server.list_tools(None, context).await.expect("lists");
+        listed.tools.iter().map(|tool| tool.name.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn each_caller_lists_only_the_tools_a_guard_lets_them_call() {
+        let (server, recorder) = granting(&[
+            ("jane", "sales", "echo"),
+            ("jane", "crm", "hush"),
+            ("bob", "crm", "echo"),
+            ("bob", "crm", "hush"),
+        ]);
+
+        assert_eq!(names_for(&server, "jane").await, ["sales_echo", "crm_hush"]);
+        assert_eq!(names_for(&server, "bob").await, ["crm_echo", "crm_hush"]);
+        assert_eq!(names_for(&server, "eve").await, Vec::<String>::new());
+        assert_eq!(names(&server).await, Vec::<String>::new(), "no caller, as over stdio");
+        assert!(
+            recorder.calls.lock().expect("recorder lock").is_empty(),
+            "a listing is no call"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_instructions_name_only_sources_the_caller_may_call() {
+        let (server, _) = granting(&[
+            ("jane", "crm", "hush"),
+            ("bob", "sales", "echo"),
+            ("bob", "crm", "echo"),
+            ("bob", "crm", "hush"),
+        ]);
+
+        let janes = initialized(&server, as_caller("jane")).await.instructions;
+        let bobs = initialized(&server, as_caller("bob")).await.instructions;
+        let eves = initialized(&server, as_caller("eve")).await.instructions;
+
+        let janes = janes.expect("jane may call crm");
+        assert!(janes.contains("`crm_read` runs `read` on `crm`"), "{janes}");
+        assert!(
+            janes.ends_with("Sources:\n- `crm`: Echo DB database, read-only."),
+            "{janes}"
+        );
+        assert!(!janes.contains("sales") && !janes.contains("broken"), "{janes}");
+        let bobs = bobs.expect("bob may call both");
+        assert_eq!(bobs.matches("\n- `").count(), 2, "one line per source: {bobs}");
+        assert_eq!(eves, None);
+    }
+
+    #[tokio::test]
+    async fn discover_reads_the_same_instructions_as_initialize_and_forbids_shared_caching() {
+        let (server, _) = granting(&[("jane", "crm", "echo")]);
+        let (jane, _running) = as_caller("jane");
+        let (eve, _running) = as_caller("eve");
+
+        let janes = server.discover(jane).await.expect("discovers");
+        let eves = server.discover(eve).await.expect("discovers");
+
+        assert_eq!(
+            janes.instructions,
+            initialized(&server, as_caller("jane")).await.instructions
+        );
+        assert_eq!(janes.server_info(), Some(info()));
+        assert_eq!((janes.ttl_ms, janes.cache_scope), (0, CacheScope::Private));
+        assert_eq!(eves.instructions, None);
+        assert_eq!(server.get_info().instructions, None, "no caller to describe for");
+    }
+
+    #[tokio::test]
+    async fn a_tool_list_forbids_shared_caching_on_the_wire() {
+        let (mut client, _session) = Wire::serve(one().guard(Judge::new(Verdict::Allow)));
+
+        client.send(inline(1, "tools/list", serde_json::json!({}))).await;
+        let listed = client.next().await;
+
+        assert_eq!(listed["result"]["tools"][0]["name"], "echo", "{listed}");
+        assert_eq!(listed["result"]["cacheScope"], "private", "{listed}");
+        assert_eq!(listed["result"]["ttlMs"], 0, "{listed}");
+    }
+
+    #[tokio::test]
+    async fn a_single_source_keeps_its_own_instructions_while_any_tool_is_allowed() {
+        let both = Fixture {
+            hushes: true,
+            ..Fixture::default()
+        };
+        let server =
+            Server::new(info(), (), vec![Mount::new("default", both)]).guard(Grants(&[("jane", "default", "hush")]));
+
+        assert_eq!(names_for(&server, "jane").await, ["hush"]);
+        let janes = initialized(&server, as_caller("jane")).await.instructions;
+        assert_eq!(janes.as_deref(), Some(INSTRUCTIONS));
+        assert_eq!(names_for(&server, "eve").await, Vec::<String>::new());
+        assert_eq!(initialized(&server, as_caller("eve")).await.instructions, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_guard_that_never_answers_hides_its_tools_and_does_not_block_the_handshake() {
+        let server = one().guard(Waiting(Arc::default()));
+
+        assert_eq!(initialized(&server, request()).await.instructions, None);
+        assert_eq!(names(&server).await, Vec::<String>::new());
+    }
+
+    /// Guard allowing only calls that name a protocol revision.
+    struct Versioned;
+
+    impl CallGuard for Versioned {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            let verdict = call.protocol.map_or(DENIED, |_| Verdict::Allow);
+            Box::pin(std::future::ready(verdict))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guard_sees_the_negotiated_revision_on_an_initialize_without_the_header() {
+        let server = one().guard(Versioned);
+
+        let read = initialized(&server, as_caller("jane")).await.instructions;
+
+        assert_eq!(read.as_deref(), Some(INSTRUCTIONS));
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_listing_stops_waiting_for_the_guards() {
+        let server = one().guard(Waiting(Arc::default()));
+        let (context, _running) = request();
+        context.ct.cancel();
+
+        let error = server.list_tools(None, context).await.expect_err("cancelled");
+
+        assert_eq!(error, ErrorData::internal_error("request cancelled", None));
+    }
+
     /// The text of a call answered with a tool error.
     fn refused(called: CallToolResponse) -> String {
         let CallToolResponse::Complete(result) = called else {
@@ -1615,7 +1886,7 @@ mod tests {
             (),
             vec![Mount::new("sales", watched(&sales)), Mount::new("crm", watched(&crm))],
         );
-        let before = (names(&server).await, server.get_info().instructions);
+        let before = (names(&server).await, initialized(&server, request()).await.instructions);
         let mount = |id: &str| Slot::Mount(Mount::new(id, Fixture::default()));
         let keep = |id: &str| Slot::Keep(id.into());
         let cases: [(Vec<Slot>, &str); 5] = [
@@ -1634,7 +1905,7 @@ mod tests {
 
             assert_eq!(error.to_string(), message);
             assert_eq!(
-                (names(&server).await, server.get_info().instructions),
+                (names(&server).await, initialized(&server, request()).await.instructions),
                 before,
                 "{message}"
             );
@@ -1746,7 +2017,10 @@ mod tests {
             .await;
 
         assert_eq!(names(&clone).await, ["echo"]);
-        assert_eq!(clone.get_info().instructions.as_deref(), Some(INSTRUCTIONS));
+        assert_eq!(
+            initialized(&clone, request()).await.instructions.as_deref(),
+            Some(INSTRUCTIONS)
+        );
     }
 
     type Session = tokio::task::JoinHandle<Result<RunningService<RoleServer, Server>, ServerInitializeError>>;
@@ -1958,7 +2232,7 @@ mod tests {
         )
         .enable_tool_list_changed();
         let changes = server.tool_list.subscribe();
-        let instructions = server.get_info().instructions;
+        let instructions = initialized(&server, request()).await.instructions;
         let recorder = Recorder::default();
         let off = Server::new(
             info(),
@@ -1979,7 +2253,11 @@ mod tests {
         wire.initialize().await;
         eventually(|| recorder.handshakes.load(Ordering::SeqCst) > 0).await;
 
-        assert_ne!(server.get_info().instructions, instructions, "instructions changed");
+        assert_ne!(
+            initialized(&server, request()).await.instructions,
+            instructions,
+            "instructions changed"
+        );
         assert!(!changes.has_changed().expect("server alive"), "same tools: no signal");
         assert_eq!(off.tool_list.receiver_count(), 0, "not opted in: no subscriber");
     }
