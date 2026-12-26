@@ -25,7 +25,7 @@ use crate::error::{SourceError, named};
 use crate::extension::Checker;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
-use crate::sources::{self, Built};
+use crate::sources::{self, Built, ping_limit};
 use crate::storage::Storage;
 
 /// How often [`Reloader::watch`] reads the config and env files.
@@ -33,9 +33,6 @@ const INTERVAL: Duration = Duration::from_secs(2);
 
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
-
-/// How long a pinged source's database may take to answer without `database.connection_timeout`.
-const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
@@ -482,12 +479,6 @@ impl Reloader {
 /// refusal the built sources close on `closing` once their pings end.
 /// Same-connection rebuilds are not pinged, so an outage does not hold back a policy edit.
 async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
-    let limit = |source: &Source| {
-        source
-            .database
-            .connection_timeout
-            .map_or(WARM_TIMEOUT, Duration::from_secs)
-    };
     // Own tasks, so a timeout detaches a ping instead of cutting its connect.
     let mut pings: Vec<_> = plan
         .iter()
@@ -502,7 +493,7 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     let mut silent = None;
     for (source, _, ping) in &mut pings {
         let Some(ping) = ping else { continue };
-        let answered = tokio::time::timeout_at(start + limit(source), ping).await;
+        let answered = tokio::time::timeout_at(start + ping_limit(source), ping).await;
         if !matches!(answered, Ok(Ok(true))) {
             silent.get_or_insert(*source);
         }
@@ -522,7 +513,7 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     }
     Err(Refused::Unreachable {
         id: named.then(|| first.id.as_str().into()),
-        after: limit(first),
+        after: ping_limit(first),
     })
 }
 
