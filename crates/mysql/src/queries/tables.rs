@@ -194,7 +194,7 @@ triggers_info AS (
             REPLACE(SUBSTRING_INDEX(tr.DEFINER, '@', -1), '`', '``'),
             '`',
             ' TRIGGER ', '`', REPLACE(tr.TRIGGER_NAME, '`', '``'), '`',
-            ' ', tr.ACTION_TIMING, ' ', tr.EVENT_MANIPULATION,
+            ' ', tr.ACTION_TIMING, ' ', REPLACE(tr.EVENT_MANIPULATION, ',', ' OR '),
             ' ON ',
             '`', REPLACE(tr.EVENT_OBJECT_SCHEMA, '`', '``'), '`',
             '.',
