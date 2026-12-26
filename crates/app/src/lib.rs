@@ -1,5 +1,7 @@
-//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`,
-//! and the types an [`Extension`] or [`Storage`] names are re-exported here.
+//! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
+//!
+//! A build with its own arguments extends [`command`] and calls [`App::run_with`];
+//! the types an [`Extension`] or [`Storage`] names are re-exported too.
 
 mod answer;
 mod app;
@@ -19,6 +21,7 @@ mod stdio;
 mod storage;
 
 pub use app::App;
+pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
 pub use dbmcp_mcp::{CallObserver, CallRecord, Outcome};
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};

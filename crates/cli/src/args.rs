@@ -23,6 +23,8 @@ Every setting is listed at https://dbmcp.haymon.ai/configuration";
 /// Top-level CLI arguments parsed by clap.
 #[derive(Debug, Parser)]
 #[command(after_help = AFTER_HELP)]
+// Its group would clash with that of a build's own `Arguments` struct.
+#[group(skip)]
 pub(crate) struct Arguments {
     /// Path to a YAML config file; repeat to layer several, later wins [env: DBMCP_CONFIG_FILE]
     #[allow(clippy::doc_markdown, reason = "doc comment is the verbatim --help text")]
