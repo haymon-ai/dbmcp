@@ -1,7 +1,4 @@
 //! Shared helpers for approval tests.
-//!
-//! Provides duplex transport setup and client lifecycle management
-//! used by tool schema snapshot tests.
 
 use dbmcp_mcp::{Features, Mount, Server};
 use dbmcp_policy::Privacy;
@@ -47,10 +44,7 @@ pub fn sqlite_local() -> Mount {
     )
 }
 
-/// Connects a [`Server`] over a duplex transport, runs a closure, then cleans up.
-///
-/// Handles the full client lifecycle: duplex creation, server spawn, closure
-/// execution, client cancellation, and server join.
+/// Runs `f` against a client connected to `server` over a duplex transport.
 pub async fn run_with_client<F, Fut>(server: Server, f: F)
 where
     F: FnOnce(Peer<rmcp::RoleClient>) -> Fut,

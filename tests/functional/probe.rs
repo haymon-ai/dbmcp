@@ -102,7 +102,6 @@ pub async fn assert_ready(command: Command) {
     assert_eq!(server.get("/mcp").await, 401, "MCP endpoint must stay behind the token");
 }
 
-/// Asserts liveness holds while readiness answers `503`.
 pub async fn assert_unready(command: Command) {
     let server = HttpServer::spawn(command).await;
     assert_eq!(server.get("/healthz").await, 200);
@@ -188,7 +187,6 @@ impl HttpServer {
         panic!("dbmcp did not listen on port {port} within 10s");
     }
 
-    /// The running server process.
     #[allow(dead_code, reason = "used by the SQLite suite only")]
     pub fn child(&mut self) -> &mut Child {
         &mut self.child

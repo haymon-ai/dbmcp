@@ -5,7 +5,7 @@
 //! `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, and every `DBMCP_SSH_*` variable from the environment.
 //! Key tests drop `DBMCP_SSH_PASSWORD` and authenticate with the fixture keys
 //! in `crates/ssh/testdata`, authorised via `tests/ssh/authorized_keys`.
-//! Host-key tests point `DBMCP_SSH_KNOWN_HOSTS` at a temporary file; the H4
+//! Host-key tests point `DBMCP_SSH_KNOWN_HOSTS` at a temporary file; some
 //! tests seed it with `ssh-keyscan`, which must be on `PATH`.
 //!
 //! The reconnect test restarts sshd inside the container named by
@@ -30,10 +30,8 @@ use serde_json::{Value, json};
 /// Passphrase of the encrypted fixture key.
 const PASSPHRASE: &str = "secret";
 
-/// Overall deadline for queries to recover after an sshd restart.
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Returns the path of a fixture key in `crates/ssh/testdata`.
 fn key(name: &str) -> String {
     let root = std::env::var("CARGO_MANIFEST_DIR").expect("cargo test and nextest set CARGO_MANIFEST_DIR at run time");
     format!("{root}/crates/ssh/testdata/{name}")
@@ -53,7 +51,6 @@ fn command() -> tokio::process::Command {
     command
 }
 
-/// Builds `dbmcp` authenticating only with the key `name`.
 fn key_command(name: &str, passphrase: Option<&str>) -> tokio::process::Command {
     let mut command = command();
     command.env_remove("DBMCP_SSH_PASSWORD").env("DBMCP_SSH_KEY", key(name));
@@ -64,7 +61,6 @@ fn key_command(name: &str, passphrase: Option<&str>) -> tokio::process::Command 
     command
 }
 
-/// Builds `dbmcp` checking host keys in `known_hosts` under `mode`.
 fn verifying_command(known_hosts: &Path, mode: &str) -> tokio::process::Command {
     let mut command = command();
     command
@@ -74,7 +70,6 @@ fn verifying_command(known_hosts: &Path, mode: &str) -> tokio::process::Command 
     command
 }
 
-/// Returns the SSH server's `DBMCP_SSH_HOST` and `DBMCP_SSH_PORT`.
 fn ssh_endpoint() -> (String, String) {
     let host = std::env::var("DBMCP_SSH_HOST").expect("DBMCP_SSH_HOST");
     let port = std::env::var("DBMCP_SSH_PORT").expect("DBMCP_SSH_PORT");
@@ -89,18 +84,15 @@ fn known_hosts_name() -> String {
     }
 }
 
-/// Completes the MCP handshake with a spawned `dbmcp`.
 async fn connect(command: tokio::process::Command) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
     let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
     ().serve(transport).await.expect("mcp handshake")
 }
 
-/// Starts `dbmcp` with the inherited database and SSH environment.
 async fn client() -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
     connect(command()).await
 }
 
-/// Calls `readQuery` and returns the raw tool result.
 async fn call_read_query(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, query: &str) -> CallToolResult {
     let arguments = json!({ "query": query }).as_object().cloned().expect("object");
     client
@@ -109,7 +101,6 @@ async fn call_read_query(client: &rmcp::service::RunningService<rmcp::RoleClient
         .expect("tools/call")
 }
 
-/// Calls `readQuery` and returns the structured result.
 async fn read_query(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, query: &str) -> Value {
     let result = call_read_query(client, query).await;
     assert_ne!(result.is_error, Some(true), "tool error: {result:?}");
@@ -128,7 +119,6 @@ async fn sequential_queries_reuse_ssh_tunnel() {
     client.cancel().await.expect("shutdown");
 }
 
-/// Runs one query through a tunnel authenticated with key `name`.
 async fn assert_key_auth(name: &str, passphrase: Option<&str>) {
     assert_query_succeeds(key_command(name, passphrase)).await;
 }
@@ -168,7 +158,6 @@ async fn wrong_key_passphrase_fails_startup() {
     );
 }
 
-/// Runs one query through a tunnel and asserts it succeeds.
 async fn assert_query_succeeds(command: tokio::process::Command) {
     let client = connect(command).await;
 
@@ -234,7 +223,6 @@ fn tool_error_text(result: &CallToolResult) -> String {
     message.to_owned()
 }
 
-/// Records the sshd host key of `key_type` in `known_hosts` via `ssh-keyscan`.
 async fn keyscan(key_type: &str, known_hosts: &Path) {
     let (host, port) = ssh_endpoint();
     let output = tokio::process::Command::new("ssh-keyscan")
@@ -298,7 +286,7 @@ async fn changed_host_key_is_rejected() {
     }
 }
 
-/// H4: a host recorded only as ECDSA or RSA must not be offered Ed25519 first.
+/// A host recorded only as ECDSA or RSA must not be offered Ed25519 first.
 #[tokio::test]
 async fn host_recorded_only_as_ecdsa_or_rsa_connects() {
     for key_type in ["ecdsa", "rsa"] {
@@ -373,7 +361,6 @@ async fn queries_recover_after_sshd_restart() {
     assert!(logs.contains("Reconnecting SSH session"), "{logs}");
 }
 
-/// Builds `dbmcp` requiring DB TLS verified against `ca`.
 fn tls_command(ca: &str) -> tokio::process::Command {
     let mut command = command();
     command

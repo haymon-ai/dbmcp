@@ -36,12 +36,10 @@ fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
     SqliteSource::new(database, privacy, mode, Arc::default())
 }
 
-/// Creates a `SQLite`-backed [`Server`] from the `DB_PATH` environment variable.
 fn server(readonly: bool) -> Server {
     server_with_privacy(readonly, None)
 }
 
-/// Creates a `SQLite`-backed [`Server`] with the given PII configuration.
 fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server {
     let config = database::Config {
         backend: database::Backend::Sqlite,
@@ -67,7 +65,6 @@ fn two_sources() -> Server {
     ])
 }
 
-/// Calls tool `name` through the client and returns its completed result.
 async fn call_tool(
     peer: &Peer<RoleClient>,
     name: &'static str,
@@ -83,7 +80,6 @@ async fn call_tool(
     }
 }
 
-/// Unwraps a `json!` object literal into tool arguments.
 fn object(value: serde_json::Value) -> JsonObject {
     match value {
         serde_json::Value::Object(map) => map,
@@ -91,7 +87,6 @@ fn object(value: serde_json::Value) -> JsonObject {
     }
 }
 
-/// Returns the text of the first content block of `result`.
 fn text(result: &CallToolResult) -> &str {
     &result.content[0].as_text().expect("text content").text
 }

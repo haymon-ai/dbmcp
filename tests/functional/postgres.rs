@@ -1,7 +1,6 @@
 //! Functional tests for `PostgreSQL`.
 //!
-//! Tests exercise the source methods directly, which is the same code
-//! path the per-tool ZSTs delegate to.
+//! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
 //!
 //! ```bash
 //! ./tests/run.sh --filter postgres
@@ -136,7 +135,6 @@ async fn session_timeout(source: &PostgresSource) -> u64 {
         .expect("statement_timeout is a millisecond count")
 }
 
-/// Returns a size-1 pool config with the given query timeout.
 fn single_connection_config(query_timeout: u64) -> database::Config {
     database::Config {
         query_timeout,
@@ -146,7 +144,6 @@ fn single_connection_config(query_timeout: u64) -> database::Config {
     }
 }
 
-/// Builds a size-1 pool source with the given query timeout.
 fn single_connection_source(query_timeout: u64) -> PostgresSource {
     source_with(&single_connection_config(query_timeout))
 }
@@ -185,7 +182,6 @@ async fn test_write_query_insert_and_verify() {
         .await
         .unwrap();
 
-    // Verify the row was inserted
     let rows = source
         .read(
             ReadRequest {
@@ -200,7 +196,6 @@ async fn test_write_query_insert_and_verify() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["name"], "WriteTest");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -249,7 +244,6 @@ async fn test_write_query_update() {
     let arr = &rows.rows;
     assert_eq!(arr[0]["name"], "After");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -353,7 +347,6 @@ async fn test_executes_sql() {
     assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
 }
 
-/// Asserts that `read`, `explain`, and `write` refuse `query` as unreadable.
 async fn assert_nul_refused(source: &PostgresSource, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
     let error = source
@@ -1075,7 +1068,6 @@ async fn test_write_query_cross_database() {
     let arr = &rows.rows;
     assert!(!arr.is_empty(), "Cross-database write should persist");
 
-    // Clean up
     source
         .write(
             WriteRequest {
@@ -1423,7 +1415,6 @@ async fn test_read_query_pagination_preserves_inner_limit() {
 
 #[tokio::test]
 async fn test_read_query_non_select_show_server_version_single_page() {
-    // SHOW is classified as NonSelect; cursor must be ignored.
     use dbmcp_source::listing::Cursor;
     let source = source(false, true, 2);
 
@@ -1460,7 +1451,6 @@ async fn test_read_query_non_select_show_server_version_single_page() {
 
 #[tokio::test]
 async fn test_read_query_non_select_explain_single_page() {
-    // EXPLAIN <query> is classified as NonSelect; cursor must be ignored.
     let source = source(false, true, 2);
 
     let response = source
@@ -1480,8 +1470,6 @@ async fn test_read_query_non_select_explain_single_page() {
 
 #[tokio::test]
 async fn test_read_query_returns_non_null_temporal_columns() {
-    // Feature 038: PG temporal columns must round-trip as RFC 3339 strings,
-    // with TIMESTAMPTZ normalized to UTC and emitted with a trailing Z.
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = source
@@ -1620,7 +1608,7 @@ async fn test_list_views_pagination_traverses_pages() {
     assert_eq!(all, single_names, "paginated traversal should equal single page");
 }
 
-// === spec 063: search + detailed mode tests ===
+// === Views: search and detailed mode ===
 
 async fn list_views_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -1682,14 +1670,12 @@ async fn test_list_views_search_no_match_returns_empty() {
 #[tokio::test]
 async fn test_list_views_search_supports_wildcard_semantics() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // `%` matches any sequence — `active%users` matches `active_users` only.
     let percent = list_views_brief(&source, Some("active%users")).await;
     assert_eq!(
         percent,
         vec!["active_users".to_string()],
         "% wildcard must match active_users only"
     );
-    // `_` matches a single character — `a_chived` matches `archived_orders`.
     let underscore = list_views_brief(&source, Some("a_chived")).await;
     assert!(
         underscore.contains(&"archived_orders".to_string()),
@@ -1766,7 +1752,6 @@ async fn test_list_views_search_paginates_filtered_results() {
 async fn test_list_views_excludes_materialized_views_and_system_schemas() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let all = list_views_brief(&source, None).await;
-    // Materialized views must not appear.
     assert!(
         !all.contains(&"mv_recent_orders".to_string()),
         "mv_recent_orders is a materialized view; must not appear in listViews, got {all:?}"
@@ -1775,7 +1760,6 @@ async fn test_list_views_excludes_materialized_views_and_system_schemas() {
         !all.contains(&"mv_user_cohort".to_string()),
         "mv_user_cohort is a materialized view; must not appear, got {all:?}"
     );
-    // System-schema views must not match either.
     let sys = list_views_brief(&source, Some("pg_indexes")).await;
     assert!(
         sys.is_empty(),
@@ -1805,7 +1789,6 @@ async fn test_list_views_detailed_returns_full_metadata_for_active_users() {
         definition.contains("users"),
         "definition must reference users, got: {definition}"
     );
-    // Bare-name key contract: no `name` field inside the value.
     assert!(
         entry.get("name").is_none(),
         "value must not repeat `name` (it is the map key), got entry: {entry}"
@@ -1909,7 +1892,6 @@ async fn test_list_views_detailed_paginates() {
             None => break,
         }
     }
-    // Brief and detailed pagination must traverse the same row sequence.
     let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let brief = list_views_brief(&full, None).await;
     assert_eq!(all, brief, "detailed pagination must match brief order/keys");
@@ -2093,9 +2075,7 @@ async fn test_list_triggers_search_no_match_returns_empty() {
 
 #[tokio::test]
 async fn test_list_triggers_search_supports_wildcard_semantics() {
-    // Mirrors the `listTables` contract: ILIKE wildcards (`%`, `_`) are exposed
-    // as pattern semantics. `%audit%` and the implicit `%term%` produce the
-    // same match set.
+    // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let plain = source
         .objects(
@@ -2385,9 +2365,7 @@ async fn test_list_functions_returns_seeded_functions() {
     );
 }
 
-// -----------------------------------------------------------------------
-// listFunctions search + detailed mode (spec 057)
-// -----------------------------------------------------------------------
+// === Functions: search and detailed mode ===
 
 async fn list_functions_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -2466,10 +2444,8 @@ async fn test_list_functions_search_no_match_returns_empty() {
 
 #[tokio::test]
 async fn test_list_functions_search_supports_wildcard_semantics() {
-    // `_` is the ILIKE single-char wildcard. `c_lc` matches any 4-char substring
-    // starting with `c` then any char then `lc` — i.e. matches `calc` in every
-    // calc_* seeded function. A literal-substring contract would match nothing
-    // (no function contains the four characters `c`, `_`, `l`, `c` in order).
+    // `_` is the ILIKE single-char wildcard, so `c_lc` matches `calc`; taken
+    // literally it would match nothing.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = list_functions_brief(&source, Some("c_lc")).await;
     assert!(
@@ -2539,7 +2515,7 @@ async fn test_list_functions_search_paginates_filtered_results() {
 #[tokio::test]
 async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // Aggregate sum_demo (prokind='a') and the procedures (prokind='p') must not appear.
+    // `sum_demo` is an aggregate, the rest are procedures.
     for name in ["sum_demo", "noop_proc", "archive_user", "touch_post"] {
         let hits = list_functions_brief(&source, Some(name)).await;
         assert!(hits.is_empty(), "`{name}` search leaked into listFunctions: {hits:?}");
@@ -2717,9 +2693,7 @@ async fn test_list_procedures_returns_seeded_procedures() {
     );
 }
 
-// -----------------------------------------------------------------------
-// listProcedures search + detailed mode (spec 061)
-// -----------------------------------------------------------------------
+// === Procedures: search and detailed mode ===
 
 async fn list_procedures_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -2869,7 +2843,7 @@ async fn test_list_procedures_search_paginates_filtered_results() {
 #[tokio::test]
 async fn test_list_procedures_excludes_functions_aggregates_and_window() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // The functions (prokind='f') and aggregate sum_demo (prokind='a') must not appear.
+    // `sum_demo` is an aggregate, the rest are functions.
     for name in ["calc_total", "double_it", "sum_demo"] {
         let hits = list_procedures_brief(&source, Some(name)).await;
         assert!(hits.is_empty(), "`{name}` search leaked into listProcedures: {hits:?}");
@@ -2880,9 +2854,7 @@ async fn test_list_procedures_excludes_functions_aggregates_and_window() {
 async fn test_list_procedures_detailed_returns_full_metadata_for_archive_order() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let detailed = list_procedures_detailed(&source, "archive_order").await;
-    // `archive_order` (single-arg) should be present; the overload pair
-    // `archive_order_history` also matches and shares the search prefix, so the
-    // result has at least three objects — pick the single-arg `archive_order`.
+    // The search also matches both `archive_order_history` overloads.
     let key = detailed
         .keys()
         .find(|k| k.starts_with("archive_order(") && !k.starts_with("archive_order_history"))
@@ -3105,7 +3077,7 @@ async fn test_list_materialized_views_empty_for_empty_database() {
     );
 }
 
-// === spec 067: search + detailed mode tests for listMaterializedViews ===
+// === Materialized views: search and detailed mode ===
 
 async fn list_matviews_brief(source: &PostgresSource, search: Option<&str>) -> Vec<String> {
     let response = source
@@ -3171,14 +3143,12 @@ async fn test_list_materialized_views_search_no_match_returns_empty() {
 #[tokio::test]
 async fn test_list_materialized_views_search_supports_wildcard_semantics() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // `%` wildcard — `mv_orders%region` matches only `mv_orders_by_region`.
     let percent = list_matviews_brief(&source, Some("mv_orders%region")).await;
     assert_eq!(
         percent,
         vec!["mv_orders_by_region".to_string()],
         "% wildcard must match mv_orders_by_region only"
     );
-    // `_` matches a single character — `mv_or_ers_by_region` matches `mv_orders_by_region`.
     let underscore = list_matviews_brief(&source, Some("mv_or_ers_by_region")).await;
     assert!(
         underscore.contains(&"mv_orders_by_region".to_string()),
@@ -3306,7 +3276,6 @@ async fn test_list_materialized_views_detailed_returns_full_metadata_for_orders_
         Value::Bool(true),
         "matview has a unique index, indexed must be true"
     );
-    // Bare-name key contract: no `name` field inside the value.
     assert!(
         entry.get("name").is_none(),
         "value must not repeat `name` (it is the map key), got entry: {entry}"
@@ -3366,8 +3335,6 @@ async fn test_list_materialized_views_detailed_reports_populated_false_for_with_
         "WITH NO DATA matview must report populated=false until refreshed"
     );
 
-    // Refresh and re-check — populated flips to true. Use a non-read-only source
-    // so writeQuery is allowed.
     let writer = source(false, true, 50);
     writer
         .write(
@@ -3501,7 +3468,6 @@ async fn test_list_materialized_views_detailed_excludes_regular_views() {
     }
 }
 
-/// Returns a cloned Vec<String> of matched table names for a given search term.
 async fn search_names(source: &PostgresSource, search: &str) -> Vec<String> {
     let response = source
         .objects(
@@ -3546,8 +3512,7 @@ async fn test_list_tables_search_no_match_returns_empty() {
 
 #[tokio::test]
 async fn test_list_tables_search_supports_like_wildcards() {
-    // `_` is the LIKE single-char wildcard — `_rder` must match any name
-    // with one char + `rder` (e.g. `orders`, `order_items`, `erp_orders`).
+    // `_` is the LIKE single-char wildcard.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = search_names(&source, "_rder").await;
     assert_eq!(names, vec!["erp_orders", "order_items", "orders"]);
@@ -3576,7 +3541,6 @@ async fn test_list_tables_search_sql_meta_payloads_are_safe() {
 #[tokio::test]
 async fn test_list_tables_search_paginates_filtered_results() {
     let source = source(false, true, 2);
-    // Collect every page with the filter held constant.
     let mut collected: Vec<String> = Vec::new();
     let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
     loop {
@@ -3604,7 +3568,6 @@ async fn test_list_tables_search_paginates_filtered_results() {
     );
 }
 
-/// Returns the keyed detailed-mode map (table name → metadata) for a search term.
 async fn detailed_objects(source: &PostgresSource, search: &str) -> IndexMap<String, Value> {
     let response = source
         .objects(
@@ -3628,7 +3591,6 @@ async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
     assert_eq!(orders["kind"], "TABLE");
     assert_eq!(orders["schema"], "public");
 
-    // Columns — check a few by name.
     let columns = orders["columns"].as_array().expect("columns array");
     let col_names: Vec<_> = columns
         .iter()
@@ -3640,7 +3602,6 @@ async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
     let status = columns.iter().find(|c| c["name"] == "status").expect("status column");
     assert_eq!(status["nullable"], false);
 
-    // Constraints — PRIMARY KEY, FOREIGN KEY, CHECK at minimum.
     let constraints = orders["constraints"].as_array().expect("constraints array");
     let types: Vec<_> = constraints
         .iter()
@@ -3653,7 +3614,6 @@ async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
     assert_eq!(fk["referencedTable"], "customers");
     assert_eq!(fk["referencedColumns"].as_array().expect("refcols").len(), 1);
 
-    // Indexes — primary + secondary.
     let indexes = orders["indexes"].as_array().expect("indexes array");
     let names: Vec<_> = indexes
         .iter()
@@ -3665,7 +3625,6 @@ async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
         "no secondary index: {names:?}"
     );
 
-    // Triggers.
     let triggers = orders["triggers"].as_array().expect("triggers array");
     let trigger_names: Vec<_> = triggers
         .iter()
@@ -3688,8 +3647,8 @@ async fn test_list_tables_detailed_distinguishes_partitioned_tables() {
 #[tokio::test]
 async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // `erp_orders` has a PK and an external_ref column but no trigger, no non-PK constraints,
-    // and no secondary indexes — exercises the empty-array `COALESCE` paths in the CTE.
+    // `erp_orders` has no trigger, no constraint but its key, and no secondary index,
+    // so its empty lists come from the `COALESCE` fallbacks.
     let objects = detailed_objects(&source, "erp_orders").await;
     let entry = objects.get("erp_orders").expect("erp_orders entry present");
     assert!(entry["triggers"].is_array(), "triggers must be array");
@@ -3706,7 +3665,6 @@ async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
 #[tokio::test]
 async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // "order" matches three tables: erp_orders, order_items, orders.
     let objects = detailed_objects(&source, "order").await;
     let names: Vec<_> = objects.keys().cloned().collect();
     assert_eq!(
@@ -3799,7 +3757,7 @@ fn source_with_redaction(redact_privacy: bool) -> PostgresSource {
     )
 }
 
-/// HMAC key for the `hash` operator: the 32-byte keyed-token spec test key.
+/// HMAC key for the `hash` operator, at the 32-byte minimum.
 const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn source_with_operator(operator: privacy::Operator) -> PostgresSource {
@@ -3999,9 +3957,6 @@ async fn test_read_types_without_rust_decode_keep_text() {
     assert_eq!(row["max_oid"], serde_json::json!(4_294_967_295_u64));
 }
 
-// Spec 092 / issue #141 (US3) — NUMERIC, MONEY, REAL, DOUBLE PRECISION round-trip
-// through readQuery without silent nulls or precision loss. Asserts against
-// the value-driven JSON shape rule from data-model.md.
 #[tokio::test]
 async fn test_read_numeric_columns_round_trip() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4054,8 +4009,7 @@ async fn test_read_numeric_columns_round_trip() {
     );
     assert_eq!(overflow["f4"], serde_json::json!(1.5));
     assert_eq!(overflow["f8"], serde_json::json!(1e100));
-    // $1.00 normalizes to integer 1; bigdecimal_to_json emits as integer
-    // JSON number per the integer fast-path in numeric.rs.
+    // `$1.00` has an integer value, so it is a JSON integer.
     assert_eq!(overflow["m_small"], serde_json::json!(1));
 
     let null_row = by_label["all_null"];
@@ -4068,7 +4022,6 @@ async fn test_read_numeric_columns_round_trip() {
     assert_eq!(null_row["m_overflow"], Value::Null);
 }
 
-// Spec 092 US2 — NUMERIC aggregation preserves precision end-to-end (SC-003).
 #[tokio::test]
 async fn test_read_numeric_aggregation_exact_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4077,14 +4030,12 @@ async fn test_read_numeric_aggregation_exact_precision() {
                 .into(), ..Default::default() }, Some("app".into()))
         .await
         .unwrap();
-    // 123.45 + 1.20 + 0.01 = 124.66 — fits in f64 → JSON number.
+    // 123.45 + 1.20 + 0.01
     assert_eq!(rows.rows[0]["total"], serde_json::json!(124.66));
 }
 
-// AVG over NUMERIC produces a higher-scale result than the input columns
-// (Postgres widens scale for AVG). Verifies the digit-gate path: integers
-// inside the avg widen to a fraction with extra zero scale digits but the
-// canonical decimal still fits in 15 significant digits → JSON number.
+// The average has scale digits (`26.000000`), which must not turn the integer into
+// a fraction or a string.
 #[tokio::test]
 async fn test_read_numeric_avg_preserves_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4100,7 +4051,7 @@ async fn test_read_numeric_avg_preserves_precision() {
         )
         .await
         .unwrap();
-    // (42 + 10) / 2 = 26 — integer-valued AVG normalises back to integer.
+    // (42 + 10) / 2
     assert_eq!(rows.rows[0]["avg_int"], serde_json::json!(26));
 }
 
@@ -4126,11 +4077,7 @@ async fn test_read_numeric_special_values_keep_text() {
     assert_eq!(rows.rows[0]["n_neg_inf"], "-Infinity");
 }
 
-// Float NaN/Infinity round-trip: sqlx decodes as f64::NAN / f64::INFINITY,
-// then `Value::from(f64)` emits Null because serde_json::Number cannot
-// represent non-finite floats. Locks behaviour explicitly so a future
-// switch to a JSON encoder that admits NaN does not silently change the
-// wire shape.
+// `serde_json::Number` cannot hold NaN or infinity, so they become null.
 #[tokio::test]
 async fn test_read_float_nan_inf_emit_null() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4156,11 +4103,9 @@ async fn test_read_float_nan_inf_emit_null() {
     assert_eq!(rows.rows[0]["f4_inf"], Value::Null);
 }
 
-// Negative-scale NUMERIC magnitudes: 1e30 has 1 mantissa digit but 31
-// significant decimal digits when canonicalised. The shape rule must route
-// to string (not a lossy f64 number) and preserve magnitude/sign — exact
-// textual form depends on `BigDecimal::Display` (scientific past internal
-// thresholds), so we assert shape, not literal text.
+// `1e30` has one mantissa digit but 31 significant digits, so it must be a string,
+// not a lossy `f64` number. The text depends on `BigDecimal::Display` (scientific
+// past a threshold), so only magnitude and sign are checked.
 #[tokio::test]
 async fn test_read_numeric_huge_magnitude_emits_string() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4190,10 +4135,8 @@ async fn test_read_numeric_huge_magnitude_emits_string() {
     assert!(huge_neg.starts_with('-'), "negative magnitude keeps sign: {huge_neg}");
 }
 
-// f64 underflow regression: NUMERIC values smaller than ~5e-324 round to
-// 0.0 when converted to f64. Without an underflow guard, the shape rule
-// would emit JSON `0` and silently lose the value. End-to-end check that
-// the wire form preserves magnitude for tiny non-zero NUMERICs.
+// Values smaller than about 5e-324 round to 0.0 as `f64`; without an underflow
+// guard they would silently become JSON `0`.
 #[tokio::test]
 async fn test_read_numeric_f64_underflow_emits_string() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4221,10 +4164,8 @@ async fn test_read_numeric_f64_underflow_emits_string() {
     assert!(tiny_neg.starts_with('-'), "negative sign preserved: {tiny_neg}");
 }
 
-// `DOUBLE PRECISION` value at f64-magnitude boundary (spec data-model:74).
-// `1e308` is within f64 range and must round-trip as a JSON number;
-// `1e400` overflows to ±Infinity and emits Null (spec out-of-scope, but
-// pinned here so the wire shape stays consistent if upstream changes).
+// `1e308` is just within the `f64` range; infinity has no JSON number and becomes
+// null.
 #[tokio::test]
 async fn test_read_float8_extreme_magnitude() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4247,20 +4188,12 @@ async fn test_read_float8_extreme_magnitude() {
     );
     let big_neg = rows.rows[0]["big_neg"].as_f64().expect("-1e308 fits");
     assert!(big_neg < 0.0);
-    // Infinity / 1e308 = Infinity → Null.
     assert_eq!(rows.rows[0]["overflows"], Value::Null);
 }
 
-// PII redaction interaction with stringified NUMERIC overflow values.
-//
-// Issue #141 changed NUMERIC overflow rendering from `Null` → JSON string
-// (e.g. `"12345678901234567890.123456789"`). With PII enabled, every
-// string leaf is scanned, so a stringified numeric is now eligible for
-// redaction. The trailing 9-digit run matches the US_SSN recogniser's
-// dotted pattern (e.g. `123.45.6789` → `<US_SSN>`). This test pins that
-// interaction so a future PII-recogniser tweak (or a decision to skip
-// digit-only/decimal-only leaves) surfaces as an obvious diff. PII is
-// off by default; operators who enable it accept fuzzy-match collateral.
+// A NUMERIC past `f64` precision is a JSON string, so the PII walk scans it. Its
+// nine trailing digits have the shape of an unseparated SSN, which is masked only
+// next to a keyword.
 #[tokio::test]
 async fn test_pii_redaction_applies_to_numeric_overflow_string() {
     let source = source_with_redaction(true);
@@ -4275,9 +4208,6 @@ async fn test_pii_redaction_applies_to_numeric_overflow_string() {
         .await
         .unwrap();
     let value = rows.rows[0]["n_overflow"].as_str().expect("string after PII walk");
-    // Integer prefix is unanchored against current recognisers and survives
-    // intact; trailing 9-digit run hits US_SSN. Document the split so any
-    // future change is visible.
     assert!(
         value.starts_with("12345678901234567890."),
         "integer prefix must survive PII walk verbatim: {value}"
@@ -5431,13 +5361,11 @@ async fn column_rules_wildcard_keys_rule_tables_without_a_matching_column() {
     assert_eq!(rows.len(), 1);
 }
 
-/// Counts the rows of `table` whose `id` is `id`.
 async fn count_id(source: &PostgresSource, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
     ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
 }
 
-/// The token `SELECT email FROM <table> WHERE id = <id>` reads.
 async fn stored_token(source: &PostgresSource, table: &str, id: i64) -> Value {
     let query = format!("SELECT email FROM {table} WHERE id = {id}");
     ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
@@ -5483,7 +5411,6 @@ async fn column_rules_refuse_derived_copies_into_hashed_columns() {
     assert_eq!(count_id(&source, "policy_hashed_copy", 900).await, 0);
 }
 
-/// The values of `<table>.<column>`, ordered by `id`.
 async fn masked_rows(source: &PostgresSource, table: &str, column: &str) -> Vec<Value> {
     let query = format!("SELECT {column} FROM {table} ORDER BY id");
     let rows = ruled_read(source, &query).await.expect(&query);
@@ -5552,7 +5479,6 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     }
 }
 
-/// Counts the rows of `policy_cascade_parent` whose `k` is `k`.
 async fn count_parent(source: &PostgresSource, k: &str) -> Value {
     let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
     ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
@@ -5590,7 +5516,6 @@ async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed
     assert_eq!(count_id(&source, "policy_hashed_trigger", 900).await, 0);
 }
 
-/// The token `SELECT k FROM <table> WHERE id = 1` reads.
 async fn stored_k(source: &PostgresSource, table: &str) -> Value {
     let query = format!("SELECT k FROM {table} WHERE id = 1");
     let token = ruled_read(source, &query).await.expect(&query)[0]["k"].clone();
@@ -6100,12 +6025,10 @@ async fn list_tables_detailed_values_have_sorted_keys() {
 
 // Column rules across inheritance and partitions (#373)
 
-/// An e-mail hash rule on `public.<table>.email`.
 fn email_rule(table: &str) -> privacy::ColumnRule {
     column_rule("public", table, "email", "EMAIL_ADDRESS", privacy::Operator::Hash)
 }
 
-/// Asserts `rows` hold `count` rows, each with an e-mail token under `email`.
 fn assert_email_tokens(rows: &[Value], count: usize) {
     assert_eq!(rows.len(), count, "{rows:?}");
     for row in rows {
@@ -6394,7 +6317,6 @@ async fn backend_pid(source: &PostgresSource) -> Value {
     read_value(source, "SELECT pg_backend_pid() AS v").await
 }
 
-/// Runs `sql` through `write` and panics on an error.
 async fn write_ok(source: &PostgresSource, sql: &str) {
     source
         .write(WriteRequest { query: sql.into() }, None)
