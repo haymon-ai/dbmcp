@@ -3,6 +3,7 @@
 use std::pin::Pin;
 use std::time::Duration;
 
+use crate::guard::Decision;
 use crate::outcome::Outcome;
 
 /// Observes every routed tool call and client handshake of a [`Server`](crate::Server).
@@ -95,6 +96,9 @@ pub struct CallRecord<'a> {
     /// The HTTP request's extensions, where a layer around `/mcp` puts who is
     /// calling; empty over stdio.
     pub caller: &'a http::Extensions,
+    /// What the guards decided; `None` without guards, or when the call ended
+    /// before they did.
+    pub verdict: Option<Decision>,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.

@@ -27,7 +27,7 @@ pub use app::App;
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
-pub use dbmcp_mcp::{Before, Call, CallGuard, CallObserver, CallRecord, Check, Outcome, Refusal, Verdict};
+pub use dbmcp_mcp::{Before, Call, CallGuard, CallObserver, CallRecord, Check, Decision, Outcome, Refusal, Verdict};
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit};
 pub use hub::Hub;

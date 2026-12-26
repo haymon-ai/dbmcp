@@ -3,7 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Refusal};
+use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Decision, Refusal};
 use futures_util::FutureExt;
 use tracing::warn;
 
@@ -33,8 +33,8 @@ impl Observers {
     }
 }
 
-/// What the client reads when a guard or a `before` stage panicked.
-pub(crate) const PANICKED: Refusal = Refusal::new("internal error");
+/// What the client reads when a `before` stage panicked, as dbmcp answers a panic.
+const PANICKED: Refusal = Refusal::new("internal error");
 
 /// Awaits `observer`'s `before`; a panic refuses the call, its payload dropped unread.
 async fn guarded(name: &str, observer: &dyn CallObserver, call: &Call<'_>) -> Result<(), Refusal> {
@@ -58,6 +58,9 @@ impl CallObserver for Observers {
     }
 
     fn on_call(&self, record: &CallRecord<'_>) {
+        if let Some(Decision::Failed { guard }) = record.verdict {
+            warn!("the call guard of {guard} panicked");
+        }
         self.each(|observer| observer.on_call(record));
     }
 

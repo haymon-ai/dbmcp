@@ -199,10 +199,10 @@ impl<T: Extension> Plugged for Plug<T> {
         Box::pin(async move {
             self.extension.init(init, hub).await?;
             self.authenticates = self.extension.authenticates();
-            self.guard = self
-                .extension
-                .guard()
-                .map(|guard| Guard::new(std::any::type_name::<T>(), guard));
+            self.guard = self.extension.guard().map(|guard| Guard {
+                extension: std::any::type_name::<T>(),
+                guard,
+            });
             Ok(())
         })
     }
