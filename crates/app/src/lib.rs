@@ -8,6 +8,7 @@ mod app;
 mod error;
 mod extension;
 mod http;
+mod hub;
 mod lifecycle;
 mod logging;
 mod metrics;
@@ -26,5 +27,6 @@ pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, 
 pub use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Outcome, Refusal};
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit};
+pub use hub::Hub;
 pub use outcome::ReloadOutcome;
 pub use storage::{BoxFuture, Storage};

@@ -19,8 +19,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
 use dbmcp_app::{
-    App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, ReloadOutcome,
-    Storage, Transport,
+    App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, Hub,
+    ReloadOutcome, Storage, Transport,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -41,7 +41,7 @@ fn build() -> ExitCode {
         .homepage("https://downstream.example")
         .storage(store)
         .extension(console)
-        // Last, so its check wraps the console's routes too.
+        // Last, so it wraps the console's routes and can require its trail.
         .extension(Auth::default())
         .run()
 }
@@ -105,13 +105,20 @@ impl Configuration for AuthConfig {
 struct Identity(String);
 
 #[derive(Debug, Default)]
-struct Auth(Option<Arc<AuthSection>>);
+struct Auth(Option<Arc<Check>>);
+
+#[derive(Debug)]
+struct Check {
+    section: AuthSection,
+    trail: Arc<Trail>,
+}
 
 impl Extension for Auth {
     type Config = AuthConfig;
 
-    fn init(&mut self, init: ExtensionInit<AuthConfig>) -> Result<(), String> {
-        self.0 = init.config.auth.map(Arc::new);
+    async fn init(&mut self, init: ExtensionInit<AuthConfig>, hub: &mut Hub) -> Result<(), String> {
+        let trail = hub.require::<Arc<Trail>>()?;
+        self.0 = init.config.auth.map(|section| Arc::new(Check { section, trail }));
         Ok(())
     }
 
@@ -121,33 +128,37 @@ impl Extension for Auth {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         match &self.0 {
-            Some(auth) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(auth), authenticate)),
+            Some(check) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(check), authenticate)),
             None => router,
         }
     }
 }
 
-async fn authenticate(State(auth): State<Arc<AuthSection>>, mut request: Request, next: Next) -> Response {
-    let expected = format!("Bearer {}", auth.token);
+async fn authenticate(State(check): State<Arc<Check>>, mut request: Request, next: Next) -> Response {
+    let expected = format!("Bearer {}", check.section.token);
     if request.headers().get(header::AUTHORIZATION).map(HeaderValue::as_bytes) != Some(expected.as_bytes()) {
+        check.trail.push("- refused".to_owned());
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    request.extensions_mut().insert(Identity(auth.user.clone()));
+    request.extensions_mut().insert(Identity(check.section.user.clone()));
     next.run(request).await
 }
 
-/// One line per call: caller, source, tool, outcome.
+/// One line per call (caller, source, tool, outcome) or refused request.
 #[derive(Debug, Default)]
 struct Trail(Mutex<Vec<String>>);
+
+impl Trail {
+    fn push(&self, line: String) {
+        self.0.lock().expect("trail lock").push(line);
+    }
+}
 
 impl CallObserver for Trail {
     fn on_call(&self, record: &CallRecord<'_>) {
         let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
         let outcome = record.outcome.error_type().unwrap_or("ok");
-        self.0
-            .lock()
-            .expect("trail lock")
-            .push(format!("{caller} {} {} {outcome}", record.source, record.tool));
+        self.push(format!("{caller} {} {} {outcome}", record.source, record.tool));
     }
 }
 
@@ -174,12 +185,12 @@ impl Console {
 impl Extension for Console {
     type Config = ();
 
-    fn init(&mut self, init: ExtensionInit<()>) -> Result<(), String> {
+    async fn init(&mut self, init: ExtensionInit<()>, hub: &mut Hub) -> Result<(), String> {
         if init.global.transport != Transport::Http {
             return Err("console: needs the http transport".to_owned());
         }
         self.running = Some(Arc::new(init));
-        Ok(())
+        hub.provide(Arc::clone(&self.trail))
     }
 
     fn observer(&self) -> Option<Arc<dyn CallObserver>> {
@@ -387,7 +398,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "serving": ["sales"],
             "reload": null,
             "settled": "applied []",
-            "trail": ["jane sales read ok"],
+            "trail": ["- refused", "- refused", "- refused", "jane sales read ok"],
         })
     );
 
@@ -404,7 +415,14 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     server.assert_reads("hr_read");
     assert_eq!(
         server.console()["trail"],
-        json!(["jane sales read ok", "jane hr read ok", "jane hr read ok"])
+        json!([
+            "- refused",
+            "- refused",
+            "- refused",
+            "jane sales read ok",
+            "jane hr read ok",
+            "jane hr read ok"
+        ])
     );
 
     ExitCode::SUCCESS
