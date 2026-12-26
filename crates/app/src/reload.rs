@@ -189,7 +189,7 @@ impl Reloader {
     /// Reloads when a watched file changed, checked each [`INTERVAL`], or the storage changed, until `stop`.
     ///
     /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
-    /// A storage change waits for that too: its reload reads the files again.
+    /// A storage change waits while a changed file is not yet confirmed.
     /// A transient refusal is retried with capped, jittered backoff.
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
@@ -244,15 +244,11 @@ impl Reloader {
     }
 
     /// Takes `seen` as read.
-    ///
-    /// A refused reload keeps it, so an edit made during the reload is seen at the next check.
     fn see(&mut self, seen: Watched) {
         self.start.watched = seen;
     }
 
-    /// Resolves when the storage may have changed.
-    ///
-    /// `None` without one, `Some(false)` once it never will again.
+    /// Resolves when the storage may have changed: `Some(false)` once it never will again.
     async fn storage_changed(&mut self) -> Option<bool> {
         Some(self.start.storage.as_mut()?.changed().await)
     }
@@ -272,9 +268,7 @@ impl Reloader {
         self.unsettled |= fetch;
     }
 
-    /// Reports and logs how a reload ended.
-    ///
-    /// `retry_in` is set when a transient refusal is tried again.
+    /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
     fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
         self.report(
             reloaded
@@ -639,7 +633,7 @@ struct Retry {
 }
 
 impl Retry {
-    /// The attempt after `previous`: its backoff doubled up to [`RETRY_MAX`], or [`INTERVAL`] first, jittered.
+    /// The attempt after `previous`.
     fn after(previous: Option<Self>) -> Self {
         let delay = previous.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
         Self {
@@ -815,7 +809,9 @@ mod tests {
     use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
-    use super::{INTERVAL, Refused, Reloaded, Reloader, Retry, SourceError, Start, Watched, connection, fingerprint};
+    use super::{
+        INTERVAL, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, Watched, connection, fingerprint,
+    };
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::outcome::ReloadOutcome;
@@ -2284,21 +2280,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_first_retry_waits_the_interval_plus_up_to_a_quarter() {
-        let wait = Retry::after(None).wait();
-
-        assert!(
-            wait >= std::time::Duration::from_secs(2) && wait <= std::time::Duration::from_millis(2500),
-            "{wait:?}"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn each_retry_doubles_the_backoff_up_to_a_minute_plus_jitter() {
-        let floors = [2, 4, 8, 16, 32, 60, 60];
+        let floors = [1, 2, 4, 8, 16].map(|n| INTERVAL * n).into_iter().chain([RETRY_MAX; 2]);
 
-        for (wait, floor) in backoff(floors.len()).into_iter().zip(floors) {
-            let floor = std::time::Duration::from_secs(floor);
+        for (wait, floor) in backoff(7).into_iter().zip(floors) {
             assert!(
                 wait >= floor && wait <= floor + floor / 4,
                 "{wait:?} outside {floor:?} plus a quarter"
