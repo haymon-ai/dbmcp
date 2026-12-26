@@ -56,10 +56,12 @@ cargo clippy --workspace --tests -- -D warnings
 
 This project follows the [Microsoft Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/agents/all.txt):
 
-- **Module docs**: Every module must have a `//!` doc comment explaining its purpose.
-- **Public items**: Every public function, struct, enum, and trait must have a `///` doc comment.
-- **First sentence**: Keep the summary sentence under 15 words.
-- **Error/Panic sections**: Include `# Errors` and `# Panics` sections in doc comments when applicable.
+- **Module docs**: every module has a one-sentence `//!`. Add more only for what spans several items: ordering, invariants, protocol, failure mode.
+- **Public items**: one `///` sentence, under 15 words. Add more only for behavior a caller cannot see in the signature.
+- **Private items and tests**: no comment by default. Add one only when it says something the name, the signature and the body do not.
+- **Worth writing**: why; invariants; security reasons; units, limits and the meaning of `None` or `0`; server and dependency quirks, with the version or a link.
+- **Leave out**: the name or type in other words; the steps of the body; history, rejected alternatives and spec or ticket ids; anything documented elsewhere (link to it).
+- **Errors/Panics sections**: on public functions, when applicable. On private ones only if the caller must react to a specific case.
 
 CI builds the docs with warnings treated as errors:
 
@@ -245,6 +247,7 @@ Migrate to individual DB_* environment variables.
 ### Review Process
 
 - All PRs require at least one review before merging.
+- Reviewers ask of every added comment: does it say something the code does not? See [Documentation](#documentation).
 - PRs are squash-merged to keep the main branch history clean.
 - Address review feedback by pushing new commits (don't force-push during review).
 - Once approved, the maintainer will merge your PR.
