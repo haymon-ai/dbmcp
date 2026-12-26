@@ -1,6 +1,5 @@
 //! [`CallGuard`], which decides whether a [`Call`] may run, and the [`Decision`] reached.
 
-use std::borrow::Cow;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -31,21 +30,20 @@ pub type Check<'a> = Pin<Box<dyn Future<Output = Verdict> + Send + 'a>>;
 /// ```
 /// use dbmcp_mcp::{Refusal, Verdict};
 ///
-/// let role = "analyst";
-/// let _ = Verdict::allow().because(format!("role:{role}"));
-/// let _ = Verdict::deny(Refusal::new("not granted")).because("no role grants it");
+/// let _ = Verdict::allow().because("role-granted");
+/// let _ = Verdict::deny(Refusal::new("not granted")).because("no-role");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Verdict {
     /// The call may run unless another guard denies it; see [`Verdict::allow`].
     #[non_exhaustive]
-    Allow { reason: Option<Cow<'static, str>> },
+    Allow { reason: Option<&'static str> },
     /// Refuses the call; see [`Verdict::deny`].
     #[non_exhaustive]
     Deny {
         refusal: Refusal,
-        reason: Option<Cow<'static, str>>,
+        reason: Option<&'static str>,
     },
     /// Leaves the call to the other guards.
     NoOpinion,
@@ -62,38 +60,43 @@ impl Verdict {
         Self::Deny { refusal, reason: None }
     }
 
-    /// Says why, such as the role that decided; [`NoOpinion`](Self::NoOpinion) keeps none.
+    /// Says why with a value-free code, such as the rule that decided;
+    /// [`NoOpinion`](Self::NoOpinion) keeps none.
     ///
-    /// Reaches observers in [`CallRecord::verdict`](crate::CallRecord::verdict),
-    /// never the client. Passed on as is, so leave out secrets and query values.
-    pub fn because(mut self, why: impl Into<Cow<'static, str>>) -> Self {
-        if let Self::Allow { reason } | Self::Deny { reason, .. } = &mut self {
-            *reason = Some(why.into());
+    /// Reaches every observer in [`CallRecord::verdict`](crate::CallRecord::verdict),
+    /// never the client. A `&'static str`, like [`Refusal`], so it carries no
+    /// value of the call: a guard that wants more logs it to its own sink.
+    pub const fn because(self, why: &'static str) -> Self {
+        match self {
+            Self::Allow { .. } => Self::Allow { reason: Some(why) },
+            Self::Deny { refusal, .. } => Self::Deny {
+                refusal,
+                reason: Some(why),
+            },
+            Self::NoOpinion => Self::NoOpinion,
         }
-        self
     }
 }
 
-/// What a server's guards decided on a call, and which one did.
+/// What a server's guards decided on a call, and which one did; value-free.
 ///
-/// `guard` is the name given to [`Server::guard`](crate::Server::guard).
-/// `reason` is what that guard gave to [`Verdict::because`], unchecked and
-/// never sent to the client; the rest is value-free.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `guard` is the name given to [`Server::guard`](crate::Server::guard), and
+/// `reason` the code that guard gave to [`Verdict::because`], never sent to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Decision {
     /// No guard denied the call; `guard` is the first that allowed it.
     #[non_exhaustive]
     Allowed {
         guard: &'static str,
-        reason: Option<Cow<'static, str>>,
+        reason: Option<&'static str>,
     },
     /// `guard` denied the call; `None` when no guard had an opinion.
     #[non_exhaustive]
     Denied {
         guard: Option<&'static str>,
         refusal: Refusal,
-        reason: Option<Cow<'static, str>>,
+        reason: Option<&'static str>,
     },
     /// `guard` panicked, which refuses the call.
     Failed { guard: &'static str },
@@ -101,10 +104,10 @@ pub enum Decision {
 
 impl Decision {
     /// What the client reads when the call may not run.
-    pub(crate) const fn refusal(&self) -> Option<Refusal> {
+    pub(crate) const fn refusal(self) -> Option<Refusal> {
         match self {
             Self::Allowed { .. } => None,
-            Self::Denied { refusal, .. } => Some(*refusal),
+            Self::Denied { refusal, .. } => Some(refusal),
             Self::Failed { .. } => Some(Refusal::new(PANICKED)),
         }
     }

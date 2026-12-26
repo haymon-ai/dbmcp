@@ -87,8 +87,7 @@ impl CallObserver for () {
 
 /// The facts of one tool call, with no result value or error message.
 ///
-/// Value-free but for [`caller`](Self::caller), which may identify a person,
-/// and the reason in [`verdict`](Self::verdict), which a guard chose.
+/// Value-free but for [`caller`](Self::caller), which may identify a person.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
@@ -99,8 +98,8 @@ pub struct CallRecord<'a> {
     /// calling; empty over stdio.
     pub caller: &'a http::Extensions,
     /// What the guards decided; `None` without guards, or when the call ended
-    /// before they did. Its reason may name a role: for a trail, not for metrics.
-    pub verdict: Option<&'a Decision>,
+    /// before they did.
+    pub verdict: Option<Decision>,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.

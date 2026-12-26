@@ -200,7 +200,7 @@ impl CallGuard for Grants {
                 .and_then(|identity| self.0.get(&identity.0))
                 .is_some_and(|sources| sources.iter().any(|source| source == call.source));
             if granted {
-                Verdict::allow().because(format!("grant:{}", call.source))
+                Verdict::allow().because("granted")
             } else {
                 Verdict::deny(Refusal::new("no grant for this source")).because("grant:none")
             }
@@ -223,7 +223,7 @@ impl CallObserver for Trail {
         let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
         let outcome = record.outcome.error_type().unwrap_or("ok");
         let reason = match record.verdict {
-            Some(Decision::Allowed { reason, .. } | Decision::Denied { reason, .. }) => reason.as_deref(),
+            Some(Decision::Allowed { reason, .. } | Decision::Denied { reason, .. }) => reason,
             _ => None,
         };
         self.push(format!(
@@ -499,7 +499,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "serving": ["sales"],
             "reload": null,
             "settled": "applied []",
-            "trail": ["- refused", "- refused", "- refused", "jane sales read ok grant:sales"],
+            "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted"],
         })
     );
 
@@ -544,11 +544,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "- refused",
             "- refused",
-            "jane sales read ok grant:sales",
-            "jane hr read ok grant:hr",
+            "jane sales read ok granted",
+            "jane hr read ok granted",
             "jane crm read refused grant:none",
-            "jane hr read ok grant:hr",
-            "joan hr read ok grant:hr"
+            "jane hr read ok granted",
+            "joan hr read ok granted"
         ])
     );
 

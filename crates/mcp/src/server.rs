@@ -307,7 +307,7 @@ impl Snapshot {
         let asked = join_all(self.offered().map(|(route, name, tool)| async move {
             let call = caller.call(&route.id, name);
             let decided = tokio::time::timeout(LIST_TIMEOUT, authorize(guards, &call)).await;
-            let allowed = decided.is_ok_and(|decision| decision.as_ref().and_then(Decision::refusal).is_none());
+            let allowed = decided.is_ok_and(|decision| decision.and_then(Decision::refusal).is_none());
             allowed.then_some((route, tool))
         }));
         let visible = cancel
@@ -980,10 +980,7 @@ mod tests {
             let caller = record.caller.get::<Identity>().cloned();
             self.callers.lock().expect("callers lock").push(caller);
             self.outcomes.lock().expect("outcomes lock").push(record.outcome);
-            self.verdicts
-                .lock()
-                .expect("verdicts lock")
-                .push(record.verdict.cloned());
+            self.verdicts.lock().expect("verdicts lock").push(record.verdict);
         }
 
         fn on_initialized(&self) {
@@ -1489,7 +1486,7 @@ mod tests {
                 call.caller.get::<Identity>().cloned(),
             );
             self.1.lock().expect("judge lock").push(seen);
-            Box::pin(std::future::ready(self.0.clone()))
+            Box::pin(std::future::ready(self.0))
         }
     }
 
@@ -1544,7 +1541,7 @@ mod tests {
             (&[ALLOW, ALLOW], allowed("first")),
         ];
         let refusals: [(&[Verdict], Option<Decision>); 4] = [
-            (&[NO_OPINION], unanswered.clone()),
+            (&[NO_OPINION], unanswered),
             (&[NO_OPINION, NO_OPINION], unanswered),
             (&[ALLOW, DENIED], denied("second")),
             (&[DENIED, ALLOW], denied("first")),
@@ -1561,7 +1558,7 @@ mod tests {
         }
         for (verdicts, decision) in refusals {
             let (called, recorder) = judged(verdicts).await;
-            let refusal = decision.as_ref().and_then(Decision::refusal).expect("a refusal");
+            let refusal = decision.and_then(Decision::refusal).expect("a refusal");
             assert!(refused(called).contains(refusal.message()), "{verdicts:?}");
             recorder.assert_ended(Outcome::Refused, decision);
         }
@@ -1570,7 +1567,7 @@ mod tests {
     #[tokio::test]
     async fn the_deciding_guards_reason_reaches_the_observer_but_not_the_client() {
         let analyst = || Verdict::allow().because("role:analyst");
-        let intern = || DENIED.because(format!("role:{}", "intern"));
+        let intern = || DENIED.because("role:intern");
 
         let (called, recorder) = judged(&[Verdict::NoOpinion, analyst(), Verdict::allow().because("role:admin")]).await;
         let reply = format!("{called:?}");
@@ -1579,7 +1576,7 @@ mod tests {
             Outcome::Ok,
             Some(Decision::Allowed {
                 guard: "second",
-                reason: Some("role:analyst".into()),
+                reason: Some("role:analyst"),
             }),
         );
 
@@ -1592,7 +1589,7 @@ mod tests {
             Some(Decision::Denied {
                 guard: Some("second"),
                 refusal: NO_ROLE,
-                reason: Some("role:intern".into()),
+                reason: Some("role:intern"),
             }),
         );
     }
@@ -1601,7 +1598,7 @@ mod tests {
     async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Recorder) {
         let (mut server, recorder) = recorded();
         for (name, verdict) in ["first", "second", "third"].into_iter().zip(verdicts) {
-            server = server.guard(name, Judge::new(verdict.clone()));
+            server = server.guard(name, Judge::new(*verdict));
         }
         let (context, _running) = request();
         let called = server.call_tool(echo("hi"), context).await.expect("routes");
