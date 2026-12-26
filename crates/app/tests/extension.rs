@@ -1,0 +1,411 @@
+//! Runs a build shaped like one in another repository, over HTTP.
+//!
+//! It breaks when a change to the extension seam would break such a build, so
+//! dbmcp items come from `dbmcp_app` only, and each new hook gets a use here.
+//!
+//! `App::run` serves until a signal, so the test runs its own binary again as
+//! that build. The child runs every test in this file: keep it to one.
+
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse as _, Response};
+use axum::routing::get;
+use dbmcp_app::{
+    App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, ReloadOutcome,
+    Storage, Transport,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+/// Set for the child that runs [`build`].
+const CHILD: &str = "DOWNSTREAM_BUILD";
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What the other repository's `main` returns.
+fn build() -> ExitCode {
+    let store = Store::new("sources:\n  sales: {}\n");
+    let console = Console::new(&store);
+    App::new("downstream", "1.2.3")
+        .description("A downstream build.")
+        .homepage("https://downstream.example")
+        .storage(store)
+        .extension(console)
+        // Last, so its check wraps the console's routes too.
+        .extension(Auth::default())
+        .run()
+}
+
+/// Config the console edits while the server runs.
+#[derive(Debug)]
+struct Store {
+    edits: watch::Receiver<String>,
+    editor: watch::Sender<String>,
+    settled: Arc<Mutex<Option<ReloadOutcome>>>,
+}
+
+impl Store {
+    fn new(yaml: &str) -> Self {
+        let (editor, edits) = watch::channel(yaml.to_owned());
+        Self {
+            edits,
+            editor,
+            settled: Arc::default(),
+        }
+    }
+}
+
+impl Storage for Store {
+    fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+        let document = Document::new("store.yaml", self.edits.borrow().as_str());
+        Box::pin(async move { Ok(vec![document]) })
+    }
+
+    fn changed(&mut self) -> BoxFuture<'_, bool> {
+        Box::pin(async move { self.edits.changed().await.is_ok() })
+    }
+
+    fn settled(&self, outcome: &ReloadOutcome) {
+        *self.settled.lock().expect("settled lock") = Some(outcome.clone());
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuthConfig {
+    auth: Option<AuthSection>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuthSection {
+    token: String,
+    user: String,
+}
+
+impl Configuration for AuthConfig {
+    fn validate(&self, errors: &mut Vec<String>) {
+        if self.auth.as_ref().is_some_and(|auth| auth.token.is_empty()) {
+            errors.push("auth.token: must not be empty".to_owned());
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Identity(String);
+
+#[derive(Debug, Default)]
+struct Auth(Option<Arc<AuthSection>>);
+
+impl Extension for Auth {
+    type Config = AuthConfig;
+
+    fn init(&mut self, init: ExtensionInit<AuthConfig>) -> Result<(), String> {
+        self.0 = init.config.auth.map(Arc::new);
+        Ok(())
+    }
+
+    fn authenticates(&self) -> bool {
+        self.0.is_some()
+    }
+
+    fn route(&self, router: axum::Router) -> axum::Router {
+        match &self.0 {
+            Some(auth) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(auth), authenticate)),
+            None => router,
+        }
+    }
+}
+
+async fn authenticate(State(auth): State<Arc<AuthSection>>, mut request: Request, next: Next) -> Response {
+    let expected = format!("Bearer {}", auth.token);
+    if request.headers().get(header::AUTHORIZATION).map(HeaderValue::as_bytes) != Some(expected.as_bytes()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    request.extensions_mut().insert(Identity(auth.user.clone()));
+    next.run(request).await
+}
+
+/// One line per call: caller, source, tool, outcome.
+#[derive(Debug, Default)]
+struct Trail(Mutex<Vec<String>>);
+
+impl CallObserver for Trail {
+    fn on_call(&self, record: &CallRecord<'_>) {
+        let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
+        let outcome = record.outcome.error_type().unwrap_or("ok");
+        self.0
+            .lock()
+            .expect("trail lock")
+            .push(format!("{caller} {} {} {outcome}", record.source, record.tool));
+    }
+}
+
+/// Shows and edits the running config.
+#[derive(Debug)]
+struct Console {
+    editor: watch::Sender<String>,
+    settled: Arc<Mutex<Option<ReloadOutcome>>>,
+    trail: Arc<Trail>,
+    running: Option<Arc<ExtensionInit<()>>>,
+}
+
+impl Console {
+    fn new(store: &Store) -> Self {
+        Self {
+            editor: store.editor.clone(),
+            settled: Arc::clone(&store.settled),
+            trail: Arc::default(),
+            running: None,
+        }
+    }
+}
+
+impl Extension for Console {
+    type Config = ();
+
+    fn init(&mut self, init: ExtensionInit<()>) -> Result<(), String> {
+        if init.global.transport != Transport::Http {
+            return Err("console: needs the http transport".to_owned());
+        }
+        self.running = Some(Arc::new(init));
+        Ok(())
+    }
+
+    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+        Some(Arc::clone(&self.trail) as Arc<dyn CallObserver>)
+    }
+
+    fn route(&self, router: axum::Router) -> axum::Router {
+        let running = self.running.clone().expect("init runs before route");
+        let settled = Arc::clone(&self.settled);
+        let trail = Arc::clone(&self.trail);
+        let editor = self.editor.clone();
+        let show = move || async move {
+            json!({
+                "started": ids(&running.global),
+                "serving": ids(&running.live.borrow()),
+                "reload": running.reloads.borrow().as_ref().map(spell),
+                "settled": settled.lock().expect("settled lock").as_ref().map(spell),
+                "trail": *trail.0.lock().expect("trail lock"),
+            })
+            .to_string()
+        };
+        let edit = move |yaml: String| async move {
+            editor.send_replace(yaml);
+            StatusCode::ACCEPTED
+        };
+        router.route("/console", get(show).put(edit))
+    }
+
+    fn open(&self, router: axum::Router) -> axum::Router {
+        router.route("/metrics", get(|| async { "up 1" }))
+    }
+}
+
+fn ids(config: &Config) -> Vec<&str> {
+    config.sources.iter().map(|source| source.id.as_str()).collect()
+}
+
+fn spell(outcome: &ReloadOutcome) -> String {
+    match outcome {
+        ReloadOutcome::Applied { pending_restart } => format!("applied {pending_restart:?}"),
+        ReloadOutcome::Refused { kind, pending_restart } => format!("refused {kind} {pending_restart:?}"),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// The running build, killed on drop.
+struct Server {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    /// Starts the build in `dir` and waits until it answers.
+    fn start(dir: &Path) -> Self {
+        // Another process can take the port before the build binds it: try a fresh one.
+        (0..3)
+            .find_map(|_| Self::listen(dir))
+            .expect("the build stopped before it listened")
+    }
+
+    /// Starts the build on a free port; `None` if it stops before it answers.
+    fn listen(dir: &Path) -> Option<Self> {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("reserve a free port")
+            .port();
+        let config = dir.join("downstream.yaml");
+        let yaml = format!(
+            "transport: http\n\
+             http:\n  port: {port}\n  auth_token: community-token\n\
+             database:\n  backend: sqlite\n  name: ':memory:'\n\
+             auth:\n  token: jane-token\n  user: jane\n"
+        );
+        std::fs::write(&config, yaml).expect("write config");
+        let mut command = Command::new(std::env::current_exe().expect("test binary path"));
+        command
+            .env_clear()
+            .env(CHILD, "1")
+            .env("DBMCP_CONFIG_FILE", &config)
+            .env("DO_NOT_TRACK", "1")
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .stdin(Stdio::null());
+        // Windows needs `SystemRoot` to start a process at all.
+        for name in ["PATH", "SystemRoot"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        let mut server = Self {
+            child: command.spawn().expect("spawn the build"),
+            port,
+        };
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if server.child.try_wait().expect("child status reads").is_some() {
+                return None;
+            }
+            // Checks the body too: another process may hold the port.
+            let probe = server.try_send("GET /metrics", None, "", Duration::from_secs(1));
+            if probe == Some((200, "up 1".to_owned())) {
+                return Some(server);
+            }
+            assert!(Instant::now() < deadline, "the build did not listen within {TIMEOUT:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn send(&self, line: &str, token: Option<&str>, body: &str) -> (u16, String) {
+        self.try_send(line, token, body, TIMEOUT).expect("an HTTP answer")
+    }
+
+    /// Returns the status and body; `None` without an HTTP answer.
+    fn try_send(&self, line: &str, token: Option<&str>, body: &str, timeout: Duration) -> Option<(u16, String)> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
+        stream.set_read_timeout(Some(timeout)).ok()?;
+        let bearer = token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n"));
+        let request = format!(
+            "{line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{bearer}\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).ok()?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).ok()?;
+        let (head, body) = response.split_once("\r\n\r\n")?;
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        Some((status, body.to_owned()))
+    }
+
+    fn call(&self, tool: &str, token: Option<&str>) -> (u16, String) {
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": { "query": "SELECT 1 AS one" } },
+        });
+        self.send("POST /mcp", token, &request.to_string())
+    }
+
+    fn assert_reads(&self, tool: &str) {
+        let (status, body) = self.call(tool, Some("jane-token"));
+        assert_eq!(status, 200, "{body}");
+        let answer: Value = serde_json::from_str(&body).expect("a JSON answer");
+        assert_eq!(
+            answer["result"]["structuredContent"]["rows"],
+            json!([{ "one": 1 }]),
+            "{body}"
+        );
+    }
+
+    fn console(&self) -> Value {
+        let (status, body) = self.send("GET /console", Some("jane-token"), "");
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).expect("the console answers JSON")
+    }
+
+    /// Stores `yaml` through the console, then waits until its reload ends as `outcome`.
+    fn edit(&self, yaml: &str, outcome: &str) -> Value {
+        let (status, body) = self.send("PUT /console", Some("jane-token"), yaml);
+        assert_eq!(status, 202, "{body}");
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let console = self.console();
+            if console["reload"] == outcome {
+                return console;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {outcome:?} within {TIMEOUT:?}: {console}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[test]
+fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
+    if std::env::var_os(CHILD).is_some() {
+        return build();
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    let server = Server::start(dir.path());
+
+    // The `auth` section's token replaces the community one, on added routes too.
+    assert_eq!(server.call("read", None).0, 401);
+    assert_eq!(server.call("read", Some("community-token")).0, 401);
+    assert_eq!(server.send("GET /console", None, "").0, 401);
+    assert_eq!(server.send("GET /metrics", None, ""), (200, "up 1".to_owned()));
+
+    // The stored source serves, and the trail names the caller.
+    server.assert_reads("read");
+    assert_eq!(
+        server.console(),
+        json!({
+            "started": ["sales"],
+            "serving": ["sales"],
+            "reload": null,
+            "settled": "applied []",
+            "trail": ["jane sales read ok"],
+        })
+    );
+
+    // A stored edit goes live.
+    let console = server.edit("sources:\n  sales: {}\n  hr: {}\n", "applied []");
+    assert_eq!(console["started"], json!(["sales"]));
+    assert_eq!(console["serving"], json!(["sales", "hr"]));
+    server.assert_reads("hr_read");
+
+    // A bad one is refused, and the last good one keeps serving.
+    let console = server.edit("sources: 1\n", "refused load []");
+    assert_eq!(console["settled"], "refused load []");
+    assert_eq!(console["serving"], json!(["sales", "hr"]));
+    server.assert_reads("hr_read");
+    assert_eq!(
+        server.console()["trail"],
+        json!(["jane sales read ok", "jane hr read ok", "jane hr read ok"])
+    );
+
+    ExitCode::SUCCESS
+}
