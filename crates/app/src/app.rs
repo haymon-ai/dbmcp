@@ -1,4 +1,4 @@
-//! [`App`] and its entry point, [`App::run`].
+//! [`App`] and its entry points.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -86,7 +86,29 @@ impl App {
         self
     }
 
-    /// Runs the process until shutdown; call it from a synchronous `main`.
+    /// Parses the command line, then runs the process as [`App::run_with`] does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the Tokio runtime cannot be built.
+    pub fn run(self) -> ExitCode {
+        panic::hook();
+        match dbmcp_cli::parse(self.name, self.version, self.description) {
+            Ok(Some(options)) => self.run_with(options),
+            Ok(None) => ExitCode::SUCCESS,
+            Err(error) => {
+                let (class, problem) = error.client_report();
+                answer::report_early(class, problem, &error.to_string());
+                error.exit_code()
+            }
+        }
+    }
+
+    /// Runs the process from `options` until shutdown; call it from a synchronous `main`.
+    ///
+    /// For a build that extends [`command`](crate::command); it reports its own parse and
+    /// [`load_options`](crate::load_options) failures, which a stdio client never sees.
+    /// A [`storage`](App::storage) replaces [`LoadOptions::documents`].
     ///
     /// It reports a failure itself (stderr, stdio handshake), so only the exit code is left.
     /// A panic is reported by its location only: its message may quote values.
@@ -94,22 +116,13 @@ impl App {
     /// # Panics
     ///
     /// Panics if the Tokio runtime cannot be built.
-    pub fn run(self) -> ExitCode {
+    pub fn run_with(self, options: LoadOptions) -> ExitCode {
         panic::hook();
-        let options = match dbmcp_cli::parse(self.name, self.version, self.description) {
-            Ok(Some(options)) => options,
-            Ok(None) => return ExitCode::SUCCESS,
-            Err(error) => {
-                let (class, problem) = error.client_report();
-                answer::report_early(class, problem, &error.to_string());
-                return error.exit_code();
-            }
-        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("failed to build the Tokio runtime");
-        let result = runtime.block_on(self.start(&options));
+        let result = runtime.block_on(self.start(options));
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
         runtime.shutdown_background();
@@ -124,16 +137,15 @@ impl App {
         }
     }
 
-    async fn start(mut self, options: &LoadOptions) -> Result<(), Failure> {
+    async fn start(mut self, options: LoadOptions) -> Result<(), Failure> {
         let start = self.prepare(options).await?;
         lifecycle::serve(&self, start).await
     }
 
     /// Loads the storage and the config, starts tracing, then checks and
     /// initialises the extensions.
-    async fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
+    async fn prepare(&mut self, mut options: LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
-        let mut options = options.clone();
         options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
@@ -329,7 +341,7 @@ mod tests {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime builds")
-            .block_on(app.prepare(&options))
+            .block_on(app.prepare(options))
     }
 
     fn app() -> App {
@@ -406,6 +418,21 @@ mod tests {
         let init = kept.lock().expect("lock").take().expect("init ran");
         assert!(init.live.same_channel(&live.subscribe()));
         assert!(init.reloads.same_channel(&reloads.subscribe()));
+    }
+
+    #[test]
+    fn run_with_starts_from_the_given_options() {
+        let greeter = Greeter::default();
+        let seen = Arc::clone(&greeter.seen);
+        let mut options = LoadOptions::default();
+        // Over HTTP a failed start leaves stdin and stdout alone.
+        let yaml = "transport: http\ndatabase:\n  backend: sqlite\n  name: ':memory:'\ngreeting:\n  text: hello\n";
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+
+        let code = app().extension(greeter).extension(Refuser).run_with(options);
+
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(*seen.lock().expect("lock"), ["hello"]);
     }
 
     #[test]
