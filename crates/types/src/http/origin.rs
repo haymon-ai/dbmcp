@@ -13,6 +13,8 @@
 
 use ::http::{HeaderValue, Uri};
 
+use super::host::normalize;
+
 /// Parsed allowlist of browser origins.
 #[derive(Debug)]
 pub struct AllowedOrigins(Vec<Origin>);
@@ -59,7 +61,7 @@ impl Origin {
         let authority = uri.authority()?;
         Some(Self::Tuple {
             scheme,
-            host: authority.host().trim_matches(['[', ']']).to_ascii_lowercase(),
+            host: normalize(authority.host()),
             port: authority.port_u16(),
         })
     }

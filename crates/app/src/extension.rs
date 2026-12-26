@@ -61,10 +61,29 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
     /// the last extension plugged in is outermost.
     ///
-    /// Added routes skip the bearer check and the `Host`/`Origin` check (DNS
-    /// rebinding protection), so they must check `Host` themselves before
-    /// they serve anything not meant for every caller.
+    /// Added routes and a fallback skip the bearer check but get the
+    /// `Host`/`Origin` check (DNS rebinding protection) before any extension
+    /// runs: `Host` must be in `http.allowed_hosts`, and an `Origin`, if sent,
+    /// in `http.allowed_origins` or the server's own. `Origin: null`, which a
+    /// form sends under `Referrer-Policy: no-referrer`, is refused unless listed.
+    ///
+    /// A route that changes state by cookie still needs its own cross-site
+    /// protection: an empty `http.allowed_origins` turns the `Origin` check off,
+    /// and behind a TLS proxy without HSTS an `http://` page of the same host
+    /// passes in a browser that sends no `Sec-Fetch-Site`.
+    ///
+    /// Routes for callers that send another `Host` or none go in
+    /// [`Extension::open`].
     fn route(&self, router: axum::Router) -> axum::Router {
+        router
+    }
+
+    /// Adds routes beside `/healthz` and `/readyz`, for scrapers and load balancers.
+    ///
+    /// They skip the bearer and `Host`/`Origin` checks, so any page a browser
+    /// opens can read them (DNS rebinding): answer nothing secret and change
+    /// no state.
+    fn open(&self, router: axum::Router) -> axum::Router {
         router
     }
 }
@@ -94,6 +113,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
+
+    fn open(&self, router: axum::Router) -> axum::Router;
 }
 
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
@@ -154,5 +175,9 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         self.extension.route(router)
+    }
+
+    fn open(&self, router: axum::Router) -> axum::Router {
+        self.extension.open(router)
     }
 }
