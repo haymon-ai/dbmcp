@@ -1246,6 +1246,46 @@ mod tests {
         assert_eq!(error.data, None);
     }
 
+    /// Who calls, as an HTTP layer would insert it.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Identity(&'static str);
+
+    /// Observer keeping each call's [`Identity`].
+    #[derive(Clone, Default)]
+    struct Callers(Arc<Mutex<Vec<Option<Identity>>>>);
+
+    impl CallObserver for Callers {
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            let caller = record.caller.get::<Identity>().cloned();
+            self.0.lock().expect("callers lock").push(caller);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_observer_sees_the_caller_an_http_layer_inserted() {
+        let callers = Callers::default();
+        let server = Server::new(info(), callers.clone(), vec![Mount::new("default", Fixture::default())]);
+        let (mut context, _running) = request();
+        let (mut parts, ()) = http::Request::new(()).into_parts();
+        parts.extensions.insert(Identity("jane"));
+        context.extensions.insert(parts);
+
+        server.call_tool(echo("hi"), context).await.expect("routes");
+
+        assert_eq!(*callers.0.lock().expect("callers lock"), [Some(Identity("jane"))]);
+    }
+
+    #[tokio::test]
+    async fn a_call_without_an_http_request_has_no_caller() {
+        let callers = Callers::default();
+        let server = Server::new(info(), callers.clone(), vec![Mount::new("default", Fixture::default())]);
+        let (context, _running) = request();
+
+        server.call_tool(echo("hi"), context).await.expect("routes");
+
+        assert_eq!(*callers.0.lock().expect("callers lock"), [None]);
+    }
+
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {
         Fixture {
             closed: Arc::clone(closed),

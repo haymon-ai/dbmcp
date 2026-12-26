@@ -1,4 +1,4 @@
-//! [`CallObserver`] and the value-free [`CallRecord`] it sees per routed call.
+//! [`CallObserver`] and the [`CallRecord`] it sees per routed call.
 
 use std::time::Duration;
 
@@ -21,12 +21,18 @@ impl CallObserver for () {
 }
 
 /// The facts of one tool call, with no result value or error message.
+///
+/// Value-free but for [`caller`](Self::caller), which may identify a person.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
     /// The id of the source the call was routed to.
     pub source: &'a str,
     pub tool: &'static str,
+    /// The HTTP request's extensions, without its headers; empty over stdio.
+    ///
+    /// A layer around `/mcp` inserts who is calling as its own type.
+    pub caller: &'a http::Extensions,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.

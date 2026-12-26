@@ -203,8 +203,11 @@ fn build_cors_layer(http_config: &http::Config) -> CorsLayer {
 mod tests {
     use super::*;
 
+    use std::sync::Mutex;
+
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderValue, Method, Request, request::Builder};
+    use dbmcp_mcp::{CallObserver, CallRecord};
     use dbmcp_policy::Process;
     use dbmcp_types::{Source, database};
     use rmcp::model::Implementation;
@@ -244,6 +247,15 @@ mod tests {
         auth_token: Option<String>,
         extensions: &[Box<dyn Plugged>],
     ) -> axum::Router {
+        router_observed(origins, auth_token, extensions, Metrics::new([])).await
+    }
+
+    async fn router_observed(
+        origins: Vec<String>,
+        auth_token: Option<String>,
+        extensions: &[Box<dyn Plugged>],
+        observer: impl CallObserver,
+    ) -> axum::Router {
         let http_config = http::Config {
             host: http::Config::DEFAULT_HOST.into(),
             port: http::Config::DEFAULT_PORT,
@@ -261,7 +273,7 @@ mod tests {
         let process = Process::new([]).expect("process builds");
         let (mounts, _, _) =
             crate::sources::split(crate::sources::build(&process, &[source]).await.expect("source builds"));
-        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
+        let server = Server::new(Implementation::new("test", "0"), observer, mounts);
         let cancel = CancellationToken::new();
         build_http_router(&http_config, &server, extensions, &cancel)
     }
@@ -586,6 +598,56 @@ mod tests {
                 }
             }))
         }
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Identity(&'static str);
+
+    /// Inserts an [`Identity`] into each request.
+    #[derive(Debug)]
+    struct SignedIn;
+
+    impl Extension for SignedIn {
+        type Config = ();
+
+        fn route(&self, router: axum::Router) -> axum::Router {
+            router.layer(axum::Extension(Identity("jane")))
+        }
+    }
+
+    /// Observer keeping each call's [`Identity`].
+    #[derive(Clone, Default)]
+    struct Callers(Arc<Mutex<Vec<Option<Identity>>>>);
+
+    impl CallObserver for Callers {
+        fn on_call(&self, record: &CallRecord<'_>) {
+            let caller = record.caller.get::<Identity>().cloned();
+            self.0.lock().expect("callers lock").push(caller);
+        }
+    }
+
+    const OBJECTS: &str =
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"objects","arguments":{}}}"#;
+
+    #[tokio::test]
+    async fn the_call_observer_sees_the_caller_an_extension_inserted() {
+        let callers = Callers::default();
+        let router = router_observed(
+            http::Config::default_allowed_origins(),
+            Some(TEST_TOKEN.into()),
+            &[plug(SignedIn)],
+            callers.clone(),
+        )
+        .await;
+        let request = mcp_post("/mcp/")
+            .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+            .body(Body::from(OBJECTS))
+            .expect("build request");
+
+        let (status, body) = send(router, request).await;
+
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(*callers.0.lock().expect("callers lock"), [Some(Identity("jane"))]);
     }
 
     #[tokio::test]
