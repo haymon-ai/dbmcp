@@ -45,13 +45,14 @@ The PostgreSQL driver also reads some of the standard `PG*` variables from the p
 
 `PGHOSTADDR` never replaces `database.host`. An IP address, a socket directory, or a source behind an [SSH tunnel](/features/ssh-tunnel) connects as configured. The driver cannot ignore `PGHOSTADDR` for a host name, including the default `localhost`, so <Dbmcp /> refuses to start while it holds an IP address: unset it, set it to an empty value in the server's `env`, or use an IP address as `database.host`.
 
-These variables fill in only what your settings leave unset. Unset them if they belong to another server:
+These variables take effect too. Unset any that belong to another server; do not set the certificate variables to an empty value, which the driver reads as a file path:
 
 | Variable | Used when |
 |----------|-----------|
 | `PGPASSWORD` | `database.password` is unset |
-| `PGSSLMODE` | `database.ssl` is `false` |
-| `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` | `database.ssl` is `false`, or the matching `database.ssl_ca`, `database.ssl_cert`, `database.ssl_key` is unset |
+| `PGSSLMODE` | `database.ssl` is `false`, also when you set it so |
+| `PGSSLROOTCERT` | The server certificate is verified (`database.ssl` with `database.ssl_verify_cert`, or `PGSSLMODE` `verify-ca` or `verify-full`) and `database.ssl_ca` is unset or `database.ssl` is `false` |
+| `PGSSLCERT`, `PGSSLKEY` | The connection uses TLS, and the matching `database.ssl_cert` or `database.ssl_key` is unset or `database.ssl` is `false` |
 | `PGOPTIONS` | Always; [read-only mode](/security/read-only) is set after it and wins |
 | `PGAPPNAME` | Always; sets `application_name` |
 
