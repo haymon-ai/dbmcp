@@ -585,7 +585,7 @@ impl Report {
             source: &routed.source,
             tool: self.tool,
             caller: &self.part.caller.extensions,
-            verdict: self.verdict,
+            verdict: self.verdict.as_ref(),
             outcome,
             client: self.part.caller.client.as_deref(),
             protocol: self.part.caller.protocol,
@@ -620,7 +620,7 @@ async fn admit(report: &mut Report) -> Result<(), (Outcome, &'static str)> {
     let call = part.caller.call(&routed.source, tool);
     let passed = AssertUnwindSafe(async {
         *verdict = authorize(&routed.guards, &call).await;
-        if let Some(refusal) = verdict.and_then(Decision::refusal) {
+        if let Some(refusal) = verdict.as_ref().and_then(Decision::refusal) {
             return Err(refusal);
         }
         routed.observer.before(&call).await
@@ -1590,7 +1590,7 @@ mod tests {
                 record.chars,
                 record.truncated,
             ));
-            self.1.lock().expect("verdicts lock").push(record.verdict);
+            self.1.lock().expect("verdicts lock").push(record.verdict.cloned());
         }
     }
 
@@ -1736,7 +1736,7 @@ mod tests {
 
     impl CallGuard for Allowing {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
-            Box::pin(std::future::ready(Verdict::Allow))
+            Box::pin(std::future::ready(Verdict::allow().because("role:analyst")))
         }
     }
 
@@ -1758,7 +1758,10 @@ mod tests {
 
             assert_eq!(
                 *gated.0.1.lock().expect("verdicts lock"),
-                [Some(Decision::Allowed { guard: "roles" })]
+                [Some(Decision::Allowed {
+                    guard: "roles",
+                    reason: Some("role:analyst".into()),
+                })]
             );
         }
     }

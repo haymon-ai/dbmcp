@@ -1,5 +1,6 @@
 //! [`CallGuard`], which decides whether a [`Call`] may run, and the [`Decision`] reached.
 
+use std::borrow::Cow;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,29 +27,73 @@ pub trait CallGuard: Send + Sync + 'static {
 pub type Check<'a> = Pin<Box<dyn Future<Output = Verdict> + Send + 'a>>;
 
 /// What a [`CallGuard`] makes of a call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// ```
+/// use dbmcp_mcp::{Refusal, Verdict};
+///
+/// let role = "analyst";
+/// let _ = Verdict::allow().because(format!("role:{role}"));
+/// let _ = Verdict::deny(Refusal::new("not granted")).because("no role grants it");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub enum Verdict {
-    /// The call may run unless another guard denies it.
-    Allow,
-    /// Refuses the call; the client reads the refusal's message.
-    Deny(Refusal),
+    /// The call may run unless another guard denies it; see [`Verdict::allow`].
+    #[non_exhaustive]
+    Allow { reason: Option<Cow<'static, str>> },
+    /// Refuses the call; see [`Verdict::deny`].
+    #[non_exhaustive]
+    Deny {
+        refusal: Refusal,
+        reason: Option<Cow<'static, str>>,
+    },
     /// Leaves the call to the other guards.
     NoOpinion,
 }
 
-/// What a server's guards decided on a call, and which one did; value-free.
+impl Verdict {
+    /// Lets the call run unless another guard denies it.
+    pub const fn allow() -> Self {
+        Self::Allow { reason: None }
+    }
+
+    /// Refuses the call; the client reads the refusal's message.
+    pub const fn deny(refusal: Refusal) -> Self {
+        Self::Deny { refusal, reason: None }
+    }
+
+    /// Says why, such as the role that decided; [`NoOpinion`](Self::NoOpinion) keeps none.
+    ///
+    /// Reaches observers in [`CallRecord::verdict`](crate::CallRecord::verdict),
+    /// never the client. Passed on as is, so leave out secrets and query values.
+    pub fn because(mut self, why: impl Into<Cow<'static, str>>) -> Self {
+        if let Self::Allow { reason } | Self::Deny { reason, .. } = &mut self {
+            *reason = Some(why.into());
+        }
+        self
+    }
+}
+
+/// What a server's guards decided on a call, and which one did.
 ///
 /// `guard` is the name given to [`Server::guard`](crate::Server::guard).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `reason` is what that guard gave to [`Verdict::because`], unchecked and
+/// never sent to the client; the rest is value-free.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Decision {
     /// No guard denied the call; `guard` is the first that allowed it.
-    Allowed { guard: &'static str },
+    #[non_exhaustive]
+    Allowed {
+        guard: &'static str,
+        reason: Option<Cow<'static, str>>,
+    },
     /// `guard` denied the call; `None` when no guard had an opinion.
+    #[non_exhaustive]
     Denied {
         guard: Option<&'static str>,
         refusal: Refusal,
+        reason: Option<Cow<'static, str>>,
     },
     /// `guard` panicked, which refuses the call.
     Failed { guard: &'static str },
@@ -56,10 +101,10 @@ pub enum Decision {
 
 impl Decision {
     /// What the client reads when the call may not run.
-    pub(crate) const fn refusal(self) -> Option<Refusal> {
+    pub(crate) const fn refusal(&self) -> Option<Refusal> {
         match self {
             Self::Allowed { .. } => None,
-            Self::Denied { refusal, .. } => Some(refusal),
+            Self::Denied { refusal, .. } => Some(*refusal),
             Self::Failed { .. } => Some(Refusal::new(PANICKED)),
         }
     }
@@ -75,24 +120,23 @@ pub(crate) async fn authorize(guards: &[(&'static str, Arc<dyn CallGuard>)], cal
     let mut allowed = None;
     for &(name, ref guard) in guards {
         match AssertUnwindSafe(async { guard.check(call).await }).catch_unwind().await {
-            Ok(Verdict::Allow) => {
-                allowed.get_or_insert(name);
+            Ok(Verdict::Allow { reason }) => {
+                allowed.get_or_insert(Decision::Allowed { guard: name, reason });
             }
-            Ok(Verdict::Deny(refusal)) => {
+            Ok(Verdict::Deny { refusal, reason }) => {
                 return Some(Decision::Denied {
                     guard: Some(name),
                     refusal,
+                    reason,
                 });
             }
             Ok(Verdict::NoOpinion) => {}
             Err(_) => return Some(Decision::Failed { guard: name }),
         }
     }
-    Some(match allowed {
-        Some(guard) => Decision::Allowed { guard },
-        None => Decision::Denied {
-            guard: None,
-            refusal: NOT_ALLOWED,
-        },
-    })
+    Some(allowed.unwrap_or(Decision::Denied {
+        guard: None,
+        refusal: NOT_ALLOWED,
+        reason: None,
+    }))
 }

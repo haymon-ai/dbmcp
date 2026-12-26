@@ -20,8 +20,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
-    App, BoxFuture, Call, CallGuard, CallObserver, CallRecord, Check, Config, Configuration, Document, Extension,
-    ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
+    App, BoxFuture, Call, CallGuard, CallObserver, CallRecord, Check, Config, Configuration, Decision, Document,
+    Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -200,15 +200,15 @@ impl CallGuard for Grants {
                 .and_then(|identity| self.0.get(&identity.0))
                 .is_some_and(|sources| sources.iter().any(|source| source == call.source));
             if granted {
-                Verdict::Allow
+                Verdict::allow().because(format!("grant:{}", call.source))
             } else {
-                Verdict::Deny(Refusal::new("no grant for this source"))
+                Verdict::deny(Refusal::new("no grant for this source")).because("grant:none")
             }
         })
     }
 }
 
-/// One line per call (caller, source, tool, outcome) or refused request.
+/// One line per call (caller, source, tool, outcome, reason) or refused request.
 #[derive(Debug, Default)]
 struct Trail(Mutex<Vec<String>>);
 
@@ -222,7 +222,16 @@ impl CallObserver for Trail {
     fn on_call(&self, record: &CallRecord<'_>) {
         let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
         let outcome = record.outcome.error_type().unwrap_or("ok");
-        self.push(format!("{caller} {} {} {outcome}", record.source, record.tool));
+        let reason = match record.verdict {
+            Some(Decision::Allowed { reason, .. } | Decision::Denied { reason, .. }) => reason.as_deref(),
+            _ => None,
+        };
+        self.push(format!(
+            "{caller} {} {} {outcome} {}",
+            record.source,
+            record.tool,
+            reason.unwrap_or("-")
+        ));
     }
 }
 
@@ -490,7 +499,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "serving": ["sales"],
             "reload": null,
             "settled": "applied []",
-            "trail": ["- refused", "- refused", "- refused", "jane sales read ok"],
+            "trail": ["- refused", "- refused", "- refused", "jane sales read ok grant:sales"],
         })
     );
 
@@ -517,6 +526,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     let (status, body) = server.call("crm_read", Some("jane-token"));
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("no grant for this source"), "{body}");
+    assert!(!body.contains("grant:none"), "the reason is for the trail only: {body}");
 
     // A bad one is refused, and the last good one keeps serving.
     let console = server.edit("sources: 1\n", "refused load []");
@@ -534,11 +544,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "- refused",
             "- refused",
-            "jane sales read ok",
-            "jane hr read ok",
-            "jane crm read refused",
-            "jane hr read ok",
-            "joan hr read ok"
+            "jane sales read ok grant:sales",
+            "jane hr read ok grant:hr",
+            "jane crm read refused grant:none",
+            "jane hr read ok grant:hr",
+            "joan hr read ok grant:hr"
         ])
     );
 
