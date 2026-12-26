@@ -6,7 +6,6 @@ use serde_json::Value;
 
 use crate::connection::PostgresConnection;
 
-/// Brief-mode SQL: single `pg_tables` scan with optional `ILIKE` filter.
 const NAMES: &str = r"
     SELECT tablename
     FROM pg_tables
@@ -15,11 +14,6 @@ const NAMES: &str = r"
     ORDER BY tablename
     LIMIT $2 OFFSET $3";
 
-/// Lists one `page` of table names, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &PostgresConnection,
     page: Page,
@@ -34,8 +28,6 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL: single CTE returning one `json_build_object` per table.
-///
 /// `LIMIT`/`OFFSET` are pushed into `table_info` so every downstream CTE
 /// scans at most `page_size + 1` tables, never the full schema.
 const DETAILS: &str = r"
@@ -182,11 +174,6 @@ const DETAILS: &str = r"
     FROM table_info ti
     ORDER BY ti.schema_name, ti.table_name";
 
-/// Lists one `page` of table entries with details, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &PostgresConnection,
     page: Page,

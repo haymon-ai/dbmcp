@@ -9,17 +9,11 @@ use dbmcp_sql::sanitize::quote_ident;
 use sqlx::postgres::PgRow;
 use sqlx::{FromRow as _, Row as _, SqlStr, Transaction};
 
-/// Starts a read-only transaction.
 const BEGIN_READ: &str = "START TRANSACTION READ ONLY";
 
-/// Starts a read-write transaction.
 const BEGIN_WRITE: &str = "BEGIN";
 
-/// Starts the transaction a planned statement runs in under `access`; a write allows writes.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed transaction start.
+/// Starts the transaction a planned statement runs in under `access`.
 pub(crate) async fn begin(
     conn: &mut sqlx::PgConnection,
     access: Access,
@@ -31,23 +25,16 @@ pub(crate) async fn begin(
     sqlx::Connection::begin_with(conn, SqlStr::from_static(begin)).await
 }
 
-/// Reads the session state that decides how names resolve.
-///
-/// The database, `standard_conforming_strings`, the first existing schema
-/// of the search path, the search path itself, and the current user.
 const PROBE: &str = "SELECT current_database()::text, \
      current_setting('standard_conforming_strings'), \
      (current_schemas(false))[1]::text, \
      current_setting('search_path'), current_user::text";
 
-/// One row of [`PROBE`]: database, `standard_conforming_strings`, first schema, search path, user.
+/// One row of [`PROBE`]: database, `standard_conforming_strings`, first existing schema of the
+/// search path, the search path, current user.
 pub(crate) type Probe = (String, String, Option<String>, String, String);
 
 /// Reads the session state that decides how names resolve.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn probe(conn: &mut sqlx::PgConnection) -> Result<Probe, sqlx::Error> {
     sqlx::query_as(PROBE).fetch_one(conn).await
 }
@@ -228,10 +215,6 @@ fn regclass(schema: Option<&str>, name: &str) -> String {
 }
 
 /// Resolves each `(schema, name)` of `names` in one batched query, in order.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query or an undecodable row.
 pub(crate) async fn resolve(
     conn: &mut sqlx::PgConnection,
     names: &[(Option<&str>, &str)],
@@ -258,7 +241,6 @@ pub(crate) async fn resolve(
 /// Per column of one [`RESOLVE`] row, after [`Writes`]: its composite type's relation OID and array flag.
 pub(crate) type Shapes = (Vec<Option<i64>>, Vec<bool>);
 
-/// Reads the [`Writes`] columns of one [`RESOLVE`] row.
 fn writes(row: &PgRow) -> Result<Writes, sqlx::Error> {
     Ok((
         row.try_get(16)?,
@@ -294,11 +276,6 @@ const FIELDS: &str = concat!(
 /// One [`FIELDS`] row: owner, field name, the field's composite type, array flag.
 pub(crate) type Field = (i64, String, Option<i64>, bool);
 
-/// Runs [`FIELDS`] for `relids`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn fields(conn: &mut sqlx::PgConnection, relids: Vec<i64>) -> Result<Vec<Field>, sqlx::Error> {
     sqlx::query_as(FIELDS).bind(relids).fetch_all(conn).await
 }
@@ -320,10 +297,6 @@ const FAMILY: &str = "SELECT coalesce(tree.schemas, '{}'), coalesce(tree.names, 
      ORDER BY o.ord";
 
 /// Re-reads the `(schemas, names)` inheritance closure of each OID of `oids`, in order.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn family(
     conn: &mut sqlx::PgConnection,
     oids: Vec<i64>,
@@ -331,15 +304,10 @@ pub(crate) async fn family(
     sqlx::query_as(FAMILY).bind(oids).fetch_all(conn).await
 }
 
-/// Reads the current body of each view OID in `$1`, in order.
 const VIEWS: &str = "SELECT pg_get_viewdef(v.oid::oid) \
      FROM unnest($1::int8[]) WITH ORDINALITY AS v(oid, ord) ORDER BY v.ord";
 
 /// Reads the current body of each view OID of `oids`, in order.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn views(conn: &mut sqlx::PgConnection, oids: Vec<i64>) -> Result<Vec<Option<String>>, sqlx::Error> {
     sqlx::query_scalar(VIEWS).bind(oids).fetch_all(conn).await
 }

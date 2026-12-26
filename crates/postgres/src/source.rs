@@ -1,7 +1,4 @@
 //! `PostgreSQL` source: composes a [`PostgresConnection`] with privacy and mode.
-//!
-//! Pools live in [`PostgresConnection`], tool logic in [`operations`](crate::operations),
-//! MCP wiring in [`mcp`](crate::mcp).
 
 use std::sync::Arc;
 
@@ -16,9 +13,6 @@ use crate::ToolError;
 use crate::connection::PostgresConnection;
 
 /// `PostgreSQL` source.
-///
-/// Composes one `PostgresConnection` (which owns every pool
-/// and the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct PostgresSource {
     pub(crate) config: database::Config,
@@ -40,8 +34,7 @@ impl std::fmt::Debug for PostgresSource {
 impl PostgresSource {
     /// Creates a new `PostgreSQL` source.
     ///
-    /// Constructs the `PostgresConnection` (which builds the
-    /// lazy default pool and the per-database pool cache). No network I/O happens here.
+    /// No network I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {
@@ -56,19 +49,6 @@ impl PostgresSource {
     ///
     /// With column rules this is [`enforce`](Self::enforce); without them
     /// the window holds rows as JSON objects. A read reports no write counts.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, [`SqlError::ModeDependent`] for a read while
-    /// `standard_conforming_strings` is off, the [`SqlError`] of a failed
-    /// statement, [`RedactionError`]
-    /// when redaction fails, or the errors of [`enforce`](Self::enforce).
-    ///
-    /// [`SqlError`]: dbmcp_sql::SqlError
-    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
-    /// [`SqlError::ModeDependent`]: dbmcp_sql::SqlError::ModeDependent
-    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,

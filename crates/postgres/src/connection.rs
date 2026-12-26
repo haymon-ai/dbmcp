@@ -1,15 +1,9 @@
-//! `PostgreSQL` connection: pool cache, pool initialization, session reset on release, and [`Connection`] impl.
-//!
-//! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`PostgresSource`](crate::PostgresSource),
-//! which composes one [`PostgresConnection`] as a field.
+//! `PostgreSQL` connection: per-database pool cache, pool initialization, session reset on release, and [`Connection`] impl.
 //!
 //! Every pool resets the session of a connection in its `after_release` hook
 //! ([`queries::session::reset`]), so no tool call sees the session state that
-//! `DISCARD ALL` clears. The reset may take [`RESET_TIMEOUT`] (2 s). A failed
-//! or late reset logs a value-free warning (SQLSTATE or error class, never the
-//! error text), and sqlx closes the connection: gracefully after a database
-//! error, hard after any other failure.
+//! `DISCARD ALL` clears. The reset may take [`RESET_TIMEOUT`] (2 s). After a
+//! failed or late reset sqlx closes the connection, see [`bounded_reset`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,10 +48,8 @@ impl std::fmt::Debug for PostgresConnection {
 }
 
 impl PostgresConnection {
-    /// Builds the connection with an empty pool cache.
-    ///
-    /// Does **not** establish a database connection. All pools — including
-    /// the default — are created lazily on first request via [`pool`](Self::pool).
+    /// Opens nothing: every pool, the default included, is created on the
+    /// first [`pool`](Self::pool) call for its database.
     pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!(
             "PostgreSQL lazy connection pool created (max size: {})",
@@ -73,7 +65,6 @@ impl PostgresConnection {
         }
     }
 
-    /// Returns the configured default database name, or the username as fallback.
     pub(crate) fn default_database_name(&self) -> &str {
         self.config
             .name
@@ -83,15 +74,11 @@ impl PostgresConnection {
     }
 
     /// Evicts the cached pool for `name`; it closes when its last handle drops.
-    ///
-    /// Idempotent — does nothing if the pool was not cached.
     pub(crate) async fn invalidate(&self, name: &str) {
         self.pools.invalidate(name).await;
     }
 
-    /// Closes every cached pool, awaiting each clean shutdown.
-    ///
-    /// Idempotent — `PgPool::close` is safe to call more than once.
+    /// Closes every cached pool and waits for each; safe to call more than once.
     pub(crate) async fn shutdown(&self) {
         for (_, pool) in &self.pools {
             pool.close().await;
@@ -151,17 +138,15 @@ impl Connection for PostgresConnection {
         Ok((!conforming).then(|| NONCONFORMING.into()))
     }
 }
-/// Creates a lazy `PostgreSQL` pool for `db_name`.
+/// Creates a lazy `PostgreSQL` pool for `database`.
 ///
-/// Uses [`PgConnectOptions::new_without_pgpass`] to avoid unintended
-/// `PG*` environment variable influence, since our config already
-/// resolves values from CLI/env. In read-only mode every connection
+/// Never reads a `.pgpass` file, but sqlx still takes what is not set here
+/// from `PG*` variables, such as `PGAPPNAME`. In read-only mode every connection
 /// starts with `default_transaction_read_only = on` and sets it again
 /// after connect, because a pooler such as `PgBouncer` can drop the
 /// startup option; so the server rejects writes through any
-/// [`Connection`] method. Also warns once
-/// when the server is outside Supported; that check never fails the
-/// connection.
+/// [`Connection`] method. A new connection also runs [`check_version`],
+/// which never fails it.
 fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>) -> PgPool {
     let mut conn_ops = PgConnectOptions::new_without_pgpass()
         .host(&config.host)
@@ -350,7 +335,6 @@ mod tests {
         }
     }
 
-    /// Captures log output written by `tracing_subscriber::fmt`.
     #[derive(Clone, Default)]
     struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -535,8 +519,6 @@ mod tests {
     async fn pool_cache_respects_capacity_const() {
         let connection = PostgresConnection::new(&base_config(), Arc::default());
 
-        // Insert one more pool than the cap; moka should evict the
-        // oldest so the cached count stays at or below POOL_CACHE_CAPACITY.
         for i in 0..=POOL_CACHE_CAPACITY {
             let name = format!("db_{i}");
             connection.pool(Some(&name)).await;
