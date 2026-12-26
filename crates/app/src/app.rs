@@ -298,7 +298,13 @@ impl App {
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
             let name = extension.name();
-            let init = extension.init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub);
+            let init = extension.init(
+                live.subscribe(),
+                reloads.subscribe(),
+                self.status.subscribe(),
+                drafts.clone(),
+                &mut hub,
+            );
             // The payload may quote values, so it is dropped unread; the name tells which one.
             let ended = AssertUnwindSafe(init)
                 .catch_unwind()
@@ -317,6 +323,7 @@ impl App {
                         let _ = AssertUnwindSafe(later.init(
                             live.subscribe(),
                             reloads.subscribe(),
+                            self.status.subscribe(),
                             drafts.clone(),
                             &mut hub,
                         ))
@@ -602,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_gets_the_live_config_and_how_each_reload_ended() {
+    fn an_extension_gets_the_live_config_the_status_and_how_each_reload_ended() {
         let listener = Listener::default();
         let kept = Arc::clone(&listener.0);
         let mut app = app().extension(listener);
@@ -612,6 +619,73 @@ mod tests {
         let init = kept.lock().expect("lock").take().expect("init ran");
         assert!(init.live.same_channel(&live.subscribe()));
         assert!(init.reloads.same_channel(&reloads.subscribe()));
+        assert!(init.status.same_channel(&app.status.subscribe()));
+        assert_eq!(init.status.borrow().phase(), Phase::Starting);
+    }
+
+    /// Set for the child that runs [`an_extension_sees_the_lifecycle_serve_then_stop`].
+    #[cfg(unix)]
+    const LIFECYCLE_CHILD: &str = "DBMCP_APP_LIFECYCLE_CHILD";
+
+    /// Only a signal stops a start cleanly, so the test runs again as a child that signals itself.
+    #[cfg(unix)]
+    #[test]
+    fn an_extension_sees_the_lifecycle_serve_then_stop() {
+        use std::process::Command;
+        use std::time::Duration;
+
+        if std::env::var_os(LIFECYCLE_CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().expect("test binary path"))
+                .args(["--exact", "app::tests::an_extension_sees_the_lifecycle_serve_then_stop"])
+                .env(LIFECYCLE_CHILD, "1")
+                .env("DO_NOT_TRACK", "1")
+                .output()
+                .expect("child runs");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            // A filter that matches no test also exits successfully.
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "child failed: {stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let listener = Listener::default();
+        let kept = Arc::clone(&listener.0);
+        let app = app().extension(listener);
+        let yaml = format!("transport: http\nhttp:\n  port: 0\n{SQLITE}");
+        let mut options = LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+        let stop = async {
+            // `start` takes the app, so the receiver is reached through the extension only.
+            let mut status = loop {
+                if let Some(init) = kept.lock().expect("lock").as_ref() {
+                    break init.status.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            status
+                .wait_for(|now| now.phase().serves())
+                .await
+                .expect("the app lives");
+            let signalled = Command::new("kill")
+                .args(["-TERM", &std::process::id().to_string()])
+                .status()
+                .expect("kill runs");
+            assert!(signalled.success());
+        };
+
+        let (ended, ()) = runtime().block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                tokio::join!(app.start(options), stop)
+            })
+            .await
+            .expect("the app stops in time")
+        });
+
+        assert!(ended.is_ok(), "the start ends cleanly");
+        let init = kept.lock().expect("lock").take().expect("init ran");
+        assert_eq!(init.status.borrow().phase(), Phase::Stopped);
     }
 
     #[test]
