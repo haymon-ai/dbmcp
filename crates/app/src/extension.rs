@@ -8,7 +8,9 @@ use dbmcp_mcp::CallObserver;
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
+use crate::hub::Hub;
 use crate::outcome::ReloadOutcome;
+use crate::storage::BoxFuture;
 
 /// What [`Extension::init`] gets; owned, so an extension may keep any part.
 #[non_exhaustive]
@@ -32,16 +34,25 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// The root sections the extension owns; `()` for none.
     type Config: Configuration + Debug + Send + Sync + 'static;
 
-    /// Called once the config is loaded, in plug-in order.
+    /// Called once the config is loaded, one extension at a time in plug-in order.
+    ///
+    /// Write it as `async fn init`. `hub` holds what earlier extensions
+    /// provided. The start waits for it without a time limit, so bound any
+    /// network call. After a [`Hub::require`] fails the start, later extensions
+    /// may still be initialised, only to name the one that provides the type.
     ///
     /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
     ///
     /// # Errors
     ///
     /// A value-free reason the start fails with.
-    fn init(&mut self, init: ExtensionInit<Self::Config>) -> Result<(), String> {
-        let _ = init;
-        Ok(())
+    fn init(
+        &mut self,
+        init: ExtensionInit<Self::Config>,
+        hub: &mut Hub,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (init, hub);
+        async { Ok(()) }
     }
 
     /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
@@ -59,7 +70,9 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
-    /// the last extension plugged in is outermost.
+    /// the last extension plugged in is outermost. An extension that wraps
+    /// another's routes is therefore plugged in after it, and can require from
+    /// it through the [`Hub`] but not provide to it.
     ///
     /// Added routes and a fallback skip the bearer check but get the
     /// `Host`/`Origin` check (DNS rebinding protection) before any extension
@@ -101,11 +114,12 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    fn init(
-        &mut self,
+    fn init<'a>(
+        &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
-    ) -> Result<(), String>;
+        hub: &'a mut Hub,
+    ) -> BoxFuture<'a, Result<(), String>>;
 
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
@@ -146,21 +160,26 @@ impl<T: Extension> Plugged for Plug<T> {
         Ok(())
     }
 
-    fn init(
-        &mut self,
+    fn init<'a>(
+        &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
-    ) -> Result<(), String> {
+        hub: &'a mut Hub,
+    ) -> BoxFuture<'a, Result<(), String>> {
         let config = self.config.take().expect("check runs before init");
         let global = Arc::clone(&live.borrow());
-        self.extension.init(ExtensionInit {
+        let init = ExtensionInit {
             config,
             global,
             live,
             reloads,
-        })?;
-        self.authenticates = self.extension.authenticates();
-        Ok(())
+        };
+        hub.enter(std::any::type_name::<T>());
+        Box::pin(async move {
+            self.extension.init(init, hub).await?;
+            self.authenticates = self.extension.authenticates();
+            Ok(())
+        })
     }
 
     fn authenticator(&self) -> Option<&'static str> {
