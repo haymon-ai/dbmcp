@@ -53,7 +53,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::guard::{CallGuard, Decision, authorize};
-use crate::observer::{Call, CallObserver, CallRecord};
+use crate::observer::{Call, CallId, CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
 
@@ -139,8 +139,9 @@ impl Caller {
     }
 
     /// A call of `source`'s `tool` by this caller.
-    pub(crate) fn call<'a>(&'a self, source: &'a str, tool: &'static str) -> Call<'a> {
+    pub(crate) fn call<'a>(&'a self, id: Option<CallId>, source: &'a str, tool: &'static str) -> Call<'a> {
         Call {
+            id,
             source,
             tool,
             caller: &self.extensions,
@@ -522,6 +523,7 @@ where
     let name = T::name();
     // Built outside the future, so a call dropped unpolled is reported too.
     let mut report = Report {
+        id: CallId::random(),
         part,
         tool: name,
         started: Instant::now(),
@@ -570,6 +572,7 @@ where
 /// as when its future is dropped unfinished, it reports
 /// [`Outcome::Cancelled`], except while a panic unwinds.
 struct Report {
+    id: CallId,
     part: CallPart,
     tool: &'static str,
     started: Instant,
@@ -582,6 +585,7 @@ impl Report {
             return;
         };
         routed.observer.on_call(&CallRecord {
+            id: self.id,
             source: &routed.source,
             tool: self.tool,
             caller: &self.part.caller.extensions,
@@ -612,12 +616,16 @@ impl Drop for Report {
 /// call without [`Routed`] has no guards to ask, so it is refused.
 async fn admit(report: &mut Report) -> Result<(), (Outcome, &'static str)> {
     let Report {
-        part, tool, verdict, ..
+        id,
+        part,
+        tool,
+        verdict,
+        ..
     } = report;
     let Some(routed) = &part.routed else {
         return Err((Outcome::Refused, UNROUTED));
     };
-    let call = part.caller.call(&routed.source, tool);
+    let call = part.caller.call(Some(*id), &routed.source, tool);
     let passed = AssertUnwindSafe(async {
         *verdict = authorize(&routed.guards, &call).await;
         if let Some(refusal) = verdict.and_then(Decision::refusal) {

@@ -6,7 +6,7 @@
 //! `App::run` serves until a signal, so the test runs its own binary again as
 //! that build. The child runs every test in this file: keep it to one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -20,8 +20,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
-    App, BoxFuture, Call, CallGuard, CallObserver, CallRecord, Check, Config, Configuration, Decision, Document,
-    Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
+    App, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Config, Configuration, Decision,
+    Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict,
+    probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -210,15 +211,25 @@ impl CallGuard for Grants {
 
 /// One line per call (caller, source, tool, outcome, reason) or refused request.
 #[derive(Debug, Default)]
-struct Trail(Mutex<Vec<String>>);
+struct Trail {
+    lines: Mutex<Vec<String>>,
+    /// The calls let through that have not ended.
+    begun: Mutex<HashSet<CallId>>,
+}
 
 impl Trail {
     fn push(&self, line: String) {
-        self.0.lock().expect("trail lock").push(line);
+        self.lines.lock().expect("trail lock").push(line);
     }
 }
 
 impl CallObserver for Trail {
+    fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
+        let id = call.id.expect("a call has an id");
+        self.begun.lock().expect("begun lock").insert(id);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
     fn on_call(&self, record: &CallRecord<'_>) {
         let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
         let outcome = record.outcome.error_type().unwrap_or("ok");
@@ -226,8 +237,10 @@ impl CallObserver for Trail {
             Some(Decision::Allowed { reason, .. } | Decision::Denied { reason, .. }) => reason,
             _ => None,
         };
+        let begun = self.begun.lock().expect("begun lock").remove(&record.id);
+        let suffix = if begun { "" } else { " (never begun)" };
         self.push(format!(
-            "{caller} {} {} {outcome} {}",
+            "{caller} {} {} {outcome} {}{suffix}",
             record.source,
             record.tool,
             reason.unwrap_or("-")
@@ -282,7 +295,7 @@ impl Extension for Console {
                 "serving": ids(&running.live.borrow()),
                 "reload": running.reloads.borrow().as_ref().map(spell),
                 "settled": settled.lock().expect("settled lock").as_ref().map(spell),
-                "trail": *trail.0.lock().expect("trail lock"),
+                "trail": *trail.lines.lock().expect("trail lock"),
             })
             .to_string()
         };
@@ -546,7 +559,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "jane sales read ok granted",
             "jane hr read ok granted",
-            "jane crm read refused grant:none",
+            "jane crm read refused grant:none (never begun)",
             "jane hr read ok granted",
             "joan hr read ok granted"
         ])
