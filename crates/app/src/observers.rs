@@ -3,7 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Refusal};
+use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Decision, Refusal};
 use futures_util::FutureExt;
 use tracing::warn;
 
@@ -58,6 +58,9 @@ impl CallObserver for Observers {
     }
 
     fn on_call(&self, record: &CallRecord<'_>) {
+        if let Some(Decision::Failed { guard }) = record.verdict {
+            warn!("the call guard of {guard} panicked");
+        }
         self.each(|observer| observer.on_call(record));
     }
 
