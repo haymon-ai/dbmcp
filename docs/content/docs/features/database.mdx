@@ -49,14 +49,13 @@ These variables take effect too. Unset any that belong to another server; do not
 
 | Variable | Used when |
 |----------|-----------|
-| `PGPASSWORD` | `database.password` is unset |
 | `PGSSLMODE` | `database.ssl` is `false`, also when you set it so |
 | `PGSSLROOTCERT` | The server certificate is verified (`database.ssl` with `database.ssl_verify_cert`, or `PGSSLMODE` `verify-ca` or `verify-full`) and `database.ssl_ca` is unset or `database.ssl` is `false` |
 | `PGSSLCERT`, `PGSSLKEY` | The connection uses TLS, and the matching `database.ssl_cert` or `database.ssl_key` is unset or `database.ssl` is `false` |
 | `PGOPTIONS` | Always; [read-only mode](/security/read-only) is set after it and wins |
 | `PGAPPNAME` | Always; sets `application_name` |
 
-`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, and `.pgpass` have no effect.
+`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and `.pgpass` have no effect. To use a password from `PGPASSWORD`, set `password: ${PGPASSWORD}` under `database` in a [config file](/configuration/interpolation).
 
 ## SSL / TLS
 
