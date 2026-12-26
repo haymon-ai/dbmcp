@@ -85,7 +85,7 @@ Adding or updating dependencies requires discussion. If your change needs a new 
 
 ### Running Tests
 
-**Unit tests** run with [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) (config: `.config/nextest.toml`), together with the integration tests that need no database (such as `crates/privacy/tests` and `crates/app/tests`). nextest cannot run doc tests, so those stay on `cargo test`:
+**Unit tests** run with [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) (config: `.config/nextest.toml`), together with the integration tests that need no database. nextest cannot run doc tests, so those stay on `cargo test`:
 
 ```bash
 cargo nextest run --workspace

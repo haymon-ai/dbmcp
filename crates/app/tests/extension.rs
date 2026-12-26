@@ -1,12 +1,10 @@
 //! Runs a build shaped like one in another repository, over HTTP.
 //!
-//! It has its own sections, routes, observer and storage, and breaks when a
-//! change to the extension seam would break such a build. So dbmcp items come
-//! from `dbmcp_app` only, and each new hook gets a use here.
+//! It breaks when a change to the extension seam would break such a build, so
+//! dbmcp items come from `dbmcp_app` only, and each new hook gets a use here.
 //!
-//! `App::run` parses the process arguments and serves until a signal, so the
-//! test runs its own binary again as that build. The child gets no arguments
-//! and so runs every test in this file: keep it to one.
+//! `App::run` serves until a signal, so the test runs its own binary again as
+//! that build. The child runs every test in this file: keep it to one.
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -32,7 +30,6 @@ use tokio::sync::watch;
 /// Set for the child that runs [`build`].
 const CHILD: &str = "DOWNSTREAM_BUILD";
 
-/// How long the child may take to start, answer, or apply a stored edit.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the other repository's `main` returns.
@@ -53,7 +50,7 @@ fn build() -> ExitCode {
 #[derive(Debug)]
 struct Store {
     edits: watch::Receiver<String>,
-    editor: Arc<watch::Sender<String>>,
+    editor: watch::Sender<String>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
 }
 
@@ -62,7 +59,7 @@ impl Store {
         let (editor, edits) = watch::channel(yaml.to_owned());
         Self {
             edits,
-            editor: Arc::new(editor),
+            editor,
             settled: Arc::default(),
         }
     }
@@ -104,11 +101,9 @@ impl Configuration for AuthConfig {
     }
 }
 
-/// Who calls, put in the request by [`Auth`].
 #[derive(Clone, Debug)]
 struct Identity(String);
 
-/// Authenticates every request when `auth` is set.
 #[derive(Debug, Default)]
 struct Auth(Option<Arc<AuthSection>>);
 
@@ -141,7 +136,7 @@ async fn authenticate(State(auth): State<Arc<AuthSection>>, mut request: Request
     next.run(request).await
 }
 
-/// One line per call: who, where, what, and how it ended.
+/// One line per call: caller, source, tool, outcome.
 #[derive(Debug, Default)]
 struct Trail(Mutex<Vec<String>>);
 
@@ -156,27 +151,19 @@ impl CallObserver for Trail {
     }
 }
 
-/// Shows and edits the running config, and keeps a trail of every call.
+/// Shows and edits the running config.
 #[derive(Debug)]
 struct Console {
-    editor: Arc<watch::Sender<String>>,
+    editor: watch::Sender<String>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
     trail: Arc<Trail>,
-    running: Option<Running>,
-}
-
-/// What [`Console`] keeps from its init.
-#[derive(Clone, Debug)]
-struct Running {
-    global: Arc<Config>,
-    live: watch::Receiver<Arc<Config>>,
-    reloads: watch::Receiver<Option<ReloadOutcome>>,
+    running: Option<Arc<ExtensionInit<()>>>,
 }
 
 impl Console {
     fn new(store: &Store) -> Self {
         Self {
-            editor: Arc::clone(&store.editor),
+            editor: store.editor.clone(),
             settled: Arc::clone(&store.settled),
             trail: Arc::default(),
             running: None,
@@ -191,11 +178,7 @@ impl Extension for Console {
         if init.global.transport != Transport::Http {
             return Err("console: needs the http transport".to_owned());
         }
-        self.running = Some(Running {
-            global: init.global,
-            live: init.live,
-            reloads: init.reloads,
-        });
+        self.running = Some(Arc::new(init));
         Ok(())
     }
 
@@ -207,7 +190,7 @@ impl Extension for Console {
         let running = self.running.clone().expect("init runs before route");
         let settled = Arc::clone(&self.settled);
         let trail = Arc::clone(&self.trail);
-        let editor = Arc::clone(&self.editor);
+        let editor = self.editor.clone();
         let show = move || async move {
             json!({
                 "started": ids(&running.global),
@@ -256,8 +239,16 @@ impl Drop for Server {
 }
 
 impl Server {
-    /// Starts this test binary as the build, in `dir`, and waits until it listens.
+    /// Starts the build in `dir` and waits until it answers.
     fn start(dir: &Path) -> Self {
+        // Another process can take the port before the build binds it: try a fresh one.
+        (0..3)
+            .find_map(|_| Self::listen(dir))
+            .expect("the build stopped before it listened")
+    }
+
+    /// Starts the build on a free port; `None` if it stops before it answers.
+    fn listen(dir: &Path) -> Option<Self> {
         let port = TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("reserve a free port")
@@ -290,20 +281,28 @@ impl Server {
             port,
         };
         let deadline = Instant::now() + TIMEOUT;
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if let Some(status) = server.child.try_wait().expect("child status reads") {
-                panic!("the build stopped before it listened: {status}");
+        loop {
+            if server.child.try_wait().expect("child status reads").is_some() {
+                return None;
+            }
+            // Checks the body too: another process may hold the port.
+            let probe = server.try_send("GET /metrics", None, "", Duration::from_secs(1));
+            if probe == Some((200, "up 1".to_owned())) {
+                return Some(server);
             }
             assert!(Instant::now() < deadline, "the build did not listen within {TIMEOUT:?}");
             std::thread::sleep(Duration::from_millis(50));
         }
-        server
     }
 
-    /// Sends one request, with `token` as the bearer if set; returns the status and body.
     fn send(&self, line: &str, token: Option<&str>, body: &str) -> (u16, String) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
-        stream.set_read_timeout(Some(TIMEOUT)).expect("set the read timeout");
+        self.try_send(line, token, body, TIMEOUT).expect("an HTTP answer")
+    }
+
+    /// Returns the status and body; `None` without an HTTP answer.
+    fn try_send(&self, line: &str, token: Option<&str>, body: &str, timeout: Duration) -> Option<(u16, String)> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
+        stream.set_read_timeout(Some(timeout)).ok()?;
         let bearer = token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n"));
         let request = format!(
             "{line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{bearer}\
@@ -311,15 +310,14 @@ impl Server {
              Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        stream.write_all(request.as_bytes()).expect("write request");
+        stream.write_all(request.as_bytes()).ok()?;
         let mut response = String::new();
-        stream.read_to_string(&mut response).expect("read response");
-        let (head, body) = response.split_once("\r\n\r\n").expect("a complete response head");
-        let status = head.split(' ').nth(1).and_then(|code| code.parse().ok());
-        (status.expect("a status code"), body.to_owned())
+        stream.read_to_string(&mut response).ok()?;
+        let (head, body) = response.split_once("\r\n\r\n")?;
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        Some((status, body.to_owned()))
     }
 
-    /// Calls `tool` with `SELECT 1` as the holder of `token`.
     fn call(&self, tool: &str, token: Option<&str>) -> (u16, String) {
         let request = json!({
             "jsonrpc": "2.0",
@@ -330,7 +328,6 @@ impl Server {
         self.send("POST /mcp", token, &request.to_string())
     }
 
-    /// Asserts that `tool` answers jane with its row.
     fn assert_reads(&self, tool: &str) {
         let (status, body) = self.call(tool, Some("jane-token"));
         assert_eq!(status, 200, "{body}");
