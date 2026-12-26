@@ -1,8 +1,7 @@
-//! This source's side of the shared tools in [`dbmcp_backend::tools`]: their
-//! descriptions and one `invoke` per request type.
+//! This source's side of the shared tools in [`dbmcp_mcp::tool`]: their
+//! description templates and one `invoke` per request type.
 
-use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
-use dbmcp_mcp::ToolExecution;
+use dbmcp_mcp::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, ToolExecution, WriteTool};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
@@ -10,17 +9,18 @@ use sailfish::TemplateSimple;
 use crate::SqliteSource;
 use crate::types::{ExplainRequest, ObjectsRequest};
 
-#[derive(TemplateSimple)]
+/// Description template of the `objects` tool.
+#[derive(Debug, TemplateSimple)]
 #[template(path = "tools/objects.md")]
-struct ObjectsTemplate<'a> {
+pub struct ObjectsTemplate<'a> {
     prefix: &'a str,
 }
 
 impl ToolDescription<ObjectsTool> for SqliteSource {
-    fn description(_mode: Mode, prefix: &str) -> String {
+    type Template<'a> = ObjectsTemplate<'a>;
+
+    fn template(_mode: Mode, prefix: &str) -> ObjectsTemplate<'_> {
         ObjectsTemplate { prefix }
-            .render_once()
-            .expect("objects description template renders")
     }
 }
 
@@ -30,18 +30,19 @@ impl ToolExecution<SqliteSource, ObjectsRequest> for ObjectsTool {
     }
 }
 
-#[derive(TemplateSimple)]
+/// Description template of the `read` tool.
+#[derive(Debug, TemplateSimple)]
 #[template(path = "tools/read.md")]
-struct ReadTemplate<'a> {
+pub struct ReadTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ReadTool> for SqliteSource {
-    fn description(mode: Mode, prefix: &str) -> String {
+    type Template<'a> = ReadTemplate<'a>;
+
+    fn template(mode: Mode, prefix: &str) -> ReadTemplate<'_> {
         ReadTemplate { mode, prefix }
-            .render_once()
-            .expect("read description template renders")
     }
 }
 
@@ -51,18 +52,19 @@ impl ToolExecution<SqliteSource, ReadRequest> for ReadTool {
     }
 }
 
-#[derive(TemplateSimple)]
+/// Description template of the `write` tool.
+#[derive(Debug, TemplateSimple)]
 #[template(path = "tools/write.md")]
-struct WriteTemplate<'a> {
+pub struct WriteTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<WriteTool> for SqliteSource {
-    fn description(mode: Mode, prefix: &str) -> String {
+    type Template<'a> = WriteTemplate<'a>;
+
+    fn template(mode: Mode, prefix: &str) -> WriteTemplate<'_> {
         WriteTemplate { mode, prefix }
-            .render_once()
-            .expect("write description template renders")
     }
 }
 
@@ -72,18 +74,19 @@ impl ToolExecution<SqliteSource, WriteRequest> for WriteTool {
     }
 }
 
-#[derive(TemplateSimple)]
+/// Description template of the `explain` tool.
+#[derive(Debug, TemplateSimple)]
 #[template(path = "tools/explain.md")]
-struct ExplainTemplate<'a> {
+pub struct ExplainTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ExplainTool> for SqliteSource {
-    fn description(mode: Mode, prefix: &str) -> String {
+    type Template<'a> = ExplainTemplate<'a>;
+
+    fn template(mode: Mode, prefix: &str) -> ExplainTemplate<'_> {
         ExplainTemplate { mode, prefix }
-            .render_once()
-            .expect("explain description template renders")
     }
 }
 

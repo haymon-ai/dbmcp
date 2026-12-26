@@ -1,9 +1,9 @@
 //! Checks the source crates' tests share.
 
-use dbmcp_mcp::{Features, ToolManager};
+use dbmcp_mcp::{
+    ExplainTool, Features, ObjectsTool, ReadTool, ToolDefinition, ToolDescription, ToolManager, WriteTool,
+};
 use dbmcp_source::{Mode, Timeout};
-
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
 
 /// Every combination of the mode switches.
 pub fn modes() -> impl Iterator<Item = Mode> {
@@ -64,16 +64,17 @@ pub fn assert_texts_match_mode<S: Features>(source: &S) {
 /// On any mismatch.
 pub fn assert_prefix_reaches_siblings<S>(mode: Mode)
 where
-    S: ToolDescription<ObjectsTool>
+    S: Features
+        + ToolDescription<ObjectsTool>
         + ToolDescription<ReadTool>
         + ToolDescription<ExplainTool>
         + ToolDescription<WriteTool>,
 {
     let texts = [
-        <S as ToolDescription<ObjectsTool>>::description(mode, "sales_"),
-        <S as ToolDescription<ReadTool>>::description(mode, "sales_"),
-        <S as ToolDescription<ExplainTool>>::description(mode, "sales_"),
-        <S as ToolDescription<WriteTool>>::description(mode, "sales_"),
+        <ObjectsTool as ToolDefinition<S>>::description(mode, "sales_"),
+        <ReadTool as ToolDefinition<S>>::description(mode, "sales_"),
+        <ExplainTool as ToolDefinition<S>>::description(mode, "sales_"),
+        <WriteTool as ToolDefinition<S>>::description(mode, "sales_"),
     ];
     for text in &texts {
         for tool in ["objects", "read", "explain", "write"] {
