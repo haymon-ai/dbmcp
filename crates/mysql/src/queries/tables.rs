@@ -34,13 +34,9 @@ pub(crate) async fn names(
         .await
 }
 
-/// `MySQL`/`MariaDB` lack `QUOTE_IDENT`; backtick-quoting is inlined per identifier.
-/// `MySQL` 9 rejects inline `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust. `CAST(... AS JSON)` is
-/// avoided because `MariaDB` rejects it (its `JSON` type is a `LONGTEXT` alias,
-/// not a CAST target); `JSON_EXTRACT(text, '$')` re-parses to JSON on both.
-/// Key columns need their order too, so those arrays are JSON text from `GROUP_CONCAT`;
-/// `JSON_QUOTE` escapes the `"` and `\` a column name may hold.
-/// JSON booleans are produced via `JSON_EXTRACT(IF(cond, 'true', 'false'), '$')`.
+/// `MySQL` 9 rejects `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust,
+/// and key column lists, whose order matters, are text built with `GROUP_CONCAT`.
+/// `JSON_EXTRACT(text, '$')` parses text to JSON: `MariaDB` has no `CAST(... AS JSON)`.
 const DETAILS: &str = r"
 WITH table_info AS (
     SELECT

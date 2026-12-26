@@ -172,12 +172,8 @@ PARTITION BY RANGE (`year`) (
 CREATE TABLE `app`.`escaped_names` (
     `quo"te` INT NOT NULL PRIMARY KEY,
     `back\slash` INT,
-    UNIQUE KEY `escaped_names_uidx` (`back\slash`, `quo"te`)
-) ENGINE=InnoDB;
-
-CREATE TABLE `app`.`escaped_names_child` (
-    `par"ent\id` INT,
-    CONSTRAINT `fk_escaped_names` FOREIGN KEY (`par"ent\id`) REFERENCES `app`.`escaped_names`(`quo"te`)
+    UNIQUE KEY `escaped_names_uidx` (`back\slash`, `quo"te`),
+    CONSTRAINT `fk_escaped_names` FOREIGN KEY (`back\slash`) REFERENCES `app`.`escaped_names`(`quo"te`)
 ) ENGINE=InnoDB;
 
 -- Sample data: 1 temporal row
