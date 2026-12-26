@@ -1,9 +1,7 @@
 //! Cell decoder for `MySQL` rows.
 //!
-//! `FLOAT` decodes to `Cell::Float32`, since sqlx-mysql strict-checks the
-//! column type. `MySQL` 9 names `VECTOR` columns; `MariaDB` sends them as
-//! plain `VARBINARY`, so they decode as text
-//! when valid UTF-8, else bytes.
+//! `MySQL` 9 names `VECTOR` columns; `MariaDB` sends them as plain
+//! `VARBINARY`, so they decode as text when valid UTF-8, else bytes.
 
 use serde_json::Value;
 use sqlx::mysql::MySqlRow;
