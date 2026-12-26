@@ -11,7 +11,7 @@ This crate is an internal component of `dbmcp` and is not intended for direct us
 
 ## What you get
 
-- Three flags only: `--config-file` and `--env-file` name files, `--check` checks the config without serving; every setting comes from env vars, env files, or YAML config files
+- Three flags only, `--config-file`, `--env-file` and `--check`; every setting comes from env vars, env files, or YAML config files
 - `command` and `load_options`, for a build that adds its own arguments or subcommands
 - A value-free line for a rejected command line, so the app can answer the stdio handshake without echoing arguments
 

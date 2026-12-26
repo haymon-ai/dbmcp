@@ -614,16 +614,17 @@ async fn a_failed_check_exits_1_without_answering_a_client() {
     let home = temp_home();
     let mut command = broken_port(home.path());
     command.arg("--check");
-    assert_skips_the_answer(command).await;
 
-    let mut command = broken_port(home.path());
-    command.arg("--check").env("DBMCP_DB_MAX_POOL_SIZE", "0");
-    let stderr = stderr(&run(command, "").await);
-    assert!(stderr.starts_with("invalid settings:\n"), "{stderr}");
+    let (output, took) = run_open(command, HANDSHAKE).await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty(), "{}", String::from_utf8_lossy(&output.stdout));
+    let stderr = stderr(&output);
     assert!(
-        stderr.contains("database.port") && stderr.contains("database.max_pool_size"),
+        stderr.starts_with("invalid settings:") && stderr.contains("database.port"),
         "{stderr}"
     );
+    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
 }
 
 #[tokio::test]

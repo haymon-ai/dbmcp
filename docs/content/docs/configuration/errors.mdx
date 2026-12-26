@@ -64,13 +64,13 @@ the config is valid
 
 | Exit code | Meaning |
 |-----------|---------|
-| 0 | The configuration is valid. `the config is valid` goes to stdout |
+| 0 | The configuration is valid |
 | 1 | The configuration is invalid. The errors above go to stderr |
 | 2 | The command line is invalid |
 
 Load warnings, such as an unset `${VAR}`, go to stderr as `warning: …` at any `log_level` and do not change the exit code.
 
-A check does not connect to a database, open an SSH tunnel, load the `privacy.model` files, or bind the HTTP port, so a start can still fail on those. It never answers an MCP client.
+A check does not connect to a database, open an SSH tunnel, load the `privacy.model` files, or bind the HTTP port, so a start can still fail on those.
 
 ## What your MCP client shows
 

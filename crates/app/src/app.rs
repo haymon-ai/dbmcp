@@ -112,15 +112,15 @@ impl App {
         self.extensions.iter().map(|extension| extension.schema()).collect()
     }
 
-    /// Checks the config of `options` as a hotreload would, without serving it.
+    /// Checks the config of `options` without serving it.
     ///
-    /// Loads it, with the [`storage`](App::storage)'s documents if there is one,
-    /// and runs each extension's [`Configuration::validate`](crate::Configuration::validate).
-    /// No [`Extension::init`] runs, no database or SSH tunnel is connected and no
-    /// NER model is loaded, so a start can still fail on those. If only an
-    /// extension could authenticate a non-loopback bind, that is a warning.
+    /// Loads it with the [`storage`](App::storage)'s documents and runs each
+    /// extension's [`Configuration::validate`](crate::Configuration::validate).
+    /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
+    /// so a start can still fail on those. A non-loopback bind that only an
+    /// extension could authenticate is a warning.
     ///
-    /// The warnings are in [`Loaded::warnings`]; nothing is logged.
+    /// Warnings are returned in [`Loaded::warnings`], not logged.
     ///
     /// # Errors
     ///
@@ -134,21 +134,18 @@ impl App {
             Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
             None => std::mem::take(&mut options.documents),
         };
-        self.drafts(options).check(documents).await
-    }
-
-    fn drafts(&self, options: LoadOptions) -> Drafts {
         Drafts::new(options, self.fragments(), self.checkers())
+            .check(documents)
+            .await
     }
 
-    /// Each plugged extension's section check, in plug-in order.
     fn checkers(&self) -> Vec<Checker> {
         self.extensions.iter().map(|extension| extension.checker()).collect()
     }
 
     /// Parses the command line, then runs the process as [`App::run_with`] does.
     ///
-    /// With `--check` it prints how [`App::check`] ended instead and returns.
+    /// With `--check` it prints the result of [`App::check`] instead.
     ///
     /// # Panics
     ///
@@ -252,7 +249,8 @@ impl App {
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
-        let drafts = self.drafts(options.clone());
+        let documents = std::mem::take(&mut options.documents);
+        let drafts = Drafts::new(options, schemas, self.checkers());
         let mut hub = Hub::default();
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
@@ -287,21 +285,20 @@ impl App {
             }
             return Err(refused("extension", problems));
         }
-        // A reload loads with these options, so it refuses what a restart would.
-        options.authenticates = self
+        let authenticated = self
             .extensions
             .iter()
             .any(|extension| extension.authenticator().is_some());
-        drafts.authenticated(options.authenticates);
+        // A reload checks with this answer, so it refuses what a restart would.
+        drafts.authenticated(authenticated);
         if let Some(error) = loaded.unauthenticated
-            && !options.authenticates
+            && !authenticated
         {
             return Err(error.into());
         }
         Ok(Start {
-            options,
-            fragments: schemas,
-            checkers: self.checkers(),
+            drafts,
+            documents,
             live,
             reloads,
             log_level: loaded.log_level,
@@ -322,7 +319,7 @@ fn runtime() -> Runtime {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::Mutex;
 
     use dbmcp_config::{Configuration, Document};
     use dbmcp_types::Config;
@@ -445,12 +442,13 @@ mod tests {
         start(app, yaml).map(|start| (start.live, start.reloads))
     }
 
+    const SQLITE: &str = "database:\n  backend: sqlite\n  name: ':memory:'\n";
+
     /// Prepares `app` from `yaml` beside an in-memory SQLite source.
     fn start(app: &mut App, yaml: &str) -> Result<Start, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
-        let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
-        fs::write(&file, format!("{base}{yaml}")).expect("write config");
+        fs::write(&file, format!("{SQLITE}{yaml}")).expect("write config");
         let mut options = LoadOptions::default();
         options.config_files = vec![file];
         options.working_dir = dir.path().to_path_buf();
@@ -766,7 +764,6 @@ mod tests {
     #[derive(Debug, Default)]
     struct Doorman {
         on: bool,
-        drafts: Arc<OnceLock<Drafts>>,
     }
 
     impl Extension for Doorman {
@@ -774,7 +771,6 @@ mod tests {
 
         async fn init(&mut self, init: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
             self.on = init.config.greeting.is_some();
-            let _ = self.drafts.set(init.drafts);
             Ok(())
         }
 
@@ -791,18 +787,6 @@ mod tests {
         let mut app = app().extension(Parting).extension(Doorman::default());
 
         prepare(&mut app, &format!("{EXPOSED}greeting:\n  text: hello\n")).expect("prepares");
-    }
-
-    #[test]
-    fn a_reload_to_an_exposed_bind_loads_only_when_an_extension_authenticates() {
-        for (greeting, loads) in [("", false), ("greeting:\n  text: hello\n", true)] {
-            let mut app = app().extension(Doorman::default());
-            let mut options = start(&mut app, greeting).expect("prepares").options;
-            options.config_files.clear();
-            options.documents = vec![Document::new("edited.yaml", EXPOSED)];
-
-            assert_eq!(load_with(&options, &[]).is_ok(), loads, "{greeting}");
-        }
     }
 
     #[test]
@@ -823,8 +807,7 @@ mod tests {
     /// Checks `yaml` beside an in-memory SQLite source.
     fn checked(app: &App, yaml: &str) -> Result<(Loaded, Sections), CheckError> {
         let mut options = LoadOptions::default();
-        let base = "database:\n  backend: sqlite\n  name: ':memory:'\n";
-        options.documents = vec![Document::new("dbmcp.yaml", format!("{base}{yaml}"))];
+        options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{yaml}"))];
         runtime().block_on(app.check(options))
     }
 
@@ -881,19 +864,16 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_exposed_bind_is_refused_once_no_extension_authenticates() {
+    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_an_extension_authenticates() {
         for (greeting, passes) in [("", false), ("greeting:\n  text: hello\n", true)] {
-            let doorman = Doorman::default();
-            let drafts = Arc::clone(&doorman.drafts);
-            let mut app = app().extension(doorman);
-            let base = "database:\n  backend: sqlite\n  name: ':memory:'\n";
+            let mut app = app().extension(Doorman::default());
             let mut options = LoadOptions::default();
-            options.documents = vec![Document::new("dbmcp.yaml", format!("{base}{greeting}"))];
-            let draft = Document::new("dbmcp.yaml", format!("{base}{EXPOSED}{greeting}"));
+            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{greeting}"))];
+            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
 
             let checked = runtime().block_on(async {
-                app.prepare(options).await.expect("prepares");
-                drafts.get().expect("initialised").check(vec![draft]).await
+                let start = app.prepare(options).await.expect("prepares");
+                start.drafts.check(vec![draft]).await
             });
 
             match checked {
@@ -912,6 +892,9 @@ mod tests {
             .environment
             .insert("DBMCP_DB_PASSWORD".to_owned(), "s3cret".to_owned());
 
-        assert_eq!(format!("{:?}", app().drafts(options)), "Drafts { .. }");
+        assert_eq!(
+            format!("{:?}", Drafts::new(options, Vec::new(), Vec::new())),
+            "Drafts { .. }"
+        );
     }
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Document, Loaded, Sections};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::Process;
 use dbmcp_ssh::{SshError, TunnelHandle};
@@ -21,8 +21,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::check::{CheckError, Drafts};
 use crate::error::{SourceError, named};
-use crate::extension::Checker;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built, ping_limit};
@@ -36,9 +36,9 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
-    pub(crate) options: LoadOptions,
-    pub(crate) fragments: Vec<serde_json::Value>,
-    pub(crate) checkers: Vec<Checker>,
+    pub(crate) drafts: Drafts,
+    /// The storage's, or those the options gave.
+    pub(crate) documents: Vec<Document>,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
@@ -80,10 +80,7 @@ struct Reloaded {
 #[derive(Debug, thiserror::Error)]
 enum Refused {
     #[error(transparent)]
-    Load(#[from] LoadError),
-    /// Value-free.
-    #[error("invalid settings: {0}")]
-    Sections(String),
+    Check(#[from] CheckError),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
     Restart(Vec<String>),
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
@@ -95,23 +92,20 @@ enum Refused {
     /// A pinged source's database did not answer.
     #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
     Unreachable { id: Option<Box<str>>, after: Duration },
-    /// The build's storage failed to load; value-free.
-    #[error("config storage failed: {0}")]
-    Storage(String),
 }
 
 impl Refused {
     /// The value-free refusal kind, logged as `kind`.
     fn kind(&self) -> &'static str {
         match self {
-            Self::Load(_) | Self::Sections(_) => "load",
+            Self::Check(CheckError::Storage(_)) => "storage",
+            Self::Check(_) => "load",
             Self::Restart(_) => "restart",
             Self::Source(SourceError::Ssh { .. }) => "ssh",
             Self::Port { .. } => "port",
             Self::Source(SourceError::Privacy(_)) => "privacy",
             Self::Remount(_) => "remount",
             Self::Unreachable { .. } => "unreachable",
-            Self::Storage(_) => "storage",
         }
     }
 
@@ -133,13 +127,12 @@ impl Refused {
     /// Whether the same inputs may apply later: retried with backoff.
     fn transient(&self) -> bool {
         match self {
-            Self::Storage(_) => true,
+            Self::Check(CheckError::Storage(_)) => true,
             // Held by a replaced source's tunnel until it closes, or by another program.
             Self::Source(SourceError::Ssh { error, .. }) => {
                 matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
             }
-            Self::Load(_)
-            | Self::Sections(_)
+            Self::Check(_)
             | Self::Restart(_)
             | Self::Port { .. }
             | Self::Unreachable { .. }
@@ -295,22 +288,18 @@ impl Reloader {
         {
             let documents = storage.load().await;
             self.stale = documents.is_err();
-            self.start.options.documents = documents.map_err(Refused::Storage)?;
+            self.start.documents = documents.map_err(CheckError::Storage)?;
         }
-        let (options, fragments) = (self.start.options.clone(), self.start.fragments.clone());
-        let (loaded, sections) = blocking(move || load_with(&options, &fragments)).await?;
-        for warning in &loaded.warnings {
+        let checked = self.start.drafts.check(self.start.documents.clone()).await;
+        let warnings = match &checked {
+            Ok((loaded, _)) => loaded.warnings.as_slice(),
+            Err(CheckError::Sections { warnings, .. }) => warnings,
+            Err(_) => &[],
+        };
+        for warning in warnings {
             warn!("{warning}");
         }
-        let findings: Vec<String> = self
-            .start
-            .checkers
-            .iter()
-            .filter_map(|check| check(&sections).err())
-            .collect();
-        if !findings.is_empty() {
-            return Err(Refused::Sections(findings.join("; ")));
-        }
+        let (loaded, sections) = checked?;
         // The extensions keep the start's sections, so a changed one only waits.
         let pending_restart = sections.changed(&self.start.sections);
         let mut restart = self.restart_only(&loaded);
@@ -687,6 +676,7 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
+    use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, plug};
     use crate::outcome::ReloadOutcome;
     use crate::sources;
@@ -725,9 +715,12 @@ mod tests {
                 sources::split(sources::build(&process, configured).await.expect("sources build"));
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
             let start = Start {
-                options,
-                fragments,
-                checkers: extensions.iter().map(|extension| extension.checker()).collect(),
+                drafts: Drafts::new(
+                    options,
+                    fragments,
+                    extensions.iter().map(|extension| extension.checker()).collect(),
+                ),
+                documents: Vec::new(),
                 watched: Watched::new(&loaded.files),
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 reloads: watch::Sender::new(None),
@@ -1003,7 +996,7 @@ mod tests {
             .reload("sources: [\n")
             .await
             .expect_err("a broken file is refused");
-        assert!(matches!(refused, Refused::Load(_)), "{refused:?}");
+        assert!(matches!(refused, Refused::Check(CheckError::Load(_))), "{refused:?}");
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
 
         fixture

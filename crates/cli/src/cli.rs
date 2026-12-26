@@ -17,8 +17,8 @@ pub enum Invocation {
 
 /// Builds the clap command for the binary `name` at `version`.
 ///
-/// It has no `--check`, which only [`parse`] knows: [`load_options`] could not
-/// return it, and a build that missed it would serve.
+/// It has no `--check`, which only [`parse`] handles: a build that ignored it
+/// would serve.
 ///
 /// A build may add its own arguments and subcommands. clap reports a clash with a
 /// dbmcp flag in debug builds only, so test with [`clap::Command::debug_assert`].

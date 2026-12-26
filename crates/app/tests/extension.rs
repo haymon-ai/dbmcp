@@ -199,6 +199,7 @@ impl Extension for Console {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         let running = self.running.clone().expect("init runs before route");
+        let drafts = running.drafts.clone();
         let settled = Arc::clone(&self.settled);
         let trail = Arc::clone(&self.trail);
         let editor = self.editor.clone();
@@ -216,7 +217,6 @@ impl Extension for Console {
             editor.send_replace(yaml);
             StatusCode::ACCEPTED
         };
-        let drafts = self.running.as_ref().expect("init runs before route").drafts.clone();
         let check = move |yaml: String| async move {
             match drafts.check(vec![Document::new("draft.yaml", yaml)]).await {
                 Ok((loaded, _)) => ids(&loaded.config).join(","),
