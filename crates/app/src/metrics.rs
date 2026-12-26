@@ -1,4 +1,4 @@
-//! [`Metrics`]: the call observer feeding `dbmcp-telemetry`.
+//! [`Metrics`]: the call observer and reload counter feeding `dbmcp-telemetry`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
@@ -40,6 +40,15 @@ impl Metrics {
         let sources = self.sources.read().unwrap_or_else(PoisonError::into_inner);
         let (backend, check) = sources.get(id)?;
         Some((*backend, Arc::clone(check)))
+    }
+
+    /// Counts one concluded hot reload: `error` is its refusal kind, `None` once it applied.
+    pub(crate) fn reload(error: Option<&'static str>) {
+        debug_assert!(
+            error.is_none_or(|error| dbmcp_telemetry::RELOAD_ERRORS.contains(&error)),
+            "refusal kind {error:?} is missing from RELOAD_ERRORS: a new kind is a telemetry schema change"
+        );
+        dbmcp_telemetry::record_reload(error);
     }
 }
 

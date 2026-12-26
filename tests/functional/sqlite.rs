@@ -2230,6 +2230,56 @@ async fn log_mode_counts_refusals_by_gate() {
 }
 
 #[tokio::test]
+async fn log_mode_counts_reloads_by_outcome() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("dbmcp.yaml");
+    std::fs::write(&config, "database:\n  readonly: true\n").expect("write config");
+    let mut command = sqlite_command();
+    command
+        .env("DBMCP_TELEMETRY_MODE", "log")
+        .arg("--config-file")
+        .arg(&config);
+    let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dbmcp");
+    let mut stderr = probe::Stderr::capture(stderr.expect("stderr piped"));
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    std::fs::write(&config, "database:\n  readonly: false\n").expect("edit config");
+    stderr.wait("Config reloaded.").await;
+    std::fs::write(&config, "log_level: debug\ndatabase:\n  readonly: false\n").expect("edit config");
+    stderr.wait("config reload refused").await;
+    client.cancel().await.expect("shutdown");
+    let stderr = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.text())
+        .await
+        .expect("dbmcp exits once stdin closes");
+
+    let mut reloads = std::collections::BTreeMap::new();
+    for point in data_points(&stderr, "dbmcp.config.reloads", "sum") {
+        let keys: Vec<_> = point["attributes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|attribute| attribute["key"].as_str())
+            .filter(|key| *key != "network.transport")
+            .collect();
+        assert!(keys.iter().all(|key| *key == "error.type"), "{keys:?}:\n{stderr}");
+        let error = attribute(&point, "error.type").and_then(|value| value["stringValue"].as_str());
+        let value = point["asInt"]
+            .as_str()
+            .and_then(|value| value.parse::<u64>().ok())
+            .expect("asInt is a u64 string");
+        *reloads.entry(error.map(str::to_owned)).or_insert(0) += value;
+    }
+    assert_eq!(
+        reloads,
+        std::collections::BTreeMap::from([(None, 1), (Some("restart".to_owned()), 1)]),
+        "one point per concluded reload, never the setting's name:\n{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn telemetry_that_fails_to_start_says_why_at_every_log_level() {
     let dir = tempfile::tempdir().expect("tempdir");
     let ca = dir.path().join("ca.pem");

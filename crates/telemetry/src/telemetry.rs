@@ -50,7 +50,7 @@ const _: () = assert!(FLUSH_WINDOW.as_secs() < IDLE_AGE.as_secs() && IDLE_AGE.as
 const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install channel, database types, version \
                     line, and support tier, number of sources, MCP client name and protocol version, transport, \
                     the state of one randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads \
-                    per column-rule check, which column-rule check refused a statement, why the process exited; no \
+                    per column-rule check, which column-rule check refused a statement, how config reloads ended, why the process exited; no \
                     SQL, no data, no identifiers)";
 
 const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
@@ -640,7 +640,8 @@ mod tests {
              version line, and support tier, number of sources, MCP client name and protocol version, transport, \
              the state of one \
              randomly picked feature setting, tool-call counts, durations, and output sizes, catalog reads per \
-             column-rule check, which column-rule check refused a statement, why the process exited; no SQL, no \
+             column-rule check, which column-rule check refused a statement, how config reloads ended, why the process \
+             exited; no SQL, no \
              data, no identifiers) to telemetry.haymon.ai; turn off with DBMCP_TELEMETRY_MODE=off; details: \
              https://dbmcp.haymon.ai/configuration/telemetry"
         );
@@ -655,7 +656,8 @@ mod tests {
                         channel, database types, version line, and support tier, number of sources, MCP client \
                         name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, \
                         durations, and output sizes, catalog reads per column-rule check, which column-rule check \
-                        refused a statement, why the process exited; no SQL, no data, no identifiers) to stderr \
+                        refused a statement, how config reloads ended, why the process exited; no SQL, no data, no \
+                        identifiers) to stderr \
                         instead of sending; nothing leaves this machine";
         assert_eq!(log_notice(), expected);
     }
