@@ -1,8 +1,4 @@
-//! `MySQL`/`MariaDB` connection: pool cache, pool initialization, and [`Connection`] impl.
-//!
-//! Owns a moka cache of lazily-created per-database pools (including the default).
-//! Hides every pool concern from [`MysqlSource`](crate::MysqlSource),
-//! which composes one [`MysqlConnection`] as a field.
+//! `MySQL`/`MariaDB` connection: per-database pool cache, pool initialization, and [`Connection`] impl.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,10 +37,8 @@ impl std::fmt::Debug for MysqlConnection {
 }
 
 impl MysqlConnection {
-    /// Builds the connection with an empty pool cache.
-    ///
-    /// Does **not** establish a database connection. All pools — including
-    /// the default — are created lazily on first request via [`pool`](Self::pool).
+    /// Opens nothing: every pool, the default included, is created on the
+    /// first [`pool`](Self::pool) call for its database.
     pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!(
             "MySQL lazy connection pool created (max size: {})",
@@ -60,21 +54,16 @@ impl MysqlConnection {
         }
     }
 
-    /// Returns the configured default database name, or `""` if none.
     pub(crate) fn default_database_name(&self) -> &str {
         self.config.name.as_deref().filter(|n| !n.is_empty()).unwrap_or("")
     }
 
     /// Evicts the cached pool for `name`; it closes when its last handle drops.
-    ///
-    /// Idempotent — does nothing if the pool was not cached.
     pub(crate) async fn invalidate(&self, name: &str) {
         self.pools.invalidate(name).await;
     }
 
-    /// Closes every cached pool, awaiting each clean shutdown.
-    ///
-    /// Idempotent — `MySqlPool::close` is safe to call more than once.
+    /// Closes every cached pool and waits for each; safe to call more than once.
     pub(crate) async fn shutdown(&self) {
         for (_, pool) in &self.pools {
             pool.close().await;
@@ -83,9 +72,7 @@ impl MysqlConnection {
 
     /// Creates a lazy `MySQL` pool for `database`.
     ///
-    /// Combines pool lifecycle options with backend-specific connect
-    /// options into a single lazy pool that establishes connections on
-    /// first use. In read-only mode every new connection runs
+    /// In read-only mode every new connection runs
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
     /// through any [`Connection`] method. A new connection also runs
     /// [`check_version`], which never fails it.

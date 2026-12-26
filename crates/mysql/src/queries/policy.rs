@@ -7,17 +7,11 @@ use dbmcp_policy::Access;
 use sqlx::mysql::MySqlDatabaseError;
 use sqlx::{AssertSqlSafe, SqlStr, Transaction};
 
-/// Starts a read-only transaction.
 const BEGIN_READ: &str = "START TRANSACTION READ ONLY";
 
-/// Starts a read-write transaction.
 const BEGIN_WRITE: &str = "START TRANSACTION";
 
-/// Starts the transaction a planned statement runs in under `access`; a write allows writes.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed transaction start.
+/// Starts the transaction a planned statement runs in under `access`.
 pub(crate) async fn begin(
     conn: &mut sqlx::MySqlConnection,
     access: Access,
@@ -29,7 +23,6 @@ pub(crate) async fn begin(
     sqlx::Connection::begin_with(conn, SqlStr::from_static(begin)).await
 }
 
-/// Reads the default database, `lower_case_table_names`, `sql_mode`, client charset, and server version.
 const PROBE: &str = "SELECT CAST(DATABASE() AS CHAR), \
      CAST(@@lower_case_table_names AS SIGNED), CAST(@@sql_mode AS CHAR), \
      CAST(@@character_set_client AS CHAR), CAST(VERSION() AS CHAR)";
@@ -38,18 +31,13 @@ const PROBE: &str = "SELECT CAST(DATABASE() AS CHAR), \
 pub(crate) type Session = (Option<String>, i64, String, String, String);
 
 /// Reads the session state that decides how names resolve.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn probe(conn: &mut sqlx::MySqlConnection) -> Result<Session, sqlx::Error> {
     sqlx::query_as(PROBE).fetch_one(conn).await
 }
 
 /// Finds one written relation by its stored schema and name, compared exactly.
 ///
-/// Text columns are cast: `MySQL` 9 reports `information_schema` text as
-/// `VARBINARY`, which `LOWER` leaves alone.
+/// Text columns are cast; the notes in [the module](super) say why.
 ///
 /// Lookups union one branch per name (no `OR`, no join with `COLUMNS` or
 /// `VIEWS`): both servers read `information_schema` fast only for constant
@@ -71,9 +59,8 @@ const TABLES_FOLDED: &str = "(SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME
 /// How a `TABLES` branch compares a written name.
 #[derive(Debug)]
 pub(crate) enum Match {
-    /// [`TABLES_EXACT`]: stored schema and name, compared exactly.
     Exact,
-    /// [`TABLES_FOLDED`]: both parts lowercased, bound lowercased.
+    /// Both parts must be bound lowercased.
     Folded,
 }
 
@@ -81,10 +68,6 @@ pub(crate) enum Match {
 pub(crate) type Table = (String, String, String, Option<String>);
 
 /// Finds each `(match, schema, name)` lookup in `TABLES`, one branch per lookup.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn tables(
     conn: &mut sqlx::MySqlConnection,
     lookups: &[(Match, String, String)],
@@ -144,10 +127,6 @@ pub(crate) type Detail = (
 );
 
 /// Reads the columns and triggers of each `(schema, name, is_view)`, and a view's body.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn details(
     conn: &mut sqlx::MySqlConnection,
     relations: &[(&str, &str, bool)],
@@ -195,7 +174,6 @@ const CASCADES_HEAD: &str = "WITH RECURSIVE \
 /// One root table of [`CASCADES_HEAD`], bound with its exact schema and name.
 const ROOT: &str = "SELECT CAST(? AS CHAR), CAST(? AS CHAR)";
 
-/// Closes [`CASCADES_HEAD`] after its [`ROOT`] branches.
 const CASCADES_TAIL: &str = "), \
      walk (rs, rt, ps, pt, pc, cs, ct, cc, rule, deletes) AS ( \
        SELECT roots.rs, roots.rt, live.* FROM roots JOIN live ON live.ps = roots.rs AND live.pt = roots.rt \
@@ -217,10 +195,6 @@ pub(crate) type Edge = (
 );
 
 /// Walks the referential actions below every `(schema, table)` root, in one query.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn cascades(
     conn: &mut sqlx::MySqlConnection,
     roots: &[(String, String)],
@@ -236,15 +210,10 @@ pub(crate) async fn cascades(
     query.fetch_all(conn).await
 }
 
-/// One view's current body, bound with its exact schema and name.
 const VIEW_CURRENT: &str = "(SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), \
      CAST(VIEW_DEFINITION AS CHAR) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?)";
 
 /// Reads the current body of each `(schema, name)` view, with its schema and name.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn view_bodies(
     conn: &mut sqlx::MySqlConnection,
     views: &[(&str, &str)],
@@ -257,17 +226,11 @@ pub(crate) async fn view_bodies(
     query.fetch_all(conn).await
 }
 
-/// Lists the schemas whose lowercased name is in the filter.
 const SCHEMAS: &str = "SELECT CAST(SCHEMA_NAME AS CHAR) FROM information_schema.SCHEMATA WHERE ";
 
-/// One schema filter of [`SCHEMAS`], bound lowercased.
 const SCHEMAS_ONE: &str = "LOWER(CAST(SCHEMA_NAME AS CHAR)) = ?";
 
 /// Lists the existing schemas whose lowercased name is among the lowercased `schemas`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn schemas(conn: &mut sqlx::MySqlConnection, schemas: &[String]) -> Result<Vec<String>, sqlx::Error> {
     let filter = vec![SCHEMAS_ONE; schemas.len()].join(" OR ");
     let mut query = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!("{SCHEMAS}{filter}")));
@@ -277,10 +240,8 @@ pub(crate) async fn schemas(conn: &mut sqlx::MySqlConnection, schemas: &[String]
     query.fetch_all(conn).await
 }
 
-/// Pins the session's `EXPLAIN FORMAT=JSON` version to 1.
 const EXPLAIN_PIN: &str = "SET SESSION explain_json_format_version = 1";
 
-/// Restores the session's `EXPLAIN FORMAT=JSON` version to the server default.
 const EXPLAIN_RESTORE: &str = "SET SESSION explain_json_format_version = DEFAULT";
 
 /// Pins (`pin`) or restores this session's `EXPLAIN FORMAT=JSON` version.
@@ -288,10 +249,6 @@ const EXPLAIN_RESTORE: &str = "SET SESSION explain_json_format_version = DEFAULT
 /// Version 2 (the `MySQL` 9.5+ default) carries the statement text, which the
 /// prune cannot read. `MySQL` before 8.3 has no such variable (error 1193)
 /// and only speaks version 1. `SET_VAR` cannot scope it to one statement.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed statement other than error 1193.
 pub(crate) async fn explain_format(conn: &mut sqlx::MySqlConnection, pin: bool) -> Result<(), sqlx::Error> {
     let set = if pin { EXPLAIN_PIN } else { EXPLAIN_RESTORE };
     match sqlx::query(set).execute(conn).await {

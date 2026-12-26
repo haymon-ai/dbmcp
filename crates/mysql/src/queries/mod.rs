@@ -1,16 +1,23 @@
 //! Server-authored SQL of the `MySQL`/`MariaDB` source.
 //!
 //! Every SQL statement this crate writes itself lives here, as a private
-//! documented `const` beside the `pub(crate)` function that runs it: one
-//! file per object kind (`databases`, `tables`, `views`, `triggers`,
-//! `functions`, `procedures`) plus `session` (connection hooks), `policy`
-//! (`privacy.rules` catalog rounds, transaction start, and the `EXPLAIN`
-//! format pin), and `explain`.
+//! `const` beside the `pub(crate)` function that runs it.
 //!
 //! User SQL stays outside, running through [`Connection`](dbmcp_sql::Connection)
 //! or [`enforce`](crate::MysqlSource::enforce). [`explain::statement`]
 //! is the one exception: it builds the `EXPLAIN` text around user SQL but
 //! does not run it. Test fixtures keep their SQL inline.
+//!
+//! Notes on the listing statements:
+//!
+//! - `MySQL` 9 gives the text columns of `information_schema` a `_bin`
+//!   collation, which sqlx names `VARBINARY`, so names are read with
+//!   `CAST(... AS CHAR)`.
+//! - `LOWER(...)` on both sides of `LIKE` matches in any case, whatever the
+//!   column collation.
+//! - `DEFINER` columns hold `user@host` unquoted, and the user may contain `@`
+//!   (`'foo@bar'@'localhost'`), so a rebuilt `DEFINER` clause splits at the
+//!   **last** `@`.
 
 pub(crate) mod databases;
 pub(crate) mod explain;
