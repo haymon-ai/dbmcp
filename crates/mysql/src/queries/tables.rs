@@ -34,16 +34,10 @@ pub(crate) async fn names(
         .await
 }
 
-/// `MySQL`/`MariaDB` lack `QUOTE_IDENT`; backtick-quoting is inlined per identifier.
-/// `MySQL` 9 rejects inline `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust. `CAST(... AS JSON)` is
-/// avoided because `MariaDB` rejects it (its `JSON` type is a `LONGTEXT` alias,
-/// not a CAST target); `JSON_EXTRACT(text, '$')` re-parses to JSON on both.
-/// `JSON_QUOTE` inside `GROUP_CONCAT` returned empty on `MySQL` 9, so column names are
-/// wrapped via plain
-/// `CONCAT('"', x, '"')`, which escapes nothing: a name holding `"` or `\`,
-/// allowed in backticks, gives invalid JSON.
-/// JSON booleans are produced via `JSON_EXTRACT(IF(cond, 'true', 'false'), '$')`.
-const DETAILS: &str = r#"
+/// `MySQL` 9 rejects `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust,
+/// and key column lists, whose order matters, are text built with `GROUP_CONCAT`.
+/// `JSON_EXTRACT(text, '$')` parses text to JSON: `MariaDB` has no `CAST(... AS JSON)`.
+const DETAILS: &str = r"
 WITH table_info AS (
     SELECT
         t.TABLE_SCHEMA AS table_schema,
@@ -86,7 +80,7 @@ constraints_info AS (
         tc.TABLE_NAME,
         tc.CONSTRAINT_NAME AS name,
         tc.CONSTRAINT_TYPE AS type,
-        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(CONCAT('"', kcu.COLUMN_NAME, '"') ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS columns,
+        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(JSON_QUOTE(kcu.COLUMN_NAME) ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS columns,
         CONCAT(
             IF(tc.CONSTRAINT_TYPE = 'PRIMARY KEY', 'PRIMARY KEY (', 'UNIQUE ('),
             GROUP_CONCAT(
@@ -114,7 +108,7 @@ constraints_info AS (
         tc.TABLE_NAME,
         tc.CONSTRAINT_NAME AS name,
         'FOREIGN KEY'      AS type,
-        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(CONCAT('"', kcu.COLUMN_NAME, '"') ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS columns,
+        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(JSON_QUOTE(kcu.COLUMN_NAME) ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS columns,
         CONCAT(
             'FOREIGN KEY (',
             GROUP_CONCAT(
@@ -132,7 +126,7 @@ constraints_info AS (
             ' ON DELETE ',  MAX(rc.DELETE_RULE)
         ) AS definition,
         MAX(kcu.REFERENCED_TABLE_NAME) AS referenced_table,
-        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(CONCAT('"', kcu.REFERENCED_COLUMN_NAME, '"') ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS referenced_columns
+        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(JSON_QUOTE(kcu.REFERENCED_COLUMN_NAME) ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), ''), ']'), '$') AS referenced_columns
     FROM information_schema.TABLE_CONSTRAINTS tc
     JOIN information_schema.KEY_COLUMN_USAGE kcu
       ON kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
@@ -177,7 +171,7 @@ indexes_info AS (
             END
             ORDER BY s.SEQ_IN_INDEX SEPARATOR ', '
         ) AS definition_cols,
-        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(CONCAT('"', s.COLUMN_NAME, '"') ORDER BY s.SEQ_IN_INDEX SEPARATOR ','), ''), ']'), '$') AS columns,
+        JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(JSON_QUOTE(s.COLUMN_NAME) ORDER BY s.SEQ_IN_INDEX SEPARATOR ','), ''), ']'), '$') AS columns,
         (MIN(s.NON_UNIQUE) = 0)        AS is_unique,
         (s.INDEX_NAME = 'PRIMARY')     AS is_primary,
         LOWER(MIN(s.INDEX_TYPE))       AS method,
@@ -286,7 +280,7 @@ FROM table_info ti
 LEFT JOIN partitions_info pi
   ON pi.TABLE_SCHEMA = ti.table_schema
  AND pi.TABLE_NAME   = ti.table_name
-ORDER BY ti.table_name"#;
+ORDER BY ti.table_name";
 
 pub(crate) async fn details(
     connection: &MysqlConnection,
