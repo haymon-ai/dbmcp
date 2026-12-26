@@ -15,19 +15,19 @@ use dbmcp_policy::Privacy;
 use dbmcp_sql::support::Check;
 use dbmcp_ssh::Tunnel;
 use dbmcp_types::Source;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::phase::Status;
 use crate::sources;
 
 /// Boxed future resolving to whether the database is reachable.
 pub(crate) type PingFuture = Pin<Box<dyn Future<Output = bool> + Send>>;
 
-/// Readiness fails once `shutdown` is cancelled, so orchestrators stop
-/// routing before the pools drain.
-pub(crate) fn router<F>(ping: F, shutdown: CancellationToken) -> axum::Router
+/// Readiness fails in every phase of `status` but serving, so orchestrators
+/// stop routing before the pools drain.
+pub(crate) fn router<F>(ping: F, status: watch::Receiver<Status>) -> axum::Router
 where
     F: Fn() -> PingFuture + Send + Sync + 'static,
 {
@@ -36,7 +36,7 @@ where
         .route("/readyz", get(readyz))
         .with_state(Readiness {
             ping: Arc::new(ping),
-            shutdown,
+            status,
             last: Arc::new(Mutex::new(None)),
         })
 }
@@ -46,6 +46,10 @@ async fn healthz() -> &'static str {
 }
 
 async fn readyz(State(readiness): State<Readiness>) -> (StatusCode, &'static str) {
+    let phase = readiness.status.borrow().phase();
+    if !phase.serves() {
+        return (StatusCode::SERVICE_UNAVAILABLE, phase.as_str());
+    }
     if readiness.check().await {
         (StatusCode::OK, "ok")
     } else {
@@ -57,7 +61,7 @@ async fn readyz(State(readiness): State<Readiness>) -> (StatusCode, &'static str
 #[derive(Clone)]
 struct Readiness {
     ping: Arc<dyn Fn() -> PingFuture + Send + Sync>,
-    shutdown: CancellationToken,
+    status: watch::Receiver<Status>,
     last: Arc<Mutex<Option<(Instant, bool)>>>,
 }
 
@@ -69,9 +73,6 @@ impl Readiness {
     const DEADLINE: Duration = Duration::from_secs(2);
 
     async fn check(&self) -> bool {
-        if self.shutdown.is_cancelled() {
-            return false;
-        }
         // Holding the lock across the ping makes concurrent probes wait
         // for it and then read its cached result.
         let mut last = self.last.lock().await;
@@ -186,9 +187,13 @@ mod tests {
     use tokio::time::timeout;
     use tower::ServiceExt;
 
-    fn scripted(ready: bool, delay: Duration) -> (axum::Router, Arc<AtomicUsize>, CancellationToken) {
+    use crate::phase::{self, Phase};
+
+    /// The router's status starts at serving.
+    fn scripted(ready: bool, delay: Duration) -> (axum::Router, Arc<AtomicUsize>, watch::Sender<Status>) {
         let calls = Arc::new(AtomicUsize::new(0));
-        let shutdown = CancellationToken::new();
+        let status = watch::Sender::new(Status::STARTING);
+        phase::enter(&status, Phase::Serving);
         let counter = calls.clone();
         let ping = move || -> PingFuture {
             counter.fetch_add(1, Ordering::SeqCst);
@@ -197,7 +202,7 @@ mod tests {
                 ready
             })
         };
-        (router(ping, shutdown.clone()), calls, shutdown)
+        (router(ping, status.subscribe()), calls, status)
     }
 
     async fn get(router: &axum::Router, uri: &str) -> (StatusCode, String) {
@@ -210,16 +215,16 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn healthz_answers_ok() {
-        let (router, calls, _shutdown) = scripted(false, Duration::ZERO);
+        let (router, calls, _status) = scripted(false, Duration::ZERO);
         assert_eq!(get(&router, "/healthz").await, (StatusCode::OK, "ok".into()));
         assert_eq!(calls.load(Ordering::SeqCst), 0, "liveness never pings");
     }
 
     #[tokio::test(start_paused = true)]
     async fn readyz_mirrors_ping() {
-        let (ready, _, _shutdown) = scripted(true, Duration::ZERO);
+        let (ready, _, _status) = scripted(true, Duration::ZERO);
         assert_eq!(get(&ready, "/readyz").await, (StatusCode::OK, "ok".into()));
-        let (down, _, _shutdown) = scripted(false, Duration::ZERO);
+        let (down, _, _status) = scripted(false, Duration::ZERO);
         assert_eq!(
             get(&down, "/readyz").await,
             (StatusCode::SERVICE_UNAVAILABLE, "unavailable".into())
@@ -228,7 +233,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn readyz_fails_when_ping_exceeds_deadline() {
-        let (router, _, _shutdown) = scripted(true, Duration::from_secs(5));
+        let (router, _, _status) = scripted(true, Duration::from_secs(5));
         let start = Instant::now();
         assert_eq!(get(&router, "/readyz").await.0, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(start.elapsed(), Readiness::DEADLINE);
@@ -236,7 +241,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn concurrent_probes_share_one_ping() {
-        let (router, calls, _shutdown) = scripted(true, Duration::from_millis(100));
+        let (router, calls, _status) = scripted(true, Duration::from_millis(100));
         let mut probes = tokio::task::JoinSet::new();
         for _ in 0..10 {
             let router = router.clone();
@@ -250,7 +255,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn result_is_reused_until_ttl_expires() {
-        let (router, calls, _shutdown) = scripted(true, Duration::ZERO);
+        let (router, calls, _status) = scripted(true, Duration::ZERO);
         get(&router, "/readyz").await;
         get(&router, "/readyz").await;
         assert_eq!(calls.load(Ordering::SeqCst), 1, "fresh result answers without a ping");
@@ -259,12 +264,57 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2, "expired result triggers a new ping");
     }
 
+    /// Answers `/readyz` once `status` is in `phase`; returns the ping count beside the answer.
+    async fn readyz_in(phase: Phase) -> ((StatusCode, String), usize) {
+        let (router, calls, status) = scripted(true, Duration::ZERO);
+        phase::enter(&status, phase);
+        (get(&router, "/readyz").await, calls.load(Ordering::SeqCst))
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn readyz_fails_once_shutdown_starts() {
-        let (router, calls, shutdown) = scripted(true, Duration::ZERO);
-        shutdown.cancel();
-        assert_eq!(get(&router, "/readyz").await.0, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(calls.load(Ordering::SeqCst), 0, "shutdown answers without a ping");
+    async fn readyz_while_starting_answers_starting_without_a_ping() {
+        assert_eq!(
+            readyz_in(Phase::Starting).await,
+            ((StatusCode::SERVICE_UNAVAILABLE, "starting".into()), 0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readyz_while_stopping_answers_stopping_without_a_ping() {
+        assert_eq!(
+            readyz_in(Phase::Stopping).await,
+            ((StatusCode::SERVICE_UNAVAILABLE, "stopping".into()), 0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readyz_once_stopped_answers_stopped_without_a_ping() {
+        assert_eq!(
+            readyz_in(Phase::Stopped).await,
+            ((StatusCode::SERVICE_UNAVAILABLE, "stopped".into()), 0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readyz_once_failed_answers_failed_without_a_ping() {
+        assert_eq!(
+            readyz_in(Phase::Failed).await,
+            ((StatusCode::SERVICE_UNAVAILABLE, "failed".into()), 0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_answers_stopping_before_the_cached_ping_expires() {
+        let (router, calls, status) = scripted(true, Duration::ZERO);
+        assert_eq!(get(&router, "/readyz").await, (StatusCode::OK, "ok".into()));
+
+        phase::enter(&status, Phase::Stopping);
+
+        assert_eq!(
+            get(&router, "/readyz").await,
+            (StatusCode::SERVICE_UNAVAILABLE, "stopping".into())
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     fn draft(database: database::Config) -> Source {

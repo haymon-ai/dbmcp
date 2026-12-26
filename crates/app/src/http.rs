@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use std::future::IntoFuture as _;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
@@ -26,12 +27,13 @@ use tracing::{info, warn};
 use crate::contributions::Contributions;
 use crate::error::ErrorKind;
 use crate::lifecycle::DRAIN_TIMEOUT;
+use crate::phase::Status;
 use crate::probe;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
-/// Requests share `server`'s connection pools. `listening` runs once the port
-/// is bound. Once `signal` resolves it stops accepting, cancels running tool
+/// Requests share `server`'s connection pools; `/readyz` answers from `status`.
+/// `listening` runs once the port is bound. Once `signal` resolves it stops accepting, cancels running tool
 /// calls, and returns once open connections close or [`DRAIN_TIMEOUT`] later;
 /// connections still open then die with the runtime.
 pub(crate) async fn serve(
@@ -40,9 +42,10 @@ pub(crate) async fn serve(
     contributions: &Contributions,
     listening: impl FnOnce(),
     signal: impl Future<Output = ()> + Send + 'static,
+    status: watch::Receiver<Status>,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, contributions, &cancel_token);
+    let router = build_http_router(config, server, contributions, &cancel_token, status);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -105,6 +108,7 @@ fn build_http_router(
     server: &Server,
     contributions: &Contributions,
     cancel_token: &CancellationToken,
+    status: watch::Receiver<Status>,
 ) -> axum::Router {
     let pinged = server.clone();
     let open = probe::router(
@@ -112,7 +116,7 @@ fn build_http_router(
             let server = pinged.clone();
             Box::pin(async move { server.ping().await })
         },
-        cancel_token.clone(),
+        status,
     );
     let mcp_server = server.clone();
     let mut mcp = router(move || mcp_server.clone(), http_config, cancel_token);
@@ -303,6 +307,7 @@ mod tests {
     use crate::Extension;
     use crate::contributions::{Contribution, contribution};
     use crate::metrics::Metrics;
+    use crate::phase::{self, Phase};
 
     fn sqlite_memory_db_config() -> database::Config {
         database::Config {
@@ -347,7 +352,15 @@ mod tests {
         };
         let server = server(observer).await;
         let cancel = CancellationToken::new();
-        build_http_router(&http_config, &server, &contributions.into_iter().collect(), &cancel)
+        let status = watch::Sender::new(Status::STARTING);
+        phase::enter(&status, Phase::Serving);
+        build_http_router(
+            &http_config,
+            &server,
+            &contributions.into_iter().collect(),
+            &cancel,
+            status.subscribe(),
+        )
     }
 
     async fn server(observer: impl CallObserver) -> Server {
@@ -383,6 +396,7 @@ mod tests {
             &Contributions::default(),
             || listening = true,
             std::future::pending(),
+            watch::Sender::new(Status::STARTING).subscribe(),
         )
         .await;
 
