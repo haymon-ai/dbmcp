@@ -2,18 +2,14 @@
 
 use std::fmt;
 use std::ops::ControlFlow;
-use std::panic::AssertUnwindSafe;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
-use futures_util::FutureExt as _;
 use futures_util::future::join_all;
-use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
+    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
 };
 use rmcp::service::{NotificationContext, RequestContext, ServiceError, SubscriptionContext, SubscriptionSendError};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -25,9 +21,8 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::{CallGuard, Decision, authorize};
 use crate::observer::CallObserver;
-use crate::tool::{Caller, ErrorContext, Features, PANICKED, Routed, ToolManager, known};
-
-type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+use crate::pipe::{self, Boxed, Caller, Redact, Routed, known};
+use crate::tool::{ErrorContext, Features, ToolFuture, ToolManager};
 
 /// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
 #[derive(Clone)]
@@ -411,8 +406,9 @@ impl ServerHandler for Server {
         ))
     }
 
-    /// Routes the call to its source; a panic outside the tool (such as in
-    /// the observer) answers a value-free internal error and is not observed.
+    /// Routes the call to its source and runs it through the guards, the observer,
+    /// redaction and the untrusted-data envelope; a panic outside the tool (such as
+    /// in the observer) answers a value-free internal error and is not observed.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -426,18 +422,21 @@ impl ServerHandler for Server {
             };
             (route.clone(), route.in_flight.subscribe())
         };
-        if let Some(error_context) = &route.error_context {
-            context.extensions.insert(error_context.clone());
-        }
-        context.extensions.insert(Routed {
-            observer: Arc::clone(&self.observer),
-            guards: Arc::clone(&self.guards),
-            source: Arc::clone(&route.id),
-        });
-        AssertUnwindSafe(route.source.call(request, context))
-            .catch_unwind()
+        let arguments = request.arguments.unwrap_or_default();
+        let Some((tool, running)) = route.source.run(&request.name, arguments) else {
+            return Err(ErrorData::invalid_params("tool not found", None));
+        };
+        let routed = Routed {
+            observer: &*self.observer,
+            guards: &self.guards,
+            source: &route.id,
+            redact: &*route.source,
+            context: route.error_context.as_ref(),
+        };
+        let caller = Caller::take(&mut context);
+        pipe::run(routed, tool, running, caller, context.ct.clone())
             .await
-            .unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))
+            .map(Into::into)
     }
 
     /// Lists the tools the caller may call.
@@ -649,18 +648,15 @@ impl Route {
 }
 
 /// A source with its tools, its type erased.
-trait Mounted: Send + Sync + 'static {
+trait Mounted: Redact + Send + Sync + 'static {
     fn backend(&self) -> &'static str;
     fn mode(&self) -> Mode;
     fn instructions(&self) -> String;
     /// Each tool after its unprefixed name.
     fn list(&self) -> Vec<(&'static str, &Tool)>;
     fn get(&self, name: &str) -> Option<&Tool>;
-    fn call(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Boxed<'_, Result<CallToolResponse, ErrorData>>;
+    /// Starts tool `name`; see [`ToolManager::run`].
+    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, ToolFuture<'_>)>;
     fn ping(&self) -> Boxed<'_, bool>;
     fn shutdown(&self) -> Boxed<'_, ()>;
     /// The same source with its tools named for the given id, or bare given `None`.
@@ -707,16 +703,8 @@ impl<S: Features> Mounted for Erased<S> {
         self.tools.get(name)
     }
 
-    fn call(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Boxed<'_, Result<CallToolResponse, ErrorData>> {
-        Box::pin(
-            self.tools
-                .router
-                .call(ToolCallContext::new(&*self.source, request, context)),
-        )
+    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, ToolFuture<'_>)> {
+        self.tools.run(&*self.source, name, arguments)
     }
 
     fn ping(&self) -> Boxed<'_, bool> {
@@ -732,11 +720,18 @@ impl<S: Features> Mounted for Erased<S> {
     }
 }
 
+impl<S: Features> Redact for Erased<S> {
+    fn redact<'a>(&'a self, message: &'a str) -> Boxed<'a, String> {
+        Box::pin(self.source.redact(message))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use dbmcp_source::Source;
+    use futures_util::FutureExt as _;
     use rmcp::ServiceExt as _;
     use rmcp::model::{CacheScope, ClientCapabilities, ContentBlock, NumberOrString, ToolAnnotations};
     use rmcp::service::{RunningService, ServerInitializeError, serve_directly};
@@ -745,8 +740,8 @@ mod tests {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
 
     use super::*;
-    use crate::Outcome;
     use crate::guard::Verdict;
+    use crate::pipe::PANICKED;
     use crate::tool::{ToolDefinition, ToolExecution};
 
     const INSTRUCTIONS: &str = "Call `echo` first.";
@@ -968,8 +963,6 @@ mod tests {
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
         callers: Arc<Mutex<Vec<Option<Identity>>>>,
-        outcomes: Arc<Mutex<Vec<Outcome>>>,
-        verdicts: Arc<Mutex<Vec<Option<Decision>>>>,
         handshakes: Arc<AtomicUsize>,
     }
 
@@ -979,8 +972,6 @@ mod tests {
             calls.push((record.source.to_owned(), record.tool));
             let caller = record.caller.get::<Identity>().cloned();
             self.callers.lock().expect("callers lock").push(caller);
-            self.outcomes.lock().expect("outcomes lock").push(record.outcome);
-            self.verdicts.lock().expect("verdicts lock").push(record.verdict);
         }
 
         fn on_initialized(&self) {
@@ -1365,30 +1356,6 @@ mod tests {
         );
     }
 
-    /// Observer that panics on every call.
-    struct Panicking;
-
-    impl CallObserver for Panicking {
-        fn on_call(&self, record: &crate::CallRecord<'_>) {
-            panic!("{}", record.source);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_panic_outside_the_tool_answers_a_value_free_internal_error() {
-        let server = Server::new(info(), Panicking, vec![Mount::new("default", Fixture::default())]);
-        let (context, _running) = request();
-
-        let error = server
-            .call_tool(echo("jane@doe.com"), context)
-            .await
-            .expect_err("an error");
-
-        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
-        assert_eq!(error.message, PANICKED);
-        assert_eq!(error.data, None);
-    }
-
     #[tokio::test]
     async fn the_observer_sees_the_caller_an_http_layer_inserted() {
         let recorder = Recorder::default();
@@ -1468,125 +1435,8 @@ mod tests {
         );
     }
 
-    /// Guard with a fixed verdict that keeps what it was asked.
-    #[derive(Clone)]
-    struct Judge(Verdict, Arc<Mutex<Vec<Asked>>>);
-
-    impl Judge {
-        fn new(verdict: Verdict) -> Self {
-            Self(verdict, Arc::default())
-        }
-    }
-
-    impl CallGuard for Judge {
-        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            let seen = (
-                call.source.to_owned(),
-                call.tool,
-                call.caller.get::<Identity>().cloned(),
-            );
-            self.1.lock().expect("judge lock").push(seen);
-            Box::pin(std::future::ready(self.0))
-        }
-    }
-
     const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
     const DENIED: Verdict = Verdict::Deny(NO_ROLE);
-
-    #[tokio::test]
-    async fn a_denied_call_answers_a_tool_error_and_never_reaches_before_or_the_tool() {
-        let gate = Gate::default();
-        let judge = Judge::new(DENIED);
-        let untouched = Fixture {
-            panics: true,
-            ..Fixture::default()
-        };
-        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::new("crm", untouched)];
-        let server = Server::new(info(), gate.clone(), mounts).guard("judge", judge.clone());
-        let (jane, _running) = as_caller("jane");
-
-        let denied = server.call_tool(named("crm_echo", "hi"), jane).await.expect("routes");
-
-        assert!(refused(denied).contains("no role grants it"));
-        assert_eq!(
-            *judge.1.lock().expect("judge lock"),
-            [("crm".to_owned(), "echo", Some(Identity("jane")))]
-        );
-        assert_eq!(*gate.0.lock().expect("gate lock"), []);
-    }
-
-    #[tokio::test]
-    async fn a_call_runs_only_if_a_guard_allows_it_and_none_denies_it() {
-        use Verdict::{Allow, NoOpinion};
-
-        let allowed = |guard| Some(Decision::Allowed { guard });
-        let denied = |guard| {
-            Some(Decision::Denied {
-                guard: Some(guard),
-                refusal: NO_ROLE,
-            })
-        };
-        let unanswered = Some(Decision::Denied {
-            guard: None,
-            refusal: crate::Refusal::new("not allowed to call this tool"),
-        });
-        let runs = [
-            (&[] as &[Verdict], None),
-            (&[Allow], allowed("first")),
-            (&[NoOpinion, Allow], allowed("second")),
-            (&[Allow, NoOpinion], allowed("first")),
-            (&[Allow, Allow], allowed("first")),
-        ];
-        let refusals: [(&[Verdict], Option<Decision>); 4] = [
-            (&[NoOpinion], unanswered),
-            (&[NoOpinion, NoOpinion], unanswered),
-            (&[Allow, DENIED], denied("second")),
-            (&[DENIED, Allow], denied("first")),
-        ];
-
-        for (verdicts, decision) in runs {
-            let (called, recorder) = judged(verdicts).await;
-            assert_eq!(
-                echoed(called),
-                Some(serde_json::json!({ "echoed": "hi" })),
-                "{verdicts:?}"
-            );
-            recorder.assert_ended(Outcome::Ok, decision);
-        }
-        for (verdicts, decision) in refusals {
-            let (called, recorder) = judged(verdicts).await;
-            let message = decision.and_then(Decision::refusal).expect("a refusal").message();
-            assert!(refused(called).contains(message), "{verdicts:?}");
-            recorder.assert_ended(Outcome::Refused, decision);
-        }
-    }
-
-    /// A call's answer and what was observed under these verdicts.
-    async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Recorder) {
-        let (mut server, recorder) = recorded();
-        for (name, &verdict) in ["first", "second"].into_iter().zip(verdicts) {
-            server = server.guard(name, Judge::new(verdict));
-        }
-        let (context, _running) = request();
-        let called = server.call_tool(echo("hi"), context).await.expect("routes");
-        (called, recorder)
-    }
-
-    impl Recorder {
-        /// Asserts that one call was observed, with this outcome and verdict.
-        #[track_caller]
-        fn assert_ended(&self, outcome: Outcome, verdict: Option<Decision>) {
-            assert_eq!(*self.outcomes.lock().expect("outcomes lock"), [outcome]);
-            assert_eq!(*self.verdicts.lock().expect("verdicts lock"), [verdict]);
-        }
-    }
-
-    /// A server over one fixture, and what it observes.
-    fn recorded() -> (Server, Recorder) {
-        let recorder = Recorder::default();
-        let mounts = vec![Mount::new("default", Fixture::default())];
-        (Server::new(info(), recorder.clone(), mounts), recorder)
-    }
 
     type Seen = (&'static str, Option<crate::CallId>);
 
@@ -1629,24 +1479,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_hook_sees_the_id_of_its_call_even_when_the_client_repeats_its_own() {
-        let (server, ids) = identified();
-        let mut seen = Vec::new();
-
-        for _ in 0..2 {
-            // Each context carries the same JSON-RPC id.
-            let (context, _running) = request();
-            server.call_tool(echo("hi"), context).await.expect("routes");
-            let hooks = ids.take();
-            let id = hooks[0].1.expect("a call has an id");
-            assert_eq!(hooks, ["check", "before", "on_call"].map(|hook| (hook, Some(id))));
-            seen.push(id);
-        }
-
-        assert_ne!(seen[0], seen[1]);
-    }
-
-    #[tokio::test]
     async fn a_guard_asked_for_a_listing_or_the_instructions_sees_no_call_id() {
         let (server, ids) = identified();
 
@@ -1655,30 +1487,6 @@ mod tests {
 
         initialized(&server, request()).await;
         assert_eq!(ids.take(), [("check", None)]);
-    }
-
-    /// Guard that panics with the caller's name.
-    struct Broken;
-
-    impl CallGuard for Broken {
-        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            panic!("{:?}", call.caller.get::<Identity>());
-        }
-    }
-
-    #[tokio::test]
-    async fn a_panicking_guard_refuses_the_call_with_a_value_free_message() {
-        let (server, recorder) = recorded();
-        let server = server
-            .guard("judge", Judge::new(Verdict::Allow))
-            .guard("broken", Broken);
-        let (jane, _running) = as_caller("jane");
-
-        let reply = refused(server.call_tool(echo("hi"), jane).await.expect("routes"));
-
-        assert!(reply.contains(PANICKED), "{reply}");
-        assert!(!reply.contains("jane"), "{reply}");
-        recorder.assert_ended(Outcome::Refused, Some(Decision::Failed { guard: "broken" }));
     }
 
     /// Guard that allows each call once told to.
@@ -1713,19 +1521,6 @@ mod tests {
 
         let called = call.await.expect("routes");
         assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
-    }
-
-    #[tokio::test]
-    async fn a_cancel_during_the_check_ends_the_call_as_cancelled() {
-        let (server, recorder) = recorded();
-        let server = server.guard("waiting", Waiting(Arc::default()));
-        let (context, _running) = request();
-        context.ct.cancel();
-
-        let reply = refused(server.call_tool(echo("hi"), context).await.expect("routes"));
-
-        assert!(reply.contains("tool call cancelled"), "{reply}");
-        recorder.assert_ended(Outcome::Cancelled, None);
     }
 
     /// Guard allowing each named caller its `(source, tool)` pairs; panics on source `broken`.
