@@ -18,6 +18,9 @@ pub struct ExtensionInit<T> {
     /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
     /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
+    ///
+    /// It can run ahead of `config`: an extension that keys its section by source
+    /// id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
@@ -29,6 +32,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     type Config: Configuration + Debug + Send + Sync + 'static;
 
     /// Called once the config is loaded, in plug-in order.
+    ///
+    /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
     ///
     /// # Errors
     ///
@@ -57,9 +62,15 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
+/// Checks one extension's sections; fails with a value-free reason.
+pub(crate) type Checker = fn(&Sections) -> Result<(), String>;
+
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
     fn schema(&self) -> serde_json::Value;
+
+    /// [`Plugged::check`] without keeping the sections.
+    fn checker(&self) -> Checker;
 
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
@@ -94,6 +105,10 @@ struct Plug<T: Extension> {
 impl<T: Extension> Plugged for Plug<T> {
     fn schema(&self) -> serde_json::Value {
         fragment::<T::Config>()
+    }
+
+    fn checker(&self) -> Checker {
+        |sections| sections.take::<T::Config>().map(drop)
     }
 
     fn check(&mut self, sections: &Sections) -> Result<(), String> {

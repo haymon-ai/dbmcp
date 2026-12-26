@@ -35,6 +35,12 @@ impl Process {
         Ok(Self { key, models })
     }
 
+    /// Whether this process loaded the NER model `config` runs, if it runs one.
+    #[must_use]
+    pub fn loaded(&self, config: &privacy::Config) -> bool {
+        ner_model(config).is_none_or(|path| self.model(path).is_some())
+    }
+
     /// The model loaded from `path`, if this process loaded it.
     pub(crate) fn model(&self, path: &Path) -> Option<&Arc<dbmcp_ner::Model>> {
         self.models

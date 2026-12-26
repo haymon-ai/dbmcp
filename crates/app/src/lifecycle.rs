@@ -65,7 +65,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
         Err(error) => return fail(&config, telemetry, error.into()).await,
     };
     if let Some(storage) = &start.storage {
-        storage.settled(&ReloadOutcome::Applied);
+        storage.settled(&ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+        });
     }
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
@@ -269,6 +271,7 @@ mod tests {
         Start {
             options: LoadOptions::default(),
             fragments: Vec::new(),
+            checkers: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
             reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
@@ -341,7 +344,10 @@ mod tests {
         }
         serving.abort();
 
-        assert_eq!(*settled.lock().expect("settled lock"), [ReloadOutcome::Applied]);
+        let applied = ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+        };
+        assert_eq!(*settled.lock().expect("settled lock"), [applied]);
     }
 
     #[tokio::test]
