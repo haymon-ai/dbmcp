@@ -1744,7 +1744,7 @@ mod tests {
 
     impl CallGuard for Allowing {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
-            Box::pin(std::future::ready(Verdict::Allow))
+            Box::pin(std::future::ready(Verdict::allow().because("role:analyst")))
         }
     }
 
@@ -1766,7 +1766,10 @@ mod tests {
 
             assert_eq!(
                 *gated.0.1.lock().expect("verdicts lock"),
-                [Some(Decision::Allowed { guard: "roles" })]
+                [Some(Decision::Allowed {
+                    guard: "roles",
+                    reason: Some("role:analyst"),
+                })]
             );
         }
     }

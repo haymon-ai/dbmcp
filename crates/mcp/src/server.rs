@@ -1491,7 +1491,7 @@ mod tests {
     }
 
     const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
-    const DENIED: Verdict = Verdict::Deny(NO_ROLE);
+    const DENIED: Verdict = Verdict::deny(NO_ROLE);
 
     #[tokio::test]
     async fn a_denied_call_answers_a_tool_error_and_never_reaches_before_or_the_tool() {
@@ -1517,31 +1517,34 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_runs_only_if_a_guard_allows_it_and_none_denies_it() {
-        use Verdict::{Allow, NoOpinion};
+        const ALLOW: Verdict = Verdict::allow();
+        const NO_OPINION: Verdict = Verdict::NoOpinion;
 
-        let allowed = |guard| Some(Decision::Allowed { guard });
+        let allowed = |guard| Some(Decision::Allowed { guard, reason: None });
         let denied = |guard| {
             Some(Decision::Denied {
                 guard: Some(guard),
                 refusal: NO_ROLE,
+                reason: None,
             })
         };
         let unanswered = Some(Decision::Denied {
             guard: None,
             refusal: crate::Refusal::new("not allowed to call this tool"),
+            reason: None,
         });
         let runs = [
             (&[] as &[Verdict], None),
-            (&[Allow], allowed("first")),
-            (&[NoOpinion, Allow], allowed("second")),
-            (&[Allow, NoOpinion], allowed("first")),
-            (&[Allow, Allow], allowed("first")),
+            (&[ALLOW], allowed("first")),
+            (&[NO_OPINION, ALLOW], allowed("second")),
+            (&[ALLOW, NO_OPINION], allowed("first")),
+            (&[ALLOW, ALLOW], allowed("first")),
         ];
         let refusals: [(&[Verdict], Option<Decision>); 4] = [
-            (&[NoOpinion], unanswered),
-            (&[NoOpinion, NoOpinion], unanswered),
-            (&[Allow, DENIED], denied("second")),
-            (&[DENIED, Allow], denied("first")),
+            (&[NO_OPINION], unanswered),
+            (&[NO_OPINION, NO_OPINION], unanswered),
+            (&[ALLOW, DENIED], denied("second")),
+            (&[DENIED, ALLOW], denied("first")),
         ];
 
         for (verdicts, decision) in runs {
@@ -1555,17 +1558,47 @@ mod tests {
         }
         for (verdicts, decision) in refusals {
             let (called, recorder) = judged(verdicts).await;
-            let message = decision.and_then(Decision::refusal).expect("a refusal").message();
-            assert!(refused(called).contains(message), "{verdicts:?}");
+            let refusal = decision.and_then(Decision::refusal).expect("a refusal");
+            assert!(refused(called).contains(refusal.message()), "{verdicts:?}");
             recorder.assert_ended(Outcome::Refused, decision);
         }
+    }
+
+    #[tokio::test]
+    async fn the_deciding_guards_reason_reaches_the_observer_but_not_the_client() {
+        let analyst = || Verdict::allow().because("role:analyst");
+        let intern = || DENIED.because("role:intern");
+
+        let (called, recorder) = judged(&[Verdict::NoOpinion, analyst(), Verdict::allow().because("role:admin")]).await;
+        let reply = format!("{called:?}");
+        assert!(!reply.contains("role:"), "{reply}");
+        recorder.assert_ended(
+            Outcome::Ok,
+            Some(Decision::Allowed {
+                guard: "second",
+                reason: Some("role:analyst"),
+            }),
+        );
+
+        let (called, recorder) = judged(&[analyst(), intern()]).await;
+        let reply = refused(called);
+        assert!(reply.contains(NO_ROLE.message()), "{reply}");
+        assert!(!reply.contains("role:"), "{reply}");
+        recorder.assert_ended(
+            Outcome::Refused,
+            Some(Decision::Denied {
+                guard: Some("second"),
+                refusal: NO_ROLE,
+                reason: Some("role:intern"),
+            }),
+        );
     }
 
     /// A call's answer and what was observed under these verdicts.
     async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Recorder) {
         let (mut server, recorder) = recorded();
-        for (name, &verdict) in ["first", "second"].into_iter().zip(verdicts) {
-            server = server.guard(name, Judge::new(verdict));
+        for (name, verdict) in ["first", "second", "third"].into_iter().zip(verdicts) {
+            server = server.guard(name, Judge::new(*verdict));
         }
         let (context, _running) = request();
         let called = server.call_tool(echo("hi"), context).await.expect("routes");
@@ -1607,7 +1640,7 @@ mod tests {
     impl CallGuard for Ids {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
             self.push("check", call.id);
-            Box::pin(std::future::ready(Verdict::Allow))
+            Box::pin(std::future::ready(Verdict::allow()))
         }
     }
 
@@ -1670,7 +1703,7 @@ mod tests {
     async fn a_panicking_guard_refuses_the_call_with_a_value_free_message() {
         let (server, recorder) = recorded();
         let server = server
-            .guard("judge", Judge::new(Verdict::Allow))
+            .guard("judge", Judge::new(Verdict::allow()))
             .guard("broken", Broken);
         let (jane, _running) = as_caller("jane");
 
@@ -1688,7 +1721,7 @@ mod tests {
         fn check<'a>(&'a self, _: &'a crate::Call<'a>) -> crate::Check<'a> {
             Box::pin(async {
                 self.0.notified().await;
-                Verdict::Allow
+                Verdict::allow()
             })
         }
     }
@@ -1736,7 +1769,7 @@ mod tests {
             assert_ne!(call.source, "broken");
             let caller = call.caller.get::<Identity>().map_or("", |identity| identity.0);
             let granted = self.0.contains(&(caller, call.source, call.tool));
-            Box::pin(std::future::ready(if granted { Verdict::Allow } else { DENIED }))
+            Box::pin(std::future::ready(if granted { Verdict::allow() } else { DENIED }))
         }
     }
 
@@ -1848,7 +1881,7 @@ mod tests {
 
     impl CallGuard for Versioned {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            let verdict = call.protocol.map_or(DENIED, |_| Verdict::Allow);
+            let verdict = call.protocol.map_or(DENIED, |_| Verdict::allow());
             Box::pin(std::future::ready(verdict))
         }
     }
