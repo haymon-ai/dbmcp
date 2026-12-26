@@ -69,9 +69,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Decides which tool calls may run, over HTTP and stdio alike.
     ///
     /// Read once, after `init`. Once any extension returns a guard, a call runs
-    /// only if at least one allows it and none denies it; a panic in one refuses
-    /// the call. `None` leaves calls unguarded, so a build that must never
-    /// serve without a guard calls [`App::require_guard`](crate::App::require_guard).
+    /// only if at least one allows it and none denies it. `None` from all leaves
+    /// calls unguarded; see [`App::require_guard`](crate::App::require_guard).
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
         None
     }

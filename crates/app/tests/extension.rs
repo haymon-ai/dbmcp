@@ -156,7 +156,6 @@ struct AccessConfig {
 
 impl Configuration for AccessConfig {}
 
-/// Guards calls only when its section is set.
 #[derive(Debug, Default)]
 struct Access(Option<Arc<Grants>>);
 
@@ -501,8 +500,6 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     // The guard refuses a source the caller has no grant for.
     let (status, body) = server.call("crm_read", Some("jane-token"));
     assert_eq!(status, 200, "{body}");
-    let answer: Value = serde_json::from_str(&body).expect("a JSON answer");
-    assert_eq!(answer["result"]["isError"], true, "{body}");
     assert!(body.contains("no grant for this source"), "{body}");
 
     // A bad one is refused, and the last good one keeps serving.

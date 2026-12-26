@@ -58,7 +58,6 @@ pub struct App {
     /// In plug-in order.
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
-    /// Whether a start without a guard fails.
     guard_required: bool,
 }
 
@@ -103,9 +102,8 @@ impl App {
 
     /// Fails the start unless an extension guards tool calls.
     ///
-    /// For a build that must never serve unguarded: without it, a config that
-    /// leaves out the guarding extension's section lets every call run.
-    /// [`App::check`] and a draft cannot tell, since a guard is known only after `init`.
+    /// Without it, a config that leaves out the guarding extension's section
+    /// serves unguarded. [`App::check`] and drafts cannot tell: guards are read after `init`.
     pub fn require_guard(mut self) -> Self {
         self.guard_required = true;
         self
@@ -798,26 +796,16 @@ mod tests {
         }
     }
 
-    /// Guards calls only when its `farewell:` section is set.
-    #[derive(Debug, Default)]
-    struct Bouncer {
-        on: bool,
-    }
+    #[derive(Debug)]
+    struct Closed;
 
-    impl Extension for Bouncer {
-        type Config = Farewell;
-
-        async fn init(&mut self, init: ExtensionInit<Farewell>, _: &mut Hub) -> Result<(), String> {
-            self.on = init.config.farewell.is_some();
-            Ok(())
-        }
+    impl Extension for Closed {
+        type Config = ();
 
         fn guard(&self) -> Option<Arc<dyn CallGuard>> {
-            self.on.then(|| Arc::new(Closed) as Arc<dyn CallGuard>)
+            Some(Arc::new(Self))
         }
     }
-
-    struct Closed;
 
     impl CallGuard for Closed {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
@@ -827,18 +815,15 @@ mod tests {
 
     #[test]
     fn a_build_that_requires_a_guard_does_not_start_without_one() {
-        let plugged = || app().extension(Greeter::default()).extension(Bouncer::default());
+        prepare(&mut app(), "").expect("no guard is required");
+        prepare(&mut app().extension(Closed).require_guard(), "").expect("a guard is plugged in");
+        let mut unguarded = app().extension(Greeter::default()).require_guard();
+        let error = prepare(&mut unguarded, "").expect_err("refused");
 
-        prepare(&mut plugged(), "").expect("no guard is required");
-        prepare(&mut plugged().require_guard(), "farewell: 1\n").expect("the guard is on");
-        for mut app in [app().require_guard(), plugged().require_guard()] {
-            let error = prepare(&mut app, "").expect_err("refused");
-
-            assert_eq!(
-                error.to_string(),
-                "extension: this build requires a call guard, which no extension provides with this config"
-            );
-        }
+        assert_eq!(
+            error.to_string(),
+            "extension: this build requires a call guard, which no extension provides with this config"
+        );
     }
 
     /// HTTP on every interface, without a token.

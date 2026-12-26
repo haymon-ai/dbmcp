@@ -33,7 +33,7 @@ impl Observers {
     }
 }
 
-/// What the client reads when a guard or a `before` stage panicked, as dbmcp answers a panic.
+/// What the client reads when a guard or a `before` stage panicked.
 pub(crate) const PANICKED: Refusal = Refusal::new("internal error");
 
 /// Awaits `observer`'s `before`; a panic refuses the call, its payload dropped unread.
