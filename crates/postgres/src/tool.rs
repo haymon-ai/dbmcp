@@ -1,5 +1,4 @@
-//! This source's side of the shared tools in [`dbmcp_mcp::tool`]: their
-//! description templates and one `invoke` per request type.
+//! This source's side of the shared tools in [`dbmcp_mcp::tool`].
 
 use dbmcp_mcp::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, ToolExecution, WriteTool};
 use dbmcp_source::Mode;
@@ -11,19 +10,18 @@ use sailfish::TemplateSimple;
 use crate::PostgresSource;
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
 
-/// Description template of the `objects` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/objects.md")]
-pub struct ObjectsTemplate<'a> {
+struct ObjectsTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ObjectsTool> for PostgresSource {
-    type Template<'a> = ObjectsTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ObjectsTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ObjectsTemplate { mode, prefix }
+            .render_once()
+            .expect("objects description template renders")
     }
 }
 
@@ -39,19 +37,18 @@ impl ToolExecution<PostgresSource, UnpinnedObjectsRequest> for ObjectsTool {
     }
 }
 
-/// Description template of the `read` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/read.md")]
-pub struct ReadTemplate<'a> {
+struct ReadTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ReadTool> for PostgresSource {
-    type Template<'a> = ReadTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ReadTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ReadTemplate { mode, prefix }
+            .render_once()
+            .expect("read description template renders")
     }
 }
 
@@ -67,19 +64,18 @@ impl ToolExecution<PostgresSource, UnpinnedReadRequest> for ReadTool {
     }
 }
 
-/// Description template of the `write` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/write.md")]
-pub struct WriteTemplate<'a> {
+struct WriteTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<WriteTool> for PostgresSource {
-    type Template<'a> = WriteTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> WriteTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         WriteTemplate { mode, prefix }
+            .render_once()
+            .expect("write description template renders")
     }
 }
 
@@ -95,19 +91,18 @@ impl ToolExecution<PostgresSource, UnpinnedWriteRequest> for WriteTool {
     }
 }
 
-/// Description template of the `explain` tool.
-#[derive(Debug, TemplateSimple)]
+#[derive(TemplateSimple)]
 #[template(path = "tools/explain.md")]
-pub struct ExplainTemplate<'a> {
+struct ExplainTemplate<'a> {
     mode: Mode,
     prefix: &'a str,
 }
 
 impl ToolDescription<ExplainTool> for PostgresSource {
-    type Template<'a> = ExplainTemplate<'a>;
-
-    fn template(mode: Mode, prefix: &str) -> ExplainTemplate<'_> {
+    fn description(mode: Mode, prefix: &str) -> String {
         ExplainTemplate { mode, prefix }
+            .render_once()
+            .expect("explain description template renders")
     }
 }
 

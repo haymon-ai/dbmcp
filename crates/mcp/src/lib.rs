@@ -1,7 +1,6 @@
 //! MCP adapter for dbmcp: tool routes and the server fronting the sources.
 //!
-//! Provides the [`tool`] definitions and routes with the four tools every
-//! source shares, [`validate`] argument
+//! Provides the [`tool`] definitions and routes, [`validate`] argument
 //! checks, the [`Features`] trait, the [`Server`] with its source
 //! [`Mount`]s (swapped by [`Server::remount`]) and the [`CallObserver`]
 //! that sees each routed call.

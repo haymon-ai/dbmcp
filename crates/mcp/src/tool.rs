@@ -6,12 +6,9 @@
 //! [`Features::tools`] with [`ToolManager::register`], naming the mode and
 //! the argument type for that mode itself.
 //!
-//! The four tools every source shares ([`ObjectsTool`], [`ReadTool`],
-//! [`WriteTool`], [`ExplainTool`]) have one blanket [`ToolDefinition`] impl
-//! each, with their name, title, annotations and output. Their error is the
-//! source's [`Features::Error`], and their description is the text the source
-//! returns from [`ToolDescription::template`] for the shared impl to render. The source implements
-//! [`ToolExecution`] once per argument type.
+//! [`ObjectsTool`], [`ReadTool`], [`WriteTool`] and [`ExplainTool`] are the
+//! four tools every source shares; a source adds a [`ToolDescription`] and
+//! one [`ToolExecution`] per argument type.
 //!
 //! Tools are registered so that an error returned by a tool's `invoke` reaches
 //! the client as a tool result with `isError: true`, not a JSON-RPC error. The
@@ -46,7 +43,6 @@ use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool, ToolAnnotations};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
-use sailfish::TemplateSimple;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -168,14 +164,10 @@ pub trait ToolExecution<S: Source, P: DeserializeOwned + JsonSchema + Send + 'st
     fn invoke(source: &S, params: P) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
 }
 
-/// A source's description of tool `T`, as a template the shared
-/// [`ToolDefinition`] impl renders.
+/// A source's description of tool `T`.
 pub trait ToolDescription<T> {
-    /// The description template, borrowing the sibling-tool prefix.
-    type Template<'a>: TemplateSimple;
-
-    /// The template for `mode`; sibling tools are named `{prefix}{name}`.
-    fn template(mode: Mode, prefix: &str) -> Self::Template<'_>;
+    /// The description for `mode`; sibling tools are named `{prefix}{name}`.
+    fn description(mode: Mode, prefix: &str) -> String;
 }
 
 /// The tools of one source.
@@ -340,9 +332,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ObjectsTool {
     }
 
     fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("objects description template renders")
+        S::description(mode, prefix)
     }
 
     fn annotations() -> ToolAnnotations {
@@ -363,9 +353,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ReadTool {
     }
 
     fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("read description template renders")
+        S::description(mode, prefix)
     }
 
     fn annotations() -> ToolAnnotations {
@@ -386,9 +374,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for WriteTool {
     }
 
     fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("write description template renders")
+        S::description(mode, prefix)
     }
 
     fn annotations() -> ToolAnnotations {
@@ -409,9 +395,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ExplainTool {
     }
 
     fn description(mode: Mode, prefix: &str) -> String {
-        S::template(mode, prefix)
-            .render_once()
-            .expect("explain description template renders")
+        S::description(mode, prefix)
     }
 
     fn annotations() -> ToolAnnotations {
