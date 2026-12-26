@@ -10,6 +10,9 @@ pub trait CallObserver: Send + Sync + 'static {
     /// Awaited before the arguments are read; a [`Refusal`] answers the call
     /// and the tool does not run. A cancel ends it; a slow one delays a
     /// remount's close, as the call holds its source.
+    ///
+    /// Not asked about a call a [guard](crate::CallGuard) refused; only
+    /// [`on_call`](Self::on_call) sees that one.
     fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
         let _ = call;
         Box::pin(std::future::ready(Ok(())))
@@ -27,7 +30,7 @@ pub trait CallObserver: Send + Sync + 'static {
 /// The future [`CallObserver::before`] returns.
 pub type Before<'a> = Pin<Box<dyn Future<Output = Result<(), Refusal>> + Send + 'a>>;
 
-/// Why a [`CallObserver::before`] refused a call; its message is value-free.
+/// Why a [`CallObserver::before`] or a [`CallGuard`](crate::CallGuard) refused a call; its message is value-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct Refusal(&'static str);

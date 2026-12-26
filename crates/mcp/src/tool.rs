@@ -25,10 +25,10 @@
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
 //!
-//! Every routed call first awaits the server's [`CallObserver::before`],
-//! which may refuse it, and ends in exactly one [`CallRecord`] naming the
-//! source it was routed to, even if dropped; an error's value-free `kind`
-//! marker classifies it but never reaches the client.
+//! Every routed call first awaits the server's [`CallGuard`]s, then its
+//! [`CallObserver::before`], each of which may refuse it, and ends in exactly
+//! one [`CallRecord`] naming the source it was routed to, even if dropped; an
+//! error's value-free `kind` marker classifies it but never reaches the client.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
@@ -50,6 +50,7 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::guard::{CallGuard, authorize};
 use crate::observer::{Call, CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
@@ -73,10 +74,11 @@ impl ErrorContext {
     }
 }
 
-/// The server's observer and the routed source's id, set by [`crate::Server`].
+/// The server's observer and guards, and the routed source's id, set by [`crate::Server`].
 #[derive(Clone)]
 pub(crate) struct Routed {
     pub(crate) observer: Arc<dyn CallObserver>,
+    pub(crate) guards: Arc<[Arc<dyn CallGuard>]>,
     pub(crate) source: Arc<str>,
 }
 
@@ -449,9 +451,9 @@ pub(crate) const PANICKED: &str = "internal error";
 /// Boxed future of a routed tool call.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
-/// Asks the server's observer whether the call may run, parses `arguments`
-/// as `P`, runs tool `T`, marks its result untrusted, and reports the call to
-/// the observer.
+/// Asks the server's guards and observer whether the call may run, parses
+/// `arguments` as `P`, runs tool `T`, marks its result untrusted, and reports
+/// the call to the observer.
 ///
 /// A refusal becomes an `isError` result with its message, arguments unread.
 /// A rejected `arguments` is returned as rmcp's parameter error. Any tool
@@ -476,7 +478,7 @@ where
     Box::pin(async move {
         let part = &report.part;
         let mut output = None;
-        let (outcome, gate, result) = match before(part, name).await {
+        let (outcome, gate, result) = match admit(part, name).await {
             Err((outcome, message)) => (
                 outcome,
                 None,
@@ -550,10 +552,10 @@ impl Drop for Report {
     }
 }
 
-/// Awaits the observer's `before`; `Err` holds how the call ends and the
-/// client's message: the refusal's, [`PANICKED`] (payload dropped unread) or
-/// [`CANCELLED`].
-async fn before(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'static str)> {
+/// Awaits the guards, then the observer's `before`; `Err` holds how the call
+/// ends and the client's message: the refusal's, [`PANICKED`] (payload dropped
+/// unread) or [`CANCELLED`].
+async fn admit(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'static str)> {
     let Some(routed) = &part.routed else {
         return Ok(());
     };
@@ -564,7 +566,11 @@ async fn before(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'s
         client: part.client.as_deref(),
         protocol: part.protocol,
     };
-    let passed = AssertUnwindSafe(async { routed.observer.before(&call).await }).catch_unwind();
+    let passed = AssertUnwindSafe(async {
+        authorize(&routed.guards, &call).await?;
+        routed.observer.before(&call).await
+    })
+    .catch_unwind();
     tokio::select! {
         biased;
         passed = passed => match passed {
@@ -1595,6 +1601,7 @@ mod tests {
         CallPart {
             routed: Some(Routed {
                 observer: Arc::new(observer),
+                guards: Arc::default(),
                 source: "default".into(),
             }),
             ..CallPart::default()
