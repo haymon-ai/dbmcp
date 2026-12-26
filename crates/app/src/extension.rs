@@ -66,7 +66,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
         false
     }
 
-    /// Decides which tool calls may run, over HTTP and stdio alike.
+    /// Decides which tool calls may run, and so which tools a caller sees.
     ///
     /// Read once, after `init`. Once any extension returns a guard, a call runs
     /// only if at least one allows it and none denies it. `None` from all leaves

@@ -30,6 +30,7 @@
 //! [`CallRecord`] naming the source it was routed to, even if dropped; an error's
 //! value-free `kind` marker classifies it but never reaches the client.
 
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -38,12 +39,13 @@ use std::time::Instant;
 use dbmcp_source::types::{ExplainResponse, ListObjectsResponse, ReadResponse, WriteResponse};
 use dbmcp_source::{Mode, Source};
 use futures_util::FutureExt as _;
-use rmcp::ErrorData;
 use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::parse_json_object;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, JsonObject, ProtocolVersion, Tool, ToolAnnotations};
+use rmcp::service::RequestContext;
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
+use rmcp::{ErrorData, RoleServer};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -89,19 +91,25 @@ pub(crate) struct Routed {
 struct CallPart {
     context: Option<ErrorContext>,
     routed: Option<Routed>,
-    caller: http::Extensions,
-    /// The request's `_meta` client info, else the peer's `initialize` one;
-    /// stateless HTTP reports rmcp's own name.
-    client: Option<String>,
-    /// The call's protocol revision, when real and in rmcp's known versions.
-    protocol: Option<&'static str>,
+    caller: Caller,
     /// Cancelled when the client cancels the call or the session ends.
     cancel: CancellationToken,
 }
 
-impl<C: AsRequestContext> FromContextPart<C> for CallPart {
-    fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
-        let context = context.as_request_context_mut();
+/// Who sent a request, as a [`Call`] carries it.
+#[derive(Default)]
+pub(crate) struct Caller {
+    extensions: http::Extensions,
+    /// The request's `_meta` client info, else the peer's `initialize` one;
+    /// stateless HTTP reports rmcp's own name.
+    client: Option<String>,
+    /// The request's protocol revision, when real and in rmcp's known versions.
+    pub(crate) protocol: Option<&'static str>,
+}
+
+impl Caller {
+    /// Reads the caller, moving the HTTP request's extensions out of `context`.
+    pub(crate) fn take(context: &mut RequestContext<RoleServer>) -> Self {
         let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
@@ -117,19 +125,44 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
         let protocol = meta
             .or_else(|| peer.map(|info| info.protocol_version.clone()))
             .filter(|_| !synthesized)
-            .and_then(|version| ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| **known == version))
-            .map(ProtocolVersion::as_str);
+            .and_then(|version| known(&version));
         // Nothing after routing reads them.
-        let caller = context
+        let extensions = context
             .extensions
             .get_mut::<http::request::Parts>()
             .map_or_default(|parts| std::mem::take(&mut parts.extensions));
-        Ok(Self {
-            context: context.extensions.get::<ErrorContext>().cloned(),
-            routed: context.extensions.get::<Routed>().cloned(),
-            caller,
+        Self {
+            extensions,
             client,
             protocol,
+        }
+    }
+
+    /// A call of `source`'s `tool` by this caller.
+    pub(crate) fn call<'a>(&'a self, source: &'a str, tool: &'static str) -> Call<'a> {
+        Call {
+            source,
+            tool,
+            caller: &self.extensions,
+            client: self.client.as_deref(),
+            protocol: self.protocol,
+        }
+    }
+}
+
+/// The name of `version`, when rmcp knows it.
+pub(crate) fn known(version: &ProtocolVersion) -> Option<&'static str> {
+    let known = ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| *known == version)?;
+    Some(known.as_str())
+}
+
+impl<C: AsRequestContext> FromContextPart<C> for CallPart {
+    fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
+        let context = context.as_request_context_mut();
+        Ok(Self {
+            caller: Caller::take(context),
+            context: context.extensions.get::<ErrorContext>().cloned(),
+            routed: context.extensions.get::<Routed>().cloned(),
             cancel: context.ct.clone(),
         })
     }
@@ -186,6 +219,8 @@ pub trait ToolDescription<T> {
 /// through the untrusted-data envelope.
 pub struct ToolManager<S> {
     pub(crate) router: ToolRouter<S>,
+    /// The tools' names without the naming's prefix.
+    names: BTreeSet<&'static str>,
     naming: Naming,
 }
 
@@ -203,6 +238,7 @@ impl<S: Source> ToolManager<S> {
     pub fn new() -> Self {
         Self {
             router: ToolRouter::new(),
+            names: BTreeSet::new(),
             naming: Naming::default(),
         }
     }
@@ -214,6 +250,7 @@ impl<S: Source> ToolManager<S> {
     pub(crate) fn named(id: &str, backend: &str) -> Self {
         Self {
             router: ToolRouter::new(),
+            names: BTreeSet::new(),
             naming: Naming {
                 prefix: format!("{id}_"),
                 title: format!(" ({id})"),
@@ -228,7 +265,7 @@ impl<S: Source> ToolManager<S> {
     /// wrapped in random `<untrusted-data-{id}>` boundaries; `structuredContent`
     /// is unchanged. Error messages pass through [`Source::redact`].
     #[must_use]
-    pub fn register<T, P>(self, mode: Mode) -> Self
+    pub fn register<T, P>(mut self, mode: Mode) -> Self
     where
         T: ToolExecution<S, P>,
         P: DeserializeOwned + JsonSchema + Send + 'static,
@@ -242,8 +279,10 @@ impl<S: Source> ToolManager<S> {
         .with_title(format!("{}{title}", T::title()))
         .with_raw_output_schema(output_schema::<T::Output>())
         .with_annotations(T::annotations());
+        self.names.insert(T::name());
         Self {
             router: self.router.with_route(ToolRoute::new(tool, invoke::<S, T, P>)),
+            names: self.names,
             naming: self.naming,
         }
     }
@@ -252,6 +291,14 @@ impl<S: Source> ToolManager<S> {
     #[must_use]
     pub fn list_all(&self) -> Vec<Tool> {
         self.router.list_all()
+    }
+
+    /// Every tool after its unprefixed name, sorted by name.
+    pub(crate) fn offered(&self) -> Vec<(&'static str, &Tool)> {
+        self.names
+            .iter()
+            .filter_map(|name| Some((*name, self.get(&format!("{}{name}", self.naming.prefix))?)))
+            .collect()
     }
 
     /// Returns the tool named `name`, if registered.
@@ -265,6 +312,7 @@ impl<S> Clone for ToolManager<S> {
     fn clone(&self) -> Self {
         Self {
             router: self.router.clone(),
+            names: self.names.clone(),
             naming: self.naming.clone(),
         }
     }
@@ -536,11 +584,11 @@ impl Report {
         routed.observer.on_call(&CallRecord {
             source: &routed.source,
             tool: self.tool,
-            caller: &self.part.caller,
+            caller: &self.part.caller.extensions,
             verdict: self.verdict,
             outcome,
-            client: self.part.client.as_deref(),
-            protocol: self.part.protocol,
+            client: self.part.caller.client.as_deref(),
+            protocol: self.part.caller.protocol,
             gate,
             chars: output.map(|(chars, _)| chars),
             truncated: output.is_some_and(|(_, truncated)| truncated),
@@ -569,13 +617,7 @@ async fn admit(report: &mut Report) -> Result<(), (Outcome, &'static str)> {
     let Some(routed) = &part.routed else {
         return Err((Outcome::Refused, UNROUTED));
     };
-    let call = Call {
-        source: &routed.source,
-        tool,
-        caller: &part.caller,
-        client: part.client.as_deref(),
-        protocol: part.protocol,
-    };
+    let call = part.caller.call(&routed.source, tool);
     let passed = AssertUnwindSafe(async {
         *verdict = authorize(&routed.guards, &call).await;
         if let Some(refusal) = verdict.and_then(Decision::refusal) {
@@ -1493,7 +1535,7 @@ mod tests {
 
             let part = CallPart::from_context_part(&mut call).expect("extracts");
 
-            assert_eq!(part.protocol, expected, "{row}");
+            assert_eq!(part.caller.protocol, expected, "{row}");
         }
     }
 

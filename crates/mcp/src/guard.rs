@@ -13,6 +13,10 @@ use crate::tool::PANICKED;
 ///
 /// Asked before [`CallObserver::before`](crate::CallObserver::before) and
 /// before the arguments are read. A panic refuses the call.
+///
+/// Also asked about every tool, concurrently, when a client lists the tools or
+/// reads the instructions; one not allowed within 10 seconds is left out.
+/// No call need follow, so record in a [`CallObserver`](crate::CallObserver).
 pub trait CallGuard: Send + Sync + 'static {
     /// Decides on `call`; a guard that cannot decide must return [`Verdict::Deny`].
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a>;
