@@ -183,7 +183,7 @@ pub fn load_with(options: &LoadOptions, fragments: &[Value]) -> Result<(Loaded, 
 }
 
 /// Joins the sections of `fragments`; they must not overlap.
-fn combine(fragments: &[Value]) -> Map<String, Value> {
+pub(crate) fn combine(fragments: &[Value]) -> Map<String, Value> {
     let mut sections = Map::new();
     for fragment in fragments {
         for (key, property) in fragment["properties"].as_object().expect("fragment properties") {

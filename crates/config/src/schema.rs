@@ -18,10 +18,12 @@ use std::sync::LazyLock;
 
 use boon::{Compiler, ErrorKind, InstanceToken, SchemaIndex, Schemas, Type, Types, ValidationError};
 use serde_json::{Map, Value};
+use url::Url;
 
 use crate::error::InputError;
 use crate::node::{Node, SpannedNode};
 use crate::registry::{SETTINGS, unsupported_tag};
+use crate::sections::combine;
 use crate::source::Source;
 
 /// The schema's `$id`, also where editors fetch it from.
@@ -102,6 +104,35 @@ fn file_error(file: &Path, location: serde_saphyr::Location, path: String, reaso
     }
 }
 
+/// The config schema for editors, under the caller's `id` and `title`.
+///
+/// The sections of `fragments` (each from [`fragment`](crate::fragment)) follow
+/// the dbmcp ones, in order; value keywords are kept and the root stays closed.
+///
+/// # Panics
+///
+/// Panics when `id` is not a plain absolute `http(s)` URI, or a fragment has no
+/// `properties` or names a section twice.
+#[must_use]
+pub fn schema(id: &str, title: &str, fragments: &[Value]) -> Value {
+    let url = Url::parse(id).expect("schema id must be an absolute URI");
+    assert!(
+        matches!(url.scheme(), "http" | "https"),
+        "schema id must be an http or https URI"
+    );
+    assert!(url.fragment().is_none(), "schema id must not have a fragment");
+    // `Url::parse` trims and drops these silently.
+    assert!(
+        !id.contains(|c: char| c.is_whitespace() || c.is_control()),
+        "schema id must not have whitespace or control characters"
+    );
+    let mut document = embedded();
+    document["$id"] = Value::from(id);
+    document["title"] = Value::from(title);
+    add_sections(&mut document, &combine(fragments));
+    document
+}
+
 /// The config schema compiled for validation, with a caller's root sections.
 pub(crate) struct Compiled {
     schemas: Schemas,
@@ -121,13 +152,9 @@ pub(crate) static CORE: LazyLock<Compiled> = LazyLock::new(|| compile(&Map::new(
 ///
 /// Panics when a section shadows a dbmcp section.
 pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
-    let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
+    let mut document = embedded();
     strip_values(&mut document);
-    let properties = document["properties"].as_object_mut().expect("root properties");
-    for (key, property) in sections {
-        assert!(!properties.contains_key(key), "section {key} shadows a dbmcp section");
-        properties.insert(key.clone(), property.clone());
-    }
+    add_sections(&mut document, sections);
     let mut compiler = Compiler::new();
     compiler.add_resource(URL, document).expect("schema URL is absolute");
     let mut schemas = Schemas::new();
@@ -136,6 +163,20 @@ pub(crate) fn compile(sections: &Map<String, Value>) -> Compiled {
         schemas,
         index,
         sections: sections.keys().cloned().collect(),
+    }
+}
+
+/// The embedded schema, parsed.
+fn embedded() -> Value {
+    serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON")
+}
+
+/// Appends `sections` to the root properties of `document`; none may shadow a dbmcp section.
+fn add_sections(document: &mut Value, sections: &Map<String, Value>) {
+    let properties = document["properties"].as_object_mut().expect("root properties");
+    for (key, property) in sections {
+        assert!(!properties.contains_key(key), "section {key} shadows a dbmcp section");
+        properties.insert(key.clone(), property.clone());
     }
 }
 
@@ -310,7 +351,7 @@ pub(crate) mod tests {
     use crate::registry::{self, Kind};
 
     pub(crate) fn document() -> Value {
-        serde_json::from_str(SCHEMA).expect("valid JSON")
+        embedded()
     }
 
     /// Returns the property schema for a dotted `path`.
@@ -662,5 +703,83 @@ pub(crate) mod tests {
             "emails": { "columns": ["a.b.c.d"], "entity": "URL", "operator": "scramble" },
         })));
         assert!(valid(serde_json::json!({})));
+    }
+
+    const EE: &str = "https://example.com/ee.schema.json";
+
+    #[test]
+    fn exported_schema_is_the_embedded_one_under_the_callers_id_and_title() {
+        let mut expected = document();
+        expected["$id"] = Value::from(EE);
+        expected["title"] = Value::from("ee config file");
+        let exported = schema(EE, "ee config file", &[]);
+        assert_eq!(exported, expected);
+        let keys: Vec<&String> = exported.as_object().expect("object").keys().collect();
+        let order: Vec<&String> = expected.as_object().expect("object").keys().collect();
+        assert_eq!(keys, order, "keys keep their place");
+    }
+
+    /// A fragment with one closed root section, `name`.
+    fn section(name: &str) -> Value {
+        serde_json::json!({ "properties": { name: {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": { "issuer": { "type": ["string", "null"] } },
+        } } })
+    }
+
+    #[test]
+    fn exported_schema_checks_fragment_sections_after_the_dbmcp_ones() {
+        let exported = schema(EE, "ee", &[section("auth"), section("rbac")]);
+        let names: Vec<&String> = exported["properties"].as_object().expect("properties").keys().collect();
+        let dbmcp = document()["properties"].as_object().expect("properties").len();
+        assert_eq!(names[dbmcp..], ["auth", "rbac"], "appended in fragment order");
+        let mut compiler = Compiler::new();
+        compiler.add_resource(EE, exported).expect("absolute");
+        let mut schemas = Schemas::new();
+        let index = compiler.compile(EE, &mut schemas).expect("compiles");
+        let valid = |file: Value| schemas.validate(&file, index).is_ok();
+        assert!(valid(
+            serde_json::json!({ "auth": { "issuer": "a" }, "transport": "http" })
+        ));
+        assert!(
+            !valid(serde_json::json!({ "auth": { "issuer": 1 } })),
+            "value keywords kept"
+        );
+        assert!(
+            !valid(serde_json::json!({ "auth": { "isuser": "a" } })),
+            "sections stay closed"
+        );
+        assert!(!valid(serde_json::json!({ "audit": {} })), "the root stays closed");
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must be an absolute URI")]
+    fn a_relative_id_panics() {
+        let _ = schema("ee.schema.json", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must not have a fragment")]
+    fn an_id_with_a_fragment_panics() {
+        let _ = schema("https://example.com/ee.schema.json#root", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must be an http or https URI")]
+    fn an_id_with_another_scheme_panics() {
+        let _ = schema("localhost:8080/ee.schema.json", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must not have whitespace or control characters")]
+    fn an_id_with_whitespace_panics() {
+        let _ = schema(" https://example.com/ee\t.schema.json", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "section http shadows a dbmcp section")]
+    fn an_exported_section_shadowing_a_dbmcp_section_panics() {
+        let _ = schema(EE, "ee", &[section("http")]);
     }
 }

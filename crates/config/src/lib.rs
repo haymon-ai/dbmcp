@@ -5,7 +5,8 @@
 //! [`load`], its inputs ([`LoadOptions`], [`home_dir`]), and its outcome
 //! ([`Loaded`], [`LoadError`]).
 //!
-//! [`load_with`] also returns root [`Sections`] a caller owns.
+//! [`load_with`] also returns root [`Sections`] a caller owns; [`schema`]
+//! exports the editor schema with them.
 //!
 //! Settings resolve with this precedence: non-empty process env > the
 //! last env file's value, if non-empty > the last config file's value >
@@ -31,4 +32,5 @@ mod validate;
 pub use error::LoadError;
 pub use loader::{Loaded, load};
 pub use options::{Document, LoadOptions, home_dir};
+pub use schema::schema;
 pub use sections::{Configuration, Sections, fragment, load_with};
