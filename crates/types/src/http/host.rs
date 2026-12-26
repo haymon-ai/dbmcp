@@ -1,10 +1,8 @@
 //! `Host` allowlist parsing and matching.
 //!
-//! [`AllowedHosts`] mirrors the private rules rmcp applies in its Streamable
-//! HTTP `Host` validator (rmcp 3.17), so routes beside `/mcp` read the
-//! configured `allowed_hosts` list the same way. Re-check these rules when
-//! upgrading rmcp: `extension_routes_and_rmcp_agree_on_hosts` in the app's
-//! HTTP tests fails when the two drift apart.
+//! [`AllowedHosts`] mirrors rmcp's private `Host` validator (rmcp 3.17), so
+//! routes beside `/mcp` read `allowed_hosts` the same way. The app's
+//! `extension_routes_and_rmcp_agree_on_hosts` test fails when the two drift.
 
 use ::http::uri::Authority;
 
@@ -53,17 +51,17 @@ fn parse_entry(entry: &str) -> Option<Host> {
     if entry.is_empty() {
         return None;
     }
-    Some(Authority::try_from(entry).map_or_else(
-        |_| Host {
+    Some(match Authority::try_from(entry) {
+        Ok(authority) => Host::from(&authority),
+        Err(_) => Host {
             name: normalize(entry),
             port: None,
         },
-        |authority| Host::from(&authority),
-    ))
+    })
 }
 
 /// Trims `[` and then `]`, as rmcp does: `localhost[]` keeps its `[`.
-fn normalize(host: &str) -> String {
+pub(super) fn normalize(host: &str) -> String {
     host.trim_matches('[').trim_matches(']').to_ascii_lowercase()
 }
 
@@ -71,10 +69,7 @@ fn normalize(host: &str) -> String {
 mod tests {
     use super::*;
 
-    // Matching semantics are covered against rmcp by the app's
-    // `extension_routes_and_rmcp_agree_on_hosts`; this covers only the
-    // input that table cannot express.
-
+    // Unlike rmcp, which then allows every host; the config loader refuses an empty list.
     #[test]
     fn empty_allowlist_rejects_everything() {
         assert!(!AllowedHosts::new(&[]).allows(&Authority::from_static("localhost")));

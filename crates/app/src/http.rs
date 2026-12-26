@@ -107,14 +107,11 @@ fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
 /// empty list disables rmcp's validator but grants no CORS access, so
 /// browsers stay blocked. When an auth token is configured, every request
 /// must pass [`require_bearer`] before it reaches the MCP service, unless an
-/// extension authenticates requests in its place. With extensions,
-/// [`require_allowed_host`] wraps everything they return, so the routes they
-/// add get the Host/Origin check rmcp gives only `/mcp`. The
-/// [`probe`] routes sit beside the MCP service, outside bearer auth and
-/// Host/Origin validation, so probes need no credentials; the routes
-/// extensions add in `Extension::open` sit with them. CORS
-/// stays outermost so browser preflights, which never carry credentials,
-/// are answered without authentication.
+/// extension authenticates requests in its place. [`require_allowed_host`]
+/// gives the routes extensions add the Host/Origin check rmcp gives only
+/// `/mcp`. The [`probe`] routes and those from `Extension::open` sit outside
+/// both checks. CORS stays outermost so browser preflights, which never carry
+/// credentials, are answered without authentication.
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,
@@ -189,8 +186,7 @@ impl RebindingGuard {
 
     /// Checks a request the way rmcp does, but also accepts the server's own origin.
     ///
-    /// A page an extension serves may post back to it without being listed in
-    /// `http.allowed_origins`; its origin names the `Host` just checked.
+    /// So a page an extension serves can post back without being listed.
     fn check(&self, uri: &Uri, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
         let host = match headers.get(header::HOST) {
             Some(host) => Authority::try_from(host.as_bytes()).ok(),
@@ -214,12 +210,10 @@ impl RebindingGuard {
     }
 }
 
-/// Whether `origin` names the request's own `host`, a missing port being its scheme's default.
+/// Whether `origin` names the request's own `host`; a missing port is the scheme's default.
 ///
-/// The server cannot see its own scheme behind a TLS proxy, so a browser's
-/// `Sec-Fetch-Site` decides whether `http://` and `https://` pages are the same.
-/// A browser that sends none lets an `http://` page of the host pass for the
-/// `https://` one; HSTS on the proxy closes that.
+/// Behind a TLS proxy the server cannot see its own scheme, so `Sec-Fetch-Site`
+/// tells `http://` from `https://` pages; without it both pass.
 fn is_own_origin(origin: &HeaderValue, host: &Authority, headers: &HeaderMap) -> bool {
     let Ok(origin) = Uri::try_from(origin.as_bytes()) else {
         return false;
@@ -333,12 +327,13 @@ mod tests {
     const TEST_TOKEN: &str = "test-token-123";
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
-        router_with(origins, None, &[]).await
+        router_with(http::Config::default_allowed_hosts(), origins, None, &[]).await
     }
 
     /// A router with the default origins and [`TEST_TOKEN`].
     async fn router_with_token(extensions: &[Box<dyn Plugged>]) -> axum::Router {
         router_with(
+            http::Config::default_allowed_hosts(),
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
             extensions,
@@ -347,15 +342,6 @@ mod tests {
     }
 
     async fn router_with(
-        origins: Vec<String>,
-        auth_token: Option<String>,
-        extensions: &[Box<dyn Plugged>],
-    ) -> axum::Router {
-        let hosts = http::Config::default_allowed_hosts();
-        router_allowing(hosts, origins, auth_token, extensions).await
-    }
-
-    async fn router_allowing(
         hosts: Vec<String>,
         origins: Vec<String>,
         auth_token: Option<String>,
@@ -755,8 +741,8 @@ mod tests {
     /// The status of `/mcp` as rmcp alone checks it, and of an extension's route.
     async fn both_checks(hosts: &[&str], origins: &[String], headers: &[(HeaderName, &[u8])]) -> [StatusCode; 2] {
         let hosts: Vec<String> = hosts.iter().map(ToString::to_string).collect();
-        let plain = router_allowing(hosts.clone(), origins.to_vec(), None, &[]).await;
-        let extended = router_allowing(hosts, origins.to_vec(), None, &[plug(Metadata)]).await;
+        let plain = router_with(hosts.clone(), origins.to_vec(), None, &[]).await;
+        let extended = router_with(hosts, origins.to_vec(), None, &[plug(Metadata)]).await;
 
         let mut mcp = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let mut metadata = probe("/metadata", "localhost");
@@ -770,7 +756,7 @@ mod tests {
         [send(plain, mcp).await.0, send(extended, metadata).await.0]
     }
 
-    /// Pins [`RebindingGuard`] and [`dbmcp_types::http::AllowedHosts`] to rmcp's private `Host` check.
+    /// Pins the extension routes' `Host` check to rmcp's private one.
     #[tokio::test]
     async fn extension_routes_and_rmcp_agree_on_hosts() {
         let ok = StatusCode::OK;
@@ -828,38 +814,30 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_accepts_its_own_origin() {
-        let listed = http::Config::default_allowed_origins();
+        let ok = StatusCode::OK;
+        let forbidden = StatusCode::FORBIDDEN;
+        let origins = http::Config::default_allowed_origins();
+        let router = router_with(vec!["app.example".into()], origins, None, &[plug(Metadata)]).await;
         for (host, origin, site, expected) in [
-            ("app.example", "https://app.example", None, StatusCode::OK),
-            (
-                "app.example",
-                "https://app.example",
-                Some("same-origin"),
-                StatusCode::OK,
-            ),
-            ("app.example:443", "https://app.example", None, StatusCode::OK),
-            ("app.example:8443", "https://App.Example:8443", None, StatusCode::OK),
-            (
-                "app.example:8443",
-                "https://app.example:9443",
-                None,
-                StatusCode::FORBIDDEN,
-            ),
-            ("app.example:443", "http://app.example", None, StatusCode::FORBIDDEN),
-            // The documented gap: no `Sec-Fetch-Site`, so the scheme is unknown.
-            ("app.example", "http://app.example", None, StatusCode::OK),
-            (
-                "app.example",
-                "http://app.example",
-                Some("cross-site"),
-                StatusCode::FORBIDDEN,
-            ),
-            ("app.example", "app.example", None, StatusCode::FORBIDDEN),
-            ("evil.example", "https://evil.example", None, StatusCode::FORBIDDEN),
+            ("app.example", "https://app.example", None, ok),
+            ("app.example", "https://app.example", Some("same-origin"), ok),
+            ("app.example:443", "https://app.example", None, ok),
+            ("app.example:8443", "https://App.Example:8443", None, ok),
+            ("app.example:8443", "https://app.example:9443", None, forbidden),
+            ("app.example:443", "http://app.example", None, forbidden),
+            // Accepted gap: without `Sec-Fetch-Site` the scheme is unknown.
+            ("app.example", "http://app.example", None, ok),
+            ("app.example", "http://app.example", Some("cross-site"), forbidden),
+            ("app.example", "app.example", None, forbidden),
+            ("evil.example", "https://evil.example", None, forbidden),
         ] {
-            let mut headers = vec![(header::HOST, host.as_bytes()), (header::ORIGIN, origin.as_bytes())];
-            headers.extend(site.map(|site| (HeaderName::from_static("sec-fetch-site"), site.as_bytes())));
-            let [_, status] = both_checks(&["app.example"], &listed, &headers).await;
+            let mut request = probe("/metadata", host);
+            let headers = request.headers_mut();
+            headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+            if let Some(site) = site {
+                headers.insert("sec-fetch-site", HeaderValue::from_static(site));
+            }
+            let (status, _) = send(router.clone(), request).await;
 
             assert_eq!(status, expected, "host={host} origin={origin} site={site:?}");
         }
@@ -867,14 +845,14 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_reads_the_authority_without_a_host_header() {
+        let router = router_with_token(&[plug(Metadata)]).await;
         for (uri, expected) in [
             ("http://localhost/metadata", StatusCode::OK),
             ("http://evil.example/metadata", StatusCode::FORBIDDEN),
         ] {
-            let router = router_with_token(&[plug(Metadata)]).await;
             let request = Request::builder().uri(uri).body(Body::empty()).expect("build request");
 
-            let (status, body) = send(router, request).await;
+            let (status, body) = send(router.clone(), request).await;
 
             assert_eq!(status, expected, "uri={uri} body={body}");
         }
