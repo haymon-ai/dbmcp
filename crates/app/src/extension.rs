@@ -12,6 +12,7 @@ use crate::check::Drafts;
 use crate::contributions::Contributor;
 use crate::hub::Hub;
 use crate::outcome::ReloadOutcome;
+use crate::phase::Status;
 use crate::storage::BoxFuture;
 
 /// What [`Extension::init`] gets; owned, so an extension may keep any part.
@@ -29,6 +30,10 @@ pub struct ExtensionInit<T> {
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
+    /// The lifecycle's [`Phase`](crate::Phase) and conditions, value-free; `starting` during `init`.
+    ///
+    /// Treat a phase you do not know as not serving, and stop background work once it stops serving.
+    pub status: watch::Receiver<Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
 }
@@ -190,6 +195,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
+        status: watch::Receiver<Status>,
         drafts: Drafts,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<Contributor, String>>;
@@ -234,6 +240,7 @@ impl<T: Extension> Plugged for Plug<T> {
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
+        status: watch::Receiver<Status>,
         drafts: Drafts,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<Contributor, String>> {
@@ -244,6 +251,7 @@ impl<T: Extension> Plugged for Plug<T> {
             global,
             live,
             reloads,
+            status,
             drafts,
         };
         hub.enter(std::any::type_name::<T>());

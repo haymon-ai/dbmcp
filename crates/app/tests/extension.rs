@@ -293,6 +293,7 @@ impl Extension for Console {
                 "started": ids(&running.global),
                 "serving": ids(&running.live.borrow()),
                 "reload": running.reloads.borrow().as_ref().map(spell),
+                "phase": running.status.borrow().phase().as_str(),
                 "settled": settled.lock().expect("settled lock").as_ref().map(spell),
                 "trail": *trail.lines.lock().expect("trail lock"),
             })
@@ -508,6 +509,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "started": ["sales"],
             "serving": ["sales"],
             "reload": null,
+            "phase": "serving",
             "settled": "applied []",
             "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted"],
         })
