@@ -1,4 +1,4 @@
-//! The clap command, its conversion into [`LoadOptions`], and [`parse`], which does both.
+//! The clap command and its conversion into [`LoadOptions`].
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use dbmcp_config::LoadOptions;
@@ -6,11 +6,10 @@ use dbmcp_config::LoadOptions;
 use crate::args::Arguments;
 use crate::error::{Error, ErrorKind};
 
-/// Builds the clap command for the binary named `name` at `version`, described by `about` if set.
+/// Builds the clap command for the binary `name` at `version`.
 ///
-/// A build adds its own arguments and subcommands, then passes the matches to
-/// [`load_options`]. clap reports a clash with a dbmcp flag in debug builds only,
-/// so call [`clap::Command::debug_assert`] on the extended command in a test.
+/// A build may add its own arguments and subcommands. clap reports a clash with a
+/// dbmcp flag in debug builds only, so test with [`clap::Command::debug_assert`].
 ///
 /// ```
 /// use clap::{Arg, Command};
@@ -24,6 +23,7 @@ use crate::error::{Error, ErrorKind};
 ///
 /// assert_eq!(options.config_files, ["dbmcp.yaml"].map(std::path::PathBuf::from));
 /// assert_eq!(matches.get_one::<String>("store").map(String::as_str), Some("a.db"));
+/// assert_eq!(matches.subcommand_name(), Some("check"));
 /// # Ok::<(), dbmcp_cli::Error>(())
 /// ```
 #[must_use]
@@ -33,8 +33,7 @@ pub fn command(name: &'static str, version: &'static str, about: Option<&'static
 
 /// Builds the loader inputs from the matches of a [`command`] and the process.
 ///
-/// Pass the top-level matches, not a subcommand's: those lack the dbmcp flags,
-/// so a debug build panics and a release build loads no config file.
+/// Pass the top-level matches: a subcommand's lack the dbmcp flags.
 ///
 /// # Errors
 ///
@@ -71,11 +70,9 @@ pub fn parse(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use clap::{Args as _, Command};
 
-    use clap::{Arg, ArgMatches, Args as _, Command};
-
-    use super::{command, load_options};
+    use super::command;
 
     #[test]
     fn command_uses_given_name_version_and_about() {
@@ -88,28 +85,12 @@ mod tests {
         );
     }
 
-    /// Parses `args` with the command a build extended by `--store` and `check`.
-    fn extended(args: &[&str]) -> Result<ArgMatches, clap::Error> {
-        command("dbmcp-build", "1.2.3", None)
-            .arg(Arg::new("store").long("store"))
-            .subcommand(Command::new("check"))
-            .try_get_matches_from(std::iter::once("dbmcp-build").chain(args.iter().copied()))
-    }
-
-    #[test]
-    fn a_build_reads_its_own_arguments_beside_the_load_options() {
-        let matches = extended(&["--store", "a.db", "--config-file", "dbmcp.yaml", "check"]).expect("valid");
-
-        let options = load_options(&matches).expect("the environment is readable");
-
-        assert_eq!(options.config_files, [PathBuf::from("dbmcp.yaml")]);
-        assert_eq!(matches.get_one::<String>("store").map(String::as_str), Some("a.db"));
-        assert_eq!(matches.subcommand_name(), Some("check"));
-    }
-
     #[test]
     fn a_load_flag_after_a_subcommand_is_refused() {
-        let error = extended(&["check", "--config-file", "dbmcp.yaml"]).expect_err("refused");
+        let error = command("dbmcp-build", "1.2.3", None)
+            .subcommand(Command::new("check"))
+            .try_get_matches_from(["dbmcp-build", "check", "--config-file", "dbmcp.yaml"])
+            .expect_err("refused");
 
         assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
     }

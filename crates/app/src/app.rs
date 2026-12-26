@@ -1,4 +1,4 @@
-//! [`App`] and its entry points, [`App::run`] and [`App::run_with`].
+//! [`App`] and its entry points.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -88,8 +88,6 @@ impl App {
 
     /// Parses the command line, then runs the process as [`App::run_with`] does.
     ///
-    /// A rejected command line is reported like a failed start.
-    ///
     /// # Panics
     ///
     /// Panics if the Tokio runtime cannot be built.
@@ -108,13 +106,12 @@ impl App {
 
     /// Runs the process from `options` until shutdown; call it from a synchronous `main`.
     ///
-    /// For a build that parses its own command line: extend [`command`](crate::command)
-    /// and convert its matches with [`load_options`](crate::load_options). Such a build
-    /// reports a failure of either itself; a waiting stdio client gets no answer to it.
+    /// For a build that extends [`command`](crate::command); it reports its own parse and
+    /// [`load_options`](crate::load_options) failures, which a stdio client never sees.
     /// A [`storage`](App::storage) replaces [`LoadOptions::documents`].
     ///
-    /// From here on a failure is reported (stderr, stdio handshake), so only the exit code
-    /// is left, and a panic is reported by its location only: its message may quote values.
+    /// It reports a failure itself (stderr, stdio handshake), so only the exit code is left.
+    /// A panic is reported by its location only: its message may quote values.
     ///
     /// # Panics
     ///

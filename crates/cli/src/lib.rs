@@ -1,4 +1,4 @@
-//! Command-line parsing for dbmcp: [`parse`], or [`command`] and [`load_options`] for a build with its own arguments.
+//! Command-line parsing for dbmcp; a build with its own arguments extends [`command`].
 
 mod args;
 mod cli;
