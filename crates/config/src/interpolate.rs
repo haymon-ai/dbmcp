@@ -1,9 +1,7 @@
 //! `${}` interpolation over every string value of the YAML tree.
 //!
-//! Keys are never touched,
-//! sequence items are substituted one by one, and errors are collected for
-//! every value and sorted by key path. Casting to each setting's type
-//! happens afterwards, in `settings::check`.
+//! Keys are never touched, and errors are sorted by key path. Casting to each
+//! setting's type happens afterwards, in `settings::check`.
 
 use dbmcp_env::Lookup;
 
@@ -18,7 +16,6 @@ pub(crate) struct Outcome {
     pub(crate) errors: Vec<String>,
 }
 
-/// Substitutes every string value in `root` in place.
 pub(crate) fn interpolate(root: &mut SpannedNode, lookup: Lookup<'_>) -> Outcome {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();

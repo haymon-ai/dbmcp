@@ -13,19 +13,12 @@ use dbmcp_types::telemetry::CLIENT_HEADERS;
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
 
-/// Resource attribute key prefix dbmcp owns.
 const RESERVED_ATTRIBUTE_PREFIX: &str = "dbmcp.";
 
 /// Turns the `telemetry.endpoint` base URL into the OTLP metrics URL.
 ///
 /// Strips one trailing `/` from the path, appends `/v1/metrics`, and keeps
-/// the query.
-///
-/// # Errors
-///
-/// Returns a value-free error when `base` is not an absolute `http` or
-/// `https` URL with a host, carries a user name or password, or its path
-/// already ends in `/v1/metrics`.
+/// the query. Errors are value-free.
 pub(crate) fn metrics_url(base: &str) -> Result<String, ConfigError> {
     let mut url = Url::parse(base).map_err(|_| ConfigError::TelemetryEndpointNotHttp)?;
     if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
@@ -45,18 +38,7 @@ pub(crate) fn metrics_url(base: &str) -> Result<String, ConfigError> {
 
 /// Validates the `telemetry.headers` and `telemetry.resource_attributes` maps.
 ///
-/// Rules enforced:
-/// - No header name is one the client owns ([`CLIENT_HEADERS`], any case).
-/// - Every header name and value is valid HTTP, and no name repeats in
-///   another case.
-/// - No resource attribute key starts with `dbmcp.`.
-///
 /// Diagnostics name reserved header names only, never a value.
-///
-/// # Errors
-///
-/// Returns one [`Diagnostic`] per reserved header, one for any invalid or
-/// repeated header, and one for any `dbmcp.` key.
 pub(crate) fn telemetry(
     headers: &BTreeMap<String, String>,
     resource_attributes: &BTreeMap<String, String>,

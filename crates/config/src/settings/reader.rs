@@ -1,26 +1,14 @@
 //! Reads every source, checks every setting value, and picks each winner.
 //!
-//! [`read`] is the loader's one entry point. It picks the env files
-//! (`--env-file` list > process `DBMCP_ENV_FILE` list, see [`pick`]) and
-//! reads them into the env layers (see [`layers`]), then picks the config
-//! files (`--config-file` list > `DBMCP_CONFIG_FILE` list in the env layers'
-//! setting view) and reads them, then the documents (see [`files`]). Each reader stops at the first broken file.
+//! The env files are read first, as they may set `DBMCP_CONFIG_FILE`;
+//! `DBMCP_ENV_FILE` counts in the process env only. Each reader stops at the
+//! first broken file.
 //!
-//! [`check`] then takes the config files' structure errors from the config
-//! schema and checks every set value with its [`Kind`]: each leaf of every
-//! config file, each non-empty entry of every env file, and each non-empty
-//! process env var, even values that lose to a higher source, are
-//! overwritten by a later file, or sit in a section that is not active.
-//! Path values come out resolved: config and env file paths against their
-//! own file's directory. Every failure is an [`InputError`]; when there are
-//! none, [`Settings`] holds each setting's winning value and its
-//! [`Source`]: the env layers' setting view (see [`layers::candidates`])
-//! > the last config file setting it.
+//! [`check`] checks every set value, even one that loses to a higher source,
+//! is overwritten by a later file, or sits in a section that is not active.
+//! The [crate docs](crate) give the precedence.
 //!
 //! `sources:` entries are checked from config files alone, then filled from the root's winners.
-//!
-//! [`Kind`]: crate::registry::Kind
-//! [`files`]: super::files
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,8 +29,6 @@ use crate::source::Source;
 
 impl InputError {
     /// Orders errors by config file, then env file, then process env.
-    ///
-    /// Files rank by their position in `files` or `layers`.
     fn order(&self, files: &ConfigFiles, layers: &Layers<'_>) -> (u8, usize, u64, u64, &str) {
         match &self.from {
             Source::File { path, line, column } => (0, files.position(path).unwrap_or(0), *line, *column, &self.path),
@@ -62,22 +48,18 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Returns the winning value of `setting`, if any source sets it.
     pub(crate) fn get(&self, setting: Setting) -> Option<&Value> {
         self.values.get(setting.path)
     }
 
-    /// Returns where the winning value of `setting` came from.
     pub(crate) fn source(&self, setting: Setting) -> Option<&Source> {
         self.sources.get(setting.path)
     }
 
-    /// Returns the source of every set setting, by path.
     pub(crate) fn sources(&self) -> &HashMap<&'static str, Source> {
         &self.sources
     }
 
-    /// Returns each `sources:` entry's id and filled settings, in config order.
     pub(crate) fn entries(&self) -> &[(String, Self)] {
         &self.entries
     }
@@ -124,7 +106,6 @@ impl Settings {
         }
     }
 
-    /// Returns the transport a valid `transport` value selects, if any source sets one.
     pub(crate) fn transport(&self) -> Option<Transport> {
         transport_of(self.get(TRANSPORT)?)
     }
@@ -150,7 +131,6 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
     })
 }
 
-/// What [`read`] found in every source.
 #[derive(Debug)]
 pub(crate) struct Read {
     pub(crate) settings: Settings,
@@ -159,15 +139,8 @@ pub(crate) struct Read {
     pub(crate) sections: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Reads every source named by `options` into a [`Read`].
-///
 /// Warnings of the files read go to `warnings`, even on failure, and the
 /// transport known so far to `transport` (see [`crate::LoadError::transport`]).
-///
-/// # Errors
-///
-/// Returns the first file list, read, parse, or interpolation failure,
-/// else [`LoadErrorKind::Settings`] with every [`InputError`].
 pub(crate) fn read(
     options: &LoadOptions,
     schema: &Compiled,
@@ -228,12 +201,8 @@ pub(crate) fn read(
 
 /// Checks every source's values and returns each setting's winner.
 ///
-/// `home` expands `~` in paths.
-///
-/// # Errors
-///
-/// Returns the config files' structure errors and every value that fails its setting's checks,
-/// from any source, sorted by [`InputError::order`], beside the transport the valid values select.
+/// The errors include the config files' structure errors and come beside the
+/// transport the valid values select.
 fn check(
     files: &ConfigFiles,
     layers: &Layers<'_>,
@@ -299,7 +268,6 @@ mod tests {
     use crate::registry;
     use crate::schema::CORE;
 
-    /// Inputs for [`check`]; the files are written to a scratch directory.
     struct Inputs {
         dir: TempDir,
         yaml: Option<&'static str>,
@@ -334,17 +302,14 @@ mod tests {
             self
         }
 
-        /// Returns the env file's absolute path.
         fn env_path(&self) -> PathBuf {
             self.dir.path().join(".env")
         }
 
-        /// Returns the config file's absolute path.
         fn yaml_path(&self) -> String {
             self.dir.path().join("dbmcp.yaml").display().to_string()
         }
 
-        /// Returns a config file source at `line` and `column`.
         fn file(&self, line: u64, column: u64) -> Source {
             Source::File {
                 path: self.dir.path().join("dbmcp.yaml"),

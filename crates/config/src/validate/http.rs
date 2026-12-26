@@ -8,20 +8,9 @@ use secrecy::ExposeSecret;
 
 /// Validates the `http` section.
 ///
-/// Rules enforced:
-/// - `host` MUST NOT be empty or whitespace-only after trim.
-/// - `auth_token`, when set, MUST NOT be empty or whitespace-only.
-/// - A non-loopback `host` MUST have an `auth_token` unless
-///   `allow_unauthenticated` is set.
-/// - Every `allowed_origins` entry MUST parse as an origin
-///   (`<scheme>://<host>[:<port>|:*]` or `null`). An empty list is
-///   allowed: it disables server-side Origin validation.
-/// - `allowed_hosts` MUST NOT be empty.
-/// - Neither list may repeat an entry.
-///
-/// # Errors
-///
-/// Returns one [`Diagnostic`] per failing rule.
+/// A non-loopback `host` needs an `auth_token` unless `allow_unauthenticated`
+/// is set. An empty `allowed_origins` is allowed: it disables server-side
+/// Origin validation.
 pub(crate) fn http(config: &http::Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     if config.host.trim().is_empty() {

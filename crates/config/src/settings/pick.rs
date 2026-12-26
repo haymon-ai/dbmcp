@@ -1,11 +1,4 @@
 //! The file picks: which env or config files to read, and their text.
-//!
-//! [`files`] takes the flag values, else the comma list, resolves each
-//! path, and reads the files one at a time as the caller asks, so a
-//! reader that stops at a broken file never reads the files after it.
-//! Each path expands a leading `~`; relative flag paths then resolve
-//! against the working directory, relative list entries against the
-//! list's own base directory.
 
 use std::path::{Path, PathBuf};
 
@@ -14,17 +7,13 @@ use indexmap::IndexSet;
 use crate::error::LoadErrorKind;
 use crate::registry;
 
-/// The kind of file a pick names.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum FileKind {
-    /// Env files: `--env-file` or `DBMCP_ENV_FILE`.
     Env,
-    /// YAML config files: `--config-file` or `DBMCP_CONFIG_FILE`.
     Config,
 }
 
 impl FileKind {
-    /// Returns the noun used in read errors.
     fn noun(self) -> &'static str {
         match self {
             Self::Env => "env file",
@@ -32,7 +21,6 @@ impl FileKind {
         }
     }
 
-    /// Returns the flag naming files of this kind.
     fn flag(self) -> &'static str {
         match self {
             Self::Env => "--env-file",
@@ -43,18 +31,12 @@ impl FileKind {
 
 /// Picks the `kind` files named by `flags`, else by the comma `list`.
 ///
-/// A flag given at least once replaces the list; `list` holds the comma
-/// list, where it came from, and the directory its relative entries
-/// resolve against, and a blank list names no files. Flag paths resolve
-/// against `working_dir`. Yields each file's resolved path and text in
-/// order, reading each file only when asked. A file listed twice is read once, at its last place, which
-/// keeps its precedence. No list yields nothing.
-///
-/// # Errors
-///
-/// Returns [`LoadErrorKind::List`] for an empty flag value or list entry,
-/// before any file is read. Each yielded item is [`LoadErrorKind::Read`]
-/// when its path is a directory or cannot be read.
+/// `list` holds the comma list, where it came from, and the directory its
+/// relative entries resolve against; a blank list names no files. Flag paths
+/// resolve against `working_dir`. Each file is read only when asked for, so a
+/// reader that stops at a broken file never reads the files after it. A file
+/// listed twice is read once, at its last place, which keeps its precedence.
+/// An empty flag value or list entry fails before any file is read.
 pub(super) fn files(
     kind: FileKind,
     flags: &[PathBuf],
@@ -90,11 +72,6 @@ pub(super) fn files(
     }))
 }
 
-/// Splits a comma list of paths, trimming each entry.
-///
-/// # Errors
-///
-/// Returns [`LoadErrorKind::List`] naming `origin` when an entry is empty.
 fn split_list<'a>(list: &'a str, origin: &str) -> Result<Vec<&'a Path>, LoadErrorKind> {
     let items: Vec<&str> = list.split(',').map(str::trim).collect();
     if items.iter().any(|item| item.is_empty()) {
@@ -107,10 +84,6 @@ fn split_list<'a>(list: &'a str, origin: &str) -> Result<Vec<&'a Path>, LoadErro
 }
 
 /// Reads the `what` file at `path`, named by `origin`; rejects directories, allows pipes.
-///
-/// # Errors
-///
-/// Returns [`LoadErrorKind::Read`] when `path` is a directory or cannot be read.
 fn read_file(path: &Path, what: &'static str, origin: &str) -> Result<String, LoadErrorKind> {
     let read = || {
         if std::fs::metadata(path)?.is_dir() {
@@ -132,7 +105,6 @@ mod tests {
 
     use super::*;
 
-    /// Returns the picked paths, or the list error as text.
     fn paths(kind: FileKind, flags: &[&str], list: Option<&str>) -> Result<Vec<PathBuf>, String> {
         let flags: Vec<PathBuf> = flags.iter().map(PathBuf::from).collect();
         let list = list.map(|list| (list, "LIST".to_owned(), Path::new("base")));

@@ -1,21 +1,13 @@
 //! Builds a [`Config`] from the process env, env files, and YAML config files.
 //!
-//! Stages run in order and the first failing
-//! stage aborts; each stage collects all of its own errors:
+//! Stages run in order and the first failing stage aborts:
 //!
-//! 1. Read every source and pick each setting's winner (see [`settings`]):
-//!    the env files, then the config files, each stopping at the first file
-//!    with errors, then every set value from every source checked by its
-//!    setting's kind, even values that lose to a higher source. Winners
-//!    follow non-empty process env > the last env file's value, if
-//!    non-empty > the last config file setting it. There is no merged YAML
-//!    tree. `sources:` entries are checked from config files alone, then
-//!    filled from the root (see [`settings`]).
-//! 2. Build the [`Config`] from the winners and defaults, one source per
-//!    entry or, without `sources:`, one `default` source from the root,
-//!    applying activation rules and resolving a sqlite database name from a
-//!    config or env file against that file's directory, then run
-//!    [`validate::config`] on it.
+//! 1. Read every source, stopping at the first broken file, and pick each
+//!    setting's winner (see [`settings`]).
+//! 2. Build the [`Config`] from the winners and defaults, applying activation
+//!    rules and resolving a sqlite database name from a config or env file
+//!    against that file's directory, then run [`validate::config`] on it.
+//!    This stage collects all of its errors.
 //!
 //! `DO_NOT_TRACK` and the install channel come from [`LoadOptions`]'s
 //! environment alone, never from env files; no CI is detected.
@@ -130,7 +122,6 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    /// Returns `true` when any source sets `setting`.
     fn is_set(&self, setting: Setting) -> bool {
         self.settings.get(setting).is_some()
     }
@@ -150,11 +141,6 @@ impl Resolver<'_> {
     }
 
     /// Returns an integer setting, already checked against its range.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `setting` is not a [`Kind::Int`] or its `max` does not fit
-    /// `T`: both are mistakes in the setting table, hit by every load.
     fn int<T: TryFrom<u64>>(&self, setting: Setting) -> Option<T> {
         let Kind::Int { max, .. } = setting.kind else {
             unreachable!("{} is not an integer setting", setting.path);
@@ -166,7 +152,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Returns an enum setting, mapping its checked name through `choices`.
     fn enumeration<T: Copy>(&self, setting: Setting, choices: &[(&str, T)]) -> Option<T> {
         match self.settings.get(setting)? {
             Value::Choice(name) => Some(choose(choices, name)),
@@ -181,12 +166,10 @@ impl Resolver<'_> {
         }
     }
 
-    /// Returns a list setting whose items were checked against `choices`.
     fn enum_list<T: Copy>(&self, setting: Setting, choices: &[(&str, T)]) -> Option<Vec<T>> {
         Some(self.list(setting)?.iter().map(|item| choose(choices, item)).collect())
     }
 
-    /// Returns a map setting; the winning source's map, whole.
     fn map(&self, setting: Setting) -> Option<BTreeMap<String, String>> {
         match self.settings.get(setting)? {
             Value::Map(map) => Some(map.clone()),
@@ -204,13 +187,8 @@ impl Resolver<'_> {
 
     /// Resolves every setting into a [`Config`] and runs [`validate::config`].
     ///
-    /// Builds one source per `sources:` entry, or `default` from the root.
-    /// Activation rules run per source here: a section exists only when its
-    /// trigger is set, and SSH settings without `ssh.host` are an error.
-    /// `privacy.rules` resolves and `privacy.key` and `privacy.categories`
-    /// are checked here too, so their errors show in every privacy mode,
-    /// `none` included. Telemetry resolves here as well (see
-    /// [`Self::telemetry`]), its settings checked in every telemetry mode.
+    /// `privacy.rules`, `privacy.key` and `privacy.categories` are checked in
+    /// every privacy mode, `none` included.
     ///
     /// With `authenticates` the refusal of an unauthenticated bind is
     /// returned beside the config instead of failing it.
@@ -400,7 +378,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Returns the winning `privacy.rules` value; unset is no rules.
     fn rules(&self) -> &[Rule] {
         match self.settings.get(registry::PRIVACY_RULES) {
             None => &[],
@@ -409,7 +386,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Resolves the privacy section around its mode, operator, categories, and resolved rules.
     fn privacy(
         &self,
         mode: privacy::Mode,
@@ -431,7 +407,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// Warns when telemetry settings are set but `telemetry.mode` is not.
     fn telemetry_warning(&self) -> Option<String> {
         if self.is_set(registry::TELEMETRY_MODE) {
             return None;
@@ -451,11 +426,8 @@ impl Resolver<'_> {
 
     /// Resolves telemetry to its section, or why it is off.
     ///
-    /// Off under `mode: off`, the default, and under `DO_NOT_TRACK` for
-    /// `otlp` to the default collector. A set `telemetry.endpoint` gives
-    /// [`telemetry::Destination::Own`] with the user's extras, else
-    /// [`telemetry::Destination::Default`]. Also returns the settings'
-    /// problems, checked in every mode.
+    /// `DO_NOT_TRACK` turns off `otlp` to the default collector only. Also returns
+    /// the settings' problems, checked in every mode.
     fn telemetry(&self) -> (Result<telemetry::Config, telemetry::Off>, Vec<Diagnostic>) {
         let mut errors = Vec::new();
         let user_endpoint = self
@@ -545,11 +517,6 @@ impl Resolver<'_> {
 }
 
 /// Maps a checked name to its value in `choices`.
-///
-/// # Panics
-///
-/// Panics when `name` is missing, which cannot happen: each setting's
-/// choices are the names in its [`crate::choices`] table.
 pub(crate) fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
     choices
         .iter()
@@ -569,7 +536,6 @@ mod tests {
     use super::*;
     use crate::options::Document;
 
-    /// Returns the validation problems, if that stage failed.
     fn diagnostics(error: &LoadError) -> &[Diagnostic] {
         match &error.kind {
             LoadErrorKind::Invalid(diagnostics) => diagnostics,
@@ -577,7 +543,6 @@ mod tests {
         }
     }
 
-    /// A scratch working directory with helpers to write files and load.
     struct Fixture {
         dir: TempDir,
         options: LoadOptions,
@@ -1025,7 +990,6 @@ mod tests {
         );
     }
 
-    /// Names the `choices` entry for `value`.
     fn choice<T: PartialEq>(choices: &[(&'static str, T)], value: &T) -> serde_json::Value {
         let (name, _) = choices.iter().find(|(_, v)| v == value).expect("value has a name");
         (*name).into()
@@ -1749,7 +1713,6 @@ mod tests {
 
     const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
 
-    /// A fixture in `full` mode under `operator`.
     fn privacy_fixture(operator: &str) -> Fixture {
         Fixture::new()
             .env("DBMCP_PRIVACY_MODE", "full")
@@ -1986,12 +1949,10 @@ mod tests {
         assert_eq!(loaded.config.sources[0].database.port, 6000);
     }
 
-    /// Loads the fixture and returns its privacy section.
     fn privacy_section(fixture: &Fixture) -> privacy::Config {
         fixture.ok().config.sources[0].privacy.clone().expect("privacy on")
     }
 
-    /// Two rules on `MySQL` keys; `cards` sets its own operator.
     const RULES: &str = "privacy:
   mode: full
   rules:
@@ -2006,7 +1967,6 @@ mod tests {
       operator: mask
 ";
 
-    /// Joins an exact rule key with dots.
     fn dotted(key: &[dbmcp_miniglob::Segment; 4]) -> String {
         key.each_ref().map(|s| s.as_exact().expect("exact segment")).join(".")
     }
@@ -2466,7 +2426,6 @@ mod tests {
         );
     }
 
-    /// Loads the fixture and returns its telemetry section, or why it is off.
     #[track_caller]
     fn resolved(fixture: &Fixture) -> Result<telemetry::Config, telemetry::Off> {
         fixture.ok().config.telemetry
@@ -2485,7 +2444,6 @@ mod tests {
         )
     }
 
-    /// A fixture that opts in with `telemetry.mode: otlp` from the process env.
     fn otlp() -> Fixture {
         Fixture::new().env(MODE, "otlp")
     }

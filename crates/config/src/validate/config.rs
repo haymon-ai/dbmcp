@@ -6,13 +6,7 @@ use dbmcp_types::{Config, database};
 
 /// Validates every section and the rules spanning sections.
 ///
-/// Also rejects an SSH tunnel with the `SQLite` backend and a set
-/// `ssh.local_port` an earlier source pins too. Each source's
-/// problems name its id (see [`Diagnostic::entry`]).
-///
-/// # Errors
-///
-/// Returns one [`Diagnostic`] per failing rule.
+/// Each source's problems name its id (see [`Diagnostic::entry`]).
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     for (index, entry) in config.sources.iter().enumerate() {
@@ -64,7 +58,6 @@ mod tests {
         }
     }
 
-    /// A stdio config serving one source.
     fn serving(database: database::Config, ssh: Option<ssh::Config>) -> Config {
         Config {
             transport: Transport::Stdio,

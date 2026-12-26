@@ -17,7 +17,6 @@ pub(crate) const LOG_LEVEL: &[(&str, LogLevel)] = &[
     (LogLevel::Trace.as_str(), LogLevel::Trace),
 ];
 
-/// Accepted `database::Backend` setting values, in the order error messages list them.
 pub(crate) const DB_BACKEND: &[(&str, database::Backend)] = &[
     (database::Backend::Mysql.as_str(), database::Backend::Mysql),
     (database::Backend::Mariadb.as_str(), database::Backend::Mariadb),
@@ -25,14 +24,12 @@ pub(crate) const DB_BACKEND: &[(&str, database::Backend)] = &[
     (database::Backend::Sqlite.as_str(), database::Backend::Sqlite),
 ];
 
-/// Accepted `privacy::Mode` setting values, in the order error messages list them.
 pub(crate) const PRIVACY_MODE: &[(&str, privacy::Mode)] = &[
     (privacy::Mode::None.as_str(), privacy::Mode::None),
     (privacy::Mode::Rules.as_str(), privacy::Mode::Rules),
     (privacy::Mode::Full.as_str(), privacy::Mode::Full),
 ];
 
-/// Accepted `privacy::Operator` setting values, in the order error messages list them.
 pub(crate) const PRIVACY_OPERATOR: &[(&str, privacy::Operator)] = &[
     (privacy::Operator::Replace.as_str(), privacy::Operator::Replace),
     (privacy::Operator::Mask.as_str(), privacy::Operator::Mask),
@@ -40,7 +37,6 @@ pub(crate) const PRIVACY_OPERATOR: &[(&str, privacy::Operator)] = &[
     (privacy::Operator::Hash.as_str(), privacy::Operator::Hash),
 ];
 
-/// Accepted `privacy::Category` setting values, in the order error messages list them.
 pub(crate) const PRIVACY_CATEGORY: &[(&str, privacy::Category)] = &[
     (privacy::Category::Personal.as_str(), privacy::Category::Personal),
     (privacy::Category::Financial.as_str(), privacy::Category::Financial),
@@ -54,7 +50,6 @@ pub(crate) const PRIVACY_CATEGORY: &[(&str, privacy::Category)] = &[
     (privacy::Category::Crypto.as_str(), privacy::Category::Crypto),
 ];
 
-/// Accepted `ssh::StrictHostKeyChecking` setting values, in the order error messages list them.
 pub(crate) const STRICT_HOST_KEY_CHECKING: &[(&str, ssh::StrictHostKeyChecking)] = &[
     (
         ssh::StrictHostKeyChecking::Yes.as_str(),
@@ -67,7 +62,6 @@ pub(crate) const STRICT_HOST_KEY_CHECKING: &[(&str, ssh::StrictHostKeyChecking)]
     (ssh::StrictHostKeyChecking::No.as_str(), ssh::StrictHostKeyChecking::No),
 ];
 
-/// Accepted `telemetry::Mode` setting values, in the order error messages list them.
 pub(crate) const TELEMETRY_MODE: &[(&str, telemetry::Mode)] = &[
     (telemetry::Mode::Otlp.as_str(), telemetry::Mode::Otlp),
     (telemetry::Mode::Log.as_str(), telemetry::Mode::Log),

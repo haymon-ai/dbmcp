@@ -1,13 +1,9 @@
 //! The setting table: each setting's YAML key, env name, and value kind.
 //!
-//! Every setting is one constant here, and the loader reads it through that
-//! constant, so a misspelt setting is a compile error. Env names are
-//! hand-picked, not derived from key paths. Every leaf setting has at most
-//! one name and every name maps to exactly one setting; a YAML-only setting
-//! has none. The [`Kind`] carries
-//! every rule a value must meet: integer ranges, enum choices, and path
-//! rules are stated here and nowhere else, and [`Kind::check`] applies them
-//! to values from every source.
+//! The loader reads every setting through its constant here, so a misspelt
+//! setting is a compile error. Env names are hand-picked, not derived from key
+//! paths. A value's rules are stated in its [`Kind`] and nowhere else, and
+//! [`Kind::check`] applies them to values from every source.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,14 +28,12 @@ pub(crate) const INSTALL_CHANNEL_VAR: &str = "DBMCP_INSTALL_CHANNEL";
 /// Console Do Not Track opt-out; read by the loader, not a setting.
 pub(crate) const DO_NOT_TRACK_VAR: &str = "DO_NOT_TRACK";
 
-/// One setting: its dotted YAML key path, env var name, and value kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
     /// Dotted YAML key path, e.g. `database.host`.
     pub path: &'static str,
     /// Env var name, e.g. `DBMCP_DB_HOST`; `None` for a YAML-only setting.
     pub env: Option<&'static str>,
-    /// How the value is cast and checked.
     pub kind: Kind,
 }
 
@@ -53,23 +47,18 @@ impl Setting {
     }
 }
 
-/// The type of a setting's value, with the rules the loader applies when casting it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A string.
     Text,
     /// A boolean (`ParseBool` set for text).
     Bool,
     /// A decimal integer in `min..=max`.
     Int {
-        /// Smallest accepted value.
         min: u64,
-        /// Largest accepted value.
         max: u64,
     },
     /// A kebab-case enum value, one of `choices`.
     Enum {
-        /// Accepted names, in the order error messages list them.
         choices: &'static [&'static str],
     },
     /// A YAML sequence, or comma-separated text.
@@ -83,7 +72,6 @@ pub enum Kind {
     /// file's directory. Process env values stay as given unless
     /// `home_from_env` is set, in which case a leading `~` expands too.
     Path {
-        /// Expand `~` in process env values as well.
         home_from_env: bool,
     },
     /// The `privacy.rules` map of named column rules (YAML only).
@@ -95,60 +83,39 @@ pub enum Kind {
     Map,
 }
 
-/// A raw setting value: process env or env-file text, or a YAML node.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Raw<'a> {
     /// Text from the process env.
     Text(&'a str),
-    /// Text from an env file.
     EnvFile {
-        /// The value.
         text: &'a str,
         /// The env file's directory, which relative paths resolve against.
         dir: &'a Path,
     },
     /// A YAML value; strings are cast like env text.
-    Node {
-        /// The value.
-        node: &'a Node,
-        /// The config file's directory, which relative paths resolve against.
-        dir: &'a Path,
-    },
+    Node { node: &'a Node, dir: &'a Path },
 }
 
 /// A setting value that passed its [`Kind`]'s checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
-    /// A [`Kind::Text`] value.
     Text(String),
     /// A [`Kind::Path`] value, resolved by where it was found.
     Path(PathBuf),
-    /// A [`Kind::Bool`] value.
     Bool(bool),
-    /// A [`Kind::Int`] value, within its range.
     Int(u64),
-    /// A [`Kind::Enum`] value, one of its choices.
     Choice(&'static str),
-    /// A [`Kind::List`] value, each item one of its choices if any.
     List(Vec<String>),
     /// A [`Kind::Rules`] value, in file order.
     Rules(Vec<Rule>),
-    /// A [`Kind::Map`] value.
     Map(BTreeMap<String, String>),
 }
 
 impl Kind {
-    /// Casts `raw` to this kind and checks it against the kind's rules.
+    /// Casts `raw` to this kind and checks it; errors are value-free reasons.
     ///
     /// Returns `Ok(None)` for an unset value: YAML `null`, or empty text at
-    /// an integer, boolean, list, or map. YAML strings are cast like env text;
-    /// list text is split on commas. Paths are resolved by their
-    /// [`Kind::Path`] rule, expanding `~` against `home`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a value-free reason when `raw` has the wrong type, is out of
-    /// range, is not an accepted choice, or carries an unsupported YAML tag.
+    /// an integer, boolean, list, or map.
     pub(crate) fn check(self, raw: Raw<'_>, home: Option<&Path>) -> Result<Option<Value>, String> {
         let node = match raw {
             Raw::Node { node, .. } => Some(node),
@@ -249,8 +216,6 @@ impl Kind {
     }
 }
 
-/// Casts a YAML mapping of strings to a map.
-///
 /// Errors name the entry's position, never its key or value.
 fn cast_map(entries: &IndexMap<String, (Location, Spanned<Node>)>) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
@@ -311,7 +276,6 @@ fn percent_decode(text: &str) -> Option<String> {
         .map(Into::into)
 }
 
-/// Returns the entry of `choices` equal to `text`.
 fn choose(choices: &'static [&'static str], text: &str) -> Result<&'static str, String> {
     choices
         .iter()
@@ -328,7 +292,6 @@ pub(crate) fn unsupported_tag(tag: &str) -> String {
 /// What an integer setting expects; errors append `, found <type>`.
 const EXPECTED_INT: &str = "expected non-negative integer";
 
-/// What a boolean setting expects; errors append `, found <type>`.
 const EXPECTED_BOOL: &str = "expected boolean (true/false/1/0/t/f)";
 
 /// Parses a boolean the way Go's `strconv.ParseBool` does.
@@ -341,8 +304,6 @@ fn parse_bool(text: &str) -> Option<bool> {
 }
 
 /// Resolves a path named in a file, or by a file list, against `dir`.
-///
-/// Expands a leading `~` against `home`, then joins a relative result to `dir`.
 #[must_use]
 pub(crate) fn resolve_in_file(path: &Path, dir: &Path, home: Option<&Path>) -> PathBuf {
     let path = expand_tilde(path, home);
@@ -397,13 +358,10 @@ const TELEMETRY_MODE_NAMES: [&str; choices::TELEMETRY_MODE.len()] = names(choice
 const STRICT_HOST_KEY_CHECKING_NAMES: [&str; choices::STRICT_HOST_KEY_CHECKING.len()] =
     names(choices::STRICT_HOST_KEY_CHECKING);
 
-/// A list of free-form strings.
 const LIST: Kind = Kind::List { choices: None };
 
-/// A path whose process env values stay as given.
 const FILE_PATH: Kind = Kind::Path { home_from_env: false };
 
-/// A path whose process env values also expand `~`.
 const HOME_PATH: Kind = Kind::Path { home_from_env: true };
 
 const fn setting(path: &'static str, env: &'static str, kind: Kind) -> Setting {
@@ -419,103 +377,70 @@ const fn yaml_only(path: &'static str, kind: Kind) -> Setting {
     Setting { path, env: None, kind }
 }
 
-/// `transport` / `DBMCP_TRANSPORT`.
 pub const TRANSPORT: Setting = setting("transport", "DBMCP_TRANSPORT", choice(&TRANSPORT_NAMES));
-/// `log_level` / `DBMCP_LOG_LEVEL`.
 pub const LOG_LEVEL: Setting = setting("log_level", "DBMCP_LOG_LEVEL", choice(&LOG_LEVEL_NAMES));
-/// `hotreload` / `DBMCP_HOTRELOAD`.
 pub const HOTRELOAD: Setting = setting("hotreload", "DBMCP_HOTRELOAD", Kind::Bool);
-/// `database.backend` / `DBMCP_DB_BACKEND`.
 pub const DB_BACKEND: Setting = setting("database.backend", "DBMCP_DB_BACKEND", choice(&DB_BACKEND_NAMES));
-/// `database.host` / `DBMCP_DB_HOST`.
 pub const DB_HOST: Setting = setting("database.host", "DBMCP_DB_HOST", Kind::Text);
-/// `database.port` / `DBMCP_DB_PORT`.
 pub const DB_PORT: Setting = setting("database.port", "DBMCP_DB_PORT", int(0, u16::MAX as u64));
-/// `database.user` / `DBMCP_DB_USER`.
 pub const DB_USER: Setting = setting("database.user", "DBMCP_DB_USER", Kind::Text);
-/// `database.password` / `DBMCP_DB_PASSWORD`.
 pub const DB_PASSWORD: Setting = setting("database.password", "DBMCP_DB_PASSWORD", Kind::Text);
-/// `database.name` / `DBMCP_DB_NAME`.
 pub const DB_NAME: Setting = setting("database.name", "DBMCP_DB_NAME", Kind::Text);
-/// `database.charset` / `DBMCP_DB_CHARSET`.
 pub const DB_CHARSET: Setting = setting("database.charset", "DBMCP_DB_CHARSET", Kind::Text);
-/// `database.ssl` / `DBMCP_DB_SSL`.
 pub const DB_SSL: Setting = setting("database.ssl", "DBMCP_DB_SSL", Kind::Bool);
-/// `database.ssl_ca` / `DBMCP_DB_SSL_CA`.
 pub const DB_SSL_CA: Setting = setting("database.ssl_ca", "DBMCP_DB_SSL_CA", FILE_PATH);
-/// `database.ssl_cert` / `DBMCP_DB_SSL_CERT`.
 pub const DB_SSL_CERT: Setting = setting("database.ssl_cert", "DBMCP_DB_SSL_CERT", FILE_PATH);
-/// `database.ssl_key` / `DBMCP_DB_SSL_KEY`.
 pub const DB_SSL_KEY: Setting = setting("database.ssl_key", "DBMCP_DB_SSL_KEY", FILE_PATH);
-/// `database.ssl_verify_cert` / `DBMCP_DB_SSL_VERIFY_CERT`.
 pub const DB_SSL_VERIFY_CERT: Setting = setting("database.ssl_verify_cert", "DBMCP_DB_SSL_VERIFY_CERT", Kind::Bool);
-/// `database.readonly` / `DBMCP_DB_READONLY`.
 pub const DB_READONLY: Setting = setting("database.readonly", "DBMCP_DB_READONLY", Kind::Bool);
-/// `database.max_pool_size` / `DBMCP_DB_MAX_POOL_SIZE`.
 pub const DB_MAX_POOL_SIZE: Setting = setting(
     "database.max_pool_size",
     "DBMCP_DB_MAX_POOL_SIZE",
     int(1, u32::MAX as u64),
 );
-/// `database.connection_timeout` / `DBMCP_DB_CONNECTION_TIMEOUT`.
 pub const DB_CONNECTION_TIMEOUT: Setting = setting(
     "database.connection_timeout",
     "DBMCP_DB_CONNECTION_TIMEOUT",
     int(1, u64::MAX),
 );
-/// `database.query_timeout` / `DBMCP_DB_QUERY_TIMEOUT`.
 pub const DB_QUERY_TIMEOUT: Setting = setting("database.query_timeout", "DBMCP_DB_QUERY_TIMEOUT", int(0, u64::MAX));
-/// `database.max_query_timeout` / `DBMCP_DB_MAX_QUERY_TIMEOUT`.
 pub const DB_MAX_QUERY_TIMEOUT: Setting = setting(
     "database.max_query_timeout",
     "DBMCP_DB_MAX_QUERY_TIMEOUT",
     int(0, u64::MAX),
 );
-/// `database.page_size` / `DBMCP_DB_PAGE_SIZE`.
 pub const DB_PAGE_SIZE: Setting = setting(
     "database.page_size",
     "DBMCP_DB_PAGE_SIZE",
     int(1, database::Config::MAX_PAGE_SIZE as u64),
 );
-/// `database.max_cell_chars` / `DBMCP_DB_MAX_CELL_CHARS`.
 pub const DB_MAX_CELL_CHARS: Setting = setting(
     "database.max_cell_chars",
     "DBMCP_DB_MAX_CELL_CHARS",
     int(0, usize::MAX as u64),
 );
-/// `database.max_response_chars` / `DBMCP_DB_MAX_RESPONSE_CHARS`.
 pub const DB_MAX_RESPONSE_CHARS: Setting = setting(
     "database.max_response_chars",
     "DBMCP_DB_MAX_RESPONSE_CHARS",
     int(0, usize::MAX as u64),
 );
-/// `http.host` / `DBMCP_HTTP_HOST`.
 pub const HTTP_HOST: Setting = setting("http.host", "DBMCP_HTTP_HOST", Kind::Text);
-/// `http.port` / `DBMCP_HTTP_PORT`.
 pub const HTTP_PORT: Setting = setting("http.port", "DBMCP_HTTP_PORT", int(0, u16::MAX as u64));
-/// `http.allowed_origins` / `DBMCP_HTTP_ALLOWED_ORIGINS`.
 pub const HTTP_ALLOWED_ORIGINS: Setting = setting("http.allowed_origins", "DBMCP_HTTP_ALLOWED_ORIGINS", LIST);
-/// `http.allowed_hosts` / `DBMCP_HTTP_ALLOWED_HOSTS`.
 pub const HTTP_ALLOWED_HOSTS: Setting = setting("http.allowed_hosts", "DBMCP_HTTP_ALLOWED_HOSTS", LIST);
-/// `http.auth_token` / `DBMCP_HTTP_AUTH_TOKEN`.
 pub const HTTP_AUTH_TOKEN: Setting = setting("http.auth_token", "DBMCP_HTTP_AUTH_TOKEN", Kind::Text);
-/// `http.allow_unauthenticated` / `DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`.
 pub const HTTP_ALLOW_UNAUTHENTICATED: Setting = setting(
     "http.allow_unauthenticated",
     "DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED",
     Kind::Bool,
 );
-/// `privacy.mode` / `DBMCP_PRIVACY_MODE`.
 pub const PRIVACY_MODE: Setting = setting("privacy.mode", "DBMCP_PRIVACY_MODE", choice(&PRIVACY_MODE_NAMES));
-/// `privacy.operator` / `DBMCP_PRIVACY_OPERATOR`.
 pub const PRIVACY_OPERATOR: Setting = setting(
     "privacy.operator",
     "DBMCP_PRIVACY_OPERATOR",
     choice(&PRIVACY_OPERATOR_NAMES),
 );
-/// `privacy.key` / `DBMCP_PRIVACY_KEY`.
 pub const PRIVACY_KEY: Setting = setting("privacy.key", "DBMCP_PRIVACY_KEY", Kind::Text);
-/// `privacy.categories` / `DBMCP_PRIVACY_CATEGORIES`.
 pub const PRIVACY_CATEGORIES: Setting = setting(
     "privacy.categories",
     "DBMCP_PRIVACY_CATEGORIES",
@@ -523,47 +448,30 @@ pub const PRIVACY_CATEGORIES: Setting = setting(
         choices: Some(&PRIVACY_CATEGORY_NAMES),
     },
 );
-/// `privacy.model` / `DBMCP_PRIVACY_MODEL`.
 pub const PRIVACY_MODEL: Setting = setting("privacy.model", "DBMCP_PRIVACY_MODEL", FILE_PATH);
-/// `privacy.rules` (YAML only).
 pub const PRIVACY_RULES: Setting = yaml_only("privacy.rules", Kind::Rules);
-/// `ssh.host` / `DBMCP_SSH_HOST`.
 pub const SSH_HOST: Setting = setting("ssh.host", "DBMCP_SSH_HOST", Kind::Text);
-/// `ssh.port` / `DBMCP_SSH_PORT`.
 pub const SSH_PORT: Setting = setting("ssh.port", "DBMCP_SSH_PORT", int(1, u16::MAX as u64));
-/// `ssh.user` / `DBMCP_SSH_USER`.
 pub const SSH_USER: Setting = setting("ssh.user", "DBMCP_SSH_USER", Kind::Text);
-/// `ssh.password` / `DBMCP_SSH_PASSWORD`.
 pub const SSH_PASSWORD: Setting = setting("ssh.password", "DBMCP_SSH_PASSWORD", Kind::Text);
-/// `ssh.key` / `DBMCP_SSH_KEY`.
 pub const SSH_KEY: Setting = setting("ssh.key", "DBMCP_SSH_KEY", HOME_PATH);
-/// `ssh.key_passphrase` / `DBMCP_SSH_KEY_PASSPHRASE`.
 pub const SSH_KEY_PASSPHRASE: Setting = setting("ssh.key_passphrase", "DBMCP_SSH_KEY_PASSPHRASE", Kind::Text);
-/// `ssh.known_hosts` / `DBMCP_SSH_KNOWN_HOSTS`.
 pub const SSH_KNOWN_HOSTS: Setting = setting("ssh.known_hosts", "DBMCP_SSH_KNOWN_HOSTS", HOME_PATH);
-/// `ssh.strict_host_key_checking` / `DBMCP_SSH_STRICT_HOST_KEY_CHECKING`.
 pub const SSH_STRICT_HOST_KEY_CHECKING: Setting = setting(
     "ssh.strict_host_key_checking",
     "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
     choice(&STRICT_HOST_KEY_CHECKING_NAMES),
 );
-/// `ssh.keepalive_interval` / `DBMCP_SSH_KEEPALIVE_INTERVAL`.
 pub const SSH_KEEPALIVE_INTERVAL: Setting = setting(
     "ssh.keepalive_interval",
     "DBMCP_SSH_KEEPALIVE_INTERVAL",
     int(0, u64::MAX),
 );
-/// `ssh.local_port` / `DBMCP_SSH_LOCAL_PORT`.
 pub const SSH_LOCAL_PORT: Setting = setting("ssh.local_port", "DBMCP_SSH_LOCAL_PORT", int(1, u16::MAX as u64));
-/// `telemetry.mode` / `DBMCP_TELEMETRY_MODE`.
 pub const TELEMETRY_MODE: Setting = setting("telemetry.mode", "DBMCP_TELEMETRY_MODE", choice(&TELEMETRY_MODE_NAMES));
-/// `telemetry.endpoint` / `DBMCP_TELEMETRY_ENDPOINT`.
 pub const TELEMETRY_ENDPOINT: Setting = setting("telemetry.endpoint", "DBMCP_TELEMETRY_ENDPOINT", Kind::Text);
-/// `telemetry.headers` / `DBMCP_TELEMETRY_HEADERS`.
 pub const TELEMETRY_HEADERS: Setting = setting("telemetry.headers", "DBMCP_TELEMETRY_HEADERS", Kind::Map);
-/// `telemetry.ssl_ca` / `DBMCP_TELEMETRY_SSL_CA`.
 pub const TELEMETRY_SSL_CA: Setting = setting("telemetry.ssl_ca", "DBMCP_TELEMETRY_SSL_CA", FILE_PATH);
-/// `telemetry.resource_attributes` / `DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES`.
 pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
     "telemetry.resource_attributes",
     "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
@@ -664,7 +572,6 @@ mod tests {
         }
     }
 
-    /// The config file's directory in tests.
     fn dir() -> PathBuf {
         home().join("conf")
     }

@@ -1,9 +1,7 @@
 //! Configuration loading for the dbmcp project.
 //!
 //! [`load`] builds a validated [`dbmcp_types::Config`] from the process env,
-//! optional env files, and optional YAML config files. The crate's interface is
-//! [`load`], its inputs ([`LoadOptions`], [`home_dir`]), and its outcome
-//! ([`Loaded`], [`LoadError`]).
+//! optional env files, and optional YAML config files.
 //!
 //! [`load_with`] also returns root [`Sections`] a caller owns; [`schema`]
 //! exports the editor schema with them.
