@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_util::FutureExt as _;
 
 use crate::observer::{Call, Refusal};
-use crate::tool::PANICKED;
+use crate::pipe::PANICKED;
 
 /// Decides whether a routed tool call may run; see [`Server::guard`](crate::Server::guard).
 ///

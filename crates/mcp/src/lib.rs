@@ -8,6 +8,7 @@
 mod guard;
 mod observer;
 mod outcome;
+mod pipe;
 mod schema;
 mod server;
 pub mod tool;
