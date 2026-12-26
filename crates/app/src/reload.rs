@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::error::{SourceError, named};
+use crate::extension::Checker;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built};
@@ -40,9 +41,12 @@ const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct Start {
     pub(crate) options: LoadOptions,
     pub(crate) fragments: Vec<serde_json::Value>,
+    /// One per extension, run on each reload's sections.
+    pub(crate) checkers: Vec<Checker>,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
+    /// What the extensions run on: a reload never replaces it.
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
     /// Each change loads it again, then reloads.
@@ -65,13 +69,15 @@ pub(crate) struct Reloader {
     unsettled: bool,
 }
 
-/// Source ids per outcome, in config order.
+/// Source ids per outcome, in config order, and what the reload left out.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Reloaded {
     added: Vec<String>,
     changed: Vec<String>,
     kept: Vec<String>,
     removed: Vec<String>,
+    /// Extension sections that differ from the start's.
+    pending_restart: Vec<String>,
 }
 
 /// Why a reload left the running sources as they were.
@@ -79,8 +85,11 @@ struct Reloaded {
 enum Refused {
     #[error(transparent)]
     Load(#[from] LoadError),
+    /// Extension sections failed their checks; value-free.
+    #[error("invalid settings: {0}")]
+    Sections(String),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
-    Restart(Vec<&'static str>),
+    Restart(Vec<String>),
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
@@ -99,7 +108,7 @@ impl Refused {
     /// The value-free refusal kind, logged as `kind`.
     fn kind(&self) -> &'static str {
         match self {
-            Self::Load(_) => "load",
+            Self::Load(_) | Self::Sections(_) => "load",
             Self::Restart(_) | Self::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded)) => "restart",
             Self::Source(SourceError::Ssh { .. }) => "ssh",
             Self::Port { .. } => "port",
@@ -110,11 +119,13 @@ impl Refused {
         }
     }
 
-    /// The restart-only settings that refused the reload, if that was the cause.
-    fn pending_restart(&self) -> Option<&[&'static str]> {
+    /// What waits for a restart, if that refused the reload.
+    fn pending_restart(&self) -> Option<Vec<String>> {
         match self {
-            Self::Restart(keys) => Some(keys),
-            Self::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded)) => Some(&["privacy.model"]),
+            Self::Restart(keys) => Some(keys.clone()),
+            Self::Source(SourceError::Privacy(RedactorInitError::ModelNotLoaded)) => {
+                Some(vec!["privacy.model".to_owned()])
+            }
             _ => None,
         }
     }
@@ -122,7 +133,7 @@ impl Refused {
     fn outcome(&self) -> ReloadOutcome {
         ReloadOutcome::Refused {
             kind: self.kind(),
-            pending_restart: self.pending_restart().unwrap_or_default().to_vec(),
+            pending_restart: self.pending_restart().unwrap_or_default(),
         }
     }
 
@@ -135,6 +146,7 @@ impl Refused {
                 matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
             }
             Self::Load(_)
+            | Self::Sections(_)
             | Self::Restart(_)
             | Self::Port { .. }
             | Self::Unreachable { .. }
@@ -218,7 +230,9 @@ impl Reloader {
             self.report(
                 reloaded
                     .as_ref()
-                    .map_or_else(Refused::outcome, |_| ReloadOutcome::Applied),
+                    .map_or_else(Refused::outcome, |reloaded| ReloadOutcome::Applied {
+                        pending_restart: reloaded.pending_restart.clone(),
+                    }),
             );
             retry = match reloaded {
                 Ok(reloaded) => {
@@ -229,6 +243,13 @@ impl Reloader {
                         removed = ?reloaded.removed,
                         "Config reloaded."
                     );
+                    if !reloaded.pending_restart.is_empty() {
+                        warn!(
+                            pending_restart = ?reloaded.pending_restart,
+                            "{} changed; only a restart applies it",
+                            reloaded.pending_restart.join(", ")
+                        );
+                    }
                     None
                 }
                 Err(refused) if refused.transient() => {
@@ -266,7 +287,7 @@ impl Reloader {
         {
             storage.settled(&outcome);
         }
-        self.unsettled &= outcome != ReloadOutcome::Applied;
+        self.unsettled &= !matches!(outcome, ReloadOutcome::Applied { .. });
         self.start.reloads.send_replace(Some(outcome));
     }
 
@@ -288,8 +309,20 @@ impl Reloader {
         for warning in &loaded.warnings {
             warn!("{warning}");
         }
-        let restart = self.restart_only(&loaded, &sections);
+        let findings: Vec<String> = self
+            .start
+            .checkers
+            .iter()
+            .filter_map(|check| check(&sections).err())
+            .collect();
+        if !findings.is_empty() {
+            return Err(Refused::Sections(findings.join("; ")));
+        }
+        // The extensions keep running on the start's sections, so a changed one waits without holding back the rest.
+        let pending_restart = sections.changed(&self.start.sections);
+        let mut restart = self.restart_only(&loaded);
         if !restart.is_empty() {
+            restart.extend(pending_restart);
             return Err(Refused::Restart(restart));
         }
 
@@ -327,7 +360,10 @@ impl Reloader {
             steps.push((source, Step::Build(reused)));
         }
 
-        let mut reloaded = Reloaded::default();
+        let mut reloaded = Reloaded {
+            pending_restart,
+            ..Reloaded::default()
+        };
         let mut plan = Vec::with_capacity(new.len());
         for (source, step) in steps {
             let Step::Build(reused) = step else {
@@ -366,7 +402,6 @@ impl Reloader {
         self.start.watched = watched;
         self.start.live.send_replace(Arc::new(loaded.config));
         self.start.log_level = loaded.log_level;
-        self.start.sections = sections;
         Ok(reloaded)
     }
 
@@ -413,8 +448,8 @@ impl Reloader {
         Ok(())
     }
 
-    /// Restart-only settings that differ in `loaded` and `sections`.
-    fn restart_only(&self, loaded: &Loaded, sections: &Sections) -> Vec<&'static str> {
+    /// Restart-only settings that differ in `loaded`; any refuses the whole reload.
+    fn restart_only(&self, loaded: &Loaded) -> Vec<String> {
         let old = self.start.live.borrow();
         let (old, new) = (&**old, &loaded.config);
         let http_of = |config: &Config| digest(&config.http, config.http.iter().flat_map(http::Config::secrets));
@@ -430,11 +465,11 @@ impl Reloader {
             ("telemetry", telemetry_of(old) != telemetry_of(new)),
             ("log_level", self.start.log_level != loaded.log_level),
             ("hotreload", old.hotreload != new.hotreload),
-            ("extension sections", self.start.sections != *sections),
         ];
         changes
             .into_iter()
-            .filter_map(|(key, changed)| changed.then_some(key))
+            .filter(|(_, changed)| *changed)
+            .map(|(key, _)| key.to_owned())
             .collect()
     }
 }
@@ -643,11 +678,13 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
-    use dbmcp_config::{Document, LoadOptions, load, load_with};
+    use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::{Process, RedactorInitError};
     use dbmcp_types::{Source, database, http, privacy, ssh};
     use rmcp::model::Implementation;
+    use schemars::JsonSchema;
+    use serde::Deserialize;
     use serde_json::Value;
     use tempfile::TempDir;
     use tokio::sync::watch;
@@ -656,9 +693,15 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
+    use crate::extension::{Extension, Plugged, plug};
     use crate::outcome::ReloadOutcome;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
+
+    /// An applied reload that left nothing pending.
+    const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
+        pending_restart: Vec::new(),
+    };
 
     /// A running server over `dbmcp.yaml` in a temp dir, and its reloader.
     struct Fixture {
@@ -669,12 +712,18 @@ mod tests {
 
     impl Fixture {
         async fn start(yaml: &str) -> Self {
+            Self::extended(yaml, &[]).await
+        }
+
+        /// As [`Fixture::start`], with `extensions` plugged in.
+        async fn extended(yaml: &str, extensions: &[Box<dyn Plugged>]) -> Self {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
             let mut options = LoadOptions::default();
             options.config_files = vec!["dbmcp.yaml".into()];
             options.working_dir = dir.path().to_path_buf();
-            let (loaded, sections) = load_with(&options, &[]).expect("config loads");
+            let fragments: Vec<_> = extensions.iter().map(|extension| extension.schema()).collect();
+            let (loaded, sections) = load_with(&options, &fragments).expect("config loads");
             let configured = &loaded.config.sources;
             let process = Arc::new(
                 Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
@@ -684,7 +733,8 @@ mod tests {
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
             let start = Start {
                 options,
-                fragments: Vec::new(),
+                fragments,
+                checkers: extensions.iter().map(|extension| extension.checker()).collect(),
                 watched: Watched::new(&loaded.files),
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 reloads: watch::Sender::new(None),
@@ -1032,6 +1082,79 @@ mod tests {
         }
     }
 
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Greeting {
+        greeting: Option<u8>,
+    }
+
+    impl Configuration for Greeting {
+        fn validate(&self, errors: &mut Vec<String>) {
+            if self.greeting == Some(0) {
+                errors.push("greeting: must not be zero".to_owned());
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct Greeter;
+
+    impl Extension for Greeter {
+        type Config = Greeting;
+    }
+
+    #[tokio::test]
+    async fn a_changed_extension_section_stays_pending_until_reverted_while_sources_reload() {
+        let mut fixture = Fixture::extended(&format!("greeting: 1\n{}", sqlite(&["sales"])), &[plug(Greeter)]).await;
+
+        let edited = fixture
+            .reload(&format!("greeting: 2\n{}", sqlite(&["sales", "crm"])))
+            .await
+            .expect("the sources apply");
+        assert_eq!(edited.added, ids(&["crm"]));
+        assert_eq!(edited.pending_restart, ["greeting"]);
+        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+
+        let later = fixture
+            .reload(&format!("greeting: 2\n{}", sqlite(&["sales", "crm", "hr"])))
+            .await
+            .expect("a later source edit applies");
+        assert_eq!(later.added, ids(&["hr"]));
+        assert_eq!(later.pending_restart, ["greeting"], "still not live");
+
+        let reverted = fixture
+            .reload(&format!("greeting: 1\n{}", sqlite(&["sales"])))
+            .await
+            .expect("the revert applies");
+        assert!(reverted.pending_restart.is_empty(), "{reverted:?}");
+    }
+
+    #[tokio::test]
+    async fn an_extension_section_failing_its_checks_refuses_the_reload() {
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+
+        let refused = fixture
+            .reload(&format!("greeting: 0\n{}", sqlite(&["sales", "crm"])))
+            .await
+            .expect_err("a restart would fail on it");
+
+        assert_eq!(refused.to_string(), "invalid settings: greeting: must not be zero");
+        assert_eq!(refused.kind(), "load");
+        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+    }
+
+    #[tokio::test]
+    async fn a_restart_only_refusal_also_names_the_pending_extension_sections() {
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+
+        let refused = fixture
+            .reload(&format!("log_level: debug\ngreeting: 2\n{}", sqlite(&["sales"])))
+            .await
+            .expect_err("log_level needs a restart");
+
+        assert_eq!(refused.pending_restart(), Some(ids(&["log_level", "greeting"])));
+    }
+
     #[tokio::test]
     async fn a_source_needing_an_ner_model_not_loaded_at_start_keeps_the_running_sources() {
         let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
@@ -1056,7 +1179,7 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(refused.kind(), "restart");
-        assert_eq!(refused.pending_restart(), Some(&["privacy.model"][..]));
+        assert_eq!(refused.pending_restart(), Some(vec!["privacy.model".to_owned()]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
@@ -1622,8 +1745,8 @@ mod tests {
 
         documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
 
-        assert_eq!(settle(&settled).await, [ReloadOutcome::Applied]);
-        assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
+        assert_eq!(settle(&settled).await, [APPLIED]);
+        assert_eq!(*reloads.borrow(), Some(APPLIED));
         stop.cancel();
     }
 
@@ -1644,7 +1767,7 @@ mod tests {
 
         let refused = ReloadOutcome::Refused {
             kind: "restart",
-            pending_restart: vec!["log_level"],
+            pending_restart: vec!["log_level".to_owned()],
         };
         assert_eq!(settle(&settled).await, std::slice::from_ref(&refused));
         assert_eq!(*reloads.borrow(), Some(refused));
@@ -1662,7 +1785,7 @@ mod tests {
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         ticks_until(3, || reloads.borrow().is_some()).await;
 
-        assert_eq!(*reloads.borrow(), Some(ReloadOutcome::Applied));
+        assert_eq!(*reloads.borrow(), Some(APPLIED));
         assert!(
             settled.lock().expect("settled lock").is_empty(),
             "the storage's documents were not loaded again"
@@ -1686,14 +1809,11 @@ mod tests {
         );
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
-        ticks_until(5, || {
-            settled.lock().expect("settled lock").last() == Some(&ReloadOutcome::Applied)
-        })
-        .await;
+        ticks_until(5, || settled.lock().expect("settled lock").last() == Some(&APPLIED)).await;
 
         assert_eq!(
             settled.lock().expect("settled lock").last(),
-            Some(&ReloadOutcome::Applied),
+            Some(&APPLIED),
             "the storage's documents went live with the file edit"
         );
         stop.cancel();
@@ -1746,6 +1866,29 @@ mod tests {
         assert!(text.contains(r#"outcome="refused" kind="restart""#), "{text}");
         assert!(
             text.contains(r#"pending_restart=["transport", "http", "log_level"]"#),
+            "{text}"
+        );
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_applied_reload_reports_and_logs_the_sections_pending_a_restart() {
+        let Fixture { dir, reloader, .. } = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+        let reloads = reloader.start.reloads.subscribe();
+        let (log, stop) = Log::watch(reloader);
+
+        let edited = format!("greeting: 2\n{}", sqlite(&["sales"]));
+        std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
+        ticks_until(3, || reloads.borrow().is_some()).await;
+
+        let pending = ReloadOutcome::Applied {
+            pending_restart: ids(&["greeting"]),
+        };
+        assert_eq!(*reloads.borrow(), Some(pending));
+        let text = log.text();
+        assert!(text.contains(r#"outcome="applied""#), "{text}");
+        assert!(
+            text.contains(r#"greeting changed; only a restart applies it pending_restart=["greeting"]"#),
             "{text}"
         );
         stop.cancel();

@@ -6,6 +6,8 @@
 //! [`Sections::take`]. YAML only; `${}` yields text, so only string fields
 //! interpolate.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::de::DeserializeOwned;
@@ -111,6 +113,17 @@ impl std::fmt::Debug for Sections {
 }
 
 impl Sections {
+    /// The names of the sections that differ from `other`, sorted.
+    #[must_use]
+    pub fn changed(&self, other: &Self) -> Vec<String> {
+        let names: BTreeSet<&String> = self.0.keys().chain(other.0.keys()).collect();
+        names
+            .into_iter()
+            .filter(|name| self.0.get(*name) != other.0.get(*name))
+            .cloned()
+            .collect()
+    }
+
     /// Deserializes `E` from its sections, then runs [`Configuration::validate`].
     ///
     /// # Errors
@@ -313,6 +326,14 @@ mod tests {
         let sections = sections(serde_json::json!({ "one": "a", "two": 2 }));
         assert_eq!(sections.take::<One>().expect("one").one.as_deref(), Some("a"));
         assert_eq!(sections.take::<Two>().expect("two").two, Some(2));
+    }
+
+    #[test]
+    fn changed_names_edited_added_and_removed_sections() {
+        let old = sections(serde_json::json!({ "same": { "a": 1, "b": 2 }, "edited": 1, "removed": 1 }));
+        let new = sections(serde_json::json!({ "edited": 2, "added": 1, "same": { "b": 2, "a": 1 } }));
+        assert_eq!(new.changed(&old), ["added", "edited", "removed"]);
+        assert!(new.changed(&new).is_empty());
     }
 
     #[test]

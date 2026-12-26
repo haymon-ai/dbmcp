@@ -5,12 +5,15 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReloadOutcome {
     /// The reloaded config serves.
-    Applied,
+    Applied {
+        /// The extension sections that differ from the start's, sorted; only a restart applies them.
+        pending_restart: Vec<String>,
+    },
     /// The running config keeps serving.
     Refused {
         /// Why, as logged as `kind`.
         kind: &'static str,
-        /// The restart-only settings that changed, when they refused it.
-        pending_restart: Vec<&'static str>,
+        /// The restart-only settings and extension sections that changed, when a setting among them refused it.
+        pending_restart: Vec<String>,
     },
 }
