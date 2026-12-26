@@ -568,9 +568,13 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
         .collect();
     let start = Instant::now();
     let mut silent = None;
-    for (source, _, ping) in &mut pings {
-        let Some(ping) = ping else { continue };
+    for (source, _, pinging) in &mut pings {
+        let Some(ping) = pinging else { continue };
         let answered = tokio::time::timeout_at(start + ping_limit(source), ping).await;
+        if answered.is_ok() {
+            // Finished: awaiting its handle again would panic.
+            *pinging = None;
+        }
         if !matches!(answered, Ok(Ok(true))) {
             silent.get_or_insert(*source);
         }
@@ -1465,6 +1469,9 @@ mod tests {
         );
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
         assert!(fixture.reloader.metrics.source("crm").is_none());
+        while let Some(closed) = fixture.reloader.closing.join_next().await {
+            assert!(closed.is_ok(), "a built source closes cleanly: {closed:?}");
+        }
     }
 
     #[tokio::test]
