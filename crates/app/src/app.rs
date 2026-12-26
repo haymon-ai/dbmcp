@@ -496,12 +496,7 @@ mod tests {
 
     #[test]
     fn an_exposed_bind_no_extension_authenticates_is_refused() {
-        for mut app in [
-            app(),
-            app().extension(Parting),
-            // Its section is missing, so it does not authenticate.
-            app().extension(Doorman::default()),
-        ] {
+        for mut app in [app(), app().extension(Parting), app().extension(Doorman::default())] {
             let error = prepare(&mut app, EXPOSED).expect_err("refused");
 
             assert!(matches!(error, ErrorKind::Config(_)), "{error:?}");

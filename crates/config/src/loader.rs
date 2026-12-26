@@ -48,7 +48,7 @@ pub struct Loaded {
     pub files: Vec<PathBuf>,
     /// Why this config must not be served unless the caller authenticates every request.
     ///
-    /// Only set under [`LoadOptions::authenticates`]; without it the load fails with this error.
+    /// Only set under [`LoadOptions::authenticates`].
     pub unauthenticated: Option<LoadError>,
 }
 
@@ -252,10 +252,10 @@ impl Resolver<'_> {
         }
         validated.extend(telemetry_errors);
         let unauthenticated = validated
-            .iter()
-            .position(|diagnostic| matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_)))
-            .filter(|_| authenticates)
-            .map(|at| validated.remove(at));
+            .extract_if(.., |diagnostic| {
+                authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
+            })
+            .next();
         if !validated.is_empty() {
             return Err(validated);
         }

@@ -586,7 +586,7 @@ mod tests {
         assert_eq!((status, body.as_str()), (StatusCode::OK, "metadata"));
     }
 
-    /// Authenticates `/mcp` by its own bearer token when `on`; its added route stays open.
+    /// Authenticates `/mcp` by its own bearer token when `on`.
     #[derive(Debug)]
     struct Doorman {
         on: bool,
@@ -603,15 +603,10 @@ mod tests {
             if !self.on {
                 return router;
             }
-            router
-                .layer(axum::middleware::from_fn(async |request: Request<Body>, next: Next| {
-                    if request.headers().get(header::AUTHORIZATION) == Some(&HeaderValue::from_static("Bearer own")) {
-                        next.run(request).await
-                    } else {
-                        (StatusCode::UNAUTHORIZED, "doorman").into_response()
-                    }
-                }))
-                .route("/metadata", axum::routing::get(|| async { "metadata" }))
+            router.layer(axum::middleware::from_fn_with_state(
+                BearerAuth::new("own"),
+                require_bearer,
+            ))
         }
     }
 
@@ -645,7 +640,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "body={body}");
 
         let (status, body) = knock(Doorman { on: true }, TEST_TOKEN).await;
-        assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, "doorman"));
+        assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, "Unauthorized"));
     }
 
     #[tokio::test]

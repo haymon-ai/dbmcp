@@ -38,11 +38,10 @@ pub trait Extension: Debug + Send + Sync + 'static {
         Ok(())
     }
 
-    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate; read once, after `init`.
+    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
     ///
-    /// `true` lets HTTP bind a non-loopback host without `http.auth_token`,
-    /// and turns the `http.auth_token` check off. The app trusts the answer:
-    /// return `true` only when the loaded config really turns the check on.
+    /// Read once, after `init`, and trusted: `true` lets HTTP bind a non-loopback
+    /// host without `http.auth_token` and turns that token's check off.
     fn authenticates(&self) -> bool {
         false
     }
