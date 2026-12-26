@@ -625,12 +625,15 @@ mod tests {
         let callers = Callers::default();
         let router = router_with(
             http::Config::default_allowed_origins(),
-            None,
+            Some(TEST_TOKEN.into()),
             &[plug(SignedIn)],
             callers.clone(),
         )
         .await;
-        let request = mcp_post("/mcp/").body(Body::from(OBJECTS)).expect("build request");
+        let request = mcp_post("/mcp/")
+            .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+            .body(Body::from(OBJECTS))
+            .expect("build request");
 
         let (status, body) = send(router, request).await;
 
