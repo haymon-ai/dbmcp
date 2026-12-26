@@ -1,9 +1,13 @@
-//! [`CallGuard`], which decides whether a [`Call`] may run.
+//! [`CallGuard`], which decides whether a [`Call`] may run, and the [`Decision`] reached.
 
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use futures_util::FutureExt as _;
+
 use crate::observer::{Call, Refusal};
+use crate::tool::PANICKED;
 
 /// Decides whether a routed tool call may run; see [`Server::guard`](crate::Server::guard).
 ///
@@ -33,17 +37,62 @@ pub enum Verdict {
     NoOpinion,
 }
 
-const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");
+/// What a server's guards decided on a call, and which one did; value-free.
+///
+/// `guard` is the name given to [`Server::guard`](crate::Server::guard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Decision {
+    /// No guard denied the call; `guard` is the first that allowed it.
+    Allowed { guard: &'static str },
+    /// `guard` denied the call; `None` when no guard had an opinion.
+    Denied {
+        guard: Option<&'static str>,
+        refusal: Refusal,
+    },
+    /// `guard` panicked, which refuses the call.
+    Failed { guard: &'static str },
+}
 
-/// Asks `guards` in order until one denies; see [`Server::guard`](crate::Server::guard).
-pub(crate) async fn authorize(guards: &[Arc<dyn CallGuard>], call: &Call<'_>) -> Result<(), Refusal> {
-    let mut allowed = guards.is_empty();
-    for guard in guards {
-        match guard.check(call).await {
-            Verdict::Allow => allowed = true,
-            Verdict::Deny(refusal) => return Err(refusal),
-            Verdict::NoOpinion => {}
+impl Decision {
+    /// What the client reads when the call may not run.
+    pub(crate) const fn refusal(self) -> Option<Refusal> {
+        match self {
+            Self::Allowed { .. } => None,
+            Self::Denied { refusal, .. } => Some(refusal),
+            Self::Failed { .. } => Some(Refusal::new(PANICKED)),
         }
     }
-    if allowed { Ok(()) } else { Err(NOT_ALLOWED) }
+}
+
+const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");
+
+/// Asks `guards` in order until one denies or panics; `None` without guards.
+pub(crate) async fn authorize(guards: &[(&'static str, Arc<dyn CallGuard>)], call: &Call<'_>) -> Option<Decision> {
+    if guards.is_empty() {
+        return None;
+    }
+    let mut allowed = None;
+    for &(name, ref guard) in guards {
+        match AssertUnwindSafe(async { guard.check(call).await }).catch_unwind().await {
+            Ok(Verdict::Allow) => {
+                allowed.get_or_insert(name);
+            }
+            Ok(Verdict::Deny(refusal)) => {
+                return Some(Decision::Denied {
+                    guard: Some(name),
+                    refusal,
+                });
+            }
+            Ok(Verdict::NoOpinion) => {}
+            Err(_) => return Some(Decision::Failed { guard: name }),
+        }
+    }
+    Some(match allowed {
+        Some(guard) => Decision::Allowed { guard },
+        None => Decision::Denied {
+            guard: None,
+            refusal: NOT_ALLOWED,
+        },
+    })
 }

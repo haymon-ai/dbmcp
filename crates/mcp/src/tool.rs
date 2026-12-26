@@ -52,7 +52,7 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::guard::{CallGuard, authorize};
+use crate::guard::{CallGuard, Decision, authorize};
 use crate::observer::{Call, CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
@@ -80,7 +80,7 @@ impl ErrorContext {
 #[derive(Clone)]
 pub(crate) struct Routed {
     pub(crate) observer: Arc<dyn CallObserver>,
-    pub(crate) guards: Arc<[Arc<dyn CallGuard>]>,
+    pub(crate) guards: Arc<[(&'static str, Arc<dyn CallGuard>)]>,
     pub(crate) source: Arc<str>,
 }
 
@@ -525,11 +525,11 @@ where
         part,
         tool: name,
         started: Instant::now(),
+        verdict: None,
     };
     Box::pin(async move {
-        let part = &report.part;
         let mut output = None;
-        let (outcome, gate, result) = match admit(part, name).await {
+        let (outcome, gate, result) = match admit(&mut report).await {
             Err((outcome, message)) => (
                 outcome,
                 None,
@@ -537,6 +537,7 @@ where
             ),
             Ok(()) => match parse_json_object::<P>(arguments) {
                 Ok(params) => {
+                    let part = &report.part;
                     let (outcome, gate, result) =
                         AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
                             .catch_unwind()
@@ -572,6 +573,7 @@ struct Report {
     part: CallPart,
     tool: &'static str,
     started: Instant,
+    verdict: Option<Decision>,
 }
 
 impl Report {
@@ -583,6 +585,7 @@ impl Report {
             source: &routed.source,
             tool: self.tool,
             caller: &self.part.caller.extensions,
+            verdict: self.verdict,
             outcome,
             client: self.part.caller.client.as_deref(),
             protocol: self.part.caller.protocol,
@@ -604,15 +607,22 @@ impl Drop for Report {
 }
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
-/// ends and the client's message. A panic's payload is dropped unread; a call
-/// without [`Routed`] has no guards to ask, so it is refused.
-async fn admit(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'static str)> {
+/// ends and the client's message. Sets `report.verdict` before `before`
+/// runs, as the call may be dropped there. A panic's payload is dropped unread; a
+/// call without [`Routed`] has no guards to ask, so it is refused.
+async fn admit(report: &mut Report) -> Result<(), (Outcome, &'static str)> {
+    let Report {
+        part, tool, verdict, ..
+    } = report;
     let Some(routed) = &part.routed else {
         return Err((Outcome::Refused, UNROUTED));
     };
     let call = part.caller.call(&routed.source, tool);
     let passed = AssertUnwindSafe(async {
-        authorize(&routed.guards, &call).await?;
+        *verdict = authorize(&routed.guards, &call).await;
+        if let Some(refusal) = verdict.and_then(Decision::refusal) {
+            return Err(refusal);
+        }
         routed.observer.before(&call).await
     })
     .catch_unwind();
@@ -1564,9 +1574,12 @@ mod tests {
 
     type Recorded = (&'static str, Outcome, Option<String>, Option<usize>, bool);
 
-    /// Observer keeping every record it sees.
+    /// Observer keeping every record it sees, its verdict apart.
     #[derive(Clone, Default)]
-    struct Recorder(Arc<std::sync::Mutex<Vec<Recorded>>>);
+    struct Recorder(
+        Arc<std::sync::Mutex<Vec<Recorded>>>,
+        Arc<std::sync::Mutex<Vec<Option<Decision>>>>,
+    );
 
     impl crate::CallObserver for Recorder {
         fn on_call(&self, record: &CallRecord<'_>) {
@@ -1577,6 +1590,7 @@ mod tests {
                 record.chars,
                 record.truncated,
             ));
+            self.1.lock().expect("verdicts lock").push(record.verdict);
         }
     }
 
@@ -1605,7 +1619,7 @@ mod tests {
         );
     }
 
-    use crate::{Before, Refusal};
+    use crate::{Before, Check, Refusal, Verdict};
 
     const REFUSAL: &str = "the audit trail is unavailable";
 
@@ -1716,6 +1730,37 @@ mod tests {
             *panicking.0.0.lock().expect("recorder lock"),
             [("panicking", Outcome::Refused, None, None, false)]
         );
+    }
+
+    struct Allowing;
+
+    impl CallGuard for Allowing {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            Box::pin(std::future::ready(Verdict::Allow))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_allowed_call_keeps_its_verdict_however_before_ends_it() {
+        let source = TestSource::new(false);
+
+        for gated in [refusing(), panicking(), stalling()] {
+            let mut part = routed(gated.clone());
+            let guards: [(&'static str, Arc<dyn CallGuard>); 1] = [("roles", Arc::new(Allowing))];
+            part.routed.as_mut().expect("a routed call").guards = Arc::new(guards);
+
+            // The stalling one is dropped at the timeout.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), part),
+            )
+            .await;
+
+            assert_eq!(
+                *gated.0.1.lock().expect("verdicts lock"),
+                [Some(Decision::Allowed { guard: "roles" })]
+            );
+        }
     }
 
     #[tokio::test]
