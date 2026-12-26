@@ -1,6 +1,8 @@
 //! [`Reloader`]: reloads the config and swaps in the sources that changed.
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::fmt::Debug;
 use std::hash::{BuildHasher as _, RandomState};
 use std::io;
@@ -19,7 +21,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -65,12 +67,50 @@ pub(crate) struct Reloader {
     tunnels: BTreeMap<String, Arc<TunnelHandle>>,
     /// Replaced sources closing, then dropping their tunnels.
     closing: JoinSet<()>,
+    health: Health,
+}
+
+/// What holds for the config beside the [`State`]: facts, never states.
+#[derive(Debug, Default)]
+struct Health {
     /// The last storage load failed: the next reload loads it again.
     stale: bool,
     /// The storage's last load has not applied yet.
     unsettled: bool,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
+}
+
+/// Where [`Reloader::watch`] is.
+#[derive(Debug, PartialEq, Eq)]
+enum State {
+    /// Waits for a change.
+    Running {
+        /// What the last check of the watched files read, not yet confirmed by a second.
+        pending: Option<Watched>,
+    },
+    Reloading {
+        /// Load the storage first.
+        fetch: bool,
+        /// The backoff before jitter that led here; `None` after a fresh change.
+        backoff: Option<Duration>,
+    },
+    /// A transient refusal waits for its next attempt.
+    Retrying {
+        retry: Retry,
+        /// As in [`State::Running`]; while set, the attempt waits.
+        pending: Option<Watched>,
+    },
+}
+
+/// What a wait of [`State::Running`] or [`State::Retrying`] returns; `T` is its own timer's.
+#[derive(Debug)]
+enum Input<T> {
+    /// A check of the watched files: their new contents, or `None` when unchanged.
+    Checked(Option<Watched>),
+    /// The storage may have changed: `Some(false)` once it never will again.
+    Storage(Option<bool>),
+    Due(T),
 }
 
 /// Source ids per outcome, in config order.
@@ -123,7 +163,12 @@ impl Refused {
     fn pending_restart(&self) -> Option<&[String]> {
         match self {
             Self::Restart(keys) => Some(keys),
-            _ => None,
+            Self::Check(_)
+            | Self::Port { .. }
+            | Self::Extension(_)
+            | Self::Source(_)
+            | Self::Remount(_)
+            | Self::Unreachable { .. } => None,
         }
     }
 
@@ -168,9 +213,7 @@ impl Reloader {
             metrics,
             tunnels,
             closing: JoinSet::new(),
-            stale: false,
-            unsettled: false,
-            broken: BTreeSet::new(),
+            health: Health::default(),
         }
     }
 
@@ -187,48 +230,107 @@ impl Reloader {
     ///
     /// Returns the reloader: its tunnels must outlive the server's pools.
     pub(crate) async fn watch(mut self, stop: CancellationToken) -> Self {
-        let mut ticks = tokio::time::interval(INTERVAL);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut pending: Option<Watched> = None;
-        let mut retry: Option<Retry> = None;
+        let mut ticks = ticks();
+        let mut state = State::Running { pending: None };
         loop {
-            let fetch = tokio::select! {
-                () = stop.cancelled() => return self,
-                _ = ticks.tick() => {
-                    let watched = self.watched();
-                    let Some(seen) = blocking(move || watched.changed()).await else {
-                        pending = None;
-                        continue;
+            state = match state {
+                State::Running { pending } => {
+                    let due = std::future::pending();
+                    let Some(input) = self.wait(&stop, &mut ticks, pending.is_some(), due).await else {
+                        return self;
                     };
-                    if pending.take().as_ref() != Some(&seen) {
-                        pending = Some(seen);
-                        continue;
-                    }
-                    self.see(seen);
-                    retry = None;
-                    false
+                    self.running(pending, input)
                 }
-                changed = self.storage_changed(), if self.has_storage() && pending.is_none() => {
-                    if changed != Some(true) {
-                        self.drop_storage();
-                        continue;
-                    }
-                    retry = None;
-                    true
+                State::Retrying { retry, pending } => {
+                    let due = tokio::time::sleep_until(retry.at);
+                    let Some(input) = self.wait(&stop, &mut ticks, pending.is_some(), due).await else {
+                        return self;
+                    };
+                    self.retrying(retry, pending, input)
                 }
-                () = tokio::time::sleep_until(retry.map_or_else(Instant::now, |retry| retry.at)), if retry.is_some() && pending.is_none() => false,
+                State::Reloading { fetch, backoff } => tokio::select! {
+                    () = stop.cancelled() => return self,
+                    reloaded = self.reload(fetch) => self.reloaded(&reloaded, backoff),
+                },
             };
-            self.begin(fetch);
-            let reloaded = tokio::select! {
-                () = stop.cancelled() => return self,
-                reloaded = self.reload(fetch) => reloaded,
-            };
-            retry = match &reloaded {
-                Err(refused) if refused.transient() => Some(Retry::after(retry)),
-                Ok(_) | Err(_) => None,
-            };
-            self.conclude(&reloaded, retry.as_ref().map(Retry::wait));
         }
+    }
+
+    /// Waits for the next tick, storage change or `due`; `None` once `stop` fires.
+    ///
+    /// While a file change is `pending`, the storage and `due` wait for it.
+    async fn wait<T>(
+        &mut self,
+        stop: &CancellationToken,
+        ticks: &mut Interval,
+        pending: bool,
+        due: impl Future<Output = T>,
+    ) -> Option<Input<T>> {
+        Some(tokio::select! {
+            () = stop.cancelled() => return None,
+            _ = ticks.tick() => {
+                let watched = self.watched();
+                Input::Checked(blocking(move || watched.changed()).await)
+            }
+            changed = self.storage_changed(), if self.has_storage() && !pending => Input::Storage(changed),
+            due = due, if !pending => Input::Due(due),
+        })
+    }
+
+    fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
+        match input {
+            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
+            Input::Storage(changed) => self.storage(changed, State::Running { pending }),
+            Input::Due(never) => match never {},
+        }
+    }
+
+    fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
+        // A fresh change drops the backoff.
+        match input {
+            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Retrying { retry, pending }),
+            Input::Storage(changed) => self.storage(changed, State::Retrying { retry, pending }),
+            Input::Due(()) => self.begin(false, Some(retry.delay)),
+        }
+    }
+
+    /// Reloads once two checks in a row read the same new contents; else waits with `waiting`.
+    fn checked(
+        &mut self,
+        pending: Option<&Watched>,
+        seen: Option<Watched>,
+        waiting: impl FnOnce(Option<Watched>) -> State,
+    ) -> State {
+        let Some(seen) = seen else {
+            return waiting(None);
+        };
+        if pending != Some(&seen) {
+            return waiting(Some(seen));
+        }
+        self.see(seen);
+        self.begin(false, None)
+    }
+
+    /// Reloads after a storage change; else stops waiting for the storage and stays `waiting`.
+    fn storage(&mut self, changed: Option<bool>, waiting: State) -> State {
+        if changed == Some(true) {
+            return self.begin(true, None);
+        }
+        self.drop_storage();
+        waiting
+    }
+
+    /// Reports how a reload ended, then retries a transient refusal.
+    fn reloaded(&mut self, reloaded: &Result<Reloaded, Refused>, backoff: Option<Duration>) -> State {
+        let retry = reloaded
+            .as_ref()
+            .is_err_and(Refused::transient)
+            .then(|| Retry::after(backoff));
+        self.conclude(reloaded, retry.as_ref().map(Retry::wait));
+        retry.map_or(State::Running { pending: None }, |retry| State::Retrying {
+            retry,
+            pending: None,
+        })
     }
 
     /// The watched files' contents as last read.
@@ -256,9 +358,10 @@ impl Reloader {
         self.start.storage = None;
     }
 
-    /// Notes a reload starting; `fetch`: from a storage change.
-    fn begin(&mut self, fetch: bool) {
-        self.unsettled |= fetch;
+    /// Starts a reload; `fetch`: from a storage change. `backoff`: the one that led here.
+    fn begin(&mut self, fetch: bool, backoff: Option<Duration>) -> State {
+        self.health.unsettled |= fetch;
+        State::Reloading { fetch, backoff }
     }
 
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
@@ -307,12 +410,12 @@ impl Reloader {
 
     /// Tells the extensions, and the storage until its last load applies.
     fn report(&mut self, outcome: ReloadOutcome) {
-        if self.unsettled
+        if self.health.unsettled
             && let Some(storage) = &self.start.storage
         {
             storage.settled(&outcome);
         }
-        self.unsettled &= !matches!(outcome, ReloadOutcome::Applied { .. });
+        self.health.unsettled &= !matches!(outcome, ReloadOutcome::Applied { .. });
         self.start.reloads.send_replace(Some(outcome));
     }
 
@@ -322,11 +425,11 @@ impl Reloader {
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
     async fn reload(&mut self, fetch: bool) -> Result<Reloaded, Refused> {
-        if (fetch || self.stale)
+        if (fetch || self.health.stale)
             && let Some(storage) = &self.start.storage
         {
             let documents = storage.load().await;
-            self.stale = documents.is_err();
+            self.health.stale = documents.is_err();
             self.start.documents = documents.map_err(CheckError::Storage)?;
         }
         let checked = self.start.drafts.check(self.start.documents.clone()).await;
@@ -471,7 +574,7 @@ impl Reloader {
     /// The extension sections that differ from the running or are broken, sorted.
     fn changed(&self, sections: &Sections) -> Vec<String> {
         let changed = sections.changed(&self.start.sections);
-        let names: BTreeSet<String> = changed.into_iter().chain(self.broken.iter().cloned()).collect();
+        let names: BTreeSet<String> = changed.into_iter().chain(self.health.broken.iter().cloned()).collect();
         names.into_iter().collect()
     }
 
@@ -480,12 +583,12 @@ impl Reloader {
         for (extension, names, commit) in prepared {
             if catch_unwind(AssertUnwindSafe(commit)).is_err() {
                 warn!("{extension} panicked taking its config live");
-                self.broken.extend(names);
+                self.health.broken.extend(names);
                 continue;
             }
             for name in &names {
                 self.start.sections.replace(name, sections);
-                self.broken.remove(name);
+                self.health.broken.remove(name);
             }
             reloaded.reconfigured.extend(names);
         }
@@ -615,7 +718,7 @@ async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> R
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Retry {
     at: Instant,
     /// Backoff before jitter.
@@ -623,9 +726,9 @@ struct Retry {
 }
 
 impl Retry {
-    /// The attempt after `previous`.
-    fn after(previous: Option<Self>) -> Self {
-        let delay = previous.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
+    /// The attempt after one with backoff `previous`.
+    fn after(previous: Option<Duration>) -> Self {
+        let delay = previous.map_or(INTERVAL, |previous| (previous * 2).min(RETRY_MAX));
         Self {
             at: Instant::now() + jittered(delay),
             delay,
@@ -636,6 +739,13 @@ impl Retry {
     fn wait(&self) -> Duration {
         self.at.saturating_duration_since(Instant::now())
     }
+}
+
+/// Ticks each [`INTERVAL`], the first at once; a late tick delays the ones after it.
+fn ticks() -> Interval {
+    let mut ticks = tokio::time::interval(INTERVAL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    ticks
 }
 
 /// `delay` plus up to a quarter more, so instances refused together do not retry together.
@@ -792,12 +902,14 @@ mod tests {
     use serde_json::Value;
     use tempfile::TempDir;
     use tokio::sync::watch;
+    use tokio::time::Interval;
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
     use super::{
-        INTERVAL, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, Watched, connection, fingerprint,
+        INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched, connection,
+        fingerprint,
     };
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
@@ -855,9 +967,8 @@ mod tests {
         }
 
         async fn reload(&mut self, yaml: &str) -> Result<Reloaded, Refused> {
-            std::fs::write(self.dir.path().join("dbmcp.yaml"), yaml).expect("write config");
-            if let Some(seen) = self.reloader.start.watched.changed() {
-                self.reloader.start.watched = seen;
+            if let Some(seen) = edit(&self.dir, &self.reloader, yaml) {
+                self.reloader.see(seen);
             }
             self.reloader.reload(false).await
         }
@@ -1728,30 +1839,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_file_still_being_written_is_not_reloaded() {
-        let full = sqlite(&["sales", "crm", "hr"]);
-        let Fixture { dir, server, reloader } = Fixture::start(&full).await;
-        let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
-        tick(INTERVAL / 2).await;
-
-        let path = dir.path().join("dbmcp.yaml");
-        std::fs::write(&path, sqlite(&["sales", "crm"])).expect("write the first part");
-        tick(INTERVAL).await;
-        assert!(
-            tools(&server).await.contains(&"hr_read".to_owned()),
-            "a tick between two writes applies nothing"
-        );
-
-        std::fs::write(&path, &full).expect("write the rest");
-        for _ in 0..2 {
-            tick(INTERVAL).await;
-        }
-        assert!(tools(&server).await.contains(&"hr_read".to_owned()));
-        stop.cancel();
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_storage_change_reloads_with_its_documents() {
         let Fixture {
             dir: _dir,
@@ -1771,38 +1858,6 @@ mod tests {
             }
         }
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
-        stop.cancel();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_storage_change_waits_for_a_file_still_being_written() {
-        let full = sqlite(&["sales", "crm", "hr"]);
-        let Fixture {
-            dir,
-            server,
-            mut reloader,
-        } = Fixture::start(&full).await;
-        let documents = watch::Sender::new(Vec::new());
-        reloader.start.storage = Some(Box::new(documents.subscribe()));
-        let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
-        tick(INTERVAL / 2).await;
-
-        let path = dir.path().join("dbmcp.yaml");
-        std::fs::write(&path, sqlite(&["sales", "crm"])).expect("write the first part");
-        tick(INTERVAL).await;
-        documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
-        tick(INTERVAL / 4).await;
-        assert!(
-            tools(&server).await.contains(&"hr_read".to_owned()),
-            "a storage change between two writes applies nothing"
-        );
-
-        std::fs::write(&path, &full).expect("write the rest");
-        for _ in 0..3 {
-            tick(INTERVAL).await;
-        }
-        assert!(tools(&server).await.contains(&"hr_read".to_owned()));
         stop.cancel();
     }
 
@@ -1884,80 +1939,6 @@ mod tests {
         stop.cancel();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_file_edit_also_runs_the_storage_load_still_to_retry() {
-        let Fixture {
-            dir,
-            server,
-            mut reloader,
-        } = Fixture::start(&sqlite(&["sales"])).await;
-        let stored = watch::Sender::new(Some(Vec::new()));
-        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
-        let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
-
-        stored.send_replace(None);
-        // Failed loads at about 0, 2, 6, 14 and 30 s; the next waits 32 s more.
-        tick(INTERVAL * 16).await;
-        stored.send_if_modified(|stored| {
-            *stored = Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
-            false
-        });
-        let edited = format!("# edited\n{}", sqlite(&["sales"]));
-        std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
-        for _ in 0..3 {
-            tick(INTERVAL).await;
-        }
-
-        assert!(
-            tools(&server).await.contains(&"crm_read".to_owned()),
-            "the edit's reload loaded the storage"
-        );
-        stop.cancel();
-    }
-
-    #[derive(Debug)]
-    struct Counted {
-        documents: watch::Receiver<Vec<Document>>,
-        loads: Arc<AtomicUsize>,
-    }
-
-    impl Storage for Counted {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            self.loads.fetch_add(1, Ordering::Relaxed);
-            let documents = self.documents.borrow().clone();
-            Box::pin(async move { Ok(documents) })
-        }
-
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(async move { self.documents.changed().await.is_ok() })
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_broken_document_is_not_retried_until_the_next_change() {
-        let Fixture {
-            dir: _dir,
-            server,
-            mut reloader,
-        } = Fixture::start(&sqlite(&["sales"])).await;
-        let documents = watch::Sender::new(Vec::new());
-        let loads = Arc::new(AtomicUsize::new(0));
-        reloader.start.storage = Some(Box::new(Counted {
-            documents: documents.subscribe(),
-            loads: Arc::clone(&loads),
-        }));
-        let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
-
-        documents.send_replace(vec![Document::new("settings", "sources: [")]);
-        tick(INTERVAL * 5).await;
-
-        assert_eq!(loads.load(Ordering::Relaxed), 1, "loaded once");
-        assert_eq!(tools(&server).await, ["explain", "objects", "read"]);
-        stop.cancel();
-    }
-
     /// Storage that never changes, counting its `changed` calls.
     #[derive(Debug, Default)]
     struct Pending(Arc<AtomicUsize>);
@@ -1973,24 +1954,283 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_file_check_calls_the_storage_change_again() {
+    /// Writes `yaml` to the config file and returns what a check reads.
+    fn edit(dir: &TempDir, reloader: &Reloader, yaml: &str) -> Option<Watched> {
+        std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
+        reloader.watched().changed()
+    }
+
+    #[tokio::test]
+    async fn a_first_check_of_new_contents_waits_for_a_second() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+
+        let state = reloader.running(None, Input::Checked(Some(seen.clone())));
+
+        assert_eq!(state, State::Running { pending: Some(seen) });
+    }
+
+    #[tokio::test]
+    async fn a_second_check_reading_the_same_contents_reloads_them() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+
+        let state = reloader.running(Some(seen.clone()), Input::Checked(Some(seen.clone())));
+
+        assert_eq!(
+            state,
+            State::Reloading {
+                fetch: false,
+                backoff: None
+            }
+        );
+        assert_eq!(reloader.watched(), seen, "taken as read");
+    }
+
+    #[tokio::test]
+    async fn a_second_check_reading_other_contents_waits_again() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let first = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+        let second = edit(&dir, &reloader, &sqlite(&["sales", "crm", "hr"])).expect("new contents");
+
+        let state = reloader.running(Some(first), Input::Checked(Some(second.clone())));
+
+        assert_eq!(state, State::Running { pending: Some(second) });
+    }
+
+    #[tokio::test]
+    async fn contents_written_back_drop_the_pending_change() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+
+        let state = reloader.running(Some(seen), Input::Checked(None));
+
+        assert_eq!(state, State::Running { pending: None });
+    }
+
+    #[tokio::test]
+    async fn a_storage_change_reloads_after_loading_the_storage() {
         let Fixture {
             dir: _dir,
-            server: _server,
             mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+
+        let state = reloader.running(None, Input::Storage(Some(true)));
+
+        assert_eq!(
+            state,
+            State::Reloading {
+                fetch: true,
+                backoff: None
+            }
+        );
+        assert!(reloader.health.unsettled, "reported to the storage until it applies");
+    }
+
+    #[tokio::test]
+    async fn a_storage_that_never_changes_again_is_no_longer_awaited() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        reloader.start.storage = Some(Box::new(Pending::default()));
+
+        let state = reloader.running(None, Input::Storage(Some(false)));
+
+        assert_eq!(state, State::Running { pending: None });
+        assert!(!reloader.has_storage());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_due_retry_reloads_with_its_backoff() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let retry = Retry::after(None);
+
+        let state = reloader.retrying(retry, None, Input::Due(()));
+
+        assert_eq!(
+            state,
+            State::Reloading {
+                fetch: false,
+                backoff: Some(retry.delay)
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_change_while_retrying_drops_the_backoff() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+        let retry = Retry::after(None);
+
+        let edited = reloader.retrying(retry, Some(seen.clone()), Input::Checked(Some(seen)));
+        let stored = reloader.retrying(retry, None, Input::Storage(Some(true)));
+
+        assert_eq!(
+            edited,
+            State::Reloading {
+                fetch: false,
+                backoff: None
+            }
+        );
+        assert_eq!(
+            stored,
+            State::Reloading {
+                fetch: true,
+                backoff: None
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unconfirmed_change_while_retrying_keeps_the_retry() {
+        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
+        let retry = Retry::after(None);
+
+        let state = reloader.retrying(retry, None, Input::Checked(Some(seen.clone())));
+
+        assert_eq!(
+            state,
+            State::Retrying {
+                retry,
+                pending: Some(seen)
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transient_refusal_retries_with_a_doubled_backoff() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let refused = Err(Refused::Check(CheckError::Storage("store unreachable".to_owned())));
+
+        let State::Retrying { retry, pending: None } = reloader.reloaded(&refused, None) else {
+            panic!("a transient refusal is retried");
+        };
+        let State::Retrying { retry: next, .. } = reloader.reloaded(&refused, Some(retry.delay)) else {
+            panic!("a transient refusal is retried again");
+        };
+
+        assert_eq!((retry.delay, next.delay), (INTERVAL, INTERVAL * 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lasting_refusal_or_an_applied_reload_waits_for_the_next_change() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let backoff = Some(INTERVAL);
+
+        let refused = reloader.reloaded(&Err(Refused::Restart(ids(&["log_level"]))), backoff);
+        let applied = reloader.reloaded(&Ok(Reloaded::default()), backoff);
+
+        assert_eq!(refused, State::Running { pending: None });
+        assert_eq!(applied, State::Running { pending: None });
+    }
+
+    /// An interval whose first tick, which completes at once, is taken.
+    async fn ticked() -> Interval {
+        let mut ticks = super::ticks();
+        ticks.tick().await;
+        ticks
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_change_holds_back_a_due_retry() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
+
+        tokio::select! {
+            input = reloader.wait(&stop, &mut ticks, true, std::future::ready(())) => {
+                panic!("the retry waits for the pending change, got {input:?}");
+            }
+            () = tokio::time::sleep(INTERVAL / 2) => {}
+        }
+        let input = reloader.wait(&stop, &mut ticks, false, std::future::ready(())).await;
+
+        assert!(matches!(input, Some(Input::Due(()))), "{input:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_change_holds_back_a_storage_change() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let documents = watch::Sender::new(Vec::new());
+        reloader.start.storage = Some(Box::new(documents.subscribe()));
+        documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
+        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
+
+        tokio::select! {
+            input = reloader.wait(&stop, &mut ticks, true, std::future::pending::<()>()) => {
+                panic!("the storage waits for the pending change, got {input:?}");
+            }
+            () = tokio::time::sleep(INTERVAL / 2) => {}
+        }
+        let input = reloader
+            .wait(&stop, &mut ticks, false, std::future::pending::<()>())
+            .await;
+
+        assert!(matches!(input, Some(Input::Storage(Some(true)))), "{input:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_wait_asks_the_storage_again() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let storage = Pending::default();
         let calls = Arc::clone(&storage.0);
         reloader.start.storage = Some(Box::new(storage));
-        let stop = CancellationToken::new();
-        tokio::spawn(reloader.watch(stop.clone()));
+        let (stop, mut ticks) = (CancellationToken::new(), ticked().await);
 
-        tick(INTERVAL * 3).await;
+        for _ in 0..2 {
+            let input = reloader
+                .wait(&stop, &mut ticks, false, std::future::pending::<()>())
+                .await;
+            assert!(matches!(input, Some(Input::Checked(None))), "{input:?}");
+        }
 
-        let calls = calls.load(Ordering::Relaxed);
-        assert!(calls >= 2, "called again after each check, got {calls}");
-        stop.cancel();
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_reload_after_a_failed_storage_load_loads_it_again() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(None);
+        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        let refused = reloader.reload(true).await;
+        assert!(matches!(refused, Err(Refused::Check(CheckError::Storage(_)))));
+
+        stored.send_replace(Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]));
+        reloader.reload(false).await.expect("the storage loads");
+
+        assert!(!reloader.health.stale);
+        assert!(tools(&server).await.contains(&"crm_read".to_owned()));
     }
 
     #[derive(Debug)]
@@ -2247,7 +2487,7 @@ mod tests {
         (0..attempts)
             .map(|_| {
                 let next = Retry::after(retry);
-                retry = Some(next);
+                retry = Some(next.delay);
                 next.wait()
             })
             .collect()
