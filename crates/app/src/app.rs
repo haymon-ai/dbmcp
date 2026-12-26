@@ -514,7 +514,6 @@ mod tests {
             .map(|(start, _)| start)
     }
 
-    /// Runs the two start steps, as `App::start` does before it serves.
     async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
         let init = app.load(options).await?;
         app.initialise(init).await
