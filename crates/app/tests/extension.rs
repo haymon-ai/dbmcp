@@ -41,7 +41,7 @@ fn build() -> ExitCode {
         .homepage("https://downstream.example")
         .storage(store)
         .extension(console)
-        // Last, so its check wraps the console's routes and finds the console's trail.
+        // Last, so it wraps the console's routes and can require its trail.
         .extension(Auth::default())
         .run()
 }
@@ -110,7 +110,6 @@ struct Auth(Option<Arc<Check>>);
 #[derive(Debug)]
 struct Check {
     section: AuthSection,
-    /// Records each refused request.
     trail: Arc<Trail>,
 }
 
@@ -191,8 +190,7 @@ impl Extension for Console {
             return Err("console: needs the http transport".to_owned());
         }
         self.running = Some(Arc::new(init));
-        hub.provide(Arc::clone(&self.trail))?;
-        Ok(())
+        hub.provide(Arc::clone(&self.trail))
     }
 
     fn observer(&self) -> Option<Arc<dyn CallObserver>> {
@@ -391,7 +389,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(server.send("GET /console", None, "").0, 401);
     assert_eq!(server.send("GET /metrics", None, ""), (200, "up 1".to_owned()));
 
-    // The stored source serves, and the trail both extensions share names the caller.
+    // The stored source serves, and the trail names the caller.
     server.assert_reads("read");
     assert_eq!(
         server.console(),

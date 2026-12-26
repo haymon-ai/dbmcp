@@ -36,10 +36,9 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
     /// Called once the config is loaded, one extension at a time in plug-in order.
     ///
-    /// Write it as `async fn init`. `hub` holds what earlier extensions
-    /// provided. The start waits for it without a time limit, so bound any
-    /// network call. After a [`Hub::require`] fails the start, later extensions
-    /// may still be initialised, only to name the one that provides the type.
+    /// Write it as `async fn init`. It has no time limit, so bound any network
+    /// call. After a failed [`Hub::require`], later extensions may still run,
+    /// only to name the provider.
     ///
     /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
     ///
@@ -72,9 +71,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
-    /// the last extension plugged in is outermost. An extension that wraps
-    /// another's routes is therefore plugged in after it, and can require from
-    /// it through the [`Hub`] but not provide to it.
+    /// the last extension plugged in is outermost, so it can [`Hub::require`]
+    /// from those it wraps, not provide to them.
     ///
     /// Added routes and a fallback skip the bearer check but get the
     /// `Host`/`Origin` check (DNS rebinding protection) before any extension

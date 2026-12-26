@@ -1,14 +1,13 @@
 //! [`App`] and its entry points.
 
-use std::future::poll_fn;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::task::Poll;
 use std::time::Duration;
 
 use dbmcp_config::{LoadOptions, load_with};
 use dbmcp_types::LogLevel;
+use futures_util::FutureExt as _;
 use tokio::sync::watch;
 use tracing::warn;
 
@@ -21,7 +20,7 @@ use crate::reload::{Start, Watched};
 use crate::storage::Storage;
 use crate::{lifecycle, logging};
 
-/// How long a start that already failed may look for the provider of a missing type.
+/// Time limit on looking for a missing type's provider.
 const PROVIDER_SEARCH: Duration = Duration::from_secs(5);
 
 /// One dbmcp process, named by the binary's Cargo metadata.
@@ -210,21 +209,16 @@ impl App {
         while let Some(extension) = extensions.next() {
             let ended = extension.init(live.subscribe(), reloads.subscribe(), &mut hub).await;
             let Err(reason) = ended else { continue };
-            let missed = hub.missed(&reason);
             let mut problems = vec![reason];
-            if let Some(missed) = missed {
-                // What an extension provides is known only once it ran, so run the
-                // later ones, whatever their result, to name the missing type's provider.
+            if let Some(missed) = hub.missed(&problems[0]) {
+                // Only running an extension tells what it provides, so run the
+                // later ones to name the provider.
                 let search = async {
                     for later in extensions {
-                        let mut init = later.init(live.subscribe(), reloads.subscribe(), &mut hub);
-                        // The start has failed already: a panic here must not replace its reason.
-                        poll_fn(|cx| {
-                            catch_unwind(AssertUnwindSafe(|| init.as_mut().poll(cx).map(drop)))
-                                .unwrap_or(Poll::Ready(()))
-                        })
-                        .await;
-                        drop(init);
+                        // A panic must not replace the reason the start failed.
+                        let _ = AssertUnwindSafe(later.init(live.subscribe(), reloads.subscribe(), &mut hub))
+                            .catch_unwind()
+                            .await;
                         if let Some(provider) = hub.provider(missed) {
                             return Some(provider);
                         }
@@ -541,11 +535,9 @@ mod tests {
         );
     }
 
-    /// What [`Issuer`] provides.
     #[derive(Clone, Debug, PartialEq)]
     struct Badge(u8);
 
-    /// Provides a [`Badge`] it has to wait for.
     #[derive(Debug)]
     struct Issuer;
 
@@ -558,7 +550,6 @@ mod tests {
         }
     }
 
-    /// Provides a [`Badge`] too.
     #[derive(Debug)]
     struct Forger;
 
@@ -570,7 +561,6 @@ mod tests {
         }
     }
 
-    /// Requires a [`Badge`] and keeps it.
     #[derive(Debug, Default)]
     struct Gate(Arc<Mutex<Option<Badge>>>);
 
@@ -595,12 +585,25 @@ mod tests {
         assert_eq!(*kept.lock().expect("lock"), Some(Badge(7)));
     }
 
+    #[derive(Debug)]
+    struct Faulty;
+
+    impl Extension for Faulty {
+        type Config = ();
+
+        async fn init(&mut self, _: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
+            tokio::task::yield_now().await;
+            panic!("faulty");
+        }
+    }
+
     #[test]
     fn a_requirement_provided_later_fails_the_start_naming_both_extensions() {
         let seen = Arc::default();
         let mut app = app()
             .extension(Gate::default())
             .extension(Refuser)
+            .extension(Faulty)
             .extension(Issuer)
             .extension(Witness("last", Arc::clone(&seen)));
 
@@ -615,33 +618,6 @@ mod tests {
         assert!(
             seen.lock().expect("lock").is_empty(),
             "the search stops at the provider"
-        );
-    }
-
-    /// Panics in `init`.
-    #[derive(Debug)]
-    struct Faulty;
-
-    impl Extension for Faulty {
-        type Config = ();
-
-        async fn init(&mut self, _: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
-            tokio::task::yield_now().await;
-            panic!("faulty");
-        }
-    }
-
-    #[test]
-    fn a_panic_in_the_provider_search_keeps_the_missing_requirement() {
-        let mut app = app().extension(Gate::default()).extension(Faulty).extension(Issuer);
-
-        let error = prepare(&mut app, "").expect_err("refused");
-
-        assert_eq!(
-            error.to_string(),
-            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`, \
-             which no extension plugged in before it provides; \
-             plug in `dbmcp_app::app::tests::Issuer` before it"
         );
     }
 
@@ -671,7 +647,6 @@ mod tests {
         );
     }
 
-    /// Never finishes its `init`.
     #[derive(Debug)]
     struct Stuck;
 

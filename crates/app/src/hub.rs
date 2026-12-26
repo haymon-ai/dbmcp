@@ -5,16 +5,15 @@ use std::collections::HashMap;
 
 /// Values the extensions share at start, one per type.
 ///
-/// [`Extension::init`](crate::Extension::init) gets it, in plug-in order: a type
-/// is there once an extension plugged in earlier provided it. Share state behind
-/// an `Arc`; a type of its own keeps two extensions from providing the same one.
+/// Share state behind an `Arc`, in a type of its own: two extensions cannot
+/// provide the same type.
 #[derive(Debug, Default)]
 pub struct Hub {
     provided: HashMap<TypeId, Provided>,
     /// The type name of the extension initialising now.
     extension: &'static str,
-    /// Its last [`Hub::require`] that failed.
-    missed: Option<Missed>,
+    /// The type and reason of its last failed [`Hub::require`].
+    missed: Option<(TypeId, String)>,
 }
 
 #[derive(Debug)]
@@ -23,21 +22,15 @@ struct Provided {
     value: Box<dyn Any + Send + Sync>,
 }
 
-#[derive(Debug)]
-struct Missed {
-    id: TypeId,
-    reason: String,
-}
-
 impl Hub {
     /// Hands `value` to the extensions plugged in after this one.
     ///
     /// # Errors
     ///
-    /// A value-free reason if the type is provided already; it names both extensions.
+    /// A value-free reason naming both extensions if the type is provided already.
     pub fn provide<T: Clone + Send + Sync + 'static>(&mut self, value: T) -> Result<(), String> {
         let id = TypeId::of::<T>();
-        if let Some(Provided { by, .. }) = self.provided.get(&id) {
+        if let Some(by) = self.provider(id) {
             return Err(format!(
                 "`{}` provides `{}`, which `{by}` already provides",
                 self.extension,
@@ -56,8 +49,8 @@ impl Hub {
     ///
     /// # Errors
     ///
-    /// A value-free reason if none did. Return it from `init` to fail the start,
-    /// which then also names a later extension that provides the type.
+    /// A value-free reason if none did. Return it from `init`: the failed start
+    /// then names a later provider, if any.
     pub fn require<T: Clone + Send + Sync + 'static>(&mut self) -> Result<T, String> {
         let id = TypeId::of::<T>();
         if let Some(value) = self
@@ -72,10 +65,7 @@ impl Hub {
             self.extension,
             type_name::<T>()
         );
-        self.missed = Some(Missed {
-            id,
-            reason: reason.clone(),
-        });
+        self.missed = Some((id, reason.clone()));
         Err(reason)
     }
 
@@ -89,8 +79,8 @@ impl Hub {
     pub(crate) fn missed(&self, refusal: &str) -> Option<TypeId> {
         self.missed
             .as_ref()
-            .filter(|missed| refusal.contains(&missed.reason))
-            .map(|missed| missed.id)
+            .filter(|(_, reason)| refusal.contains(reason))
+            .map(|(id, _)| *id)
     }
 
     /// The type name of the extension that provided `id`.
