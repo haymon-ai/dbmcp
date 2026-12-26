@@ -54,6 +54,9 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
     /// Sees every routed tool call and handshake after the app's metrics, in
     /// plug-in order. Read once, after `init`; a panic in it is contained.
+    ///
+    /// Its [`CallObserver::before`] is asked in the same order until one
+    /// refuses the call; a panic there refuses the call too.
     fn observer(&self) -> Option<Arc<dyn CallObserver>> {
         None
     }

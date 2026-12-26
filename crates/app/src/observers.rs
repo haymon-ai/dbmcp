@@ -2,15 +2,17 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::task::Poll;
 
-use dbmcp_mcp::{CallObserver, CallRecord};
+use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Refusal};
 use tracing::warn;
 
 use crate::extension::Plugged;
 use crate::metrics::Metrics;
 
 /// Tells the app's [`Metrics`], then each extension's observer in plug-in
-/// order, about every call and handshake.
+/// order, about every call and handshake; asks each before every call until
+/// one refuses it.
 pub(crate) struct Observers(Box<[(&'static str, Arc<dyn CallObserver>)]>);
 
 impl Observers {
@@ -32,7 +34,42 @@ impl Observers {
     }
 }
 
+/// Refuses a call whose `before` stage panicked; as dbmcp answers a panic.
+const PANICKED: Refusal = Refusal::new("internal error");
+
+/// Awaits `observer`'s `before` stage; a panic refuses the call with [`PANICKED`].
+///
+/// The payload may quote values, so it is dropped unread.
+async fn guarded(name: &str, observer: &dyn CallObserver, call: &Call<'_>) -> Result<(), Refusal> {
+    let caught = match catch_unwind(AssertUnwindSafe(|| observer.before(call))) {
+        Ok(mut before) => {
+            std::future::poll_fn(
+                |context| match catch_unwind(AssertUnwindSafe(|| before.as_mut().poll(context))) {
+                    Ok(Poll::Ready(passed)) => Poll::Ready(Some(passed)),
+                    Ok(Poll::Pending) => Poll::Pending,
+                    Err(_) => Poll::Ready(None),
+                },
+            )
+            .await
+        }
+        Err(_) => None,
+    };
+    caught.unwrap_or_else(|| {
+        warn!("the call observer of {name} panicked before a call");
+        Err(PANICKED)
+    })
+}
+
 impl CallObserver for Observers {
+    fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
+        Box::pin(async move {
+            for (name, observer) in &*self.0 {
+                guarded(name, &**observer, call).await?;
+            }
+            Ok(())
+        })
+    }
+
     fn on_call(&self, record: &CallRecord<'_>) {
         self.each(|observer| observer.on_call(record));
     }
@@ -46,7 +83,7 @@ impl CallObserver for Observers {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use dbmcp_mcp::{CallObserver, CallRecord};
+    use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Refusal};
 
     use super::Observers;
     use crate::Extension;
@@ -94,6 +131,76 @@ mod tests {
 
     impl Extension for Silent {
         type Config = ();
+    }
+
+    /// What a [`Gate`]'s `before` does once it noted its name.
+    #[derive(Debug, Clone, Copy)]
+    enum Act {
+        Pass,
+        Refuse,
+        Panic,
+    }
+
+    /// Observer whose `before` notes its name, then acts.
+    #[derive(Debug)]
+    struct Gate(&'static str, Act, Seen);
+
+    impl CallObserver for Gate {
+        fn before<'a>(&'a self, _: &'a Call<'a>) -> Before<'a> {
+            Box::pin(async move {
+                self.2.lock().expect("seen lock").push(self.0);
+                match self.1 {
+                    Act::Pass => Ok(()),
+                    Act::Refuse => Err(Refusal::new("refused by the gate")),
+                    Act::Panic => panic!("the gate broke"),
+                }
+            })
+        }
+
+        fn on_call(&self, _: &CallRecord<'_>) {}
+    }
+
+    impl Extension for Gate {
+        type Config = ();
+
+        fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+            Some(Arc::new(Self(self.0, self.1, Arc::clone(&self.2))))
+        }
+    }
+
+    async fn before(gates: &[(&'static str, Act)]) -> (Result<(), Refusal>, Vec<&'static str>) {
+        let seen = Seen::default();
+        let plugged: Vec<_> = gates
+            .iter()
+            .map(|&(name, act)| plug(Gate(name, act, Arc::clone(&seen))))
+            .collect();
+        let observers = Observers::new(Metrics::new([]), &plugged);
+        let caller = axum::http::Extensions::new();
+
+        let passed = observers.before(&Call::new("default", "read", &caller)).await;
+
+        let seen = seen.lock().expect("seen lock").clone();
+        (passed, seen)
+    }
+
+    #[tokio::test]
+    async fn before_asks_each_extension_in_plug_in_order_until_one_refuses() {
+        assert_eq!(
+            before(&[("first", Act::Pass), ("second", Act::Pass)]).await,
+            (Ok(()), vec!["first", "second"])
+        );
+        assert_eq!(
+            before(&[("first", Act::Pass), ("second", Act::Refuse), ("third", Act::Pass)]).await,
+            (Err(Refusal::new("refused by the gate")), vec!["first", "second"])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_before_refuses_the_call_and_asks_no_later_extension() {
+        let (passed, seen) = before(&[("first", Act::Panic), ("second", Act::Pass)]).await;
+
+        assert_eq!(passed, Err(Refusal::new("internal error")));
+        assert_eq!(seen, ["first"]);
     }
 
     #[test]

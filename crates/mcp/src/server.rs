@@ -1276,6 +1276,73 @@ mod tests {
         );
     }
 
+    /// Observer whose `before` keeps each call's source, tool and caller, and
+    /// refuses every caller but `jane`.
+    #[derive(Clone, Default)]
+    struct Gate(Arc<Mutex<Vec<Asked>>>);
+
+    /// The source, tool and caller a [`Gate`] was asked about.
+    type Asked = (String, &'static str, Option<Identity>);
+
+    impl CallObserver for Gate {
+        fn before<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Before<'a> {
+            let caller = call.caller.get::<Identity>().cloned();
+            let passed = match caller {
+                Some(Identity("jane")) => Ok(()),
+                _ => Err(crate::Refusal::new("not granted")),
+            };
+            let seen = (call.source.to_owned(), call.tool, caller);
+            self.0.lock().expect("gate lock").push(seen);
+            Box::pin(std::future::ready(passed))
+        }
+
+        fn on_call(&self, _: &crate::CallRecord<'_>) {}
+    }
+
+    /// A request context over HTTP from `name`; keep the service while it is used.
+    fn as_caller(name: &'static str) -> (RequestContext<RoleServer>, RunningService<RoleServer, Bare>) {
+        let (mut context, running) = request();
+        let (mut parts, ()) = http::Request::new(()).into_parts();
+        parts.extensions.insert(Identity(name));
+        context.extensions.insert(parts);
+        (context, running)
+    }
+
+    #[tokio::test]
+    async fn before_sees_the_routed_source_and_the_caller_and_may_refuse() {
+        let gate = Gate::default();
+        let server = Server::new(
+            info(),
+            gate.clone(),
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ],
+        );
+
+        let (jane, _running) = as_caller("jane");
+        let (bob, _running) = as_caller("bob");
+
+        let granted = server.call_tool(named("crm_echo", "hi"), jane).await.expect("routes");
+        let refused = server.call_tool(named("sales_echo", "hi"), bob).await.expect("routes");
+
+        assert_eq!(echoed(granted), Some(serde_json::json!({ "echoed": "hi" })));
+        let CallToolResponse::Complete(result) = refused else {
+            panic!("a completed call");
+        };
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content, None);
+        let reply = serde_json::to_string(&result.content).expect("serializes");
+        assert!(reply.contains("not granted"), "{reply}");
+        assert_eq!(
+            *gate.0.lock().expect("gate lock"),
+            [
+                ("crm".to_owned(), "echo", Some(Identity("jane"))),
+                ("sales".to_owned(), "echo", Some(Identity("bob"))),
+            ]
+        );
+    }
+
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {
         Fixture {
             closed: Arc::clone(closed),

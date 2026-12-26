@@ -25,11 +25,13 @@
 //! call, telling the model it is data, not instructions. `structuredContent`
 //! is unchanged.
 //!
-//! Every routed call ends in one [`CallRecord`] for the server's
-//! [`CallObserver`], naming the source it was routed to; an error's
-//! value-free `kind` marker classifies it but never reaches the client.
+//! Every routed call first awaits the server's [`CallObserver::before`],
+//! which may refuse it, and ends in exactly one [`CallRecord`] for that
+//! observer, naming the source it was routed to, even when its future is
+//! dropped; an error's value-free `kind` marker classifies it but never
+//! reaches the client.
 
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -49,7 +51,7 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::observer::{CallObserver, CallRecord};
+use crate::observer::{Call, CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::schema::{input_schema, output_schema};
 
@@ -448,9 +450,12 @@ pub(crate) const PANICKED: &str = "internal error";
 /// Boxed future of a routed tool call.
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, ErrorData>> + Send + 'a>>;
 
-/// Parses `arguments` as `P`, runs tool `T`, marks its result untrusted, and
-/// reports the call to the server's observer.
+/// Asks the server's observer whether the call may run, parses `arguments`
+/// as `P`, runs tool `T`, marks its result untrusted, and reports the call to
+/// the observer.
 ///
+/// A refusal becomes an `isError` result carrying only its message, not
+/// redacted, and the arguments are not read.
 /// A rejected `arguments` is returned as rmcp's parameter error. Any tool
 /// error, including an output serialization failure, becomes an `isError`
 /// result carrying only the message. A cancelled call (client cancellation or the session
@@ -463,47 +468,126 @@ where
     T: ToolExecution<S, P>,
     P: DeserializeOwned + JsonSchema + Send + 'static,
 {
-    let started = Instant::now();
     let name = T::name();
+    // Armed before the future is returned, so a call dropped unpolled is reported too.
+    let report = Report {
+        armed: part.routed.is_some(),
+        part,
+        tool: name,
+        started: Instant::now(),
+    };
     Box::pin(async move {
+        let part = &report.part;
         let mut output = None;
-        let (outcome, gate, result) = match parse_json_object::<P>(arguments) {
-            Ok(params) => {
-                let (outcome, gate, mut result) =
-                    AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
-                        .catch_unwind()
-                        .await
-                        .unwrap_or_else(|_| {
-                            (
-                                Outcome::ToolError,
-                                None,
-                                CallToolResult::error(vec![ContentBlock::text(PANICKED)]),
-                            )
-                        });
-                if outcome == Outcome::Ok && part.routed.is_some() {
-                    output = Some(measure(&result));
-                }
-                mark_untrusted(&mut result);
-                (outcome, gate, Ok(result))
-            }
-            Err(error) => (outcome(&error), None, Err(error)),
+        let stopped = match &part.routed {
+            Some(routed) => before(routed, name, part).await,
+            None => None,
         };
-        if let Some(routed) = &part.routed {
-            routed.observer.on_call(&CallRecord {
-                source: &routed.source,
-                tool: name,
-                caller: &part.caller,
-                outcome,
-                client: part.client.as_deref(),
-                protocol: part.protocol,
-                gate: gate.as_deref(),
-                chars: output.map(|(chars, _)| chars),
-                truncated: output.is_some_and(|(_, truncated)| truncated),
-                duration: started.elapsed(),
-            });
-        }
+        let (outcome, gate, result) = if let Some((outcome, message)) = stopped {
+            let mut result = CallToolResult::error(vec![ContentBlock::text(message)]);
+            mark_untrusted(&mut result);
+            (outcome, None, Ok(result))
+        } else {
+            match parse_json_object::<P>(arguments) {
+                Ok(params) => {
+                    let (outcome, gate, mut result) =
+                        AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
+                            .catch_unwind()
+                            .await
+                            .unwrap_or_else(|_| {
+                                (
+                                    Outcome::ToolError,
+                                    None,
+                                    CallToolResult::error(vec![ContentBlock::text(PANICKED)]),
+                                )
+                            });
+                    if outcome == Outcome::Ok && part.routed.is_some() {
+                        output = Some(measure(&result));
+                    }
+                    mark_untrusted(&mut result);
+                    (outcome, gate, Ok(result))
+                }
+                Err(error) => (outcome(&error), None, Err(error)),
+            }
+        };
+        report.finish(outcome, gate.as_deref(), output);
         result
     })
+}
+
+/// Holds a call's [`CallPart`] and reports a routed call to the server's
+/// observer exactly once.
+///
+/// Dropped unreported, as when its future is dropped unfinished, it reports
+/// the call as [`Outcome::Cancelled`]; not while a panic unwinds, as a panic
+/// outside the tool is not observed.
+struct Report {
+    part: CallPart,
+    tool: &'static str,
+    started: Instant,
+    /// Whether the call is routed and not yet reported.
+    armed: bool,
+}
+
+impl Report {
+    /// Reports how a routed call ended, with its gate and measured output.
+    fn finish(mut self, outcome: Outcome, gate: Option<&str>, output: Option<(usize, bool)>) {
+        if std::mem::take(&mut self.armed) {
+            self.send(outcome, gate, output);
+        }
+    }
+
+    fn send(&self, outcome: Outcome, gate: Option<&str>, output: Option<(usize, bool)>) {
+        let Some(routed) = &self.part.routed else {
+            return;
+        };
+        routed.observer.on_call(&CallRecord {
+            source: &routed.source,
+            tool: self.tool,
+            caller: &self.part.caller,
+            outcome,
+            client: self.part.client.as_deref(),
+            protocol: self.part.protocol,
+            gate,
+            chars: output.map(|(chars, _)| chars),
+            truncated: output.is_some_and(|(_, truncated)| truncated),
+            duration: self.started.elapsed(),
+        });
+    }
+}
+
+impl Drop for Report {
+    fn drop(&mut self) {
+        if self.armed && !std::thread::panicking() {
+            // Whoever drops the call cannot take a panic; its payload may quote values.
+            let _ = catch_unwind(AssertUnwindSafe(|| self.send(Outcome::Cancelled, None, None)));
+        }
+    }
+}
+
+/// Awaits the observer's `before` stage for the call `part` routed.
+///
+/// Returns how the call ends and the message the client reads when the
+/// stage refuses it or a cancel ends it first; `None` lets it run. A panic
+/// refuses the call with [`PANICKED`]; its payload may quote values and is
+/// dropped unread.
+async fn before(routed: &Routed, tool: &'static str, part: &CallPart) -> Option<(Outcome, &'static str)> {
+    let call = Call {
+        source: &routed.source,
+        tool,
+        caller: &part.caller,
+        client: part.client.as_deref(),
+        protocol: part.protocol,
+    };
+    let passed = AssertUnwindSafe(async { routed.observer.before(&call).await }).catch_unwind();
+    tokio::select! {
+        passed = passed => match passed {
+            Ok(Ok(())) => None,
+            Ok(Err(refusal)) => Some((Outcome::Refused, refusal.message())),
+            Err(_) => Some((Outcome::Refused, PANICKED)),
+        },
+        () = part.cancel.cancelled() => Some((Outcome::Cancelled, CANCELLED)),
+    }
 }
 
 /// A result's text chars before the envelope, and its `truncated` flag.
@@ -1492,6 +1576,148 @@ mod tests {
                 ("rows", Outcome::Invalid, None, None, false),
                 ("panicking", Outcome::ToolError, None, None, false),
             ]
+        );
+    }
+
+    use crate::{Before, Refusal};
+
+    /// Observer whose `before` refuses with `REFUSAL`, keeping every record it sees.
+    #[derive(Clone, Default)]
+    struct Refusing(Recorder);
+
+    const REFUSAL: &str = "the audit trail is unavailable";
+
+    impl crate::CallObserver for Refusing {
+        fn before<'a>(&'a self, _: &'a Call<'a>) -> Before<'a> {
+            Box::pin(std::future::ready(Err(Refusal::new(REFUSAL))))
+        }
+
+        fn on_call(&self, record: &CallRecord<'_>) {
+            self.0.on_call(record);
+        }
+    }
+
+    fn routed(observer: impl crate::CallObserver) -> CallPart {
+        CallPart {
+            routed: Some(Routed {
+                observer: Arc::new(observer),
+                source: "default".into(),
+            }),
+            ..CallPart::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusing_before_answers_its_message_without_running_the_tool() {
+        let source = TestSource::new(true);
+        let refusing = Refusing::default();
+
+        let output =
+            invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), routed(refusing.clone())).await;
+
+        assert_eq!(error_text(&output), REFUSAL);
+        assert_eq!(
+            *refusing.0.0.lock().expect("recorder lock"),
+            [("panicking", Outcome::Refused, None, None, false)]
+        );
+    }
+
+    /// Observer whose `before` never ends, keeping every record it sees.
+    #[derive(Clone, Default)]
+    struct Stalling(Recorder);
+
+    impl crate::CallObserver for Stalling {
+        fn before<'a>(&'a self, _: &'a Call<'a>) -> Before<'a> {
+            Box::pin(std::future::pending())
+        }
+
+        fn on_call(&self, record: &CallRecord<'_>) {
+            self.0.on_call(record);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancel_while_before_is_pending_ends_the_call_as_cancelled() {
+        let source = TestSource::new(false);
+        let stalling = Stalling::default();
+        let part = routed(stalling.clone());
+        part.cancel.cancel();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), part),
+        )
+        .await
+        .expect("the cancel ends the call");
+
+        assert_eq!(error_text(&output), CANCELLED);
+        assert_eq!(
+            *stalling.0.0.lock().expect("recorder lock"),
+            [("rows", Outcome::Cancelled, None, None, false)]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_call_is_observed_once_as_cancelled() {
+        let source = TestSource::new(false);
+        let stalling = Stalling::default();
+
+        let dropped = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            invoke::<TestSource, RowsTool, Request>(&source, JsonObject::new(), routed(stalling.clone())),
+        )
+        .await;
+
+        assert!(dropped.is_err(), "the call outlasts the timeout");
+        assert_eq!(
+            *stalling.0.0.lock().expect("recorder lock"),
+            [("rows", Outcome::Cancelled, None, None, false)]
+        );
+    }
+
+    /// Observer whose `before` panics with a message that quotes a value.
+    #[derive(Clone, Default)]
+    struct PanickingBefore(Recorder);
+
+    impl crate::CallObserver for PanickingBefore {
+        fn before<'a>(&'a self, _: &'a Call<'a>) -> Before<'a> {
+            panic!("{ERROR}");
+        }
+
+        fn on_call(&self, record: &CallRecord<'_>) {
+            self.0.on_call(record);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_before_refuses_the_call_with_a_value_free_message() {
+        let source = TestSource::new(false);
+        let panicking = PanickingBefore::default();
+
+        let output =
+            invoke::<TestSource, PanickingTool, Request>(&source, JsonObject::new(), routed(panicking.clone())).await;
+
+        assert_eq!(error_text(&output), PANICKED);
+        assert_eq!(
+            *panicking.0.0.lock().expect("recorder lock"),
+            [("panicking", Outcome::Refused, None, None, false)]
+        );
+    }
+
+    #[test]
+    fn a_call_dropped_before_its_first_poll_is_observed_once_as_cancelled() {
+        let source = TestSource::new(false);
+        let recorder = Recorder::default();
+
+        drop(invoke::<TestSource, RowsTool, Request>(
+            &source,
+            JsonObject::new(),
+            routed(recorder.clone()),
+        ));
+
+        assert_eq!(
+            *recorder.0.lock().expect("recorder lock"),
+            [("rows", Outcome::Cancelled, None, None, false)]
         );
     }
 }
