@@ -10,7 +10,6 @@ use opentelemetry::KeyValue;
 
 use crate::instruments::db_system;
 
-/// A sampled setting; its spelling is the `dbmcp.config.key` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Key {
     PrivacyMode,
@@ -27,7 +26,6 @@ enum Key {
 }
 
 impl Key {
-    /// Every key, each picked with equal chance where it applies.
     const ALL: [Self; 11] = [
         Self::PrivacyMode,
         Self::PrivacyRules,
@@ -323,7 +321,6 @@ mod tests {
         );
     }
 
-    /// `config` plus a writable `sqlite` source and a `postgresql` source over SSH.
     fn three_sources(mut config: Config) -> Config {
         let mut sqlite = config.sources[0].clone();
         sqlite.id = "files".to_owned();

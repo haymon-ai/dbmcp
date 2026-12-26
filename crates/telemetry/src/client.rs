@@ -25,10 +25,9 @@ const PROTOBUF: &str = "application/x-protobuf";
 
 const AGENT: &str = concat!("dbmcp/", env!("CARGO_PKG_VERSION"));
 
-/// Framing and hop-by-hop names the transport owns, beside [`CLIENT_HEADERS`].
+/// Framing and hop-by-hop names, dropped here so a request is never malformed.
 ///
-/// The loader rejects [`CLIENT_HEADERS`]; these are dropped here so a
-/// request is never malformed.
+/// The loader rejects [`CLIENT_HEADERS`], but not these.
 const TRANSPORT_HEADERS: [&str; 5] = ["transfer-encoding", "connection", "te", "expect", "upgrade"];
 
 /// Why a client could not be built; never carries a setting's value.
@@ -121,7 +120,6 @@ impl HttpClient for Client {
     }
 }
 
-/// Builds the agent; `default` keeps idle connections [`IDLE_AGE`], else ureq's default.
 fn agent(roots: RootCerts, proxy: Option<Proxy>, default: bool) -> ureq::Agent {
     let mut config = ureq::Agent::config_builder();
     if default {
@@ -158,7 +156,6 @@ fn failure(error: &ureq::Error) -> String {
     }
 }
 
-/// The `WebPKI` roots plus every certificate in the PEM text `pem`.
 fn roots_with(pem: &[u8]) -> Result<RootCerts, ClientError> {
     let extra: Vec<Certificate<'static>> = ureq::tls::parse_pem(pem)
         .filter_map(|item| match item {

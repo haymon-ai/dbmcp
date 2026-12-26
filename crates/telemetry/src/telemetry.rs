@@ -56,8 +56,6 @@ const WHAT: &str = "usage metrics (dbmcp version, OS and architecture, install c
 const DETAILS: &str = "https://dbmcp.haymon.ai/configuration/telemetry";
 
 /// Telemetry for this process: a running pipeline, or off with the reason.
-///
-/// [`start`] always returns one; off holds no pipeline.
 #[derive(Debug, Default)]
 #[must_use = "call `shutdown` on every exit path: a dropped running pipeline exports without the shutdown bound"]
 pub struct Telemetry {
@@ -124,10 +122,7 @@ pub fn start(config: &Config) -> Telemetry {
     }
 }
 
-/// Builds `provider`'s instruments and spawns its early-export driver, if in a runtime.
-///
-/// Early-export windows grow up to `interval`. The instruments are not yet
-/// installed process-wide.
+/// The returned instruments are not yet installed process-wide.
 fn running(
     provider: SdkMeterProvider,
     notice: String,
@@ -158,16 +153,13 @@ fn off(reason: &str) -> Telemetry {
     }
 }
 
-/// The export period for one random `draw`: 75% to 125% of [`EXPORT_PERIOD`].
 fn jittered(draw: u64) -> Duration {
     const HALF_MS: u64 = EXPORT_PERIOD.as_secs() * 500;
     EXPORT_PERIOD * 3 / 4 + Duration::from_millis(draw % HALF_MS)
 }
 
-/// Builds `telemetry`'s pipeline, the notice line naming it, and its export period.
-///
-/// `proxy` routes `otlp` requests. The error is a value-free reason for the
-/// notice line.
+/// Returns the provider, its notice line and its export period, or a
+/// value-free reason for the notice line.
 pub(crate) fn provider(
     telemetry: &telemetry::Config,
     proxy: Option<Proxy>,
@@ -205,10 +197,8 @@ fn log_notice() -> String {
     format!("telemetry: log mode, printing {WHAT} to stderr instead of sending; nothing leaves this machine")
 }
 
-/// Builds a meter provider exporting through `client` every `interval`.
-///
 /// Sets endpoint, protocol (protobuf), timeout, and delta temporality in
-/// code, not from `OTEL_*`; one periodic reader. The exporter still merges
+/// code, not from `OTEL_*`. The exporter still merges
 /// `OTEL_*` headers into each request, so `client` must not forward request
 /// headers.
 pub(crate) fn meter_provider<C: HttpClient + 'static>(
@@ -307,7 +297,6 @@ mod tests {
         provider
     }
 
-    /// Exports once from a child process, as set by [`run_child`].
     #[test]
     #[ignore = "run in a child process by the env tests"]
     fn child_exports_once() {
@@ -317,7 +306,6 @@ mod tests {
         export(&otlp(&url, &[]), Proxy::try_from_env());
     }
 
-    /// Runs [`child_exports_once`] in a child with `env` and no other proxy variable.
     fn run_child(url: &str, env: &[(&str, &str)]) {
         let mut command = Command::new(std::env::current_exe().expect("test binary path"));
         command.args([
@@ -466,7 +454,6 @@ mod tests {
         assert_eq!(seen.header("content-type"), Some("application/x-protobuf"));
     }
 
-    /// The metric names in one exported request body.
     fn metric_names(body: &[u8]) -> Vec<String> {
         let request = ExportMetricsServiceRequest::decode(body).expect("body decodes");
         request
@@ -478,13 +465,10 @@ mod tests {
             .collect()
     }
 
-    /// `provider` running over stdio with an hourly interval and no server.
     fn hourly(provider: SdkMeterProvider) -> (Telemetry, Instruments) {
         running(provider, String::new(), Duration::from_hours(1), Transport::Stdio)
     }
 
-    /// A running pipeline exporting through `gate` only, with its own instruments.
-    ///
     /// The instruments stay out of the process-wide slot, so tests sharing a
     /// process do not wake each other's pipelines.
     fn gated(gate: Gate) -> (Telemetry, Instruments) {
@@ -493,7 +477,6 @@ mod tests {
         (telemetry, instruments)
     }
 
-    /// The metric names of the next body the gate lets in.
     fn next(entered: &Receiver<Vec<u8>>) -> Vec<String> {
         metric_names(&collector::next(entered))
     }
