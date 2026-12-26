@@ -316,6 +316,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::Extension;
+    use crate::check::Drafts;
     use crate::extension::plug;
     use crate::hub::Hub;
     use crate::metrics::Metrics;
@@ -717,8 +718,9 @@ mod tests {
             hotreload: false,
         }));
         let reloads = tokio::sync::watch::Sender::new(None);
+        let drafts = Drafts::new(dbmcp_config::LoadOptions::default(), Vec::new(), Vec::new());
         extension
-            .init(live.subscribe(), reloads.subscribe(), &mut Hub::default())
+            .init(live.subscribe(), reloads.subscribe(), drafts, &mut Hub::default())
             .await
             .expect("initialises");
         let request = mcp_post("/mcp/")

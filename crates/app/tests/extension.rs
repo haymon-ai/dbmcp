@@ -17,7 +17,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use dbmcp_app::{
     App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, Hub,
     ReloadOutcome, Storage, Transport,
@@ -216,7 +216,16 @@ impl Extension for Console {
             editor.send_replace(yaml);
             StatusCode::ACCEPTED
         };
-        router.route("/console", get(show).put(edit))
+        let drafts = self.running.as_ref().expect("init runs before route").drafts.clone();
+        let check = move |yaml: String| async move {
+            match drafts.check(vec![Document::new("draft.yaml", yaml)]).await {
+                Ok((loaded, _)) => ids(&loaded.config).join(","),
+                Err(error) => error.to_string(),
+            }
+        };
+        router
+            .route("/console", get(show).put(edit))
+            .route("/console/check", post(check))
     }
 
     fn open(&self, router: axum::Router) -> axum::Router {
@@ -356,6 +365,13 @@ impl Server {
         serde_json::from_str(&body).expect("the console answers JSON")
     }
 
+    /// Checks `yaml` through the console without storing it.
+    fn draft(&self, yaml: &str) -> String {
+        let (status, body) = self.send("POST /console/check", Some("jane-token"), yaml);
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+
     /// Stores `yaml` through the console, then waits until its reload ends as `outcome`.
     fn edit(&self, yaml: &str, outcome: &str) -> Value {
         let (status, body) = self.send("PUT /console", Some("jane-token"), yaml);
@@ -401,6 +417,14 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "trail": ["- refused", "- refused", "- refused", "jane sales read ok"],
         })
     );
+
+    // A draft is checked beside the config file, with each extension's sections, and not stored.
+    assert_eq!(server.draft("sources:\n  crm: {}\n"), "crm");
+    assert_eq!(
+        server.draft("auth:\n  token: ''\n"),
+        "invalid settings: auth.token: must not be empty"
+    );
+    assert_eq!(server.console()["serving"], json!(["sales"]));
 
     // A stored edit goes live.
     let console = server.edit("sources:\n  sales: {}\n  hr: {}\n", "applied []");

@@ -8,6 +8,7 @@ use dbmcp_mcp::CallObserver;
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
+use crate::check::Drafts;
 use crate::hub::Hub;
 use crate::outcome::ReloadOutcome;
 use crate::storage::BoxFuture;
@@ -27,6 +28,8 @@ pub struct ExtensionInit<T> {
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
+    /// Checks a draft config before it is stored.
+    pub drafts: Drafts,
 }
 
 /// A plug-in for [`App`](crate::App); every hook defaults to a no-op.
@@ -118,6 +121,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
+        drafts: Drafts,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<(), String>>;
 
@@ -164,6 +168,7 @@ impl<T: Extension> Plugged for Plug<T> {
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
+        drafts: Drafts,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<(), String>> {
         let config = self.config.take().expect("check runs before init");
@@ -173,6 +178,7 @@ impl<T: Extension> Plugged for Plug<T> {
             global,
             live,
             reloads,
+            drafts,
         };
         hub.enter(std::any::type_name::<T>());
         Box::pin(async move {

@@ -5,6 +5,7 @@
 
 mod answer;
 mod app;
+mod check;
 mod error;
 mod extension;
 mod http;
@@ -22,6 +23,7 @@ mod stdio;
 mod storage;
 
 pub use app::App;
+pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
 pub use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Outcome, Refusal};

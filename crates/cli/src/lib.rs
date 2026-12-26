@@ -5,5 +5,5 @@ mod cli;
 mod error;
 mod report;
 
-pub use cli::{command, load_options, parse};
+pub use cli::{Invocation, command, load_options, parse};
 pub use error::Error;

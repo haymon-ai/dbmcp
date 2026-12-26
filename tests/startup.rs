@@ -1,7 +1,7 @@
 //! Spawns `dbmcp` before any connection and checks what it prints.
 //!
 //! Most cases start with a broken config and check the handshake answer; the
-//! rest check `--help` and `--version` output. No database is needed: no case
+//! rest cover `--check`, `--help` and `--version`. No database is needed: no case
 //! connects, so this target runs in the default `cargo nextest run`.
 
 use std::assert_matches;
@@ -394,7 +394,7 @@ async fn help_lists_only_file_flags_and_hides_secrets() {
     assert!(output.status.success(), "--help must succeed");
     let help = String::from_utf8_lossy(&output.stdout);
     assert!(
-        help.contains("--config-file <PATH>") && help.contains("--env-file <PATH>"),
+        help.contains("--config-file <PATH>") && help.contains("--env-file <PATH>") && help.contains("--check"),
         "{help}"
     );
     assert!(!help.contains("--db-"), "settings flags are gone:\n{help}");
@@ -579,4 +579,62 @@ async fn empty_sources_stop_startup() {
         ),
         "{message}"
     );
+}
+
+/// A valid config that would log a load warning.
+const VALID: &str = "database:\n  backend: sqlite\n  name: missing.db\n  user: ${DBMCP_TEST_UNSET}\n";
+
+#[tokio::test]
+async fn check_passes_a_valid_config_and_shows_its_warnings() {
+    let home = temp_home();
+    let config = write(home.path(), "dbmcp.yaml", VALID);
+    let mut command = dbmcp(home.path());
+    // Warnings show at any log level.
+    command
+        .env("DBMCP_LOG_LEVEL", "error")
+        .arg("--check")
+        .arg("--config-file")
+        .arg(config);
+
+    let (output, took) = run_open(command, HANDSHAKE).await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "the config is valid\n");
+    let stderr = stderr(&output);
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("DBMCP_TEST_UNSET"),
+        "{stderr}"
+    );
+    assert!(!home.path().join("missing.db").exists(), "no database is opened");
+    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
+}
+
+#[tokio::test]
+async fn a_failed_check_exits_1_without_answering_a_client() {
+    let home = temp_home();
+    let mut command = broken_port(home.path());
+    command.arg("--check");
+    assert_skips_the_answer(command).await;
+
+    let mut command = broken_port(home.path());
+    command.arg("--check").env("DBMCP_DB_MAX_POOL_SIZE", "0");
+    let stderr = stderr(&run(command, "").await);
+    assert!(stderr.starts_with("invalid settings:\n"), "{stderr}");
+    assert!(
+        stderr.contains("database.port") && stderr.contains("database.max_pool_size"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn a_check_with_a_bad_flag_exits_2_without_answering_a_client() {
+    let home = temp_home();
+    let mut command = dbmcp(home.path());
+    command.args(["--check", "--bogus"]);
+
+    let (output, took) = run_open(command, HANDSHAKE).await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(took < Duration::from_secs(5), "exits at once: {took:?}");
 }
