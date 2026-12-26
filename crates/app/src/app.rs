@@ -292,6 +292,7 @@ impl App {
             .extensions
             .iter()
             .any(|extension| extension.authenticator().is_some());
+        drafts.authenticated(options.authenticates);
         if let Some(error) = loaded.unauthenticated
             && !options.authenticates
         {
@@ -321,7 +322,7 @@ fn runtime() -> Runtime {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
 
     use dbmcp_config::{Configuration, Document};
     use dbmcp_types::Config;
@@ -765,6 +766,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct Doorman {
         on: bool,
+        drafts: Arc<OnceLock<Drafts>>,
     }
 
     impl Extension for Doorman {
@@ -772,6 +774,7 @@ mod tests {
 
         async fn init(&mut self, init: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
             self.on = init.config.greeting.is_some();
+            let _ = self.drafts.set(init.drafts);
             Ok(())
         }
 
@@ -875,6 +878,31 @@ mod tests {
             warning.contains("refusing to bind") && warning.ends_with("unless an extension authenticates"),
             "{warning}"
         );
+    }
+
+    #[test]
+    fn a_draft_exposed_bind_is_refused_once_no_extension_authenticates() {
+        for (greeting, passes) in [("", false), ("greeting:\n  text: hello\n", true)] {
+            let doorman = Doorman::default();
+            let drafts = Arc::clone(&doorman.drafts);
+            let mut app = app().extension(doorman);
+            let base = "database:\n  backend: sqlite\n  name: ':memory:'\n";
+            let mut options = LoadOptions::default();
+            options.documents = vec![Document::new("dbmcp.yaml", format!("{base}{greeting}"))];
+            let draft = Document::new("dbmcp.yaml", format!("{base}{EXPOSED}{greeting}"));
+
+            let checked = runtime().block_on(async {
+                app.prepare(options).await.expect("prepares");
+                drafts.get().expect("initialised").check(vec![draft]).await
+            });
+
+            match checked {
+                Ok((loaded, _)) => assert!(passes && loaded.warnings.is_empty(), "{:?}", loaded.warnings),
+                Err(error) => {
+                    assert!(!passes && error.to_string().contains("refusing to bind"), "{error}");
+                }
+            }
+        }
     }
 
     #[test]

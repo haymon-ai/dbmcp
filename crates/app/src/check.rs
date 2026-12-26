@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
 
@@ -58,6 +58,8 @@ struct Inputs {
     options: LoadOptions,
     fragments: Vec<serde_json::Value>,
     checkers: Vec<Checker>,
+    /// Whether an extension authenticates HTTP requests; unset until every `init` returned.
+    authenticated: OnceLock<bool>,
 }
 
 impl fmt::Debug for Drafts {
@@ -73,7 +75,14 @@ impl Drafts {
             options,
             fragments,
             checkers,
+            authenticated: OnceLock::new(),
         }))
+    }
+
+    /// Records whether an extension authenticates HTTP requests, once every `init` returned.
+    pub(crate) fn authenticated(&self, by_extension: bool) {
+        // Only the first answer counts: `authenticates` is read once.
+        let _ = self.0.authenticated.set(by_extension);
     }
 
     /// Checks the config with `documents` in place of the storage's.
@@ -81,6 +90,9 @@ impl Drafts {
     /// Reads the config and env files again, as a hotreload does, and runs the
     /// same checks as [`App::check`](crate::App::check). It does not tell
     /// which changes need a restart.
+    ///
+    /// A non-loopback bind only an extension could authenticate is a warning
+    /// during `init`; afterwards it is refused unless one does.
     ///
     /// A draft can read any environment variable through `${}`, and the error and
     /// the warnings can quote it. A caller that takes drafts from users must
@@ -116,10 +128,15 @@ impl Inputs {
                 warnings: loaded.warnings,
             });
         }
-        // Whether an extension authenticates is known only after its `init`.
-        if let Some(refusal) = &loaded.unauthenticated {
-            let unless = |problem| format!("{problem}; the start fails unless an extension authenticates");
-            loaded.warnings.extend(refusal.problems().into_iter().map(unless));
+        match (loaded.unauthenticated.take(), self.authenticated.get()) {
+            (Some(refusal), Some(false)) => return Err(refusal.into()),
+            // Whether an extension authenticates is known only after its `init`.
+            (Some(refusal), None) => {
+                let unless = |problem| format!("{problem}; the start fails unless an extension authenticates");
+                loaded.warnings.extend(refusal.problems().into_iter().map(unless));
+                loaded.unauthenticated = Some(refusal);
+            }
+            (refusal, _) => loaded.unauthenticated = refusal,
         }
         Ok((loaded, sections))
     }
