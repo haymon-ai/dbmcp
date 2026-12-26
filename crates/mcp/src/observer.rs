@@ -123,8 +123,8 @@ pub struct CallRecord<'a> {
     /// The HTTP request's extensions, where a layer around `/mcp` puts who is
     /// calling; empty over stdio.
     pub caller: &'a http::Extensions,
-    /// What the guards decided; `None` without guards, or when the call ended
-    /// before they did.
+    /// What the guards decided, [`Decision::Unguarded`] without any; `None`
+    /// when the call ended before they decided.
     pub verdict: Option<Decision>,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;
