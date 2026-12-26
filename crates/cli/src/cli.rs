@@ -1,12 +1,24 @@
 //! The clap command and its conversion into [`LoadOptions`].
 
-use clap::{ArgMatches, CommandFactory, FromArgMatches};
+use clap::{Arg, ArgAction, ArgMatches, CommandFactory, FromArgMatches};
 use dbmcp_config::LoadOptions;
 
 use crate::args::Arguments;
 use crate::error::{Error, ErrorKind};
 
+/// What the command line asks for.
+#[derive(Debug)]
+pub enum Invocation {
+    /// Serve the config.
+    Serve(LoadOptions),
+    /// Check the config, then exit (`--check`).
+    Check(LoadOptions),
+}
+
 /// Builds the clap command for the binary `name` at `version`.
+///
+/// It has no `--check`, which only [`parse`] handles: a build that ignored it
+/// would serve.
 ///
 /// A build may add its own arguments and subcommands. clap reports a clash with a
 /// dbmcp flag in debug builds only, so test with [`clap::Command::debug_assert`].
@@ -43,7 +55,7 @@ pub fn load_options(matches: &ArgMatches) -> Result<LoadOptions, Error> {
     Ok(arguments.load_options().map_err(ErrorKind::from)?)
 }
 
-/// Parses the process's CLI arguments into the loader inputs.
+/// Parses the process's CLI arguments.
 ///
 /// Returns `None` when clap printed `--help` or `--version`: nothing to run.
 ///
@@ -55,9 +67,20 @@ pub fn parse(
     name: &'static str,
     version: &'static str,
     about: Option<&'static str>,
-) -> Result<Option<LoadOptions>, Error> {
-    match command(name, version, about).try_get_matches() {
-        Ok(matches) => load_options(&matches).map(Some),
+) -> Result<Option<Invocation>, Error> {
+    let check = Arg::new("check")
+        .long("check")
+        .action(ArgAction::SetTrue)
+        .help("Check the config, then exit; connects to no database");
+    match command(name, version, about).arg(check).try_get_matches() {
+        Ok(matches) => {
+            let options = load_options(&matches)?;
+            Ok(Some(if matches.get_flag("check") {
+                Invocation::Check(options)
+            } else {
+                Invocation::Serve(options)
+            }))
+        }
         // `--help` and `--version` arrive as clap errors that print to stdout.
         // Print failures (e.g. a closed pipe) are ignored, as `clap::Error::exit` does.
         Err(error) if !error.use_stderr() => {

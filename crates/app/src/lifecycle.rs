@@ -253,6 +253,7 @@ mod tests {
         use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
         use tokio::sync::watch;
 
+        use crate::check::Drafts;
         use crate::reload::{Start, Watched};
 
         let config = Config {
@@ -270,9 +271,8 @@ mod tests {
             hotreload: storage.is_some(),
         };
         Start {
-            options: LoadOptions::default(),
-            fragments: Vec::new(),
-            checkers: Vec::new(),
+            drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
+            documents: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
             reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),

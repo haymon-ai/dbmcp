@@ -53,6 +53,25 @@ A source that fails after loading, such as its SSH tunnel, is named in the probl
 
 A removed per-setting flag is rejected by the argument parser with exit code 2 (`error: unexpected argument '--db-backend' found`). See [Migrating from CLI flags](/configuration#migrating-from-cli-flags) for the variable that replaces each flag.
 
+## Check without starting
+
+`--check` loads the configuration from the same flags, files, and environment as a start, prints what is wrong, and exits. Use it before a deployment or in CI:
+
+```text
+$ dbmcp --check --config-file /srv/dbmcp/dbmcp.yaml
+the config is valid
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The configuration is valid |
+| 1 | The configuration is invalid. The errors above go to stderr |
+| 2 | The command line is invalid |
+
+Load warnings, such as an unset `${VAR}`, go to stderr as `warning: …` at any `log_level` and do not change the exit code.
+
+A check does not connect to a database, open an SSH tunnel, load the `privacy.model` files, or bind the HTTP port, so a start can still fail on those.
+
 ## What your MCP client shows
 
 When an MCP client starts dbmcp over stdio and startup fails, dbmcp answers the client's handshake with the error before it exits, so the client can show why instead of a bare "connection closed". dbmcp answers the `server/discover` probe with JSON-RPC error `-32601` and `initialize` (and any other request) with `-32603`. The message starts with one line that names the problem, for example:

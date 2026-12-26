@@ -1,6 +1,6 @@
 //! Loader inputs: the explicit file paths, the process environment, and the home directory.
 //!
-//! The CLI fills it from its two flags and the process, and the loader
+//! The CLI fills it from its two file flags and the process, and the loader
 //! never reads `std::env` itself.
 
 use std::collections::HashMap;

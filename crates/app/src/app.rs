@@ -1,19 +1,23 @@
 //! [`App`] and its entry points.
 
+use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{LoadOptions, load_with};
+use dbmcp_cli::Invocation;
+use dbmcp_config::{LoadOptions, Loaded, Sections, load_with};
 use dbmcp_types::LogLevel;
 use futures_util::FutureExt as _;
+use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tracing::warn;
 
 use crate::answer::{self, Answer};
+use crate::check::{self, CheckError, Drafts};
 use crate::error::{ErrorKind, Failure};
-use crate::extension::{self, Extension, Plugged};
+use crate::extension::{self, Checker, Extension, Plugged};
 use crate::hub::Hub;
 use crate::panic;
 use crate::reload::{Start, Watched};
@@ -108,7 +112,40 @@ impl App {
         self.extensions.iter().map(|extension| extension.schema()).collect()
     }
 
+    /// Checks the config of `options` without serving it.
+    ///
+    /// Loads it with the [`storage`](App::storage)'s documents and runs each
+    /// extension's [`Configuration::validate`](crate::Configuration::validate).
+    /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
+    /// so a start can still fail on those. A non-loopback bind that only an
+    /// extension could authenticate is a warning.
+    ///
+    /// Warnings are returned in [`Loaded::warnings`], not logged.
+    ///
+    /// # Errors
+    ///
+    /// Why the config would be refused.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a Tokio runtime, or if a `validate` does.
+    pub async fn check(&self, mut options: LoadOptions) -> Result<(Loaded, Sections), CheckError> {
+        let documents = match &self.storage {
+            Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
+            None => std::mem::take(&mut options.documents),
+        };
+        Drafts::new(options, self.fragments(), self.checkers())
+            .check(documents)
+            .await
+    }
+
+    fn checkers(&self) -> Vec<Checker> {
+        self.extensions.iter().map(|extension| extension.checker()).collect()
+    }
+
     /// Parses the command line, then runs the process as [`App::run_with`] does.
+    ///
+    /// With `--check` it prints the result of [`App::check`] instead.
     ///
     /// # Panics
     ///
@@ -116,8 +153,19 @@ impl App {
     pub fn run(self) -> ExitCode {
         panic::hook();
         match dbmcp_cli::parse(self.name, self.version, self.description) {
-            Ok(Some(options)) => self.run_with(options),
+            Ok(Some(Invocation::Serve(options))) => self.run_with(options),
+            Ok(Some(Invocation::Check(options))) => {
+                let runtime = runtime();
+                let checked = runtime.block_on(self.check(options));
+                runtime.shutdown_background();
+                check::report(&checked)
+            }
             Ok(None) => ExitCode::SUCCESS,
+            // No client waits for a check's answer.
+            Err(error) if std::env::args_os().any(|arg| arg == "--check") => {
+                let _ = writeln!(std::io::stderr(), "{error}");
+                error.exit_code()
+            }
             Err(error) => {
                 let (class, problem) = error.client_report();
                 answer::report_early(class, problem, &error.to_string());
@@ -140,10 +188,7 @@ impl App {
     /// Panics if the Tokio runtime cannot be built.
     pub fn run_with(self, options: LoadOptions) -> ExitCode {
         panic::hook();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build the Tokio runtime");
+        let runtime = runtime();
         let result = runtime.block_on(self.start(options));
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
@@ -204,10 +249,14 @@ impl App {
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
+        let documents = std::mem::take(&mut options.documents);
+        let drafts = Drafts::new(options, schemas, self.checkers());
         let mut hub = Hub::default();
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
-            let ended = extension.init(live.subscribe(), reloads.subscribe(), &mut hub).await;
+            let ended = extension
+                .init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub)
+                .await;
             let Err(reason) = ended else { continue };
             let mut problems = vec![reason];
             if let Some(missed) = hub.missed(&problems[0]) {
@@ -216,9 +265,14 @@ impl App {
                 let search = async {
                     for later in extensions {
                         // A panic must not replace the reason the start failed.
-                        let _ = AssertUnwindSafe(later.init(live.subscribe(), reloads.subscribe(), &mut hub))
-                            .catch_unwind()
-                            .await;
+                        let _ = AssertUnwindSafe(later.init(
+                            live.subscribe(),
+                            reloads.subscribe(),
+                            drafts.clone(),
+                            &mut hub,
+                        ))
+                        .catch_unwind()
+                        .await;
                         if let Some(provider) = hub.provider(missed) {
                             return Some(provider);
                         }
@@ -231,20 +285,20 @@ impl App {
             }
             return Err(refused("extension", problems));
         }
-        // A reload loads with these options, so it refuses what a restart would.
-        options.authenticates = self
+        let authenticated = self
             .extensions
             .iter()
             .any(|extension| extension.authenticator().is_some());
+        // A reload checks with this answer, so it refuses what a restart would.
+        drafts.authenticated(authenticated);
         if let Some(error) = loaded.unauthenticated
-            && !options.authenticates
+            && !authenticated
         {
             return Err(error.into());
         }
         Ok(Start {
-            options,
-            fragments: schemas,
-            checkers: self.extensions.iter().map(|extension| extension.checker()).collect(),
+            drafts,
+            documents,
             live,
             reloads,
             log_level: loaded.log_level,
@@ -253,6 +307,13 @@ impl App {
             storage: self.storage.take(),
         })
     }
+}
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build the Tokio runtime")
 }
 
 #[cfg(test)]
@@ -381,12 +442,13 @@ mod tests {
         start(app, yaml).map(|start| (start.live, start.reloads))
     }
 
+    const SQLITE: &str = "database:\n  backend: sqlite\n  name: ':memory:'\n";
+
     /// Prepares `app` from `yaml` beside an in-memory SQLite source.
     fn start(app: &mut App, yaml: &str) -> Result<Start, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
-        let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
-        fs::write(&file, format!("{base}{yaml}")).expect("write config");
+        fs::write(&file, format!("{SQLITE}{yaml}")).expect("write config");
         let mut options = LoadOptions::default();
         options.config_files = vec![file];
         options.working_dir = dir.path().to_path_buf();
@@ -728,18 +790,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_to_an_exposed_bind_loads_only_when_an_extension_authenticates() {
-        for (greeting, loads) in [("", false), ("greeting:\n  text: hello\n", true)] {
-            let mut app = app().extension(Doorman::default());
-            let mut options = start(&mut app, greeting).expect("prepares").options;
-            options.config_files.clear();
-            options.documents = vec![Document::new("edited.yaml", EXPOSED)];
-
-            assert_eq!(load_with(&options, &[]).is_ok(), loads, "{greeting}");
-        }
-    }
-
-    #[test]
     fn an_exposed_bind_no_extension_authenticates_is_refused() {
         for mut app in [app(), app().extension(Parting), app().extension(Doorman::default())] {
             let error = prepare(&mut app, EXPOSED).expect_err("refused");
@@ -752,5 +802,99 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// Checks `yaml` beside an in-memory SQLite source.
+    fn checked(app: &App, yaml: &str) -> Result<(Loaded, Sections), CheckError> {
+        let mut options = LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{yaml}"))];
+        runtime().block_on(app.check(options))
+    }
+
+    #[test]
+    fn a_check_initialises_no_extension() {
+        let greeter = Greeter::default();
+        let seen = Arc::clone(&greeter.seen);
+        let app = app().extension(greeter).extension(Refuser);
+
+        checked(&app, "greeting:\n  text: hello\n").expect("valid");
+
+        assert!(seen.lock().expect("lock").is_empty());
+    }
+
+    #[test]
+    fn a_check_reports_every_refused_section_and_the_warnings() {
+        let app = app().extension(Greeter::default()).extension(Parting);
+
+        let error = checked(
+            &app,
+            "  user: ${DBMCP_TEST_UNSET_VARIABLE}\ngreeting:\n  text: \"\"\nfarewell: 0\n",
+        )
+        .expect_err("refused");
+
+        assert_eq!(
+            error.to_string(),
+            "invalid settings: greeting.text: must not be empty; farewell: must not be zero"
+        );
+        assert!(error.warnings()[0].contains("DBMCP_TEST_UNSET_VARIABLE"), "{error:?}");
+    }
+
+    #[test]
+    fn a_check_reads_the_storage() {
+        let (loaded, _) = checked(&app().storage(stored("crm")), "").expect("valid");
+        assert_eq!(loaded.config.sources[0].id, "crm");
+
+        let error = checked(&app().storage(Unreachable), "").expect_err("refused");
+        assert!(matches!(&error, CheckError::Storage(reason) if reason == "store unreachable"));
+    }
+
+    #[test]
+    fn a_check_warns_when_only_an_extension_can_authenticate_an_exposed_bind() {
+        let error = checked(&app(), EXPOSED).expect_err("no extension could");
+        assert!(matches!(error, CheckError::Load(_)), "{error:?}");
+
+        let (loaded, _) = checked(&app().extension(Doorman::default()), EXPOSED).expect("valid");
+        let [warning] = loaded.warnings.as_slice() else {
+            panic!("one warning: {:?}", loaded.warnings);
+        };
+        assert!(
+            warning.contains("refusing to bind") && warning.ends_with("unless an extension authenticates"),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_an_extension_authenticates() {
+        for (greeting, passes) in [("", false), ("greeting:\n  text: hello\n", true)] {
+            let mut app = app().extension(Doorman::default());
+            let mut options = LoadOptions::default();
+            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{greeting}"))];
+            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
+
+            let checked = runtime().block_on(async {
+                let start = app.prepare(options).await.expect("prepares");
+                start.drafts.check(vec![draft]).await
+            });
+
+            match checked {
+                Ok((loaded, _)) => assert!(passes && loaded.warnings.is_empty(), "{:?}", loaded.warnings),
+                Err(error) => {
+                    assert!(!passes && error.to_string().contains("refusing to bind"), "{error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn drafts_debug_hides_the_environment() {
+        let mut options = LoadOptions::default();
+        options
+            .environment
+            .insert("DBMCP_DB_PASSWORD".to_owned(), "s3cret".to_owned());
+
+        assert_eq!(
+            format!("{:?}", Drafts::new(options, Vec::new(), Vec::new())),
+            "Drafts { .. }"
+        );
     }
 }
