@@ -40,13 +40,14 @@ const CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// Key exchanges offered after russh's defaults.
 ///
 /// Some hardened or FIPS-mode servers offer nothing else. The client's order
-/// decides, so a default that both sides share still wins.
-const FALLBACK_KEX: [kex::Name; 5] = [
+/// decides, so a default that both sides share still wins. Group 18 is left
+/// out: a server could force its 8192-bit modular exponentiation, which russh
+/// runs on the async task, on every reconnect.
+const FALLBACK_KEX: [kex::Name; 4] = [
     kex::ECDH_SHA2_NISTP256,
     kex::ECDH_SHA2_NISTP384,
     kex::ECDH_SHA2_NISTP521,
     kex::DH_G16_SHA512,
-    kex::DH_G18_SHA512,
 ];
 
 /// Entry point for starting an SSH tunnel.
@@ -1343,7 +1344,6 @@ mod tests {
             kex::ECDH_SHA2_NISTP384,
             kex::ECDH_SHA2_NISTP521,
             kex::DH_G16_SHA512,
-            kex::DH_G18_SHA512,
         ] {
             let (ssh, _server) = start_ssh_server_offering(vec![name]).await;
 
