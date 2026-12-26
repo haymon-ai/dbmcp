@@ -1094,7 +1094,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_guard_that_never_decides_refuses_the_call_in_time() {
         let recorder = Recorder::default();
-        let hooks = Hooks::new(recorder.clone()).guard("waiting", Waiting);
+        let hooks = Hooks::new(recorder.clone())
+            .guard("judge", Judge::new(Verdict::allow()))
+            .guard("waiting", Waiting);
 
         let output = hooks.call(&Masking, rows).await;
 

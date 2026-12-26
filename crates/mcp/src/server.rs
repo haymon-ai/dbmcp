@@ -77,7 +77,7 @@ impl Server {
     ///
     /// `name` tells it apart in [`CallRecord::verdict`](crate::CallRecord::verdict).
     /// Without guards every call may run; with any, a call runs only if at
-    /// least one allows it and none denies it, all within 10 seconds together. `tools/list` lists only the
+    /// least one allows it and none denies it. `tools/list` lists only the
     /// tools the caller may call, and the instructions name only their sources,
     /// though the text of either may still mention another tool. Clients are
     /// not notified when a guard changes its mind, unless
@@ -291,7 +291,7 @@ impl Snapshot {
         })
     }
 
-    /// The tools `guards` let `caller` call; an error once `cancel` fires.
+    /// The tools `guards` let `caller` call.
     async fn visible(
         &self,
         guards: &Guards,
@@ -301,8 +301,8 @@ impl Snapshot {
         let offered = self
             .offered()
             .map(|(route, name, tool)| (caller.call(None, &route.id, name), (route, tool)));
-        guards
-            .visible(offered, cancel)
+        cancel
+            .run_until_cancelled(guards.visible(offered))
             .await
             .ok_or_else(|| ErrorData::internal_error("request cancelled", None))
     }
