@@ -34,9 +34,8 @@ pub(crate) async fn names(
 }
 
 /// `EVENT_MANIPULATION` holds one event, or on `MariaDB` 12.0 and later a list
-/// such as `INSERT,UPDATE`; `CREATE TRIGGER` wants `OR` between them.
-/// `activationLevel` is always `ROW`. Trigger names are unique per schema, so
-/// `ORDER BY TRIGGER_NAME` needs no tiebreaker.
+/// such as `INSERT,UPDATE`; `CREATE TRIGGER` wants `OR` between them. Trigger
+/// names are unique per schema, so `ORDER BY TRIGGER_NAME` needs no tiebreaker.
 const DETAILS: &str = r#"
     SELECT
         CAST(TRIGGER_NAME AS CHAR) AS name,

@@ -176,7 +176,6 @@ CREATE TABLE `app`.`escaped_names` (
     CONSTRAINT `fk_escaped_names` FOREIGN KEY (`back\slash`) REFERENCES `app`.`escaped_names`(`quo"te`)
 ) ENGINE=InnoDB;
 
--- Target of the multi-event trigger below.
 CREATE TABLE `app`.`multi_event` (`id` INT PRIMARY KEY) ENGINE=InnoDB;
 
 -- Sample data: 1 temporal row
