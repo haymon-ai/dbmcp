@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
-use futures_util::future::join_all;
+use futures_util::future::{BoxFuture, join_all};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
@@ -21,8 +21,8 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::{CallGuard, Decision, authorize};
 use crate::observer::CallObserver;
-use crate::pipe::{self, Boxed, Caller, Redact, Routed, known};
-use crate::tool::{ErrorContext, Features, ToolFuture, ToolManager};
+use crate::pipe::{self, Caller, Redact, Routed, known};
+use crate::tool::{ErrorContext, Features, Ran, ToolManager};
 
 /// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
 #[derive(Clone)]
@@ -327,18 +327,17 @@ impl Snapshot {
         Some(instructions.render_once().expect("instructions template renders"))
     }
 
-    /// The route offering tool `name`, and the tool.
+    /// The route tool `name` belongs to, whether or not it offers that tool.
     ///
     /// That is the only route, else the one whose id precedes the name's first `_`.
-    fn route(&self, name: &str) -> Option<(&Route, &Tool)> {
-        let route = match &*self.routes {
-            [only] => only,
+    fn route(&self, name: &str) -> Option<&Route> {
+        match &*self.routes {
+            [only] => Some(only),
             routes => {
                 let (id, _) = name.split_once('_')?;
-                routes.iter().find(|route| &*route.id == id)?
+                routes.iter().find(|route| &*route.id == id)
             }
-        };
-        Some((route, route.source.get(name)?))
+        }
     }
 }
 
@@ -406,9 +405,8 @@ impl ServerHandler for Server {
         ))
     }
 
-    /// Routes the call to its source and runs it through the guards, the observer,
-    /// redaction and the untrusted-data envelope; a panic outside the tool (such as
-    /// in the observer) answers a value-free internal error and is not observed.
+    /// Routes the call to its source; a panic outside the tool (such as in
+    /// the observer) answers a value-free internal error and is not observed.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -417,7 +415,7 @@ impl ServerHandler for Server {
         // Subscribed under the read lock, so no call joins a route after a swap removed it.
         let (route, _in_flight) = {
             let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
-            let Some((route, _)) = snapshot.route(&request.name) else {
+            let Some(route) = snapshot.route(&request.name) else {
                 return Err(ErrorData::invalid_params("tool not found", None));
             };
             (route.clone(), route.in_flight.subscribe())
@@ -456,7 +454,7 @@ impl ServerHandler for Server {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.current().route(name).map(|(_, tool)| tool.clone())
+        self.current().route(name)?.source.get(name).cloned()
     }
 
     /// Accepts `tools_list_changed` once [opted in](Server::enable_tool_list_changed).
@@ -655,10 +653,10 @@ trait Mounted: Redact + Send + Sync + 'static {
     /// Each tool after its unprefixed name.
     fn list(&self) -> Vec<(&'static str, &Tool)>;
     fn get(&self, name: &str) -> Option<&Tool>;
-    /// Starts tool `name`; see [`ToolManager::run`].
-    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, ToolFuture<'_>)>;
-    fn ping(&self) -> Boxed<'_, bool>;
-    fn shutdown(&self) -> Boxed<'_, ()>;
+    /// See [`ToolManager::run`].
+    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)>;
+    fn ping(&self) -> BoxFuture<'_, bool>;
+    fn shutdown(&self) -> BoxFuture<'_, ()>;
     /// The same source with its tools named for the given id, or bare given `None`.
     fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted>;
 }
@@ -703,15 +701,15 @@ impl<S: Features> Mounted for Erased<S> {
         self.tools.get(name)
     }
 
-    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, ToolFuture<'_>)> {
+    fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)> {
         self.tools.run(&*self.source, name, arguments)
     }
 
-    fn ping(&self) -> Boxed<'_, bool> {
+    fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(self.source.ping())
     }
 
-    fn shutdown(&self) -> Boxed<'_, ()> {
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.source.shutdown())
     }
 
@@ -721,7 +719,7 @@ impl<S: Features> Mounted for Erased<S> {
 }
 
 impl<S: Features> Redact for Erased<S> {
-    fn redact<'a>(&'a self, message: &'a str) -> Boxed<'a, String> {
+    fn redact<'a>(&'a self, message: &'a str) -> BoxFuture<'a, String> {
         Box::pin(self.source.redact(message))
     }
 }
@@ -1438,55 +1436,26 @@ mod tests {
     const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
     const DENIED: Verdict = Verdict::deny(NO_ROLE);
 
-    type Seen = (&'static str, Option<crate::CallId>);
-
-    /// Guard and observer keeping the call id each hook sees.
+    /// Guard keeping the call id it sees.
     #[derive(Clone, Default)]
-    struct Ids(Arc<Mutex<Vec<Seen>>>);
-
-    impl Ids {
-        fn push(&self, hook: &'static str, id: Option<crate::CallId>) {
-            self.0.lock().expect("ids lock").push((hook, id));
-        }
-
-        fn take(&self) -> Vec<Seen> {
-            std::mem::take(&mut *self.0.lock().expect("ids lock"))
-        }
-    }
+    struct Ids(Arc<Mutex<Vec<Option<crate::CallId>>>>);
 
     impl CallGuard for Ids {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            self.push("check", call.id);
+            self.0.lock().expect("ids lock").push(call.id);
             Box::pin(std::future::ready(Verdict::allow()))
         }
     }
 
-    impl CallObserver for Ids {
-        fn before<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Before<'a> {
-            self.push("before", call.id);
-            Box::pin(std::future::ready(Ok(())))
-        }
-
-        fn on_call(&self, record: &crate::CallRecord<'_>) {
-            self.push("on_call", Some(record.id));
-        }
-    }
-
-    fn identified() -> (Server, Ids) {
-        let ids = Ids::default();
-        let mounts = vec![Mount::new("default", Fixture::default())];
-        (Server::new(info(), ids.clone(), mounts).guard("ids", ids.clone()), ids)
-    }
-
     #[tokio::test]
     async fn a_guard_asked_for_a_listing_or_the_instructions_sees_no_call_id() {
-        let (server, ids) = identified();
+        let ids = Ids::default();
+        let server = one().guard("ids", ids.clone());
 
         listed(&server, request()).await;
-        assert_eq!(ids.take(), [("check", None)]);
-
         initialized(&server, request()).await;
-        assert_eq!(ids.take(), [("check", None)]);
+
+        assert_eq!(*ids.0.lock().expect("ids lock"), [None, None]);
     }
 
     /// Guard that allows each call once told to.

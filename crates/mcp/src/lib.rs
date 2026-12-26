@@ -4,7 +4,6 @@
 //! checks, the [`Features`] trait, the [`Server`] with its source
 //! [`Mount`]s (swapped by [`Server::remount`]), the [`CallGuard`]s that may
 //! refuse a routed call and the [`CallObserver`] that may too and sees each one.
-//! The server runs each call itself, from its guards to its [`CallRecord`].
 
 mod guard;
 mod observer;
