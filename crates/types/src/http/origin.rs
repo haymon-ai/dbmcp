@@ -59,7 +59,11 @@ impl Origin {
         let authority = uri.authority()?;
         Some(Self::Tuple {
             scheme,
-            host: authority.host().trim_matches(['[', ']']).to_ascii_lowercase(),
+            host: authority
+                .host()
+                .trim_matches('[')
+                .trim_matches(']')
+                .to_ascii_lowercase(),
             port: authority.port_u16(),
         })
     }

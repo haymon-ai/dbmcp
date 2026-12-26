@@ -62,8 +62,9 @@ fn parse_entry(entry: &str) -> Option<Host> {
     ))
 }
 
+/// Trims `[` and then `]`, as rmcp does: `localhost[]` keeps its `[`.
 fn normalize(host: &str) -> String {
-    host.trim_matches(['[', ']']).to_ascii_lowercase()
+    host.trim_matches('[').trim_matches(']').to_ascii_lowercase()
 }
 
 #[cfg(test)]

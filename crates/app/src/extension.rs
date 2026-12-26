@@ -57,7 +57,24 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// is refused unless listed. An empty `http.allowed_origins` turns the
     /// `Origin` check off, so a route that changes state by cookie still needs
     /// its own cross-site protection.
+    ///
+    /// The server cannot see its scheme behind a TLS proxy: a browser that
+    /// sends no `Sec-Fetch-Site` lets an `http://` page of the same host pass
+    /// as the server's own origin. HSTS on the proxy closes that.
+    ///
+    /// A route for callers that send another `Host` or none goes in
+    /// [`Extension::open`].
     fn route(&self, router: axum::Router) -> axum::Router {
+        router
+    }
+
+    /// Adds routes beside `/healthz` and `/readyz`, for scrapers and load balancers.
+    ///
+    /// They skip the bearer check and the `Host`/`Origin` check, so a caller
+    /// may address the server by IP or send no `Host`. Any page a browser
+    /// opens can then read them (DNS rebinding): answer nothing secret and
+    /// change no state there.
+    fn open(&self, router: axum::Router) -> axum::Router {
         router
     }
 }
@@ -79,6 +96,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     fn authenticator(&self) -> Option<&'static str>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
+
+    fn open(&self, router: axum::Router) -> axum::Router;
 }
 
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
@@ -129,5 +148,9 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         self.extension.route(router)
+    }
+
+    fn open(&self, router: axum::Router) -> axum::Router {
+        self.extension.open(router)
     }
 }

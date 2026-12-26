@@ -111,7 +111,8 @@ fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
 /// [`require_allowed_host`] wraps everything they return, so the routes they
 /// add get the Host/Origin check rmcp gives only `/mcp`. The
 /// [`probe`] routes sit beside the MCP service, outside bearer auth and
-/// Host/Origin validation, so probes need no credentials. CORS
+/// Host/Origin validation, so probes need no credentials; the routes
+/// extensions add in `Extension::open` sit with them. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
 fn build_http_router(
@@ -121,7 +122,7 @@ fn build_http_router(
     cancel_token: &CancellationToken,
 ) -> axum::Router {
     let pinged = server.clone();
-    let probes = probe::router(
+    let mut open = probe::router(
         move || -> probe::PingFuture {
             let server = pinged.clone();
             Box::pin(async move { server.ping().await })
@@ -140,6 +141,7 @@ fn build_http_router(
     }
     for extension in extensions {
         mcp = extension.route(mcp);
+        open = extension.open(open);
     }
     if !extensions.is_empty() {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
@@ -147,7 +149,7 @@ fn build_http_router(
             require_allowed_host,
         ));
     }
-    probes.merge(mcp).layer(build_cors_layer(http_config))
+    open.merge(mcp).layer(build_cors_layer(http_config))
 }
 
 /// The stateless `/mcp` route; rmcp checks Origin and Host.
@@ -216,6 +218,8 @@ impl RebindingGuard {
 ///
 /// The server cannot see its own scheme behind a TLS proxy, so a browser's
 /// `Sec-Fetch-Site` decides whether `http://` and `https://` pages are the same.
+/// A browser that sends none lets an `http://` page of the host pass for the
+/// `https://` one; HSTS on the proxy closes that.
 fn is_own_origin(origin: &HeaderValue, host: &Authority, headers: &HeaderMap) -> bool {
     let Ok(origin) = Uri::try_from(origin.as_bytes()) else {
         return false;
@@ -783,6 +787,8 @@ mod tests {
             ("::1", Some(b"[::1]:9001"), ok),
             ("[::1]", Some(b"[::1]"), ok),
             ("::1", Some(b"[::2]"), forbidden),
+            ("localhost", Some(b"localhost[]"), forbidden),
+            ("localhost", Some(b"localhost[]:9001"), forbidden),
             (" app.example ", Some(b"app.example"), ok),
             ("*.example", Some(b"app.example"), forbidden),
             ("localhost", Some(b"not a host"), bad),
@@ -840,6 +846,8 @@ mod tests {
                 StatusCode::FORBIDDEN,
             ),
             ("app.example:443", "http://app.example", None, StatusCode::FORBIDDEN),
+            // The documented gap: no `Sec-Fetch-Site`, so the scheme is unknown.
+            ("app.example", "http://app.example", None, StatusCode::OK),
             (
                 "app.example",
                 "http://app.example",
@@ -869,6 +877,33 @@ mod tests {
             let (status, body) = send(router, request).await;
 
             assert_eq!(status, expected, "uri={uri} body={body}");
+        }
+    }
+
+    #[derive(Debug)]
+    struct Scrape;
+
+    impl Extension for Scrape {
+        type Config = ();
+
+        fn open(&self, router: axum::Router) -> axum::Router {
+            router.route("/metrics", axum::routing::get(|| async { "metrics" }))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_extension_route_skips_the_host_and_bearer_checks() {
+        let router = router_with_token(&[plug(Scrape)]).await;
+
+        for request in [
+            probe("/metrics", "10.1.2.3:9001"),
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .expect("build request"),
+        ] {
+            let (status, body) = send(router.clone(), request).await;
+            assert_eq!((status, body.as_str()), (StatusCode::OK, "metrics"));
         }
     }
 
