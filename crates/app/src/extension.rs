@@ -17,12 +17,10 @@ pub struct ExtensionInit<T> {
     pub config: T,
     /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
-    /// The dbmcp config, updated on each applied hotreload; extension sections stay
-    /// restart-only, a changed one pending in [`ReloadOutcome`].
+    /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
     ///
-    /// It can run ahead of `config`: an edit that changes sources and a section
-    /// serves the new sources under the start's section. An extension that keys
-    /// its section by source id must refuse the ids its section does not name.
+    /// It can run ahead of `config`: an extension that keys its section by source
+    /// id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
@@ -35,9 +33,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
     /// Called once the config is loaded, in plug-in order.
     ///
-    /// A hotreload checks a changed section with [`Configuration::validate`] only,
-    /// so a section this refuses still reloads as pending and fails the next start:
-    /// check section values there.
+    /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
     ///
     /// # Errors
     ///
@@ -73,8 +69,7 @@ pub(crate) type Checker = fn(&Sections) -> Result<(), String>;
 pub(crate) trait Plugged: Debug + Send + Sync {
     fn schema(&self) -> serde_json::Value;
 
-    /// Checks the extension's sections as [`Plugged::check`] does, without keeping them;
-    /// [`Extension::init`] does not run.
+    /// [`Plugged::check`] without keeping the sections.
     fn checker(&self) -> Checker;
 
     /// Takes and keeps the extension's sections.

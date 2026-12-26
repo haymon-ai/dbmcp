@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use dbmcp_config::{LoadError, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_mcp::{RemountError, Server, Slot};
-use dbmcp_policy::{Process, RedactorInitError};
+use dbmcp_policy::Process;
 use dbmcp_ssh::{SshError, TunnelHandle};
 use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -41,12 +41,11 @@ const WARM_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct Start {
     pub(crate) options: LoadOptions,
     pub(crate) fragments: Vec<serde_json::Value>,
-    /// One per extension, run on each reload's sections.
     pub(crate) checkers: Vec<Checker>,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
-    /// What the extensions run on: a reload never replaces it.
+    /// The start's; a reload never replaces them.
     pub(crate) sections: Sections,
     pub(crate) watched: Watched,
     /// Each change loads it again, then reloads.
@@ -69,7 +68,7 @@ pub(crate) struct Reloader {
     unsettled: bool,
 }
 
-/// Source ids per outcome, in config order, and what the reload left out.
+/// Source ids per outcome, in config order.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Reloaded {
     added: Vec<String>,
@@ -85,14 +84,11 @@ struct Reloaded {
 enum Refused {
     #[error(transparent)]
     Load(#[from] LoadError),
-    /// Extension sections failed their checks; value-free.
+    /// Value-free.
     #[error("invalid settings: {0}")]
     Sections(String),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
     Restart(Vec<String>),
-    /// A source needs an NER model not loaded at start; holds the changed extension sections.
-    #[error("{}", RedactorInitError::ModelNotLoaded)]
-    Model(Vec<String>),
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
     #[error(transparent)]
@@ -108,19 +104,11 @@ enum Refused {
 }
 
 impl Refused {
-    /// A source failed to build while the extension `sections` differ from the start's.
-    fn source(error: SourceError, sections: &[String]) -> Self {
-        match error {
-            SourceError::Privacy(RedactorInitError::ModelNotLoaded) => Self::Model(sections.to_vec()),
-            error => Self::Source(error),
-        }
-    }
-
     /// The value-free refusal kind, logged as `kind`.
     fn kind(&self) -> &'static str {
         match self {
             Self::Load(_) | Self::Sections(_) => "load",
-            Self::Restart(_) | Self::Model(_) => "restart",
+            Self::Restart(_) => "restart",
             Self::Source(SourceError::Ssh { .. }) => "ssh",
             Self::Port { .. } => "port",
             Self::Source(SourceError::Privacy(_)) => "privacy",
@@ -131,14 +119,9 @@ impl Refused {
     }
 
     /// What waits for a restart, if that refused the reload.
-    fn pending_restart(&self) -> Option<Vec<String>> {
+    fn pending_restart(&self) -> Option<&[String]> {
         match self {
-            Self::Restart(keys) => Some(keys.clone()),
-            Self::Model(sections) => {
-                let mut keys = vec!["privacy.model".to_owned()];
-                keys.extend(sections.iter().cloned());
-                Some(keys)
-            }
+            Self::Restart(keys) => Some(keys),
             _ => None,
         }
     }
@@ -146,7 +129,7 @@ impl Refused {
     fn outcome(&self) -> ReloadOutcome {
         ReloadOutcome::Refused {
             kind: self.kind(),
-            pending_restart: self.pending_restart().unwrap_or_default(),
+            pending_restart: self.pending_restart().unwrap_or_default().to_vec(),
         }
     }
 
@@ -161,7 +144,6 @@ impl Refused {
             Self::Load(_)
             | Self::Sections(_)
             | Self::Restart(_)
-            | Self::Model(_)
             | Self::Port { .. }
             | Self::Unreachable { .. }
             | Self::Source(SourceError::Privacy(_))
@@ -332,7 +314,7 @@ impl Reloader {
         if !findings.is_empty() {
             return Err(Refused::Sections(findings.join("; ")));
         }
-        // The extensions keep running on the start's sections, so a changed one waits without holding back the rest.
+        // The extensions keep the start's sections, so a changed one only waits.
         let pending_restart = sections.changed(&self.start.sections);
         let mut restart = self.restart_only(&loaded);
         if !restart.is_empty() {
@@ -393,8 +375,7 @@ impl Reloader {
                 .source(&source.id)
                 .map(|(_, check)| check)
                 .filter(|check| !ping && check.settled());
-            let built = sources::source(&self.process, source, named, reused, settled).await;
-            let built = built.map_err(|error| Refused::source(error, &reloaded.pending_restart))?;
+            let built = sources::source(&self.process, source, named, reused, settled).await?;
             plan.push(Planned::Build(source, built, ping));
             if running.is_some() {
                 reloaded.changed.push(source.id.clone());
@@ -463,7 +444,7 @@ impl Reloader {
         Ok(())
     }
 
-    /// Restart-only settings that differ in `loaded`; any refuses the whole reload.
+    /// Restart-only settings that differ in `loaded`.
     fn restart_only(&self, loaded: &Loaded) -> Vec<String> {
         let old = self.start.live.borrow();
         let (old, new) = (&**old, &loaded.config);
@@ -480,6 +461,13 @@ impl Reloader {
             ("telemetry", telemetry_of(old) != telemetry_of(new)),
             ("log_level", self.start.log_level != loaded.log_level),
             ("hotreload", old.hotreload != new.hotreload),
+            (
+                "privacy.model",
+                new.sources
+                    .iter()
+                    .filter_map(|source| source.privacy.as_ref())
+                    .any(|privacy| !self.process.loaded(privacy)),
+            ),
         ];
         changes
             .into_iter()
@@ -713,7 +701,6 @@ mod tests {
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
 
-    /// An applied reload that left nothing pending.
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
         pending_restart: Vec::new(),
     };
@@ -1060,8 +1047,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(ids_seen, ids(&["sales", "crm"]));
 
-        // Fails after the load, while building a source.
-        fixture.reload(&needs_model).await.expect_err("a source fails to build");
+        fixture
+            .reload(&needs_model)
+            .await
+            .expect_err("the model needs a restart");
         assert!(!live.has_changed().expect("sender alive"), "nothing sent");
     }
 
@@ -1167,7 +1156,7 @@ mod tests {
             .await
             .expect_err("log_level needs a restart");
 
-        assert_eq!(refused.pending_restart(), Some(ids(&["log_level", "greeting"])));
+        assert_eq!(refused.pending_restart(), Some(&ids(&["log_level", "greeting"])[..]));
     }
 
     #[tokio::test]
@@ -1186,29 +1175,9 @@ mod tests {
             .await
             .expect_err("the model needs a restart");
 
-        assert!(matches!(refused, Refused::Model(_)), "{refused:?}");
         assert_eq!(refused.kind(), "restart");
-        assert_eq!(refused.pending_restart(), Some(vec!["privacy.model".to_owned()]));
+        assert_eq!(refused.pending_restart(), Some(&ids(&["privacy.model"])[..]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
-    }
-
-    #[tokio::test]
-    async fn a_model_refusal_names_the_changed_extension_sections_too() {
-        let mut fixture = Fixture::extended(&format!("greeting: 1\n{}", sqlite(&["sales"])), &[plug(Greeter)]).await;
-        let model = fixture.dir.path().join("ner");
-        std::fs::create_dir(&model).expect("model dir");
-        let needs_model = format!(
-            "greeting: 2\nprivacy:\n  mode: full\n  model: {}\n{}",
-            model.display(),
-            sqlite(&["sales", "crm"])
-        );
-
-        let refused = fixture
-            .reload(&needs_model)
-            .await
-            .expect_err("the model needs a restart");
-
-        assert_eq!(refused.pending_restart(), Some(ids(&["privacy.model", "greeting"])));
     }
 
     #[tokio::test]

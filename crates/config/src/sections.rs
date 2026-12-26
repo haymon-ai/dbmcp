@@ -25,8 +25,6 @@ pub trait Configuration: DeserializeOwned + JsonSchema {
     /// Checks rules the schema cannot state; pushes one value-free `section.key: reason` per problem.
     ///
     /// Runs in [`Sections::take`]. The default finds none.
-    ///
-    /// The only check a caller's reload may repeat, so every rule on a section's values belongs here.
     fn validate(&self, errors: &mut Vec<String>) {
         let _ = errors;
     }
@@ -105,7 +103,7 @@ fn subschemas(schema: &mut Value, visit: &mut impl FnMut(&mut Map<String, Value>
 /// Every caller's root sections, merged over every config file.
 ///
 /// `Debug` shows the section names only: values may be secrets.
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub struct Sections(Map<String, Value>);
 
 impl std::fmt::Debug for Sections {
