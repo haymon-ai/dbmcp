@@ -9,6 +9,7 @@ mod http;
 mod lifecycle;
 mod logging;
 mod metrics;
+mod observers;
 mod outcome;
 mod panic;
 mod probe;

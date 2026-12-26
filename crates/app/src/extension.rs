@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use dbmcp_config::{Configuration, Sections, fragment};
+use dbmcp_mcp::CallObserver;
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
@@ -46,6 +47,15 @@ pub trait Extension: Debug + Send + Sync + 'static {
         false
     }
 
+    /// Sees every routed tool call and client handshake after the app's own
+    /// metrics, in plug-in order.
+    ///
+    /// Read once, after `init`. A panic in it is contained: the call keeps its
+    /// result and the other observers still see it.
+    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+        None
+    }
+
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
     /// the last extension plugged in is outermost.
     ///
@@ -72,6 +82,9 @@ pub(crate) trait Plugged: Debug + Send + Sync {
 
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
+
+    /// The extension's type name and its call observer, if it has one.
+    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
 }
@@ -120,6 +133,12 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn authenticator(&self) -> Option<&'static str> {
         self.authenticates.then(std::any::type_name::<T>)
+    }
+
+    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)> {
+        self.extension
+            .observer()
+            .map(|observer| (std::any::type_name::<T>(), observer))
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {
