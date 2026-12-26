@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
-use futures_util::future::{BoxFuture, join_all};
+use futures_util::future::BoxFuture;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
@@ -19,7 +19,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::guard::{CallGuard, Decision, authorize};
+use crate::guard::{CallGuard, Guards};
 use crate::observer::CallObserver;
 use crate::pipe::{self, Caller, Redact, Routed, known};
 use crate::tool::{ErrorContext, Features, Ran, ToolManager};
@@ -29,7 +29,7 @@ use crate::tool::{ErrorContext, Features, Ran, ToolManager};
 pub struct Server {
     info: Arc<Implementation>,
     observer: Arc<dyn CallObserver>,
-    guards: Arc<[(&'static str, Arc<dyn CallGuard>)]>,
+    guards: Guards,
     /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
     list_changed: bool,
@@ -63,7 +63,7 @@ impl Server {
         Self {
             info: Arc::new(info),
             observer: Arc::new(observer),
-            guards: Arc::default(),
+            guards: Guards::default(),
             snapshot: Arc::new(RwLock::new(Arc::new(snapshot))),
             list_changed: false,
             stateless: false,
@@ -77,15 +77,14 @@ impl Server {
     ///
     /// `name` tells it apart in [`CallRecord::verdict`](crate::CallRecord::verdict).
     /// Without guards every call may run; with any, a call runs only if at
-    /// least one allows it and none denies it. `tools/list` lists only the
+    /// least one allows it and none denies it, all within 10 seconds together. `tools/list` lists only the
     /// tools the caller may call, and the instructions name only their sources,
     /// though the text of either may still mention another tool. Clients are
     /// not notified when a guard changes its mind, unless
     /// [`Server::tool_list_changed`] is called.
     #[must_use]
     pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
-        let added: Arc<dyn CallGuard> = Arc::new(guard);
-        self.guards = self.guards.iter().cloned().chain([(name, added)]).collect();
+        self.guards = self.guards.with(name, guard);
         self
     }
 
@@ -292,24 +291,20 @@ impl Snapshot {
         })
     }
 
-    /// The tools `guards` let `caller` call; a panic or [`LIST_TIMEOUT`] hides a tool.
+    /// The tools `guards` let `caller` call; an error once `cancel` fires.
     async fn visible(
         &self,
-        guards: &[(&'static str, Arc<dyn CallGuard>)],
+        guards: &Guards,
         caller: &Caller,
         cancel: &CancellationToken,
     ) -> Result<Vec<(&Route, &Tool)>, ErrorData> {
-        let asked = join_all(self.offered().map(|(route, name, tool)| async move {
-            let call = caller.call(None, &route.id, name);
-            let decided = tokio::time::timeout(LIST_TIMEOUT, authorize(guards, &call)).await;
-            let allowed = decided.is_ok_and(|decision| decision.and_then(Decision::refusal).is_none());
-            allowed.then_some((route, tool))
-        }));
-        let visible = cancel
-            .run_until_cancelled(asked)
+        let offered = self
+            .offered()
+            .map(|(route, name, tool)| (caller.call(None, &route.id, name), (route, tool)));
+        guards
+            .visible(offered, cancel)
             .await
-            .ok_or_else(|| ErrorData::internal_error("request cancelled", None))?;
-        Ok(visible.into_iter().flatten().collect())
+            .ok_or_else(|| ErrorData::internal_error("request cancelled", None))
     }
 
     /// The only mount's instructions, else shared rules and a line per source of
@@ -514,11 +509,6 @@ impl ServerHandler for Server {
         }
     }
 }
-
-/// How long the guards may take to decide on one listed tool.
-///
-/// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
-const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long one `notifications/tools/list_changed` may take to send.
 const NOTIFY_TIMEOUT: Duration = Duration::from_secs(10);

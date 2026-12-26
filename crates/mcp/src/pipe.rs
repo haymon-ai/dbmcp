@@ -18,7 +18,6 @@
 //! is unchanged.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::time::Instant;
 
 use futures_util::FutureExt as _;
@@ -30,7 +29,7 @@ use rmcp::{ErrorData, RoleServer};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::guard::{CallGuard, Decision, authorize};
+use crate::guard::{Decision, Guards};
 use crate::observer::{Call, CallId, CallObserver, CallRecord};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
@@ -54,7 +53,7 @@ pub(crate) trait Redact: Send + Sync {
 #[derive(Clone, Copy)]
 pub(crate) struct Routed<'a> {
     pub(crate) observer: &'a dyn CallObserver,
-    pub(crate) guards: &'a [(&'static str, Arc<dyn CallGuard>)],
+    pub(crate) guards: &'a Guards,
     pub(crate) source: &'a str,
     pub(crate) redact: &'a dyn Redact,
     pub(crate) context: Option<&'a ErrorContext>,
@@ -119,8 +118,9 @@ async fn admit(report: &mut Report<'_>, cancel: &CancellationToken) -> Result<()
     } = report;
     let call = caller.call(Some(*id), routed.source, tool);
     let passed = AssertUnwindSafe(async {
-        *verdict = authorize(routed.guards, &call).await;
-        if let Some(refusal) = verdict.and_then(Decision::refusal) {
+        let decision = routed.guards.decide(&call).await;
+        *verdict = Some(decision);
+        if let Some(refusal) = decision.refusal() {
             return Err(refusal);
         }
         routed.observer.before(&call).await
@@ -330,11 +330,11 @@ pub(crate) fn known(version: &ProtocolVersion) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use super::*;
-    use crate::{Before, Check, Refusal, Verdict};
+    use crate::{Before, CallGuard, Check, Refusal, Verdict};
 
     /// A database error that quotes a value.
     const ERROR: &str = "Duplicate entry 'jane@doe.com' for key 'email'";
@@ -391,7 +391,7 @@ mod tests {
     /// What the server passes to each call.
     struct Hooks {
         observer: Arc<dyn CallObserver>,
-        guards: Vec<(&'static str, Arc<dyn CallGuard>)>,
+        guards: Guards,
         context: Option<ErrorContext>,
         cancel: CancellationToken,
     }
@@ -400,14 +400,14 @@ mod tests {
         fn new(observer: impl CallObserver) -> Self {
             Self {
                 observer: Arc::new(observer),
-                guards: Vec::new(),
+                guards: Guards::default(),
                 context: None,
                 cancel: CancellationToken::new(),
             }
         }
 
         fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
-            self.guards.push((name, Arc::new(guard)));
+            self.guards = self.guards.with(name, guard);
             self
         }
 
@@ -938,7 +938,7 @@ mod tests {
             reason: None,
         });
         let cases: [(&[Verdict], Outcome, Option<Decision>); 9] = [
-            (&[], Outcome::Ok, None),
+            (&[], Outcome::Ok, Some(Decision::Unguarded)),
             (&[ALLOW], Outcome::Ok, allowed("first")),
             (&[NO_OPINION, ALLOW], Outcome::Ok, allowed("second")),
             (&[ALLOW, NO_OPINION], Outcome::Ok, allowed("first")),
@@ -1089,6 +1089,18 @@ mod tests {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
             Box::pin(std::future::pending())
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_guard_that_never_decides_refuses_the_call_in_time() {
+        let recorder = Recorder::default();
+        let hooks = Hooks::new(recorder.clone()).guard("waiting", Waiting);
+
+        let output = hooks.call(&Masking, rows).await;
+
+        assert_eq!(error_text(&output), "not decided in time");
+        assert_eq!(recorder.records(), [(Outcome::Refused, None, None, false)]);
+        assert_eq!(recorder.verdicts(), [Some(Decision::TimedOut { guard: "waiting" })]);
     }
 
     #[tokio::test]

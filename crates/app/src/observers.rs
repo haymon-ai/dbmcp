@@ -58,8 +58,10 @@ impl CallObserver for Observers {
     }
 
     fn on_call(&self, record: &CallRecord<'_>) {
-        if let Some(Decision::Failed { guard }) = record.verdict {
-            warn!("the call guard of {guard} panicked");
+        match record.verdict {
+            Some(Decision::Failed { guard }) => warn!("the call guard of {guard} panicked"),
+            Some(Decision::TimedOut { guard }) => warn!("the call guard of {guard} did not decide in time"),
+            _ => {}
         }
         self.each(|observer| observer.on_call(record));
     }
