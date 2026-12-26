@@ -11,9 +11,8 @@ use crate::observer::{Call, Refusal};
 /// before the arguments are read. A panic refuses the call.
 ///
 /// Also asked about every tool, concurrently, when a client lists the tools or
-/// reads the instructions: a tool it does not allow, panics on or takes over
-/// 10 seconds to decide is left out. No call need follow, so a guard only decides; a
-/// [`CallObserver`](crate::CallObserver) records.
+/// reads the instructions; one not allowed within 10 seconds is left out.
+/// No call need follow, so record in a [`CallObserver`](crate::CallObserver).
 pub trait CallGuard: Send + Sync + 'static {
     /// Decides on `call`; a guard that cannot decide must return [`Verdict::Deny`].
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a>;

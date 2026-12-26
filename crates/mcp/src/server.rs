@@ -25,7 +25,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::{CallGuard, authorize};
 use crate::observer::CallObserver;
-use crate::tool::{Caller, ErrorContext, Features, PANICKED, Routed, ToolManager};
+use crate::tool::{Caller, ErrorContext, Features, PANICKED, Routed, ToolManager, known};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -82,9 +82,9 @@ impl Server {
     ///
     /// Without guards every call may run; with any, a call runs only if at
     /// least one allows it and none denies it. `tools/list` lists only the
-    /// tools the caller may call, and the instructions name only their
-    /// sources. Their text may still mention a tool the caller may not call.
-    /// A client is not notified when a guard changes its mind.
+    /// tools the caller may call, and the instructions name only their sources,
+    /// though the text of either may still mention another tool. Clients are
+    /// not notified when a guard changes its mind.
     #[must_use]
     pub fn guard(mut self, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
@@ -169,7 +169,7 @@ impl Server {
         tokio::join!(closes.join_all(), self.notifiers.wait());
     }
 
-    /// The instructions for `caller`, unless `cancel` ends the wait for the guards.
+    /// The instructions for `caller`; an error once `cancel` fires.
     async fn instructions(&self, caller: &Caller, cancel: &CancellationToken) -> Result<Option<String>, ErrorData> {
         let snapshot = self.current();
         let visible = snapshot.visible(&self.guards, caller, cancel).await?;
@@ -287,10 +287,7 @@ impl Snapshot {
         })
     }
 
-    /// The [offered](Self::offered) tools `guards` let `caller` call.
-    ///
-    /// Asks about every tool at once; one whose guard panics or takes longer
-    /// than [`LIST_TIMEOUT`] is left out.
+    /// The tools `guards` let `caller` call; a panic or [`LIST_TIMEOUT`] hides a tool.
     async fn visible(
         &self,
         guards: &[Arc<dyn CallGuard>],
@@ -299,20 +296,19 @@ impl Snapshot {
     ) -> Result<Vec<(&Route, &Tool)>, ErrorData> {
         let asked = join_all(self.offered().map(|(route, name, tool)| async move {
             let call = caller.call(&route.id, name);
-            let asked = AssertUnwindSafe(async { authorize(guards, &call).await }).catch_unwind();
-            let allowed = tokio::time::timeout(LIST_TIMEOUT, asked).await;
+            let verdict = AssertUnwindSafe(authorize(guards, &call)).catch_unwind();
+            let allowed = tokio::time::timeout(LIST_TIMEOUT, verdict).await;
             matches!(allowed, Ok(Ok(Ok(())))).then_some((route, tool))
         }));
-        tokio::select! {
-            biased;
-            visible = asked => Ok(visible.into_iter().flatten().collect()),
-            () = cancel.cancelled() => Err(ErrorData::internal_error("request cancelled", None)),
-        }
+        let visible = cancel
+            .run_until_cancelled(asked)
+            .await
+            .ok_or_else(|| ErrorData::internal_error("request cancelled", None))?;
+        Ok(visible.into_iter().flatten().collect())
     }
 
-    /// Server instructions naming only the sources of `visible`; `None` without any.
-    ///
-    /// The only mount's own, else shared rules and one line per source.
+    /// The only mount's instructions, else shared rules and a line per source of
+    /// `visible`; `None` without any.
     fn instructions(&self, visible: &[(&Route, &Tool)]) -> Option<String> {
         let mut mounts: Vec<&Route> = visible.iter().map(|(route, _)| *route).collect();
         mounts.dedup_by_key(|route| &route.id);
@@ -365,8 +361,7 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
 }
 
 impl ServerHandler for Server {
-    /// The server's config without instructions: they depend on the caller, so
-    /// [`initialize`](Self::initialize) and [`discover`](Self::discover) add them.
+    /// Without instructions: they depend on the caller, so `initialize` and `discover` add them.
     fn get_info(&self) -> ServerConfig {
         let mut capabilities = ServerCapabilities::builder().enable_tools().build();
         if let Some(tools) = &mut capabilities.tools {
@@ -383,7 +378,9 @@ impl ServerHandler for Server {
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
         let mut result = self.negotiate_initialize(&request)?;
-        let caller = Caller::take(&mut context).negotiated(&result.protocol_version);
+        let mut caller = Caller::take(&mut context);
+        // The revision just negotiated, which later requests name.
+        caller.protocol = known(&result.protocol_version);
         result.instructions = self.instructions(&caller, &context.ct).await?;
         if self.stateless
             && let Some(tools) = &mut result.capabilities.tools
@@ -393,7 +390,7 @@ impl ServerHandler for Server {
         Ok(result)
     }
 
-    /// Answers as rmcp's default does, with the caller's instructions and no cache hints.
+    /// Answers as rmcp's default does, with the caller's instructions.
     async fn discover(&self, mut context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
         let mut config = self.get_info();
         let caller = Caller::take(&mut context);
@@ -433,9 +430,9 @@ impl ServerHandler for Server {
             .unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))
     }
 
-    /// Lists the tools the caller may call, without cache hints.
+    /// Lists the tools the caller may call.
     ///
-    /// The tool list depends on the caller and changes on remount, so no
+    /// The list depends on the caller and changes on remount, so no cache
     /// hint is set: rmcp fills the conservative `ttlMs: 0` / `cacheScope: private`.
     async fn list_tools(
         &self,
@@ -511,7 +508,7 @@ impl ServerHandler for Server {
     }
 }
 
-/// How long the guards may take to decide on one tool for a listing or handshake.
+/// How long the guards may take to decide on one listed tool.
 ///
 /// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1646,9 +1643,7 @@ mod tests {
     }
 
     async fn names_for(server: &Server, name: &'static str) -> Vec<String> {
-        let (context, _running) = as_caller(name);
-        let listed = server.list_tools(None, context).await.expect("lists");
-        listed.tools.iter().map(|tool| tool.name.to_string()).collect()
+        listed(server, as_caller(name)).await
     }
 
     #[tokio::test]
@@ -1712,18 +1707,6 @@ mod tests {
         assert_eq!((janes.ttl_ms, janes.cache_scope), (0, CacheScope::Private));
         assert_eq!(eves.instructions, None);
         assert_eq!(server.get_info().instructions, None, "no caller to describe for");
-    }
-
-    #[tokio::test]
-    async fn a_tool_list_forbids_shared_caching_on_the_wire() {
-        let (mut client, _session) = Wire::serve(one().guard(Judge::new(Verdict::Allow)));
-
-        client.send(inline(1, "tools/list", serde_json::json!({}))).await;
-        let listed = client.next().await;
-
-        assert_eq!(listed["result"]["tools"][0]["name"], "echo", "{listed}");
-        assert_eq!(listed["result"]["cacheScope"], "private", "{listed}");
-        assert_eq!(listed["result"]["ttlMs"], 0, "{listed}");
     }
 
     #[tokio::test]
@@ -1798,7 +1781,14 @@ mod tests {
     }
 
     async fn names(server: &Server) -> Vec<String> {
-        let (context, _running) = request();
+        listed(server, request()).await
+    }
+
+    /// The names of the tools the sender of `context` lists.
+    async fn listed(
+        server: &Server,
+        (context, _running): (RequestContext<RoleServer>, RunningService<RoleServer, Bare>),
+    ) -> Vec<String> {
         let listed = server.list_tools(None, context).await.expect("lists");
         listed.tools.iter().map(|tool| tool.name.to_string()).collect()
     }

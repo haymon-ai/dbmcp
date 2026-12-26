@@ -104,7 +104,7 @@ pub(crate) struct Caller {
     /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
     /// The request's protocol revision, when real and in rmcp's known versions.
-    protocol: Option<&'static str>,
+    pub(crate) protocol: Option<&'static str>,
 }
 
 impl Caller {
@@ -138,14 +138,6 @@ impl Caller {
         }
     }
 
-    /// This caller on the revision `initialize` negotiated, which its later requests name.
-    pub(crate) fn negotiated(self, version: &ProtocolVersion) -> Self {
-        Self {
-            protocol: known(version),
-            ..self
-        }
-    }
-
     /// A call of `source`'s `tool` by this caller.
     pub(crate) fn call<'a>(&'a self, source: &'a str, tool: &'static str) -> Call<'a> {
         Call {
@@ -159,7 +151,7 @@ impl Caller {
 }
 
 /// The name of `version`, when rmcp knows it.
-fn known(version: &ProtocolVersion) -> Option<&'static str> {
+pub(crate) fn known(version: &ProtocolVersion) -> Option<&'static str> {
     let known = ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| *known == version)?;
     Some(known.as_str())
 }
@@ -301,7 +293,7 @@ impl<S: Source> ToolManager<S> {
         self.router.list_all()
     }
 
-    /// Every registered tool after its unprefixed name, in [`list_all`](Self::list_all) order.
+    /// Every tool after its unprefixed name, sorted by name.
     pub(crate) fn offered(&self) -> Vec<(&'static str, &Tool)> {
         self.names
             .iter()

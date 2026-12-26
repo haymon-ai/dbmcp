@@ -10,7 +10,7 @@ pub trait CallObserver: Send + Sync + 'static {
     /// Awaited after the [guards](crate::CallGuard), before the arguments are
     /// read; a [`Refusal`] answers the call and the tool does not run. A cancel
     /// ends it; a slow one delays a remount's close, as the call holds its source.
-    /// Not asked when tools are listed: only a guard hides a tool.
+    /// Not asked when tools are listed.
     fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
         let _ = call;
         Box::pin(std::future::ready(Ok(())))
