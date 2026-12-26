@@ -40,8 +40,7 @@ pub enum Reconfigure {
     Restart,
     /// Makes them live; dropped unrun if the reload is refused.
     ///
-    /// Runs while tool calls are served, so only swap a pointer: it must not
-    /// block or panic, and cannot fail.
+    /// Runs while tool calls are served: only swap a pointer, never block or panic.
     Commit(Box<dyn FnOnce() + Send>),
 }
 
@@ -89,36 +88,26 @@ pub trait Extension: Debug + Send + Sync + 'static {
 
     /// Prepares the extension's changed sections, so a hotreload can take them live.
     ///
-    /// Write it as `async fn reconfigure`. Called while the extension serves, one
-    /// extension at a time in plug-in order, when its sections passed
-    /// [`Configuration::validate`] and differ from the ones it runs on. The
-    /// default leaves them to a restart.
+    /// Write it as `async fn reconfigure`. Called one extension at a time in
+    /// plug-in order, when its sections are valid and differ from the ones it
+    /// runs on. `global` is the dbmcp config of this reload. The default leaves
+    /// the sections to a restart.
     ///
-    /// `global` is the dbmcp config of this reload; [`ExtensionInit::live`] holds
-    /// the running one until the commits ran.
-    ///
-    /// Change nothing here: the reload can still be refused, by a later extension
-    /// or a source, and the future can be dropped at any await. Build the new
-    /// state, then return a [`Reconfigure::commit`] that swaps it in. It must not
-    /// block the thread: that would hold up later reloads and the shutdown.
-    ///
-    /// The commits run right after the sources are swapped, not in one step with
-    /// it: for a moment a call can reach a changed source under the old sections,
-    /// even one whose id stayed the same.
-    ///
-    /// Once any commit ran, clients are sent `notifications/tools/list_changed`:
-    /// a commit may change what a [guard](Extension::guard) allows.
+    /// Change nothing here and do not block the thread: the reload can still be
+    /// refused, and the future dropped at any await. Build the new state, then
+    /// return a [`Reconfigure::commit`] that swaps it in. The commits run just
+    /// after the sources are swapped: for a moment a call can reach a changed
+    /// source under the old sections, even one whose id stayed the same.
     ///
     /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
-    /// `authenticates`, `guard`, `observer`, `route` and `open` are not read again,
-    /// so a change that would alter their answer needs a restart: turning
-    /// authentication off live would leave `/mcp` open.
+    /// `authenticates`, `guard`, `observer`, `route` and `open` are not read
+    /// again: turning authentication off live would leave `/mcp` open.
     ///
     /// # Errors
     ///
-    /// A value-free reason the whole reload is refused with, for sections `init`
-    /// would refuse too. A panic, or taking over 10 seconds, also refuses it.
-    /// It is asked again at the next edit, not before.
+    /// A value-free reason that refuses the whole reload, for sections `init`
+    /// would refuse too; asked again at the next edit. A panic, or taking over
+    /// 10 seconds, also refuses it.
     fn reconfigure(
         &self,
         config: Self::Config,
@@ -205,7 +194,6 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<(), String>>;
 
-    /// The extension's type name.
     fn name(&self) -> &'static str;
 
     /// Prepares the extension's sections; see [`Extension::reconfigure`].

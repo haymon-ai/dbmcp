@@ -97,7 +97,7 @@ enum Refused {
     Restart(Vec<String>),
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
-    /// An extension refused its changed sections; the reason is value-free.
+    /// The reason is value-free.
     #[error("extension: {0}")]
     Extension(String),
     #[error(transparent)]
@@ -320,15 +320,15 @@ impl Reloader {
             warn!("{warning}");
         }
         let (loaded, sections) = checked?;
-        let pending_restart = self.changed(&sections);
+        let changed = self.changed(&sections);
         let mut restart = self.restart_only(&loaded);
         if !restart.is_empty() {
-            restart.extend(pending_restart);
+            restart.extend(changed);
             return Err(Refused::Restart(restart));
         }
-        // Before the sources, so a refusal opens no connection.
         let config = Arc::new(loaded.config);
-        let prepared = prepare(&self.start.extensions, &sections, &pending_restart, &config).await?;
+        // Before the sources, so a refusal opens no connection.
+        let prepared = prepare(&self.start.extensions, &sections, &changed, &config).await?;
 
         let old = self.start.live.borrow().clone();
         let old = &old.sources;
@@ -364,10 +364,7 @@ impl Reloader {
             steps.push((source, Step::Build(reused)));
         }
 
-        let mut reloaded = Reloaded {
-            pending_restart,
-            ..Reloaded::default()
-        };
+        let mut reloaded = Reloaded::default();
         let mut plan = Vec::with_capacity(new.len());
         for (source, step) in steps {
             let Step::Build(reused) = step else {
@@ -460,8 +457,7 @@ impl Reloader {
         names.into_iter().collect()
     }
 
-    /// Runs the `prepared` commits, then signals the tool-list subscribers if any ran;
-    /// a panicking one leaves its sections pending a restart.
+    /// Runs the `prepared` commits; a panicking one leaves its sections pending a restart.
     fn reconfigure(&mut self, prepared: Vec<Prepared>, sections: &Sections, reloaded: &mut Reloaded) {
         for (extension, names, commit) in prepared {
             if catch_unwind(AssertUnwindSafe(commit)).is_err() {
@@ -473,10 +469,10 @@ impl Reloader {
                 self.start.sections.replace(name, sections);
                 self.broken.remove(name);
             }
-            reloaded.pending_restart.retain(|name| !names.contains(name));
             reloaded.reconfigured.extend(names);
         }
-        // A commit may change a guard's answers, and with them a caller's tool list.
+        reloaded.pending_restart = self.changed(sections);
+        // A commit may change what a guard allows.
         if !reloaded.reconfigured.is_empty() {
             self.server.tool_list_changed();
         }
@@ -538,9 +534,7 @@ async fn prepare(
             continue;
         }
         let name = extension.name();
-        // Async, so a panic before the first await is caught too.
-        let asked =
-            AssertUnwindSafe(async { extension.reconfigure(sections, Arc::clone(config)).await }).catch_unwind();
+        let asked = AssertUnwindSafe(extension.reconfigure(sections, Arc::clone(config))).catch_unwind();
         let answer = match tokio::time::timeout(RECONFIGURE_LIMIT, asked).await {
             Ok(Ok(answer)) => answer,
             // The payload may quote values, so it is dropped unread.
@@ -1188,10 +1182,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_changed_extension_section_stays_pending_until_reverted_while_sources_reload() {
-        let mut fixture = Fixture::extended(&format!("greeting: 1\n{}", sqlite(&["sales"])), vec![plug(Greeter)]).await;
+        let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(Greeter)]).await;
 
         let edited = fixture
-            .reload(&format!("greeting: 2\n{}", sqlite(&["sales", "crm"])))
+            .reload(&greeting(2, &["sales", "crm"]))
             .await
             .expect("the sources apply");
         assert_eq!(edited.added, ids(&["crm"]));
@@ -1199,14 +1193,14 @@ mod tests {
         assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
 
         let later = fixture
-            .reload(&format!("greeting: 2\n{}", sqlite(&["sales", "crm", "hr"])))
+            .reload(&greeting(2, &["sales", "crm", "hr"]))
             .await
             .expect("a later source edit applies");
         assert_eq!(later.added, ids(&["hr"]));
         assert_eq!(later.pending_restart, ["greeting"], "still not live");
 
         let reverted = fixture
-            .reload(&format!("greeting: 1\n{}", sqlite(&["sales"])))
+            .reload(&greeting(1, &["sales"]))
             .await
             .expect("the revert applies");
         assert!(reverted.pending_restart.is_empty(), "{reverted:?}");
@@ -1326,7 +1320,6 @@ mod tests {
         let speaker = Speaker::default();
         let taken = Arc::clone(&speaker.0);
         let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(speaker), plug(Refuser)]).await;
-        let unreachable = "  crm:\n    database:\n      backend: sqlite\n      name: /nonexistent-dbmcp-dir/crm.db\n";
 
         let refused = fixture
             .reload(&format!("farewell: 1\n{}", greeting(2, &["sales", "crm"])))
@@ -1337,10 +1330,8 @@ mod tests {
         assert!(!refused.transient(), "the same section is refused again");
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
 
-        let refused = fixture
-            .reload(&format!("{}{unreachable}", greeting(2, &["sales"])))
-            .await
-            .expect_err("the source refuses");
+        let unreachable = greeting(2, &["crm", "sales"]).replacen("':memory:'", "'/nonexistent-dbmcp-dir/crm.db'", 1);
+        let refused = fixture.reload(&unreachable).await.expect_err("the source refuses");
         assert_eq!(refused.kind(), "unreachable");
         assert!(taken.lock().expect("taken lock").is_empty());
 
@@ -1399,7 +1390,7 @@ mod tests {
         let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
 
         let refused = fixture
-            .reload(&format!("greeting: 0\n{}", sqlite(&["sales", "crm"])))
+            .reload(&greeting(0, &["sales", "crm"]))
             .await
             .expect_err("a restart would fail on it");
 
@@ -1413,7 +1404,7 @@ mod tests {
         let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
 
         let refused = fixture
-            .reload(&format!("log_level: debug\ngreeting: 2\n{}", sqlite(&["sales"])))
+            .reload(&format!("log_level: debug\n{}", greeting(2, &["sales"])))
             .await
             .expect_err("log_level needs a restart");
 
@@ -2135,7 +2126,7 @@ mod tests {
         let reloads = reloader.start.reloads.subscribe();
         let (log, stop) = Log::watch(reloader);
 
-        let edited = format!("greeting: 2\n{}", sqlite(&["sales"]));
+        let edited = greeting(2, &["sales"]);
         std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
         ticks_until(3, || reloads.borrow().is_some()).await;
 

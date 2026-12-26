@@ -39,7 +39,7 @@ pub struct Server {
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
     list_changed: bool,
     stateless: bool,
-    /// Signalled by [`Server::remount`] when the tool list changes.
+    /// Signalled when the tool list changes, or may have.
     tool_list: watch::Sender<()>,
     /// Legacy sessions' list-changed notifiers and their stop, both ended by [`Server::shutdown`].
     notifiers: TaskTracker,
@@ -85,7 +85,8 @@ impl Server {
     /// least one allows it and none denies it. `tools/list` lists only the
     /// tools the caller may call, and the instructions name only their sources,
     /// though the text of either may still mention another tool. Clients are
-    /// not notified when a guard changes its mind.
+    /// not notified when a guard changes its mind, unless
+    /// [`Server::tool_list_changed`] is called.
     #[must_use]
     pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
@@ -94,7 +95,8 @@ impl Server {
     }
 
     /// Advertises `tools.listChanged` and notifies legacy stdio sessions and
-    /// `subscriptions/listen` streams when a remount changes the tool list. Off by default.
+    /// `subscriptions/listen` streams when a remount changes the tool list or
+    /// [`Server::tool_list_changed`] is called. Off by default.
     #[must_use]
     pub fn enable_tool_list_changed(mut self) -> Self {
         self.list_changed = true;
@@ -136,7 +138,7 @@ impl Server {
 
     /// Signals [list-changed](Server::enable_tool_list_changed) subscribers without a remount.
     ///
-    /// For a [guard](Server::guard) whose answers changed: each caller's tool list follows them.
+    /// Call it when a [guard](Server::guard)'s answers changed.
     pub fn tool_list_changed(&self) {
         self.tool_list.send_replace(());
     }
