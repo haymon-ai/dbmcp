@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use dbmcp_mcp::{ErrorContext, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
@@ -16,6 +17,9 @@ use tracing::info;
 
 use crate::error::SourceError;
 use crate::metrics::Metrics;
+
+/// How long a pinged database may take to answer without `database.connection_timeout`.
+const PING_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One built source. Its tunnel must outlive its mount.
 pub(crate) struct Built {
@@ -109,8 +113,16 @@ pub(crate) async fn source(
     })
 }
 
+/// How long `configured`'s database may take to answer a ping.
+pub(crate) fn ping_limit(configured: &Source) -> Duration {
+    configured
+        .database
+        .connection_timeout
+        .map_or(PING_TIMEOUT, Duration::from_secs)
+}
+
 /// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
-fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
+pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut database = configured.database.clone();
     let mode = Mode {
