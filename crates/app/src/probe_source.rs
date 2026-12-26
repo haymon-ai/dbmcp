@@ -65,8 +65,9 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     if let Some(ssh) = &mut draft.ssh {
         ssh.local_port = None;
     }
-    // Ends the connect of a probe nobody waits for any more.
+    // End a probe nobody waits for any more, whether it hangs in the connect or after it.
     draft.database.connection_timeout = Some(limit.as_secs());
+    draft.database.query_timeout = limit.as_secs();
 
     let (sender, answer) = oneshot::channel();
     // Own task, so a timeout or a dropped caller neither cuts the connect nor skips the close.
@@ -102,7 +103,7 @@ mod tests {
     use std::time::Duration;
 
     use dbmcp_types::{Source, database, ssh};
-    use tokio::io::AsyncReadExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::timeout;
 
@@ -190,6 +191,37 @@ mod tests {
 
         assert_eq!(probed.expect("the probe is bounded"), Err(ProbeError::Unreachable));
         closed(accepted.expect("a connection").0).await;
+    }
+
+    #[tokio::test]
+    async fn a_database_silent_after_the_login_closes_without_a_query_timeout() {
+        let (listener, port) = silent().await;
+        let mut source = postgres(port);
+        source.database.readonly = false;
+        source.database.query_timeout = 0;
+
+        let login = async {
+            let mut stream = listener.accept().await.expect("a connection").0;
+            // Refuses TLS, then lets anyone in: AuthenticationOk, ReadyForQuery.
+            let length = stream.read_u32().await.expect("a message");
+            let mut message = vec![0; length as usize - 4];
+            stream.read_exact(&mut message).await.expect("its body");
+            if length == 8 {
+                stream.write_all(b"N").await.expect("refuse TLS");
+                let length = stream.read_u32().await.expect("a startup message");
+                message.resize(length as usize - 4, 0);
+                stream.read_exact(&mut message).await.expect("its body");
+            }
+            stream
+                .write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
+                .await
+                .expect("accept the login");
+            stream
+        };
+        let (probed, stream) = tokio::join!(probe_source(&source), login);
+
+        assert_eq!(probed, Err(ProbeError::Unreachable));
+        closed(stream).await;
     }
 
     #[tokio::test]
