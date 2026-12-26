@@ -134,6 +134,7 @@ impl App {
     async fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let mut options = options.clone();
+        options.may_authenticate = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
@@ -173,6 +174,16 @@ impl App {
             extension
                 .init(live.subscribe(), reloads.subscribe())
                 .map_err(|reason| refused("extension", vec![reason]))?;
+        }
+        // A reload loads with these options, so it refuses what a restart would.
+        options.may_authenticate = self
+            .extensions
+            .iter()
+            .any(|extension| extension.authenticator().is_some());
+        if let Some(error) = loaded.unauthenticated
+            && !options.may_authenticate
+        {
+            return Err(error.into());
         }
         Ok(Start {
             options,
@@ -302,6 +313,11 @@ mod tests {
 
     /// Prepares `app` from `yaml` beside an in-memory SQLite source; returns its senders.
     fn prepare(app: &mut App, yaml: &str) -> Result<Senders, ErrorKind> {
+        start(app, yaml).map(|start| (start.live, start.reloads))
+    }
+
+    /// Prepares `app` from `yaml` beside an in-memory SQLite source.
+    fn start(app: &mut App, yaml: &str) -> Result<Start, ErrorKind> {
         let dir = TempDir::new().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
         let base = "database:\n  backend: sqlite\n  name: \":memory:\"\n";
@@ -313,7 +329,6 @@ mod tests {
             .build()
             .expect("runtime builds")
             .block_on(app.prepare(&options))
-            .map(|start| (start.live, start.reloads))
     }
 
     fn app() -> App {
@@ -436,5 +451,66 @@ mod tests {
                 .any(|warning| warning.contains("DBMCP_TEST_UNSET_VARIABLE")),
             "{warnings:?}"
         );
+    }
+
+    /// Authenticates only when its `greeting:` section is set.
+    #[derive(Debug, Default)]
+    struct Doorman {
+        on: bool,
+    }
+
+    impl Extension for Doorman {
+        type Config = Greeting;
+
+        fn init(&mut self, init: ExtensionInit<Greeting>) -> Result<(), String> {
+            self.on = init.config.greeting.is_some();
+            Ok(())
+        }
+
+        fn authenticates(&self) -> bool {
+            self.on
+        }
+    }
+
+    /// HTTP on every interface, without a token.
+    const EXPOSED: &str = "transport: http\nhttp:\n  host: 0.0.0.0\n";
+
+    #[test]
+    fn an_extension_that_authenticates_may_serve_an_exposed_bind() {
+        let mut app = app().extension(Parting).extension(Doorman::default());
+
+        prepare(&mut app, &format!("{EXPOSED}greeting:\n  text: hello\n")).expect("prepares");
+    }
+
+    #[test]
+    fn a_reload_to_an_exposed_bind_loads_only_when_an_extension_authenticates() {
+        for (greeting, loads) in [("", false), ("greeting:\n  text: hello\n", true)] {
+            let mut app = app().extension(Doorman::default());
+            let mut options = start(&mut app, greeting).expect("prepares").options;
+            options.config_files.clear();
+            options.documents = vec![Document::new("edited.yaml", EXPOSED)];
+
+            assert_eq!(load_with(&options, &[]).is_ok(), loads, "{greeting}");
+        }
+    }
+
+    #[test]
+    fn an_exposed_bind_no_extension_authenticates_is_refused() {
+        for mut app in [
+            app(),
+            app().extension(Parting),
+            // Its section is missing, so it does not authenticate.
+            app().extension(Doorman::default()),
+        ] {
+            let error = prepare(&mut app, EXPOSED).expect_err("refused");
+
+            assert!(matches!(error, ErrorKind::Config(_)), "{error:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("refusing to bind non-loopback host '0.0.0.0' without authentication"),
+                "{error}"
+            );
+        }
     }
 }

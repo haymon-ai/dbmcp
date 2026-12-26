@@ -56,7 +56,13 @@ pub(crate) async fn serve(
         .map_err(ErrorKind::Bind)?;
     info!("Listening on http://{bind_addr}/mcp");
     info!("Health probes on http://{bind_addr}/healthz and /readyz");
-    if config.auth_token.is_some() {
+    let authenticators = authenticators(extensions);
+    if !authenticators.is_empty() {
+        info!("Requests are authenticated by {}", authenticators.join(", "));
+        if config.auth_token.is_some() {
+            warn!("http.auth_token is ignored: an extension authenticates requests instead");
+        }
+    } else if config.auth_token.is_some() {
         info!("Bearer token authentication enabled");
     } else if config.is_loopback() {
         info!("Bearer token authentication disabled (loopback bind)");
@@ -84,6 +90,14 @@ pub(crate) async fn serve(
     Ok(())
 }
 
+/// The type names of the extensions that authenticate requests.
+fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
+    extensions
+        .iter()
+        .filter_map(|extension| extension.authenticator())
+        .collect()
+}
+
 /// Builds the axum router that serves MCP over Streamable HTTP.
 ///
 /// Wires the configured allowed-origins list into BOTH the rmcp
@@ -91,7 +105,8 @@ pub(crate) async fn serve(
 /// which match entries with the same rules via [`dbmcp_types::http::AllowedOrigins`]. An
 /// empty list disables rmcp's validator but grants no CORS access, so
 /// browsers stay blocked. When an auth token is configured, every request
-/// must pass [`require_bearer`] before it reaches the MCP service. The
+/// must pass [`require_bearer`] before it reaches the MCP service, unless an
+/// extension authenticates requests in its place. The
 /// [`probe`] routes sit beside the MCP service, outside bearer auth and
 /// rmcp's Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
@@ -112,7 +127,9 @@ fn build_http_router(
     );
     let mcp_server = server.clone();
     let mut mcp = router(move || mcp_server.clone(), http_config, cancel_token);
-    if let Some(token) = &http_config.auth_token {
+    if let Some(token) = &http_config.auth_token
+        && authenticators(extensions).is_empty()
+    {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             BearerAuth::new(token.expose_secret()),
             require_bearer,
@@ -567,6 +584,77 @@ mod tests {
         let (status, body) = send(router, probe("/metadata", "localhost")).await;
 
         assert_eq!((status, body.as_str()), (StatusCode::OK, "metadata"));
+    }
+
+    /// Authenticates `/mcp` by its own bearer token when `on`; its added route stays open.
+    #[derive(Debug)]
+    struct Doorman {
+        on: bool,
+    }
+
+    impl Extension for Doorman {
+        type Config = ();
+
+        fn authenticates(&self) -> bool {
+            self.on
+        }
+
+        fn route(&self, router: axum::Router) -> axum::Router {
+            if !self.on {
+                return router;
+            }
+            router
+                .layer(axum::middleware::from_fn(async |request: Request<Body>, next: Next| {
+                    if request.headers().get(header::AUTHORIZATION) == Some(&HeaderValue::from_static("Bearer own")) {
+                        next.run(request).await
+                    } else {
+                        (StatusCode::UNAUTHORIZED, "doorman").into_response()
+                    }
+                }))
+                .route("/metadata", axum::routing::get(|| async { "metadata" }))
+        }
+    }
+
+    /// The status and body of an `initialize` presenting `token` to `doorman` beside [`TEST_TOKEN`].
+    async fn knock(doorman: Doorman, token: &str) -> (StatusCode, String) {
+        let mut extension = plug(doorman);
+        extension
+            .check(&dbmcp_config::Sections::default())
+            .expect("no sections");
+        let live = tokio::sync::watch::Sender::new(Arc::new(dbmcp_types::Config {
+            transport: dbmcp_types::Transport::Http,
+            sources: Vec::new(),
+            http: None,
+            telemetry: Err(dbmcp_types::telemetry::Off::Mode),
+            hotreload: false,
+        }));
+        let reloads = tokio::sync::watch::Sender::new(None);
+        extension
+            .init(live.subscribe(), reloads.subscribe())
+            .expect("initialises");
+        let request = mcp_post("/mcp/")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(INITIALIZE))
+            .expect("build request");
+        send(router_with_token(&[extension]).await, request).await
+    }
+
+    #[tokio::test]
+    async fn an_extension_that_authenticates_replaces_the_bearer_check() {
+        let (status, body) = knock(Doorman { on: true }, "own").await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+
+        let (status, body) = knock(Doorman { on: true }, TEST_TOKEN).await;
+        assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, "doorman"));
+    }
+
+    #[tokio::test]
+    async fn an_extension_that_does_not_authenticate_keeps_the_bearer_check() {
+        let (status, body) = knock(Doorman { on: false }, "own").await;
+        assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, "Unauthorized"));
+
+        let (status, body) = knock(Doorman { on: false }, TEST_TOKEN).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
     }
 
     #[derive(Debug)]

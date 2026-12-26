@@ -23,6 +23,11 @@ pub struct LoadOptions {
     pub home: Option<PathBuf>,
     /// YAML read after the config files, as one more config file each.
     pub documents: Vec<Document>,
+    /// The caller may authenticate HTTP requests itself.
+    ///
+    /// A non-loopback bind nothing in the config authenticates then loads,
+    /// with its refusal in [`Loaded::unauthenticated`](crate::Loaded::unauthenticated).
+    pub may_authenticate: bool,
 }
 
 /// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.
