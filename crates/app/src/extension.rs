@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use dbmcp_config::{Configuration, Sections, fragment};
+use dbmcp_mcp::CallObserver;
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
@@ -18,6 +19,9 @@ pub struct ExtensionInit<T> {
     /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
     /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
+    ///
+    /// It can run ahead of `config`: an extension that keys its section by source
+    /// id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
@@ -29,6 +33,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     type Config: Configuration + Debug + Send + Sync + 'static;
 
     /// Called once the config is loaded, in plug-in order.
+    ///
+    /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
     ///
     /// # Errors
     ///
@@ -44,6 +50,12 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// host without `http.auth_token` and turns that token's check off.
     fn authenticates(&self) -> bool {
         false
+    }
+
+    /// Sees every routed tool call and handshake after the app's metrics, in
+    /// plug-in order. Read once, after `init`; a panic in it is contained.
+    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+        None
     }
 
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
@@ -76,9 +88,15 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
+/// Checks one extension's sections; fails with a value-free reason.
+pub(crate) type Checker = fn(&Sections) -> Result<(), String>;
+
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
     fn schema(&self) -> serde_json::Value;
+
+    /// [`Plugged::check`] without keeping the sections.
+    fn checker(&self) -> Checker;
 
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
@@ -91,6 +109,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
 
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
+
+    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
 
@@ -117,6 +137,10 @@ impl<T: Extension> Plugged for Plug<T> {
         fragment::<T::Config>()
     }
 
+    fn checker(&self) -> Checker {
+        |sections| sections.take::<T::Config>().map(drop)
+    }
+
     fn check(&mut self, sections: &Sections) -> Result<(), String> {
         self.config = Some(sections.take::<T::Config>()?);
         Ok(())
@@ -141,6 +165,12 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn authenticator(&self) -> Option<&'static str> {
         self.authenticates.then(std::any::type_name::<T>)
+    }
+
+    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)> {
+        self.extension
+            .observer()
+            .map(|observer| (std::any::type_name::<T>(), observer))
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {

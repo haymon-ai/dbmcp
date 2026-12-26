@@ -188,6 +188,7 @@ impl App {
         Ok(Start {
             options,
             fragments: schemas,
+            checkers: self.extensions.iter().map(|extension| extension.checker()).collect(),
             live,
             reloads,
             log_level: loaded.log_level,
