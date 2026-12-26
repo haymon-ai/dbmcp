@@ -29,9 +29,8 @@ pub struct CallRecord<'a> {
     /// The id of the source the call was routed to.
     pub source: &'a str,
     pub tool: &'static str,
-    /// The HTTP request's extensions, without its headers; empty over stdio.
-    ///
-    /// A layer around `/mcp` inserts who is calling as its own type.
+    /// The HTTP request's extensions, where a layer around `/mcp` puts who is
+    /// calling; empty over stdio.
     pub caller: &'a http::Extensions,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;

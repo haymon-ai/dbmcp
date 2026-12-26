@@ -81,7 +81,6 @@ pub(crate) struct Routed {
 struct CallPart {
     context: Option<ErrorContext>,
     routed: Option<Routed>,
-    /// The HTTP request's extensions; empty over stdio.
     caller: http::Extensions,
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
@@ -112,7 +111,7 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             .filter(|_| !synthesized)
             .and_then(|version| ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| **known == version))
             .map(ProtocolVersion::as_str);
-        // Moved out, not cloned: nothing after routing reads them.
+        // Nothing after routing reads them.
         let caller = context
             .extensions
             .get_mut::<http::request::Parts>()

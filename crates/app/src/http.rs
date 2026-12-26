@@ -229,7 +229,7 @@ mod tests {
     const TEST_TOKEN: &str = "test-token-123";
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
-        router_with(origins, None, &[]).await
+        router_with(origins, None, &[], Metrics::new([])).await
     }
 
     /// A router with the default origins and [`TEST_TOKEN`].
@@ -238,19 +238,12 @@ mod tests {
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
             extensions,
+            Metrics::new([]),
         )
         .await
     }
 
     async fn router_with(
-        origins: Vec<String>,
-        auth_token: Option<String>,
-        extensions: &[Box<dyn Plugged>],
-    ) -> axum::Router {
-        router_observed(origins, auth_token, extensions, Metrics::new([])).await
-    }
-
-    async fn router_observed(
         origins: Vec<String>,
         auth_token: Option<String>,
         extensions: &[Box<dyn Plugged>],
@@ -603,7 +596,6 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct Identity(&'static str);
 
-    /// Inserts an [`Identity`] into each request.
     #[derive(Debug)]
     struct SignedIn;
 
@@ -615,7 +607,6 @@ mod tests {
         }
     }
 
-    /// Observer keeping each call's [`Identity`].
     #[derive(Clone, Default)]
     struct Callers(Arc<Mutex<Vec<Option<Identity>>>>);
 
@@ -632,17 +623,14 @@ mod tests {
     #[tokio::test]
     async fn the_call_observer_sees_the_caller_an_extension_inserted() {
         let callers = Callers::default();
-        let router = router_observed(
+        let router = router_with(
             http::Config::default_allowed_origins(),
-            Some(TEST_TOKEN.into()),
+            None,
             &[plug(SignedIn)],
             callers.clone(),
         )
         .await;
-        let request = mcp_post("/mcp/")
-            .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
-            .body(Body::from(OBJECTS))
-            .expect("build request");
+        let request = mcp_post("/mcp/").body(Body::from(OBJECTS)).expect("build request");
 
         let (status, body) = send(router, request).await;
 

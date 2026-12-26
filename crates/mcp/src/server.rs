@@ -823,10 +823,14 @@ mod tests {
         result.structured_content
     }
 
-    /// Observer keeping each call's source and tool, and counting handshakes.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Identity(&'static str);
+
+    /// Observer keeping each call's source, tool and caller, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
+        callers: Arc<Mutex<Vec<Option<Identity>>>>,
         handshakes: Arc<AtomicUsize>,
     }
 
@@ -834,6 +838,8 @@ mod tests {
         fn on_call(&self, record: &crate::CallRecord<'_>) {
             let mut calls = self.calls.lock().expect("recorder lock");
             calls.push((record.source.to_owned(), record.tool));
+            let caller = record.caller.get::<Identity>().cloned();
+            self.callers.lock().expect("callers lock").push(caller);
         }
 
         fn on_initialized(&self) {
@@ -1246,44 +1252,27 @@ mod tests {
         assert_eq!(error.data, None);
     }
 
-    /// Who calls, as an HTTP layer would insert it.
-    #[derive(Clone, Debug, PartialEq)]
-    struct Identity(&'static str);
-
-    /// Observer keeping each call's [`Identity`].
-    #[derive(Clone, Default)]
-    struct Callers(Arc<Mutex<Vec<Option<Identity>>>>);
-
-    impl CallObserver for Callers {
-        fn on_call(&self, record: &crate::CallRecord<'_>) {
-            let caller = record.caller.get::<Identity>().cloned();
-            self.0.lock().expect("callers lock").push(caller);
-        }
-    }
-
     #[tokio::test]
     async fn the_observer_sees_the_caller_an_http_layer_inserted() {
-        let callers = Callers::default();
-        let server = Server::new(info(), callers.clone(), vec![Mount::new("default", Fixture::default())]);
-        let (mut context, _running) = request();
+        let recorder = Recorder::default();
+        let server = Server::new(
+            info(),
+            recorder.clone(),
+            vec![Mount::new("default", Fixture::default())],
+        );
+        let (mut over_http, _running) = request();
         let (mut parts, ()) = http::Request::new(()).into_parts();
         parts.extensions.insert(Identity("jane"));
-        context.extensions.insert(parts);
+        over_http.extensions.insert(parts);
+        let (over_stdio, _running) = request();
 
-        server.call_tool(echo("hi"), context).await.expect("routes");
+        server.call_tool(echo("hi"), over_http).await.expect("routes");
+        server.call_tool(echo("hi"), over_stdio).await.expect("routes");
 
-        assert_eq!(*callers.0.lock().expect("callers lock"), [Some(Identity("jane"))]);
-    }
-
-    #[tokio::test]
-    async fn a_call_without_an_http_request_has_no_caller() {
-        let callers = Callers::default();
-        let server = Server::new(info(), callers.clone(), vec![Mount::new("default", Fixture::default())]);
-        let (context, _running) = request();
-
-        server.call_tool(echo("hi"), context).await.expect("routes");
-
-        assert_eq!(*callers.0.lock().expect("callers lock"), [None]);
+        assert_eq!(
+            *recorder.callers.lock().expect("callers lock"),
+            [Some(Identity("jane")), None]
+        );
     }
 
     fn watched(closed: &Arc<AtomicBool>) -> Fixture {
