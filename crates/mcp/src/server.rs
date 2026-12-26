@@ -134,6 +134,13 @@ impl Server {
         Ok(Removed { routes: removed })
     }
 
+    /// Signals [list-changed](Server::enable_tool_list_changed) subscribers without a remount.
+    ///
+    /// For a [guard](Server::guard) whose answers changed: each caller's tool list follows them.
+    pub fn tool_list_changed(&self) {
+        self.tool_list.send_replace(());
+    }
+
     /// Returns `true` once any mounted source's default database answers a trivial query; pinged concurrently.
     ///
     /// A source runs one ping at a time; callers share it, and it outlives a caller that stops waiting.
@@ -2305,6 +2312,16 @@ mod tests {
 
         assert_eq!(names(&server).await, ["crm_echo", "sales_echo"]);
         assert!(changes.has_changed().expect("server alive"), "new order: signalled");
+    }
+
+    #[tokio::test]
+    async fn tool_list_changed_signals_without_a_remount() {
+        let server = one().enable_tool_list_changed();
+        let changes = server.tool_list.subscribe();
+
+        server.tool_list_changed();
+
+        assert!(changes.has_changed().expect("server alive"), "signalled");
     }
 
     #[tokio::test]

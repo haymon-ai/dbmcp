@@ -106,6 +106,9 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// it: for a moment a call can reach a changed source under the old sections,
     /// even one whose id stayed the same.
     ///
+    /// Once any commit ran, clients are sent `notifications/tools/list_changed`:
+    /// a commit may change what a [guard](Extension::guard) allows.
+    ///
     /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
     /// `authenticates`, `guard`, `observer`, `route` and `open` are not read again,
     /// so a change that would alter their answer needs a restart: turning

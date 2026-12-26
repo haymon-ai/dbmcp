@@ -460,7 +460,8 @@ impl Reloader {
         names.into_iter().collect()
     }
 
-    /// Runs the `prepared` commits; a panicking one leaves its sections pending a restart.
+    /// Runs the `prepared` commits, then signals the tool-list subscribers if any ran;
+    /// a panicking one leaves its sections pending a restart.
     fn reconfigure(&mut self, prepared: Vec<Prepared>, sections: &Sections, reloaded: &mut Reloaded) {
         for (extension, names, commit) in prepared {
             if catch_unwind(AssertUnwindSafe(commit)).is_err() {
@@ -474,6 +475,10 @@ impl Reloader {
             }
             reloaded.pending_restart.retain(|name| !names.contains(name));
             reloaded.reconfigured.extend(names);
+        }
+        // A commit may change a guard's answers, and with them a caller's tool list.
+        if !reloaded.reconfigured.is_empty() {
+            self.server.tool_list_changed();
         }
     }
 
