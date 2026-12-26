@@ -17,6 +17,7 @@ use crate::contributions::Contributions;
 use crate::error::{ErrorKind, Failure, SourceError};
 use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
+use crate::phase::{self, Phase};
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
@@ -94,23 +95,37 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
     let signal = dbmcp_shutdown::signal();
+    let stopping = app.status.clone();
     let signal = async move {
         tokio::select! {
             () = signal => {}
             () = died.cancelled() => {}
         }
+        phase::enter(&stopping, Phase::Stopping);
     };
+    let serving = || phase::enter(&app.status, Phase::Serving);
     let mut result = match config.transport {
-        Transport::Stdio => stdio::serve(server.clone(), signal).await,
+        Transport::Stdio => {
+            serving();
+            stdio::serve(server.clone(), signal).await
+        }
         Transport::Http => {
             let http_config = config
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server.clone().stateless(), http_config, &contributions, signal).await
+            http::serve(
+                &server.clone().stateless(),
+                http_config,
+                &contributions,
+                serving,
+                signal,
+            )
+            .await
         }
     };
 
+    phase::enter(&app.status, Phase::Stopping);
     stop.cancel();
     let mut reloader = watch.await.ok();
     if reloader.is_none() {
@@ -235,9 +250,17 @@ mod tests {
         let app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid");
+        failed_start(&app, sources, storage).await
+    }
+
+    async fn failed_start(
+        app: &crate::App,
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::storage::Storage>>,
+    ) -> crate::error::ErrorKind {
         tokio::time::timeout(
             Duration::from_secs(5),
-            super::serve(&app, http_start(sources, storage), Contributions::default()),
+            super::serve(app, http_start(sources, storage), Contributions::default()),
         )
         .await
         .expect("fails before serving")
@@ -313,6 +336,29 @@ mod tests {
         .expect_err("serving fails");
 
         assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Stopping);
+    }
+
+    #[tokio::test]
+    async fn built_sources_serve() {
+        let app = crate::App::new("dbmcp", "0.0.0");
+        let mut status = app.status.subscribe();
+        let start = http_start(vec![sqlite("default", None, None)], None);
+        let serving = tokio::spawn(async move { super::serve(&app, start, Contributions::default()).await });
+
+        let served = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|now| now.phase().serves())).await;
+        serving.abort();
+
+        served.expect("serves in time").expect("the app lives");
+    }
+
+    #[tokio::test]
+    async fn a_failed_build_never_serves() {
+        let app = crate::App::new("dbmcp", "0.0.0");
+
+        failed_start(&app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
+
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Starting);
     }
 
     #[derive(Debug, Default)]

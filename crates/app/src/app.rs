@@ -21,6 +21,7 @@ use crate::error::{ErrorKind, Failure};
 use crate::extension::{self, Checker, Extension, Plugged};
 use crate::hub::Hub;
 use crate::panic;
+use crate::phase::{self, Phase, Status};
 use crate::reload::{Start, Watched};
 use crate::storage::Storage;
 use crate::{lifecycle, logging};
@@ -57,6 +58,8 @@ pub struct App {
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
     guard_required: bool,
+
+    pub(crate) status: watch::Sender<Status>,
 }
 
 impl App {
@@ -70,6 +73,7 @@ impl App {
             storage: None,
             extensions: Vec::new(),
             guard_required: false,
+            status: watch::Sender::new(Status::STARTING),
         }
     }
 
@@ -214,9 +218,15 @@ impl App {
     }
 
     async fn start(mut self, options: LoadOptions) -> Result<(), Failure> {
-        let init = self.load(options).await?;
-        let (start, contributions) = self.initialise(init).await?;
-        lifecycle::serve(&self, start, contributions).await
+        let ended = async {
+            let init = self.load(options).await?;
+            let (start, contributions) = self.initialise(init).await?;
+            lifecycle::serve(&self, start, contributions).await
+        }
+        .await;
+        let end = if ended.is_ok() { Phase::Stopped } else { Phase::Failed };
+        phase::enter(&self.status, end);
+        ended
     }
 
     /// Loads the storage and the config, starts tracing, then checks the extensions' sections.
@@ -482,6 +492,19 @@ mod tests {
         let schema = app.config_schema("https://example.com/ee.schema.json", "ee config file");
         let names: Vec<&String> = schema["properties"].as_object().expect("properties").keys().collect();
         assert_eq!(names[names.len() - 2..], ["farewell", "greeting"]);
+    }
+
+    #[test]
+    fn a_failed_start_ends_in_the_failed_phase() {
+        let app = app();
+        let status = app.status.subscribe();
+        let mut options = LoadOptions::default();
+        options.config_files = vec!["/nonexistent/dbmcp.yaml".into()];
+
+        let ended = runtime().block_on(app.start(options));
+
+        assert!(ended.is_err());
+        assert_eq!(status.borrow().phase(), Phase::Failed);
     }
 
     type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);

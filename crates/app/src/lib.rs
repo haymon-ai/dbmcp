@@ -17,6 +17,7 @@ mod metrics;
 mod observers;
 mod outcome;
 mod panic;
+mod phase;
 mod probe;
 mod reload;
 mod sources;
@@ -34,5 +35,6 @@ pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemet
 pub use extension::{Extension, ExtensionInit, Reconfigure};
 pub use hub::Hub;
 pub use outcome::ReloadOutcome;
+pub use phase::{Phase, Status};
 pub use probe::{ProbeError, probe_source};
 pub use storage::{BoxFuture, Storage};
