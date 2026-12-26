@@ -76,6 +76,9 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
     let mut server = Server::new(info, Observers::new(metrics.clone(), &extensions), mounts);
+    for guard in extensions.iter().filter_map(|extension| extension.guard()) {
+        server = server.guard(guard.extension, guard);
+    }
     if watching {
         server = server.enable_tool_list_changed();
     }

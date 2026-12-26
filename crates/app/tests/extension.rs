@@ -6,6 +6,7 @@
 //! `App::run` serves until a signal, so the test runs its own binary again as
 //! that build. The child runs every test in this file: keep it to one.
 
+use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -19,8 +20,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
-    App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, Hub,
-    Reconfigure, ReloadOutcome, Storage, Transport, probe_source,
+    App, BoxFuture, Call, CallGuard, CallObserver, CallRecord, Check, Config, Configuration, Document, Extension,
+    ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -40,6 +41,8 @@ fn build() -> ExitCode {
         .description("A downstream build.")
         .homepage("https://downstream.example")
         .storage(store)
+        .require_guard()
+        .extension(Access::default())
         .extension(console)
         // Last, so it wraps the console's routes and can require its trail.
         .extension(Auth::default())
@@ -105,10 +108,10 @@ impl Configuration for AuthConfig {
 struct Identity(String);
 
 #[derive(Debug, Default)]
-struct Auth(Option<Arc<Check>>);
+struct Auth(Option<Arc<Login>>);
 
 #[derive(Debug)]
-struct Check {
+struct Login {
     /// Replaced when a hotreload changes it.
     section: RwLock<Arc<AuthSection>>,
     trail: Arc<Trail>,
@@ -121,19 +124,19 @@ impl Extension for Auth {
         let trail = hub.require::<Arc<Trail>>()?;
         self.0 = init.config.auth.map(|section| {
             let section = RwLock::new(Arc::new(section));
-            Arc::new(Check { section, trail })
+            Arc::new(Login { section, trail })
         });
         Ok(())
     }
 
     async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
         // `authenticates` is not read again, so turning auth on or off needs a restart.
-        let (Some(check), Some(section)) = (self.0.clone(), config.auth) else {
+        let (Some(login), Some(section)) = (self.0.clone(), config.auth) else {
             return Ok(Reconfigure::Restart);
         };
         let section = Arc::new(section);
         Ok(Reconfigure::commit(move || {
-            *check.section.write().expect("section lock") = section;
+            *login.section.write().expect("section lock") = section;
         }))
     }
 
@@ -143,21 +146,66 @@ impl Extension for Auth {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         match &self.0 {
-            Some(check) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(check), authenticate)),
+            Some(login) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(login), authenticate)),
             None => router,
         }
     }
 }
 
-async fn authenticate(State(check): State<Arc<Check>>, mut request: Request, next: Next) -> Response {
-    let section = Arc::clone(&check.section.read().expect("section lock"));
+async fn authenticate(State(login): State<Arc<Login>>, mut request: Request, next: Next) -> Response {
+    let section = Arc::clone(&login.section.read().expect("section lock"));
     let expected = format!("Bearer {}", section.token);
     if request.headers().get(header::AUTHORIZATION).map(HeaderValue::as_bytes) != Some(expected.as_bytes()) {
-        check.trail.push("- refused".to_owned());
+        login.trail.push("- refused".to_owned());
         return StatusCode::UNAUTHORIZED.into_response();
     }
     request.extensions_mut().insert(Identity(section.user.clone()));
     next.run(request).await
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AccessConfig {
+    /// The source ids each user may call.
+    access: Option<BTreeMap<String, Vec<String>>>,
+}
+
+impl Configuration for AccessConfig {}
+
+#[derive(Debug, Default)]
+struct Access(Option<Arc<Grants>>);
+
+#[derive(Debug)]
+struct Grants(BTreeMap<String, Vec<String>>);
+
+impl Extension for Access {
+    type Config = AccessConfig;
+
+    async fn init(&mut self, init: ExtensionInit<AccessConfig>, _: &mut Hub) -> Result<(), String> {
+        self.0 = init.config.access.map(|grants| Arc::new(Grants(grants)));
+        Ok(())
+    }
+
+    fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+        self.0.clone().map(|grants| grants as Arc<dyn CallGuard>)
+    }
+}
+
+impl CallGuard for Grants {
+    fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
+        Box::pin(async move {
+            let granted = call
+                .caller
+                .get::<Identity>()
+                .and_then(|identity| self.0.get(&identity.0))
+                .is_some_and(|sources| sources.iter().any(|source| source == call.source));
+            if granted {
+                Verdict::Allow
+            } else {
+                Verdict::Deny(Refusal::new("no grant for this source"))
+            }
+        })
+    }
 }
 
 /// One line per call (caller, source, tool, outcome) or refused request.
@@ -305,7 +353,8 @@ impl Server {
             "transport: http\n\
              http:\n  port: {port}\n  auth_token: community-token\n\
              database:\n  backend: sqlite\n  name: ':memory:'\n\
-             auth:\n  token: jane-token\n  user: jane\n"
+             auth:\n  token: jane-token\n  user: jane\n\
+             access:\n  jane: [sales, hr]\n  joan: [hr]\n"
         );
         std::fs::write(&config, yaml).expect("write config");
         let mut command = Command::new(std::env::current_exe().expect("test binary path"));
@@ -459,15 +508,20 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(server.console()["serving"], json!(["sales"]));
 
     // A stored edit goes live.
-    let console = server.edit("sources:\n  sales: {}\n  hr: {}\n", "applied []");
+    let console = server.edit("sources:\n  sales: {}\n  hr: {}\n  crm: {}\n", "applied []");
     assert_eq!(console["started"], json!(["sales"]));
-    assert_eq!(console["serving"], json!(["sales", "hr"]));
+    assert_eq!(console["serving"], json!(["sales", "hr", "crm"]));
     server.assert_reads("hr_read");
+
+    // The guard refuses a source the caller has no grant for.
+    let (status, body) = server.call("crm_read", Some("jane-token"));
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("no grant for this source"), "{body}");
 
     // A bad one is refused, and the last good one keeps serving.
     let console = server.edit("sources: 1\n", "refused load []");
     assert_eq!(console["settled"], "refused load []");
-    assert_eq!(console["serving"], json!(["sales", "hr"]));
+    assert_eq!(console["serving"], json!(["sales", "hr", "crm"]));
     server.assert_reads("hr_read");
 
     // An edited section goes live too: its extension takes it.
@@ -482,6 +536,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "jane sales read ok",
             "jane hr read ok",
+            "jane crm read refused",
             "jane hr read ok",
             "joan hr read ok"
         ])
