@@ -995,14 +995,14 @@ mod tests {
     }
 
     const NO_ROLE: Refusal = Refusal::new("no role grants it");
-    const DENIED: Verdict = Verdict::Deny(NO_ROLE);
+    const DENIED: Verdict = Verdict::deny(NO_ROLE);
 
     #[tokio::test]
     async fn an_allowed_call_keeps_its_verdict_however_before_ends_it() {
         let source = TestSource::new(false);
 
         for gated in [refusing(), panicking(), stalling()] {
-            let hooks = Hooks::new(gated.clone()).guard("roles", Judge::new(Verdict::Allow));
+            let hooks = Hooks::new(gated.clone()).guard("roles", Judge::new(Verdict::allow().because("role:analyst")));
 
             // The stalling one is dropped at the timeout.
             let _ = tokio::time::timeout(
@@ -1011,7 +1011,13 @@ mod tests {
             )
             .await;
 
-            assert_eq!(gated.0.verdicts(), [Some(Decision::Allowed { guard: "roles" })]);
+            assert_eq!(
+                gated.0.verdicts(),
+                [Some(Decision::Allowed {
+                    guard: "roles",
+                    reason: Some("role:analyst"),
+                })]
+            );
         }
     }
 
@@ -1037,46 +1043,47 @@ mod tests {
             [Some(Decision::Denied {
                 guard: Some("judge"),
                 refusal: NO_ROLE,
+                reason: None,
             })]
         );
     }
 
     #[tokio::test]
     async fn a_call_runs_only_if_a_guard_allows_it_and_none_denies_it() {
-        use Verdict::{Allow, NoOpinion};
+        const ALLOW: Verdict = Verdict::allow();
+        const NO_OPINION: Verdict = Verdict::NoOpinion;
 
         let source = TestSource::new(false);
-        let allowed = |guard| Some(Decision::Allowed { guard });
+        let allowed = |guard| Some(Decision::Allowed { guard, reason: None });
         let denied = |guard| {
             Some(Decision::Denied {
                 guard: Some(guard),
                 refusal: NO_ROLE,
+                reason: None,
             })
         };
         let unanswered = Some(Decision::Denied {
             guard: None,
             refusal: Refusal::new("not allowed to call this tool"),
+            reason: None,
         });
         let rows: [(&[Verdict], Outcome, Option<Decision>); 9] = [
             (&[], Outcome::Ok, None),
-            (&[Allow], Outcome::Ok, allowed("first")),
-            (&[NoOpinion, Allow], Outcome::Ok, allowed("second")),
-            (&[Allow, NoOpinion], Outcome::Ok, allowed("first")),
-            (&[Allow, Allow], Outcome::Ok, allowed("first")),
-            (&[NoOpinion], Outcome::Refused, unanswered),
-            (&[NoOpinion, NoOpinion], Outcome::Refused, unanswered),
-            (&[Allow, DENIED], Outcome::Refused, denied("second")),
-            (&[DENIED, Allow], Outcome::Refused, denied("first")),
+            (&[ALLOW], Outcome::Ok, allowed("first")),
+            (&[NO_OPINION, ALLOW], Outcome::Ok, allowed("second")),
+            (&[ALLOW, NO_OPINION], Outcome::Ok, allowed("first")),
+            (&[ALLOW, ALLOW], Outcome::Ok, allowed("first")),
+            (&[NO_OPINION], Outcome::Refused, unanswered),
+            (&[NO_OPINION, NO_OPINION], Outcome::Refused, unanswered),
+            (&[ALLOW, DENIED], Outcome::Refused, denied("second")),
+            (&[DENIED, ALLOW], Outcome::Refused, denied("first")),
         ];
 
         for (verdicts, outcome, decision) in rows {
             let recorder = Recorder::default();
-            let mut hooks = Hooks::new(recorder.clone());
-            for (name, &verdict) in ["first", "second"].into_iter().zip(verdicts) {
-                hooks = hooks.guard(name, Judge::new(verdict));
-            }
-
-            let output = hooks.call::<_, RowsTool, Request>(&source, JsonObject::new()).await;
+            let output = judged(&recorder, verdicts)
+                .call::<_, RowsTool, Request>(&source, JsonObject::new())
+                .await;
 
             match decision.and_then(Decision::refusal) {
                 Some(refusal) => assert_eq!(error_text(&output), refusal.message(), "{verdicts:?}"),
@@ -1085,6 +1092,55 @@ mod tests {
             assert_eq!(recorder.records()[0].1, outcome, "{verdicts:?}");
             assert_eq!(recorder.verdicts(), [decision], "{verdicts:?}");
         }
+    }
+
+    /// Hooks reporting to `recorder`, with a guard named `first`, `second`, `third` per verdict.
+    fn judged(recorder: &Recorder, verdicts: &[Verdict]) -> Hooks {
+        let mut hooks = Hooks::new(recorder.clone());
+        for (name, verdict) in ["first", "second", "third"].into_iter().zip(verdicts) {
+            hooks = hooks.guard(name, Judge::new(*verdict));
+        }
+        hooks
+    }
+
+    #[tokio::test]
+    async fn the_deciding_guards_reason_reaches_the_observer_but_not_the_client() {
+        let source = TestSource::new(false);
+        let analyst = || Verdict::allow().because("role:analyst");
+        let intern = || DENIED.because("role:intern");
+
+        let allowed = Recorder::default();
+        let output = judged(
+            &allowed,
+            &[Verdict::NoOpinion, analyst(), Verdict::allow().because("role:admin")],
+        )
+        .call::<_, RowsTool, Request>(&source, JsonObject::new())
+        .await;
+        let reply = format!("{output:?}");
+        assert!(!reply.contains("role:"), "{reply}");
+        assert_eq!(
+            allowed.verdicts(),
+            [Some(Decision::Allowed {
+                guard: "second",
+                reason: Some("role:analyst"),
+            })]
+        );
+
+        let denied = Recorder::default();
+        let output = judged(&denied, &[analyst(), intern()])
+            .call::<_, RowsTool, Request>(&source, JsonObject::new())
+            .await;
+        let reply = format!("{output:?}");
+        assert_eq!(error_text(&output), NO_ROLE.message());
+        assert!(!reply.contains("role:"), "{reply}");
+        assert_eq!(
+            denied.verdicts(),
+            [Some(Decision::Denied {
+                guard: Some("second"),
+                refusal: NO_ROLE,
+                reason: Some("role:intern"),
+            })]
+        );
     }
 
     type Seen = (&'static str, Option<CallId>);
@@ -1106,7 +1162,7 @@ mod tests {
     impl CallGuard for Ids {
         fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
             self.push("check", call.id);
-            Box::pin(std::future::ready(Verdict::Allow))
+            Box::pin(std::future::ready(Verdict::allow()))
         }
     }
 
@@ -1156,7 +1212,7 @@ mod tests {
         let source = TestSource::new(false);
         let recorder = Recorder::default();
         let hooks = Hooks::new(recorder.clone())
-            .guard("judge", Judge::new(Verdict::Allow))
+            .guard("judge", Judge::new(Verdict::allow()))
             .guard("broken", Broken);
 
         let output = hooks.call::<_, RowsTool, Request>(&source, JsonObject::new()).await;

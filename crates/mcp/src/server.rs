@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
-    const DENIED: Verdict = Verdict::Deny(NO_ROLE);
+    const DENIED: Verdict = Verdict::deny(NO_ROLE);
 
     type Seen = (&'static str, Option<crate::CallId>);
 
@@ -1457,7 +1457,7 @@ mod tests {
     impl CallGuard for Ids {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
             self.push("check", call.id);
-            Box::pin(std::future::ready(Verdict::Allow))
+            Box::pin(std::future::ready(Verdict::allow()))
         }
     }
 
@@ -1496,7 +1496,7 @@ mod tests {
         fn check<'a>(&'a self, _: &'a crate::Call<'a>) -> crate::Check<'a> {
             Box::pin(async {
                 self.0.notified().await;
-                Verdict::Allow
+                Verdict::allow()
             })
         }
     }
@@ -1531,7 +1531,7 @@ mod tests {
             assert_ne!(call.source, "broken");
             let caller = call.caller.get::<Identity>().map_or("", |identity| identity.0);
             let granted = self.0.contains(&(caller, call.source, call.tool));
-            Box::pin(std::future::ready(if granted { Verdict::Allow } else { DENIED }))
+            Box::pin(std::future::ready(if granted { Verdict::allow() } else { DENIED }))
         }
     }
 
@@ -1643,7 +1643,7 @@ mod tests {
 
     impl CallGuard for Versioned {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            let verdict = call.protocol.map_or(DENIED, |_| Verdict::Allow);
+            let verdict = call.protocol.map_or(DENIED, |_| Verdict::allow());
             Box::pin(std::future::ready(verdict))
         }
     }
