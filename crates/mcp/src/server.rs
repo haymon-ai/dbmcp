@@ -77,12 +77,10 @@ impl Server {
         }
     }
 
-    /// Adds a guard to ask before each tool call; without one, every call may run.
+    /// Adds a guard asked before each tool call.
     ///
-    /// With one or more, a call runs only if at least one allows it and none
-    /// denies it, whatever their order. A refused call answers an `isError`
-    /// result and is observed as [`Outcome::Refused`](crate::Outcome::Refused).
-    /// `tools/list` and the instructions are not filtered.
+    /// Without guards every call may run; with any, a call runs only if at
+    /// least one allows it and none denies it. `tools/list` is not filtered.
     #[must_use]
     pub fn guard(mut self, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
@@ -846,11 +844,12 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct Identity(&'static str);
 
-    /// Observer keeping each call's source, tool and caller, and counting handshakes.
+    /// Observer keeping each call's source, tool, caller and outcome, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
         callers: Arc<Mutex<Vec<Option<Identity>>>>,
+        outcomes: Arc<Mutex<Vec<Outcome>>>,
         handshakes: Arc<AtomicUsize>,
     }
 
@@ -860,6 +859,7 @@ mod tests {
             calls.push((record.source.to_owned(), record.tool));
             let caller = record.caller.get::<Identity>().cloned();
             self.callers.lock().expect("callers lock").push(caller);
+            self.outcomes.lock().expect("outcomes lock").push(record.outcome);
         }
 
         fn on_initialized(&self) {
@@ -1235,11 +1235,7 @@ mod tests {
             .await
             .expect("an answer");
 
-        let CallToolResponse::Complete(result) = called else {
-            panic!("a completed call");
-        };
-        assert_eq!(result.is_error, Some(true));
-        let reply = serde_json::to_string(&result.content).expect("serializes");
+        let reply = refused(called);
         assert!(reply.contains(PANICKED), "{reply}");
         assert!(!reply.contains("jane@doe.com"), "{reply}");
         assert_eq!(
@@ -1359,10 +1355,6 @@ mod tests {
         fn new(verdict: Verdict) -> Self {
             Self(verdict, Arc::default())
         }
-
-        fn asked(&self) -> Vec<Asked> {
-            self.1.lock().expect("judge lock").clone()
-        }
     }
 
     impl CallGuard for Judge {
@@ -1394,7 +1386,10 @@ mod tests {
         let denied = server.call_tool(named("crm_echo", "hi"), jane).await.expect("routes");
 
         assert!(refused(denied).contains("no role grants it"));
-        assert_eq!(judge.asked(), [("crm".to_owned(), "echo", Some(Identity("jane")))]);
+        assert_eq!(
+            *judge.1.lock().expect("judge lock"),
+            [("crm".to_owned(), "echo", Some(Identity("jane")))]
+        );
         assert_eq!(*gate.0.lock().expect("gate lock"), []);
     }
 
@@ -1426,31 +1421,23 @@ mod tests {
         }
     }
 
-    /// A call's answer under guards with these verdicts, and its observed outcomes.
+    /// A call's answer and observed outcomes under these verdicts.
     async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Vec<Outcome>) {
-        let outcomes = Outcomes::default();
-        let server = Server::new(
-            info(),
-            outcomes.clone(),
-            vec![Mount::new("default", Fixture::default())],
-        );
-        let server = verdicts
-            .iter()
-            .fold(server, |server, &verdict| server.guard(Judge::new(verdict)));
+        let (mut server, recorder) = recorded();
+        for &verdict in verdicts {
+            server = server.guard(Judge::new(verdict));
+        }
         let (context, _running) = request();
         let called = server.call_tool(echo("hi"), context).await.expect("routes");
-        let outcomes = outcomes.0.lock().expect("outcomes lock").clone();
+        let outcomes = recorder.outcomes.lock().expect("outcomes lock").clone();
         (called, outcomes)
     }
 
-    /// Observer keeping how each call ended.
-    #[derive(Clone, Default)]
-    struct Outcomes(Arc<Mutex<Vec<Outcome>>>);
-
-    impl CallObserver for Outcomes {
-        fn on_call(&self, record: &crate::CallRecord<'_>) {
-            self.0.lock().expect("outcomes lock").push(record.outcome);
-        }
+    /// A server over one fixture, and what it observes.
+    fn recorded() -> (Server, Recorder) {
+        let recorder = Recorder::default();
+        let mounts = vec![Mount::new("default", Fixture::default())];
+        (Server::new(info(), recorder.clone(), mounts), recorder)
     }
 
     /// Guard that panics with the caller's name.
@@ -1464,21 +1451,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_panicking_guard_refuses_the_call_with_a_value_free_message() {
-        let outcomes = Outcomes::default();
-        let server = Server::new(
-            info(),
-            outcomes.clone(),
-            vec![Mount::new("default", Fixture::default())],
-        )
-        .guard(Judge::new(Verdict::Allow))
-        .guard(Broken);
+        let (server, recorder) = recorded();
+        let server = server.guard(Judge::new(Verdict::Allow)).guard(Broken);
         let (jane, _running) = as_caller("jane");
 
         let reply = refused(server.call_tool(echo("hi"), jane).await.expect("routes"));
 
         assert!(reply.contains(PANICKED), "{reply}");
         assert!(!reply.contains("jane"), "{reply}");
-        assert_eq!(*outcomes.0.lock().expect("outcomes lock"), [Outcome::Refused]);
+        assert_eq!(*recorder.outcomes.lock().expect("outcomes lock"), [Outcome::Refused]);
     }
 
     /// Guard that allows each call once told to.
@@ -1517,20 +1498,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancel_during_the_check_ends_the_call_as_cancelled() {
-        let outcomes = Outcomes::default();
-        let server = Server::new(
-            info(),
-            outcomes.clone(),
-            vec![Mount::new("default", Fixture::default())],
-        )
-        .guard(Waiting(Arc::default()));
+        let (server, recorder) = recorded();
+        let server = server.guard(Waiting(Arc::default()));
         let (context, _running) = request();
         context.ct.cancel();
 
         let reply = refused(server.call_tool(echo("hi"), context).await.expect("routes"));
 
         assert!(reply.contains("tool call cancelled"), "{reply}");
-        assert_eq!(*outcomes.0.lock().expect("outcomes lock"), [Outcome::Cancelled]);
+        assert_eq!(*recorder.outcomes.lock().expect("outcomes lock"), [Outcome::Cancelled]);
     }
 
     /// The text of a call answered with a tool error.

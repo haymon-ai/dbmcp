@@ -26,9 +26,9 @@
 //! is unchanged.
 //!
 //! Every routed call first awaits the server's [`CallGuard`]s, then its
-//! [`CallObserver::before`], each of which may refuse it, and ends in exactly
-//! one [`CallRecord`] naming the source it was routed to, even if dropped; an
-//! error's value-free `kind` marker classifies it but never reaches the client.
+//! [`CallObserver::before`]; either may refuse it. It ends in exactly one
+//! [`CallRecord`] naming the source it was routed to, even if dropped; an error's
+//! value-free `kind` marker classifies it but never reaches the client.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
@@ -500,7 +500,7 @@ where
                                     CallToolResult::error(vec![ContentBlock::text(PANICKED)]),
                                 )
                             });
-                    if outcome == Outcome::Ok && part.routed.is_some() {
+                    if outcome == Outcome::Ok {
                         output = Some(measure(&result));
                     }
                     (outcome, gate, Ok(result))
@@ -556,9 +556,8 @@ impl Drop for Report {
 }
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
-/// ends and the client's message: the refusal's, [`PANICKED`] (payload dropped
-/// unread), [`CANCELLED`], or [`UNROUTED`] for a call without the server's
-/// [`Routed`], which has no guards to ask and is refused.
+/// ends and the client's message. A panic's payload is dropped unread; a call
+/// without [`Routed`] has no guards to ask, so it is refused.
 async fn admit(part: &CallPart, tool: &'static str) -> Result<(), (Outcome, &'static str)> {
     let Some(routed) = &part.routed else {
         return Err((Outcome::Refused, UNROUTED));
