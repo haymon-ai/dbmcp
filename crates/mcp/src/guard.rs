@@ -63,23 +63,16 @@ impl Decision {
 
 const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");
 
-/// Asks `guards` in order until one denies or panics, its payload dropped
-/// unread; `None` without guards. See [`Server::guard`](crate::Server::guard).
+/// Asks `guards` in order until one denies or panics; `None` without guards.
 pub(crate) async fn authorize(guards: &[(&'static str, Arc<dyn CallGuard>)], call: &Call<'_>) -> Option<Decision> {
     if guards.is_empty() {
         return None;
     }
-    let mut decision = Decision::Denied {
-        guard: None,
-        refusal: NOT_ALLOWED,
-    };
+    let mut allowed = None;
     for &(name, ref guard) in guards {
-        let checked = AssertUnwindSafe(async { guard.check(call).await }).catch_unwind().await;
-        match checked {
+        match AssertUnwindSafe(async { guard.check(call).await }).catch_unwind().await {
             Ok(Verdict::Allow) => {
-                if !matches!(decision, Decision::Allowed { .. }) {
-                    decision = Decision::Allowed { guard: name };
-                }
+                allowed.get_or_insert(name);
             }
             Ok(Verdict::Deny(refusal)) => {
                 return Some(Decision::Denied {
@@ -91,5 +84,11 @@ pub(crate) async fn authorize(guards: &[(&'static str, Arc<dyn CallGuard>)], cal
             Err(_) => return Some(Decision::Failed { guard: name }),
         }
     }
-    Some(decision)
+    Some(match allowed {
+        Some(guard) => Decision::Allowed { guard },
+        None => Decision::Denied {
+            guard: None,
+            refusal: NOT_ALLOWED,
+        },
+    })
 }

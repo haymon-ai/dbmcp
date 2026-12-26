@@ -97,8 +97,7 @@ pub struct CallRecord<'a> {
     /// calling; empty over stdio.
     pub caller: &'a http::Extensions,
     /// What the guards decided; `None` without guards, or when the call ended
-    /// before they did. An allowed call may still be refused by
-    /// [`CallObserver::before`] or the tool: see [`outcome`](Self::outcome).
+    /// before they did.
     pub verdict: Option<Decision>,
     pub outcome: Outcome,
     /// The request's `_meta` client name, else the peer's `initialize` one;

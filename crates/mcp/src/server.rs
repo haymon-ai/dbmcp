@@ -845,7 +845,7 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct Identity(&'static str);
 
-    /// Observer keeping each call's source, tool, caller, outcome and verdict, and counting handshakes.
+    /// Observer keeping what each call reports, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
@@ -1419,11 +1419,11 @@ mod tests {
             (&[Allow, NoOpinion], allowed("first")),
             (&[Allow, Allow], allowed("first")),
         ];
-        let refusals: [(&[Verdict], &str, Option<Decision>); 4] = [
-            (&[NoOpinion], "not allowed to call this tool", unanswered),
-            (&[NoOpinion, NoOpinion], "not allowed to call this tool", unanswered),
-            (&[Allow, DENIED], "no role grants it", denied("second")),
-            (&[DENIED, Allow], "no role grants it", denied("first")),
+        let refusals: [(&[Verdict], Option<Decision>); 4] = [
+            (&[NoOpinion], unanswered),
+            (&[NoOpinion, NoOpinion], unanswered),
+            (&[Allow, DENIED], denied("second")),
+            (&[DENIED, Allow], denied("first")),
         ];
 
         for (verdicts, decision) in runs {
@@ -1435,8 +1435,9 @@ mod tests {
             );
             recorder.assert_ended(Outcome::Ok, decision);
         }
-        for (verdicts, message, decision) in refusals {
+        for (verdicts, decision) in refusals {
             let (called, recorder) = judged(verdicts).await;
+            let message = decision.and_then(Decision::refusal).expect("a refusal").message();
             assert!(refused(called).contains(message), "{verdicts:?}");
             recorder.assert_ended(Outcome::Refused, decision);
         }

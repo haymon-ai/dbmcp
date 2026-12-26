@@ -481,9 +481,7 @@ where
     };
     Box::pin(async move {
         let mut output = None;
-        let admitted = admit(&mut report).await;
-        let part = &report.part;
-        let (outcome, gate, result) = match admitted {
+        let (outcome, gate, result) = match admit(&mut report).await {
             Err((outcome, message)) => (
                 outcome,
                 None,
@@ -491,6 +489,7 @@ where
             ),
             Ok(()) => match parse_json_object::<P>(arguments) {
                 Ok(params) => {
+                    let part = &report.part;
                     let (outcome, gate, result) =
                         AssertUnwindSafe(call::<S, T, P>(source, params, part.context.as_ref(), &part.cancel))
                             .catch_unwind()
@@ -560,8 +559,8 @@ impl Drop for Report {
 }
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
-/// ends and the client's message. The verdict goes straight into `report`, so
-/// it outlives a call that `before` ends. A panic's payload is dropped unread; a
+/// ends and the client's message. Sets `report.verdict` before `before`
+/// runs, as the call may be dropped there. A panic's payload is dropped unread; a
 /// call without [`Routed`] has no guards to ask, so it is refused.
 async fn admit(report: &mut Report) -> Result<(), (Outcome, &'static str)> {
     let Report {
