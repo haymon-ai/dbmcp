@@ -198,11 +198,10 @@ impl Reloader {
         let mut pending: Option<Watched> = None;
         let mut retry: Option<Retry> = None;
         loop {
-            let storage = &mut self.start.storage;
             let fetch = tokio::select! {
                 () = stop.cancelled() => return self,
                 _ = ticks.tick() => {
-                    let watched = self.start.watched.clone();
+                    let watched = self.watched();
                     let Some(seen) = blocking(move || watched.changed()).await else {
                         pending = None;
                         continue;
@@ -211,14 +210,13 @@ impl Reloader {
                         pending = Some(seen);
                         continue;
                     }
-                    self.start.watched = seen;
+                    self.see(seen);
                     retry = None;
                     false
                 }
-                changed = async { Some(storage.as_mut()?.changed().await) }, if storage.is_some() => {
+                changed = self.storage_changed(), if self.has_storage() => {
                     if changed != Some(true) {
-                        // The storage will never change again.
-                        self.start.storage = None;
+                        self.drop_storage();
                         continue;
                     }
                     retry = None;
@@ -226,63 +224,96 @@ impl Reloader {
                 }
                 () = tokio::time::sleep_until(retry.map_or_else(Instant::now, |retry| retry.at)), if retry.is_some() && pending.is_none() => false,
             };
-            self.unsettled |= fetch;
+            self.begin(fetch);
             let reloaded = tokio::select! {
                 () = stop.cancelled() => return self,
                 reloaded = self.reload(fetch) => reloaded,
             };
-            self.report(
-                reloaded
-                    .as_ref()
-                    .map_or_else(Refused::outcome, |reloaded| ReloadOutcome::Applied {
-                        pending_restart: reloaded.pending_restart.clone(),
-                    }),
-            );
-            retry = match reloaded {
-                Ok(reloaded) => {
-                    info!(
-                        outcome = "applied",
-                        added = ?reloaded.added,
-                        changed = ?reloaded.changed,
-                        removed = ?reloaded.removed,
-                        reconfigured = (!reloaded.reconfigured.is_empty())
-                            .then(|| tracing::field::debug(&reloaded.reconfigured)),
-                        "Config reloaded."
-                    );
-                    if !reloaded.pending_restart.is_empty() {
-                        warn!(
-                            pending_restart = ?reloaded.pending_restart,
-                            "{} changed; only a restart applies it",
-                            reloaded.pending_restart.join(", ")
-                        );
-                    }
-                    None
-                }
-                Err(refused) if refused.transient() => {
-                    let delay = retry.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
-                    let wait = jittered(delay);
-                    warn!(
-                        outcome = "refused",
-                        kind = refused.kind(),
-                        retry_in_s = wait.as_secs(),
-                        "config reload refused, keeping the running sources and retrying in {}s: {refused}",
-                        wait.as_secs()
-                    );
-                    Some(Retry {
-                        at: Instant::now() + wait,
-                        delay,
-                    })
-                }
-                Err(refused) => {
-                    warn!(
-                        outcome = "refused",
-                        kind = refused.kind(),
-                        pending_restart = refused.pending_restart().map(tracing::field::debug),
-                        "config reload refused, keeping the running sources: {refused}"
-                    );
-                    None
-                }
+            retry = match &reloaded {
+                Err(refused) if refused.transient() => Some(Retry::after(retry)),
+                Ok(_) | Err(_) => None,
             };
+            self.conclude(&reloaded, retry.as_ref().map(Retry::wait));
+        }
+    }
+
+    /// The watched files' contents as last read.
+    fn watched(&self) -> Watched {
+        self.start.watched.clone()
+    }
+
+    /// Takes `seen` as read.
+    ///
+    /// A refused reload keeps it, so an edit made during the reload is seen at the next check.
+    fn see(&mut self, seen: Watched) {
+        self.start.watched = seen;
+    }
+
+    /// Resolves when the storage may have changed.
+    ///
+    /// `None` without one, `Some(false)` once it never will again.
+    async fn storage_changed(&mut self) -> Option<bool> {
+        Some(self.start.storage.as_mut()?.changed().await)
+    }
+
+    /// Whether a storage may still change.
+    fn has_storage(&self) -> bool {
+        self.start.storage.is_some()
+    }
+
+    /// Stops waiting for a storage that will never change again.
+    fn drop_storage(&mut self) {
+        self.start.storage = None;
+    }
+
+    /// Notes a reload starting; `fetch`: from a storage change.
+    fn begin(&mut self, fetch: bool) {
+        self.unsettled |= fetch;
+    }
+
+    /// Reports and logs how a reload ended.
+    ///
+    /// `retry_in` is set when a transient refusal is tried again.
+    fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
+        self.report(
+            reloaded
+                .as_ref()
+                .map_or_else(Refused::outcome, |reloaded| ReloadOutcome::Applied {
+                    pending_restart: reloaded.pending_restart.clone(),
+                }),
+        );
+        match (reloaded, retry_in) {
+            (Ok(reloaded), _) => {
+                info!(
+                    outcome = "applied",
+                    added = ?reloaded.added,
+                    changed = ?reloaded.changed,
+                    removed = ?reloaded.removed,
+                    reconfigured = (!reloaded.reconfigured.is_empty())
+                        .then(|| tracing::field::debug(&reloaded.reconfigured)),
+                    "Config reloaded."
+                );
+                if !reloaded.pending_restart.is_empty() {
+                    warn!(
+                        pending_restart = ?reloaded.pending_restart,
+                        "{} changed; only a restart applies it",
+                        reloaded.pending_restart.join(", ")
+                    );
+                }
+            }
+            (Err(refused), Some(wait)) => warn!(
+                outcome = "refused",
+                kind = refused.kind(),
+                retry_in_s = wait.as_secs(),
+                "config reload refused, keeping the running sources and retrying in {}s: {refused}",
+                wait.as_secs()
+            ),
+            (Err(refused), None) => warn!(
+                outcome = "refused",
+                kind = refused.kind(),
+                pending_restart = refused.pending_restart().map(tracing::field::debug),
+                "config reload refused, keeping the running sources: {refused}"
+            ),
         }
     }
 
@@ -606,6 +637,22 @@ struct Retry {
     delay: Duration,
 }
 
+impl Retry {
+    /// The attempt after `previous`: its backoff doubled up to [`RETRY_MAX`], or [`INTERVAL`] first, jittered.
+    fn after(previous: Option<Self>) -> Self {
+        let delay = previous.map_or(INTERVAL, |retry| (retry.delay * 2).min(RETRY_MAX));
+        Self {
+            at: Instant::now() + jittered(delay),
+            delay,
+        }
+    }
+
+    /// The time left until the attempt.
+    fn wait(&self) -> Duration {
+        self.at.saturating_duration_since(Instant::now())
+    }
+}
+
 /// `delay` plus up to a quarter more, so instances refused together do not retry together.
 fn jittered(delay: Duration) -> Duration {
     let random = RandomState::new().hash_one(());
@@ -767,7 +814,7 @@ mod tests {
     use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
-    use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
+    use super::{INTERVAL, Refused, Reloaded, Reloader, Retry, SourceError, Start, Watched, connection, fingerprint};
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::outcome::ReloadOutcome;
@@ -2189,5 +2236,56 @@ mod tests {
         assert!(text.contains(r#"outcome="applied""#), "{text}");
         assert!(!text.contains("kind="), "{text}");
         stop.cancel();
+    }
+
+    /// The waits of `attempts` retries in a row.
+    fn backoff(attempts: usize) -> Vec<std::time::Duration> {
+        let mut retry = None;
+        (0..attempts)
+            .map(|_| {
+                let next = Retry::after(retry);
+                retry = Some(next);
+                next.wait()
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_retry_waits_the_interval_plus_up_to_a_quarter() {
+        let wait = Retry::after(None).wait();
+
+        assert!(
+            wait >= std::time::Duration::from_secs(2) && wait <= std::time::Duration::from_millis(2500),
+            "{wait:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_retry_doubles_the_backoff_up_to_a_minute_plus_jitter() {
+        let floors = [2, 4, 8, 16, 32, 60, 60];
+
+        for (wait, floor) in backoff(floors.len()).into_iter().zip(floors) {
+            let floor = std::time::Duration::from_secs(floor);
+            assert!(
+                wait >= floor && wait <= floor + floor / 4,
+                "{wait:?} outside {floor:?} plus a quarter"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_waits_less_as_its_time_comes() {
+        let retry = Retry::after(None);
+        let before = retry.wait();
+
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+
+        assert_eq!(retry.wait() + std::time::Duration::from_secs(1), before);
+        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        assert_eq!(
+            retry.wait(),
+            std::time::Duration::ZERO,
+            "a passed attempt waits no more"
+        );
     }
 }
