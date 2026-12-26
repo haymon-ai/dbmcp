@@ -6,7 +6,6 @@
 use std::io::Write as _;
 use std::panic::{Location, set_hook};
 
-/// Replaces the default hook with one that writes a value-free line to stderr.
 pub(crate) fn hook() {
     set_hook(Box::new(|info| {
         // `eprintln!` panics when stderr is gone; inside the hook that aborts at once.
@@ -14,7 +13,6 @@ pub(crate) fn hook() {
     }));
 }
 
-/// The line the hook writes: fixed text and the source location.
 fn line(location: Option<&Location<'_>>) -> String {
     match location {
         Some(location) => format!("internal error: panicked at {}:{}", location.file(), location.line()),

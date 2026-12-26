@@ -248,7 +248,6 @@ impl CallObserver for Trail {
     }
 }
 
-/// Shows and edits the running config.
 #[derive(Debug)]
 struct Console {
     editor: watch::Sender<String>,
@@ -342,7 +341,6 @@ fn spell(outcome: &ReloadOutcome) -> String {
     }
 }
 
-/// The running build, killed on drop.
 struct Server {
     child: Child,
     port: u16,
@@ -356,7 +354,6 @@ impl Drop for Server {
 }
 
 impl Server {
-    /// Starts the build in `dir` and waits until it answers.
     fn start(dir: &Path) -> Self {
         // Another process can take the port before the build binds it: try a fresh one.
         (0..3)

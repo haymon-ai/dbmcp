@@ -1,17 +1,13 @@
 //! Answers each handshake request with the startup error.
 //!
-//! [`run`] reads requests from stdin and answers each with a JSON-RPC error
-//! carrying the rendered message: `server/discover` with `-32601`, so a
-//! dual-era client falls back to `initialize` (Codex then restarts in
-//! legacy mode and shows the message), and `initialize` and every other
-//! request with `-32603`. Notifications and anything that is not a request
-//! get no reply. After the `initialize` reply it stays briefly, until stdin
-//! closes or [`GRACE`] passes, so a client records the error before the
-//! process exits.
+//! `server/discover` gets `-32601`, so a dual-era client falls back to
+//! `initialize` (Codex then restarts in legacy mode and shows the message);
+//! every other request gets `-32603`. After the `initialize` reply it stays
+//! until stdin closes or [`GRACE`] passes, so a client records the error
+//! before the process exits.
 //!
 //! Hand-written and synchronous on purpose: it runs after the Tokio runtime
-//! is gone (an argument or load failure) as well as inside it, it is a pure
-//! request → reply table that unit tests drive line by line, and it owns its
+//! is gone (an argument or load failure) as well as inside it, and it owns its
 //! exit timing ([`GRACE`], [`IDLE`]), which a full MCP service does not offer.
 
 use std::io::{BufRead as _, Write};
@@ -30,14 +26,10 @@ const GRACE: Duration = Duration::from_millis(1500);
 /// supervisor, `docker run -i`) should not hold a failed start for long.
 const IDLE: Duration = Duration::from_secs(10);
 
-/// Answers the requests on stdin with `message` until a deadline or EOF.
 pub(super) fn run(message: &str) {
     respond_lines(&read_lines(), &mut std::io::stdout().lock(), message, GRACE, IDLE);
 }
 
-/// Answers each line from `lines` on `out` until told to stop.
-///
-/// It stops when the channel closes, a write fails, or a deadline passes.
 /// `grace` runs from the first `initialize` reply and is never extended;
 /// `idle` runs from the last line received.
 fn respond_lines(lines: &mpsc::Receiver<String>, out: &mut impl Write, message: &str, grace: Duration, idle: Duration) {
@@ -96,8 +88,7 @@ fn respond(line: &str, message: &str) -> Option<(String, bool)> {
 /// Reads stdin lines on a thread, so the caller can wait with a deadline.
 ///
 /// The channel closes at EOF or on a read error, and at once when no
-/// thread can be started, so nothing is answered. A line that is not UTF-8
-/// is read lossily; it cannot parse as a request anyway.
+/// thread can be started, so nothing is answered.
 fn read_lines() -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     let _ = std::thread::Builder::new().spawn(move || {

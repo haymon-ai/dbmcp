@@ -21,7 +21,7 @@ use crate::metrics::Metrics;
 /// How long a pinged database may take to answer without `database.connection_timeout`.
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One built source. Its tunnel must outlive its mount.
+/// Its tunnel must outlive its mount.
 pub(crate) struct Built {
     pub(crate) id: String,
     pub(crate) backend: database::Backend,
@@ -30,11 +30,6 @@ pub(crate) struct Built {
     pub(crate) check: Arc<Check>,
 }
 
-/// Builds every source, in config order; the first failure stops the build.
-///
-/// # Errors
-///
-/// Returns a [`SourceError`] if privacy or an SSH tunnel cannot be built.
 pub(crate) async fn build(process: &Process, configured: &[Source]) -> Result<Vec<Built>, SourceError> {
     let named = configured.len() > 1;
     let mut built = Vec::with_capacity(configured.len());
@@ -44,7 +39,6 @@ pub(crate) async fn build(process: &Process, configured: &[Source]) -> Result<Ve
     Ok(built)
 }
 
-/// Splits `built` into the server's mounts, the tunnels keyed by source id, and the metered sources.
 pub(crate) fn split(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<TunnelHandle>>, Metrics) {
     let metrics = Metrics::new(
         built
@@ -62,18 +56,12 @@ pub(crate) fn split(built: Vec<Built>) -> (Vec<Mount>, BTreeMap<String, Arc<Tunn
     (mounts, tunnels, metrics)
 }
 
-/// Builds one source.
-///
 /// Its privacy is built from `process` before its tunnel starts; a `running`
 /// tunnel with the same settings is used instead of starting one. When
 /// `named` (beside other sources), its errors, start lines and warnings
 /// carry its id. While its tunnel fails, its connection errors gain a
 /// `(SSH tunnel: <cause>)` suffix. A `settled` version check of a running
 /// source on the same connection is shared, not run again.
-///
-/// # Errors
-///
-/// Returns a [`SourceError`] if privacy or an SSH tunnel cannot be built.
 pub(crate) async fn source(
     process: &Process,
     configured: &Source,
@@ -113,7 +101,6 @@ pub(crate) async fn source(
     })
 }
 
-/// How long `configured`'s database may take to answer a ping.
 pub(crate) fn ping_limit(configured: &Source) -> Duration {
     configured
         .database
@@ -121,7 +108,6 @@ pub(crate) fn ping_limit(configured: &Source) -> Duration {
         .map_or(PING_TIMEOUT, Duration::from_secs)
 }
 
-/// Builds `configured`'s mount over `privacy`, connecting through `tunnel` when set.
 pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut database = configured.database.clone();
@@ -170,7 +156,6 @@ mod tests {
     use super::{Process, build, split};
     use crate::metrics::Metrics;
 
-    /// `database`, `privacy` and `ssh` under the default id.
     fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
@@ -200,7 +185,6 @@ mod tests {
         }
     }
 
-    /// Posts one JSON-RPC request to `/mcp/` and returns its `result`.
     async fn call(router: &axum::Router, method: &str, params: &str) -> Value {
         let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
         let request = Request::builder()
