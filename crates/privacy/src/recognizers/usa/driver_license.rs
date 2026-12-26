@@ -1,8 +1,9 @@
 //! `DRIVER_LICENSE_US` recognizer.
 //!
 //! Two patterns: the documented alphanumeric per-state formats, and a digit-only
-//! shape for states whose licence is purely numeric. Both need a context
-//! keyword because the regex alone matches too many false positives.
+//! shape for states whose licence is purely numeric. Both score below the
+//! redactor's floor, so only a context keyword lets them through: the regex
+//! alone matches too many false positives.
 
 use crate::recognizers::prelude::*;
 

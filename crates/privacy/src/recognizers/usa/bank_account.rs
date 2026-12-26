@@ -1,7 +1,8 @@
 //! `BANK_ACCOUNT_US` recognizer.
 //!
 //! Pure digit run of 8–17 chars; the regex on its own is too broad to be
-//! useful, so a match needs a context keyword.
+//! useful, so its low score keeps a match under the redactor's floor unless a
+//! context keyword lifts it.
 
 use crate::recognizers::families::{BANK_ACCOUNT_CONTEXT, BANK_ACCOUNT_WEAK_CONTEXT};
 use crate::recognizers::prelude::*;
