@@ -2,6 +2,86 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.27.0](https://github.com/haymon-ai/dbmcp/compare/f361fa44ef87b328e6fd96cd564ebc56e96152f5..v0.27.0) - 2026-12-26
+
+#### 💥 Breaking Changes
+- (**mcp**) `CallRecord.verdict` is `Some(Decision::Unguarded)` for a server without guards, where it was `None`. `None` now means only that the call ended before the guards decided. A guard that takes longer than 10 seconds, alone or with the guards before it, refuses the call. - ([063f917](https://github.com/haymon-ai/dbmcp/commit/063f917e2320ebc12e803b1b2e8f015df1b77b84))
+- (**mcp**) write `Verdict::Allow` as `Verdict::allow()` and `Verdict::Deny(refusal)` as `Verdict::deny(refusal)`. Matches on `Decision::Allowed` and `Decision::Denied` need `..`. - ([315d15f](https://github.com/haymon-ai/dbmcp/commit/315d15f6844604f17bde157e65ab5cb7a49eee21))
+- (**app**) `Extension::init` takes a `&mut Hub` and returns a future. Write it as `async fn init(&mut self, init: ExtensionInit<..>, hub: &mut Hub)`. - ([22913b3](https://github.com/haymon-ai/dbmcp/commit/22913b3ee3d8175364f37280c1ee6ec189e37c7f))
+- (**sql**) With query_timeout: 0, a cancelled call now runs KILL QUERY / pg_cancel_backend. Behind PgBouncer transaction mode or RDS Proxy without pinning, which earlier docs advised pairing with query_timeout: 0, this can cancel another client's statement on the same role; use PgBouncer session mode, or a positive query_timeout behind RDS Proxy. - ([73e3e6a](https://github.com/haymon-ai/dbmcp/commit/73e3e6ad7f09a0824ecb53734033bb6d63eb3b6c))
+#### 🚀 Features
+- (**app**) Extension::reconfigure (#771) - ([0d89aa3](https://github.com/haymon-ai/dbmcp/commit/0d89aa3d74ef58a75a1596ed33beef8f43799671)) - [@athopen](https://github.com/athopen)
+- (**app**) Extension::guard and App::require_guard (#770) - ([fa37bf1](https://github.com/haymon-ai/dbmcp/commit/fa37bf1264d30adfe2605f0ff8c7cb4239447b72)) - [@athopen](https://github.com/athopen)
+- (**app**) check a config without serving (#766) - ([e04f5ad](https://github.com/haymon-ai/dbmcp/commit/e04f5ad4dd5c16a989a0422bf528662666c3808e)) - [@athopen](https://github.com/athopen)
+- (**app**) probe one source without mounting it (#764) - ([d48c38f](https://github.com/haymon-ai/dbmcp/commit/d48c38f8d38965b5750006faa2924b26979fe262)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**app**) async init and a typed registry (#765) - ([22913b3](https://github.com/haymon-ai/dbmcp/commit/22913b3ee3d8175364f37280c1ee6ec189e37c7f)) - [@athopen](https://github.com/athopen)
+- (**app**) the Host check as a layer for extension routes (#758) - ([4e457c4](https://github.com/haymon-ai/dbmcp/commit/4e457c4ac21c9083daf56f3989d3c1abbd0d1661)) - [@athopen](https://github.com/athopen)
+- (**app**) Extension::observer (#759) - ([c6bc94b](https://github.com/haymon-ai/dbmcp/commit/c6bc94b235fcf2f454d1c0f5044808305e98d671)) - [@athopen](https://github.com/athopen), Claude Opus 5.5, Claude Opus 5.5
+- (**app**) an extension that authenticates (#755) - ([e34b379](https://github.com/haymon-ai/dbmcp/commit/e34b379320bcb12b9de553b97b0edd07850c28e8)) - [@athopen](https://github.com/athopen), Claude Opus 5.6, Claude Opus 5.6
+- (**app**) report how each reload ended (#751) - ([9cec596](https://github.com/haymon-ai/dbmcp/commit/9cec596c3595187d3bb03c349e75d4b42fe369bc)) - [@athopen](https://github.com/athopen)
+- (**app**) check a rebuilt source's connection before a hot reload swaps it in (#734) - ([33673c1](https://github.com/haymon-ai/dbmcp/commit/33673c19fd36e33406480dbd0c1fc654a1152550)) - [@athopen](https://github.com/athopen)
+- (**app**) log the outcome of each hot reload as fields (#735) - ([8fa8f43](https://github.com/haymon-ai/dbmcp/commit/8fa8f43062755fe86e7cdd6a45e04e47d2daf0c0)) - [@athopen](https://github.com/athopen)
+- (**app**) load a build's config documents from a Storage (#721) - ([21015dc](https://github.com/haymon-ai/dbmcp/commit/21015dc04422bbf8834bd72a7a262b9043f27d14)) - [@athopen](https://github.com/athopen)
+- (**app**) let a build add config documents and reload triggers (#708) - ([63be293](https://github.com/haymon-ai/dbmcp/commit/63be2938a3711e1e17c2723258691448696a37b7)) - [@athopen](https://github.com/athopen)
+- (**app**) pass reloaded config to extensions (#707) - ([221ffd1](https://github.com/haymon-ai/dbmcp/commit/221ffd1e0ac3d4d643717c258566b3be2e32f3b9)) - [@athopen](https://github.com/athopen)
+- (**app**) hot reload sources when config files change (#706) - ([1fa99c2](https://github.com/haymon-ai/dbmcp/commit/1fa99c29ebda6772bc743902e605425fb5788765)) - [@athopen](https://github.com/athopen)
+- (**app**) extensions on the App builder (#699) - ([a9b122f](https://github.com/haymon-ai/dbmcp/commit/a9b122f51ec18c3011c2419f60af3e3c848139a2)) - [@athopen](https://github.com/athopen)
+- (**cli**) a public command a build can extend (#761) - ([39a72ac](https://github.com/haymon-ai/dbmcp/commit/39a72acb20ba0410dfc4d3b553ea3edaa5549de5)) - [@athopen](https://github.com/athopen)
+- (**config**) export the root schema with its fragments (#763) - ([92360b6](https://github.com/haymon-ai/dbmcp/commit/92360b641a40748dbb8f259cd385a8b6adc15b8f)) - [@athopen](https://github.com/athopen)
+- (**config**) load extra root sections beside the dbmcp settings (#698) - ([f361fa4](https://github.com/haymon-ai/dbmcp/commit/f361fa44ef87b328e6fd96cd564ebc56e96152f5)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**mcp**) one guards module decides who may call what (#775) - ([063f917](https://github.com/haymon-ai/dbmcp/commit/063f917e2320ebc12e803b1b2e8f015df1b77b84)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**mcp**) a guard can say why (#772) - ([315d15f](https://github.com/haymon-ai/dbmcp/commit/315d15f6844604f17bde157e65ab5cb7a49eee21)) - [@athopen](https://github.com/athopen)
+- (**mcp**) a call id in Call and CallRecord (#773) - ([795fef6](https://github.com/haymon-ai/dbmcp/commit/795fef660912a8957926270d5dbcd4e9e38881e2)) - [@athopen](https://github.com/athopen)
+- (**mcp**) list and describe only what the caller may call (#768) - ([8f8a9ed](https://github.com/haymon-ai/dbmcp/commit/8f8a9ed7d1d0d690b2a92f579349ac03023cecce)) - [@athopen](https://github.com/athopen)
+- (**mcp**) the verdict in CallRecord (#769) - ([2e09013](https://github.com/haymon-ai/dbmcp/commit/2e0901304cced2707c953b9a3481fbd79a8ff88d)) - [@athopen](https://github.com/athopen)
+- (**mcp**) CallGuard on tools/call (#767) - ([617eae3](https://github.com/haymon-ai/dbmcp/commit/617eae302be2e2ae7fc7bc376b32fd40e7afd8d5)) - [@athopen](https://github.com/athopen)
+- (**mcp**) a before stage that can refuse the call (#762) - ([2cc47f7](https://github.com/haymon-ai/dbmcp/commit/2cc47f722fbfce9356b7ed6db0b68f279a167646)) - [@athopen](https://github.com/athopen)
+- (**mcp**) the caller in CallRecord (#754) - ([64b6dec](https://github.com/haymon-ai/dbmcp/commit/64b6dec24d8132b00dad774ebcbfe3cbdb801e2d)) - [@athopen](https://github.com/athopen)
+- (**mcp**) notify clients when the tool list changes (#702) - ([6faeb8f](https://github.com/haymon-ai/dbmcp/commit/6faeb8f285e2bae53b34966e571835c730d5af80)) - [@athopen](https://github.com/athopen)
+- (**mcp**) swap the sources of a running server (#700) - ([f906f71](https://github.com/haymon-ai/dbmcp/commit/f906f71b63b40abea0927b078ef026661c06a025)) - [@athopen](https://github.com/athopen)
+- (**ssh**) offer NIST curve and large DH group key exchanges (#779) - ([da3a496](https://github.com/haymon-ai/dbmcp/commit/da3a496ac52dd62c5dd04820a7b480041b885d4f)) - [@athopen](https://github.com/athopen)
+#### 🐛 Bug Fixes
+- (**app**) close a refused reload's sources without panicking (#778) - ([257eda4](https://github.com/haymon-ai/dbmcp/commit/257eda4bae977aed131be49524944468b8d8c18a)) - [@athopen](https://github.com/athopen)
+- (**app**) a pending extension edit no longer blocks source reloads (#757) - ([28f9448](https://github.com/haymon-ai/dbmcp/commit/28f94486d5a5c3e30354c575df6181b6d5a78bf5)) - [@athopen](https://github.com/athopen)
+- (**app**) apply a policy-only reload while the database is down (#744) - ([4844eb4](https://github.com/haymon-ai/dbmcp/commit/4844eb499df39721bf1f757c6b2a241e92025915)) - [@athopen](https://github.com/athopen)
+- (**app**) give an unreachable reload refusal its log kind (#736) - ([70e3294](https://github.com/haymon-ai/dbmcp/commit/70e329422321bb7c6c02da1e610624762485ca21)) - [@athopen](https://github.com/athopen)
+- (**app**) retry a hot reload refused for a passing cause (#732) - ([ae16b81](https://github.com/haymon-ai/dbmcp/commit/ae16b81839c4dda42fc48ab73969475c5eafdbdc)) - [@athopen](https://github.com/athopen)
+- (**app**) end serving when the hot reload task dies (#730) - ([c0ecb9d](https://github.com/haymon-ai/dbmcp/commit/c0ecb9ddf8b0d67574d80448bf0aaf574edc69ef)) - [@athopen](https://github.com/athopen)
+- (**app**) report a panic by its location only (#728) - ([bab7eaa](https://github.com/haymon-ai/dbmcp/commit/bab7eaa8b75ae127a63d3ff2b5b287c8cddf6715)) - [@athopen](https://github.com/athopen)
+- (**app**) reload a config file only once it stopped changing (#724) - ([994b18b](https://github.com/haymon-ai/dbmcp/commit/994b18b624b73f2c3730ee8cac92c162c2034f3e)) - [@athopen](https://github.com/athopen)
+- (**deps**) bump serde-saphyr 2 → 3 (#747) - ([756ef5e](https://github.com/haymon-ai/dbmcp/commit/756ef5e1279ba140629d30b51a85aa6cc8e9f3f4)) - [@athopen](https://github.com/athopen)
+- (**deps**) bump fancy-regex 0.20 → 0.22 (#746) - ([af238e7](https://github.com/haymon-ai/dbmcp/commit/af238e78eeb5a684eac6b5050e5f5bc674144bb5)) - [@athopen](https://github.com/athopen)
+- (**deps**) update lockfile and bump mimalloc 0.1 → 3 (#741) - ([bceef49](https://github.com/haymon-ai/dbmcp/commit/bceef4932edd86d574d1b98934237e5e82246235)) - [@athopen](https://github.com/athopen)
+- (**deps**) bump russh 0.65 → 0.67 (#738) - ([65160b2](https://github.com/haymon-ai/dbmcp/commit/65160b211cbd4c6823377c94ad60a6f8b784e70c)) - [@athopen](https://github.com/athopen)
+- (**mcp**) answer a tool call that panics (#742) - ([d7cf03e](https://github.com/haymon-ai/dbmcp/commit/d7cf03e927bced4d57f39ce958c09500a1f0216b)) - [@athopen](https://github.com/athopen)
+- (**mcp**) run one readiness ping per source (#733) - ([71c9cee](https://github.com/haymon-ai/dbmcp/commit/71c9ceeb20b95fb5d46b295ecf4cdb1879bf0324)) - [@athopen](https://github.com/athopen)
+- (**mcp**) report ready once any source answers /readyz (#731) - ([3a8d66d](https://github.com/haymon-ai/dbmcp/commit/3a8d66d31240081d0a2ceb3eb4899779027e0019)) - [@athopen](https://github.com/athopen)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**sql**) kill a cancelled statement whatever query_timeout is (#745) - ([73e3e6a](https://github.com/haymon-ai/dbmcp/commit/73e3e6ad7f09a0824ecb53734033bb6d63eb3b6c)) - [@athopen](https://github.com/athopen)
+- (**sql**) kill a cancelled call's statement and free its pool slot (#729) - ([af6819f](https://github.com/haymon-ai/dbmcp/commit/af6819f46309e90742099084fb82b92410076a1b)) - [@athopen](https://github.com/athopen)
+- (**ssh**) back off after a failed connect (#725) - ([065a928](https://github.com/haymon-ai/dbmcp/commit/065a928876040bc41973a466776d3ec3c24d3545)) - [@athopen](https://github.com/athopen)
+#### 📚 Documentation
+- (**app**) state that Storage::changed must be cancel-safe (#743) - ([ab74ac3](https://github.com/haymon-ai/dbmcp/commit/ab74ac3af8b72da33aad40e036e0a66b525ef9d5)) - [@athopen](https://github.com/athopen)
+#### 🚜 Refactoring
+- (**app**) one snapshot of what the extensions contribute (#777) - ([92fa070](https://github.com/haymon-ai/dbmcp/commit/92fa070b41c40423e22c86e8b2babfc422d0244a)) - [@athopen](https://github.com/athopen)
+- (**app**) one facade for the extension seam (#750) - ([75cc7ae](https://github.com/haymon-ai/dbmcp/commit/75cc7aeb0bfc46d638f4be3b2a38f5ca680a6a73)) - [@athopen](https://github.com/athopen)
+- (**app**) return each built source as one value (#739) - ([c16b55c](https://github.com/haymon-ai/dbmcp/commit/c16b55cb7fc4e87220233a96654670dcb63a8061)) - [@athopen](https://github.com/athopen)
+- (**app**) state a source build's failures in SourceError (#737) - ([0603813](https://github.com/haymon-ai/dbmcp/commit/0603813a3cf174be3dbfd79f65e9d551c56c4812)) - [@athopen](https://github.com/athopen)
+- (**app**) hot reload and session housekeeping (#726) - ([9ccecdb](https://github.com/haymon-ai/dbmcp/commit/9ccecdb3727b61b6a8795282b7dc84c227e8a928)) - [@athopen](https://github.com/athopen)
+- (**app**) make "a failed start is answered once" explicit (#723) - ([81e240b](https://github.com/haymon-ai/dbmcp/commit/81e240b12c1cd821cfd3d4a14944d6f9c3c8bfca)) - [@athopen](https://github.com/athopen)
+- (**app**) replace the bon builder with App setters (#722) - ([f6e7e96](https://github.com/haymon-ai/dbmcp/commit/f6e7e9626ded56a5e6d72a42128c86777ef1bf67)) - [@athopen](https://github.com/athopen)
+- (**app**) build each source on its own, tunnels by id (#704) - ([336a9fa](https://github.com/haymon-ai/dbmcp/commit/336a9fa5eb398115bb87ccb357eb3571e8f0391b)) - [@athopen](https://github.com/athopen)
+- (**backend**) share the four tool shapes across the sources (#752) - ([60effee](https://github.com/haymon-ai/dbmcp/commit/60effeedf37924a56ff50d9ebfa8b478a57a5f8f)) - [@athopen](https://github.com/athopen)
+- (**backend**) share the sources' mode-matrix tool text tests (#749) - ([2173b11](https://github.com/haymon-ai/dbmcp/commit/2173b11c19fbb1eac447351e891a72230b7bf8f9)) - [@athopen](https://github.com/athopen)
+- (**backend**) share ToolError across the three sources (#748) - ([f0cc7dc](https://github.com/haymon-ai/dbmcp/commit/f0cc7dc38747a9bffe6d4bd8f375511942e13434)) - [@athopen](https://github.com/athopen)
+- (**config**) rename hot_reload to hotreload (#710) - ([1242cff](https://github.com/haymon-ai/dbmcp/commit/1242cffe76e80fca806e3d209ef457dbfb9e3081)) - [@athopen](https://github.com/athopen)
+- (**config**) list the files a load read in Loaded.files (#705) - ([75c3c32](https://github.com/haymon-ai/dbmcp/commit/75c3c32add6aacb1520856f77c10d60651146a9a)) - [@athopen](https://github.com/athopen)
+- (**mcp**) run each tool call through one call pipeline (#774) - ([c2c7210](https://github.com/haymon-ai/dbmcp/commit/c2c721011d72b8cb5ba48b098e716beb123b0bcb)) - [@athopen](https://github.com/athopen)
+- (**mcp**) hold the four tool shapes in dbmcp-mcp's tool module (#756) - ([57c85d0](https://github.com/haymon-ai/dbmcp/commit/57c85d01d33927a7c286b8b7295d7e450d5cf106)) - [@athopen](https://github.com/athopen)
+- (**privacy**) build privacy from a key the caller keeps (#703) - ([73169fc](https://github.com/haymon-ai/dbmcp/commit/73169fcb76c425fec826735cd6038720f77c9bd7)) - [@athopen](https://github.com/athopen)
+- (**types**) list each section's secrets in secrets() (#709) - ([1c3eb54](https://github.com/haymon-ai/dbmcp/commit/1c3eb545d3c378d39d947edc56ace9da47cf2384)) - [@athopen](https://github.com/athopen)
+
+- - -
+
 ## [v0.26.0](https://github.com/haymon-ai/dbmcp/compare/6cfb4ff4350c417af0e76e794dea01d7ebe72d3f..v0.26.0) - 2026-12-19
 
 #### 💥 Breaking Changes
