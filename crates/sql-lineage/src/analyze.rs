@@ -9,9 +9,7 @@ use sqlparser::tokenizer::{Token, Whitespace};
 
 /// Analyzes the column lineage of a single SQL statement.
 ///
-/// Every relation name is looked up in `catalog` by its written form. Names
-/// the catalog lacks are reported together as [`LineageError::Missing`]; the
-/// caller inserts an [`Entry`](crate::Entry) for each and calls again.
+/// The [crate docs](crate) describe the loop over [`LineageError::Missing`].
 ///
 /// # Errors
 /// Returns [`LineageError`] when the catalog reports a lexical mismatch, the

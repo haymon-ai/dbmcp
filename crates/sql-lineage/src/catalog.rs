@@ -1,10 +1,7 @@
 //! Catalog snapshot the caller supplies so relation names can be resolved.
 //!
-//! The crate never reads a database. The caller fills a [`Catalog`] with one
-//! [`Entry`] per name that [`LineageError::Missing`](crate::LineageError::Missing)
-//! reported, keyed by the name exactly as written, and calls again: a
-//! [`Entry::Resolved`] relation, [`Entry::Vacant`] when nothing exists under
-//! the name, or [`Entry::Absent`] when something exists that it cannot describe.
+//! Each [`Entry`] is keyed by the name exactly as written, as
+//! [`LineageError::Missing`](crate::LineageError::Missing) reported it.
 
 use std::collections::BTreeMap;
 use std::fmt;

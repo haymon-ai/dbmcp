@@ -24,10 +24,6 @@ use crate::resolve::{Ctx, MAX_EXPR_DEPTH, idents, unsupported};
 
 impl Ctx<'_> {
     /// Adds the sources of `expr` to `acc`.
-    ///
-    /// # Errors
-    /// Returns [`LineageError`] for unresolvable columns, unmodeled kinds, or
-    /// nesting deeper than [`MAX_EXPR_DEPTH`].
     pub(crate) fn expr(
         &mut self,
         expr: &Expr,
@@ -44,7 +40,6 @@ impl Ctx<'_> {
         result
     }
 
-    /// Body of [`Ctx::expr`], inside the depth guard.
     #[expect(clippy::too_many_lines, reason = "one exhaustive match over every Expr variant")]
     fn expr_inner(
         &mut self,
@@ -411,7 +406,6 @@ impl Ctx<'_> {
         }))
     }
 
-    /// Returns the composite type of a row constructor over `items`: fields `f1`, `f2`, ….
     fn row<'e>(&self, items: impl Iterator<Item = &'e Expr>, level: &Level<'_>, clause: Clause) -> Arc<Composite> {
         let fields = items
             .enumerate()
@@ -446,14 +440,12 @@ impl Ctx<'_> {
         expr.map_or(Ok(()), |e| self.expr(e, level, clause, acc))
     }
 
-    /// Adds every output source of a subquery.
     fn subquery(&mut self, query: &Query, level: &Level<'_>, acc: &mut Sources) -> Result<(), LineageError> {
         let cols = self.query(query, level.correlated())?;
         acc.extend(cols.cols.into_iter().flat_map(|c| c.sources));
         Ok(())
     }
 
-    /// Records a function call and adds its argument sources.
     fn function(
         &mut self,
         function: &Function,
@@ -530,7 +522,6 @@ impl Ctx<'_> {
         }
     }
 
-    /// Adds the sources of one function argument.
     fn arg(
         &mut self,
         arg: &FunctionArgExpr,
@@ -554,7 +545,6 @@ impl Ctx<'_> {
         }
     }
 
-    /// Records a window specification's columns as [`Role::Window`] references.
     pub(crate) fn window(&mut self, spec: &WindowSpec, level: &Level<'_>, clause: Clause) -> Result<(), LineageError> {
         let mut sources = Sources::new();
         self.all(&spec.partition_by, level, clause, &mut sources)?;
@@ -580,7 +570,6 @@ impl Ctx<'_> {
 struct Rooted<'a> {
     /// The value's sources when the root bound from the catalog; `None` walks the root instead.
     sources: Option<Sources>,
-    /// The bound value's proven composite type.
     shape: Option<Arc<Composite>>,
     /// The chain elements the root did not take.
     rest: &'a [AccessExpr],
@@ -600,9 +589,6 @@ enum Steps<'s> {
 /// has a field of that name. A run of subscripts on a proven array is one
 /// step, as on the server: its element, or the array again when one
 /// subscript is a slice. Anything else leaves the type unproven.
-///
-/// # Errors
-/// [`LineageError::Unsupported`] for a field that is not a plain name.
 fn steps<'s>(dialect: Dialect, shape: Option<&'s Composite>, chain: &[AccessExpr]) -> Result<Steps<'s>, LineageError> {
     let mut shape = shape.map(|c| (c.array, c.fields.as_slice()));
     let mut at = 0;
@@ -637,9 +623,6 @@ fn steps<'s>(dialect: Dialect, shape: Option<&'s Composite>, chain: &[AccessExpr
 /// `x.name` is the call `name(x)`, with `x` the root and the chain before
 /// `at`; the server reads it so for any argument type. The chain after `at`
 /// applies to the call.
-///
-/// # Errors
-/// [`LineageError::Unsupported`] when `chain[at]` is not a plain name.
 fn attribute_call(root: &Expr, chain: &[AccessExpr], at: usize) -> Result<Expr, LineageError> {
     let (before, [AccessExpr::Dot(Expr::Identifier(name)), after @ ..]) = chain.split_at(at) else {
         return Err(unsupported("composite field access"));
@@ -670,7 +653,6 @@ fn attribute_call(root: &Expr, chain: &[AccessExpr], at: usize) -> Result<Expr, 
     })
 }
 
-/// Returns a plain call of the unqualified function `name` with `args`.
 pub(crate) fn call(name: Ident, args: FunctionArguments) -> Expr {
     Expr::Function(Function {
         name: ObjectName::from(vec![name]),

@@ -28,11 +28,8 @@ use crate::model::{
 use crate::statement::{Analysis, is_default};
 use crate::types;
 
-/// Maximum query-nesting depth before failing with [`LineageError::DepthLimit`].
 const MAX_DEPTH: usize = 64;
 
-/// Maximum expression-nesting depth before failing with [`LineageError::DepthLimit`].
-///
 /// The parser builds long operator chains (`a + b + …`) as left-deep trees
 /// without its recursion limit, so the walk bounds its own recursion.
 pub(crate) const MAX_EXPR_DEPTH: usize = 256;
@@ -44,23 +41,15 @@ pub(crate) struct Ctx<'c> {
     pub sql: &'c str,
     pub dialect: Dialect,
     catalog: &'c Catalog,
-    /// Names absent from the snapshot, in discovery order.
     missing: Vec<WrittenName>,
-    /// Column uses outside the projection.
     references: BTreeSet<Reference>,
-    /// Catalog relations touched.
     relations: BTreeSet<RelationUse>,
-    /// Functions called.
     functions: BTreeSet<FunctionUse>,
-    /// Cast target types.
     types: BTreeSet<TypeUse>,
-    /// Current query-nesting depth.
     depth: usize,
-    /// Current expression-nesting depth.
     pub expr_depth: usize,
     /// Views whose bodies are being expanded, outermost first.
     views: Vec<RelationId>,
-    /// Columns of views already expanded in this pass.
     expanded: BTreeMap<RelationId, Vec<Col>>,
 }
 
@@ -82,12 +71,10 @@ impl<'c> Ctx<'c> {
         }
     }
 
-    /// Returns where the SQL being walked was written.
     fn origin(&self) -> Origin {
         self.views.last().map_or(Origin::Query, |id| Origin::View(id.clone()))
     }
 
-    /// Records a catalog relation named in the SQL being walked.
     pub(crate) fn use_relation(&mut self, relation: &Relation) {
         self.relations.insert(RelationUse {
             id: relation.id.clone(),
@@ -96,7 +83,6 @@ impl<'c> Ctx<'c> {
         });
     }
 
-    /// Records a function called in the SQL being walked.
     pub(crate) fn call(&mut self, name: String, builtin: Builtin) {
         self.functions.insert(FunctionUse {
             name,
@@ -105,10 +91,6 @@ impl<'c> Ctx<'c> {
         });
     }
 
-    /// Records a type cast to in the SQL being walked.
-    ///
-    /// # Errors
-    /// Returns [`LineageError::Unsupported`] if a type name part is not an identifier.
     pub(crate) fn cast(&mut self, data_type: &DataType) -> Result<(), LineageError> {
         let (name, known) = types::resolve(self.dialect, data_type)?;
         self.types.insert(TypeUse {
@@ -120,9 +102,6 @@ impl<'c> Ctx<'c> {
     }
 
     /// Ends the pass: the lineage of `analysis`, unless a name was missing.
-    ///
-    /// # Errors
-    /// Returns [`LineageError::Missing`] with every name absent from the snapshot.
     pub(crate) fn finish(self, analysis: Analysis) -> Result<Lineage, LineageError> {
         if !self.missing.is_empty() {
             return Err(LineageError::Missing(self.missing));
@@ -150,7 +129,6 @@ impl<'c> Ctx<'c> {
         })
     }
 
-    /// Records each source as a reference with `role`.
     pub(crate) fn refer(&mut self, sources: Sources, role: Role) {
         for source in sources {
             self.references.insert(Reference {
@@ -161,10 +139,7 @@ impl<'c> Ctx<'c> {
         }
     }
 
-    /// Resolves a query at `level`, a fresh child of the enclosing level.
-    ///
-    /// # Errors
-    /// Returns [`LineageError`] on unresolvable names or unsupported constructs.
+    /// Resolves a query at `level`, a fresh one that takes its CTEs.
     pub(crate) fn query(&mut self, query: &Query, level: Level<'_>) -> Result<Columns, LineageError> {
         if self.depth >= MAX_DEPTH {
             return Err(LineageError::DepthLimit);
@@ -175,7 +150,6 @@ impl<'c> Ctx<'c> {
         result
     }
 
-    /// Body of [`Ctx::query`], inside the depth guard.
     fn query_inner(&mut self, query: &Query, mut level: Level<'_>) -> Result<Columns, LineageError> {
         let Query {
             with,
@@ -292,7 +266,6 @@ impl<'c> Ctx<'c> {
         Ok(cols)
     }
 
-    /// Resolves a `VALUES` list into positional columns.
     fn values(&mut self, values: &Values, level: &Level<'_>) -> Result<Columns, LineageError> {
         let mut cols: Vec<Col> = Vec::new();
         for (r, row) in values.rows.iter().enumerate() {
@@ -400,7 +373,6 @@ impl<'c> Ctx<'c> {
         Ok(level.into_outputs())
     }
 
-    /// Records a `SELECT`'s `WHERE`, `GROUP BY`, `HAVING`, `WINDOW`, and `DISTINCT ON` uses.
     fn select_clauses(&mut self, select: &Select, level: &Level<'_>) -> Result<(), LineageError> {
         let Select {
             selection,
@@ -447,7 +419,6 @@ impl<'c> Ctx<'c> {
         Ok(())
     }
 
-    /// Resolves one projection item into output columns.
     pub(crate) fn select_item(
         &mut self,
         item: &SelectItem,
@@ -487,7 +458,6 @@ impl<'c> Ctx<'c> {
         Ok(())
     }
 
-    /// Returns the informational output name of an unaliased expression.
     fn output_name(&self, expr: &Expr) -> String {
         match expr {
             Expr::Identifier(id) => self.dialect.normalize(id),
@@ -496,7 +466,6 @@ impl<'c> Ctx<'c> {
         }
     }
 
-    /// Records `ORDER BY` items as [`Role::Sort`] references.
     fn order_by(&mut self, order_by: &OrderBy, level: &Level<'_>) -> Result<(), LineageError> {
         if order_by.interpolate.is_some() {
             return Err(unsupported("ORDER BY INTERPOLATE"));
@@ -528,7 +497,6 @@ impl<'c> Ctx<'c> {
         }
     }
 
-    /// Resolves an expression and records its sources with the clause's role.
     pub(crate) fn clause(&mut self, expr: &Expr, level: &Level<'_>, clause: Clause) -> Result<(), LineageError> {
         let mut sources = BTreeSet::new();
         self.expr(expr, level, clause, &mut sources)?;
@@ -550,7 +518,6 @@ impl<'c> Ctx<'c> {
         Ok(tree)
     }
 
-    /// Joins `right` onto `left`, merging `USING`/`NATURAL` keys.
     fn join(&mut self, left: Tree, right: Tree, join: &Join, level: &Level<'_>) -> Result<Tree, LineageError> {
         let (JoinOperator::Join(constraint)
         | JoinOperator::Inner(constraint)
@@ -712,12 +679,7 @@ impl<'c> Ctx<'c> {
         Ok(Tree::single(self.dialect, path, Columns::known(cols), alias)?.with_table(relation.id.clone()))
     }
 
-    /// Looks up a written relation name in the catalog.
-    ///
-    /// A name the catalog lacks is queued in `missing` and yields `None`.
-    ///
-    /// # Errors
-    /// [`LineageError::UnknownRelation`] for an absent or vacant entry.
+    /// Looks up a written relation name; `None` as in [`Ctx::entry`].
     pub(crate) fn lookup(&mut self, parts: &[Ident]) -> Result<Option<&'c Relation>, LineageError> {
         match self.entry(parts) {
             None => Ok(None),
@@ -732,10 +694,7 @@ impl<'c> Ctx<'c> {
     ///
     /// Returns the id of the existing relation or the one the name would
     /// get, and records it as touched with its kind, or `kind` when vacant.
-    /// A name the catalog lacks is queued in `missing` and yields `None`.
-    ///
-    /// # Errors
-    /// [`LineageError::UnknownRelation`] for an absent entry.
+    /// `None` as in [`Ctx::entry`].
     pub(crate) fn create_target(
         &mut self,
         parts: &[Ident],
@@ -774,7 +733,6 @@ impl<'c> Ctx<'c> {
         None
     }
 
-    /// Builds the catalog key for a name written in the SQL being walked.
     fn written(&self, parts: &[Ident]) -> WrittenName {
         WrittenName {
             parts: parts
@@ -793,13 +751,6 @@ impl<'c> Ctx<'c> {
     /// The body resolves without the query's scopes or CTEs. Its output
     /// columns take the catalog's names and visibility by position; an open
     /// body yields them without sources. Each view expands once per pass.
-    ///
-    /// # Errors
-    /// [`LineageError::Unsupported`] without a body or for a body that is not
-    /// one query; [`LineageError::CircularReference`] when the view is
-    /// already being expanded; [`LineageError::Parse`] for an unparsable
-    /// body; [`LineageError::ColumnCountMismatch`] when a complete body's
-    /// column count differs from the catalog's.
     fn view(&mut self, relation: &Relation) -> Result<Vec<Col>, LineageError> {
         if let Some(cols) = self.expanded.get(&relation.id) {
             return Ok(cols.clone());
@@ -873,9 +824,6 @@ impl<'c> Ctx<'c> {
 /// reference takes the bound column's flow, and anything else (even
 /// `COALESCE(NULL)`) is [`Flow::Derived`]. Call it after [`Ctx::expr`]
 /// bound `expr`, so the column lookup cannot fail anew.
-///
-/// # Errors
-/// See [`Level::column`].
 pub(crate) fn flow(expr: &Expr, level: &Level<'_>) -> Result<Flow, LineageError> {
     let mut expr = expr;
     while let Expr::Nested(inner) = expr {
@@ -915,7 +863,6 @@ fn is_null(expr: &Expr) -> bool {
     }
 }
 
-/// Rejects wildcard modifiers (`EXCLUDE`, `REPLACE`, `RENAME`, …).
 fn plain_wildcard(options: &WildcardAdditionalOptions) -> Result<(), LineageError> {
     let WildcardAdditionalOptions {
         wildcard_token: _,
@@ -938,10 +885,6 @@ fn plain_wildcard(options: &WildcardAdditionalOptions) -> Result<(), LineageErro
     Ok(())
 }
 
-/// Returns an object name's identifier parts.
-///
-/// # Errors
-/// [`LineageError::Unsupported`] for function-call name parts.
 pub(crate) fn idents(name: &ObjectName) -> Result<Vec<Ident>, LineageError> {
     name.0
         .iter()

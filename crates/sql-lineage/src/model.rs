@@ -63,13 +63,13 @@ pub enum Origin {
 pub enum Role {
     /// `JOIN … ON`, `USING`, or `NATURAL` keys.
     Join,
-    /// `WHERE`, `HAVING`, `LIMIT`/`OFFSET`, or DML `WHERE`.
+    /// `WHERE`, `HAVING`, `LIMIT`/`OFFSET`, or `MERGE … ON` / `WHEN`.
     Filter,
     /// `GROUP BY` or `DISTINCT ON`.
     GroupBy,
-    /// `ORDER BY` of a query.
+    /// `ORDER BY` of a query, `UPDATE`, or `DELETE`.
     Sort,
-    /// `PARTITION BY` / `ORDER BY` inside `OVER`.
+    /// A window specification, in `OVER` or a named `WINDOW`.
     Window,
     /// An output of `SELECT DISTINCT` or of a deduplicating set operation.
     ///
@@ -134,7 +134,8 @@ pub struct FunctionUse {
 /// How the dialect's function tables class a called function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Builtin {
-    /// A built-in that exposes nothing beyond its arguments and the clock.
+    /// A built-in that exposes nothing beyond its arguments, the clock, and the
+    /// identity of the server or connection (version, user, database).
     Listed,
     /// A built-in left out on purpose, refused by name.
     Withheld(Withheld),
@@ -170,7 +171,7 @@ impl Withheld {
 pub struct TypeUse {
     /// Type name, case-folded per dialect.
     pub name: String,
-    /// Whether the dialect's type table lists it.
+    /// Whether it is a known built-in type; always true on `SQLite`.
     pub known: bool,
     /// Where it was cast to.
     pub origin: Origin,
@@ -287,7 +288,10 @@ pub struct Lineage {
     pub functions: BTreeSet<FunctionUse>,
     /// Cast target types.
     pub types: BTreeSet<TypeUse>,
-    /// The relation written, created, dropped, truncated, or indexed; `None` for a query.
+    /// The relation written, created, dropped, truncated, or indexed.
+    ///
+    /// `None` for a statement without one, for `DROP INDEX` without a table,
+    /// and for `IF EXISTS` on a vacant name.
     pub target: Option<RelationId>,
     /// Columns of `target` written, in first-write order, sources merged.
     pub writes: Vec<TargetColumn>,

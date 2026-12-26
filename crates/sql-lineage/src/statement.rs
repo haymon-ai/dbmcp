@@ -1,7 +1,6 @@
 //! Statement tiers: which statements lineage models, and how.
 //!
 //! A query resolves to its output columns. Relations-only DDL
-//! (`CREATE TABLE` without a query, `DROP`, `TRUNCATE`, `CREATE INDEX`)
 //! records its target and nothing else. `SHOW` records its [`Show`] form
 //! and `DESCRIBE` nothing; `EXPLAIN` carries its [`ExplainForm`] and its
 //! inner statement's lineage.
@@ -43,20 +42,17 @@ use crate::resolve::{Ctx, flow, idents, unsupported};
 use crate::show::{Show, computed_filter};
 
 /// What a statement resolves to, before output positions are numbered.
+///
+/// The fields are as in [`Lineage`](crate::model::Lineage).
 #[derive(Debug)]
 pub(crate) struct Analysis {
-    /// Output columns: the query's, or the explained statement's.
     pub columns: Columns,
-    /// The relation written, created, dropped, truncated, or indexed.
     pub target: Option<RelationId>,
-    /// Target columns written, in first-write order.
     pub writes: Vec<TargetColumn>,
-    /// The statement kind.
     pub kind: StatementKind,
 }
 
 impl Analysis {
-    /// Builds an analysis with no output columns.
     fn bare(kind: StatementKind, target: Option<RelationId>) -> Self {
         Self {
             columns: Columns::known(Vec::new()),
@@ -69,10 +65,6 @@ impl Analysis {
 
 impl Ctx<'_> {
     /// Resolves one statement of any modeled tier.
-    ///
-    /// # Errors
-    /// [`LineageError::Unsupported`] for statements outside the tiers, and
-    /// any resolution error of the statement's parts.
     pub(crate) fn statement(&mut self, statement: &Statement) -> Result<Analysis, LineageError> {
         match statement {
             Statement::Query(query) => self.query_statement(query),
@@ -201,7 +193,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves `CREATE TABLE`: the new name is the target, and a query feeds its columns.
     fn create_table(&mut self, create: &CreateTable) -> Result<Analysis, LineageError> {
         if create.query.is_some() && (!create.columns.is_empty() || !create.constraints.is_empty()) {
             // A key built while copying rows leaks values through duplicate-key errors.
@@ -265,7 +256,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves `CREATE [MATERIALIZED] VIEW`: the body feeds the view's columns.
     fn create_view(&mut self, create: &CreateView) -> Result<Analysis, LineageError> {
         if create.or_alter || create.to.is_some() || create.params.is_some() {
             return Err(unsupported("CREATE VIEW clause outside the modeled dialects"));
@@ -307,7 +297,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves `CREATE INDEX` over plain columns: the indexed table is the target.
     fn create_index(&mut self, create: &CreateIndex) -> Result<Analysis, LineageError> {
         if create.predicate.is_some() {
             return Err(unsupported("partial index"));
@@ -317,7 +306,6 @@ impl Ctx<'_> {
         Ok(Analysis::bare(StatementKind::CreateIndex, target))
     }
 
-    /// Resolves `INSERT`: positional target columns, conflict actions, `RETURNING`.
     #[expect(
         clippy::too_many_lines,
         reason = "one destructure over every Insert field, each accepted or rejected"
@@ -499,7 +487,6 @@ impl Ctx<'_> {
         Ok((out, false))
     }
 
-    /// Resolves `UPDATE`: `SET` into target columns, `WHERE` as a filter.
     fn update(&mut self, update: &Update) -> Result<Analysis, LineageError> {
         let Update {
             update_token: _,
@@ -549,7 +536,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves `DELETE`, including `USING` and `MySQL` multi-table forms.
     fn delete(&mut self, delete: &Delete) -> Result<Analysis, LineageError> {
         let Delete {
             delete_token: _,
@@ -607,9 +593,7 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves `MERGE`: `ON` and `WHEN` conditions filter, actions write.
-    ///
-    /// Every clause sees both the target and the source.
+    /// Resolves `MERGE`; every clause sees both the target and the source.
     fn merge(&mut self, merge: &Merge) -> Result<Analysis, LineageError> {
         let Merge {
             merge_token: _,
@@ -680,7 +664,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Resolves one written value and its flow; `DEFAULT` has no sources.
     fn value(&mut self, expr: &Expr, level: &Level<'_>) -> Result<(Sources, Flow), LineageError> {
         if is_default(expr) {
             return Ok((Sources::new(), Flow::Default));
@@ -743,7 +726,6 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Records DML `WHERE`, `ORDER BY`, and `LIMIT` uses.
     fn dml_clauses(
         &mut self,
         selection: Option<&Expr>,
@@ -766,7 +748,6 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Resolves a `RETURNING` list into output columns.
     fn returning(&mut self, returning: Option<&[SelectItem]>, level: &Level<'_>) -> Result<Columns, LineageError> {
         let mut out = Columns::default();
         for item in returning.unwrap_or_default() {
@@ -815,7 +796,7 @@ fn names_only(option: &ColumnOption) -> bool {
     }
 }
 
-/// `MySQL` engines that store the table's own rows.
+/// `MySQL` and `MariaDB` engines that store the table's own rows.
 const OWN_ROW_ENGINES: [&str; 5] = ["InnoDB", "MyISAM", "Aria", "MEMORY", "HEAP"];
 
 /// Returns whether a table option keeps the table's rows its own.
@@ -833,9 +814,6 @@ fn own_rows(option: &SqlOption) -> bool {
 }
 
 /// Checks that every index key is a plain column name.
-///
-/// # Errors
-/// [`LineageError::Unsupported`] for an expression key.
 fn bare_columns(keys: &[IndexColumn]) -> Result<(), LineageError> {
     for key in keys {
         if !matches!(key.column.expr, Expr::Identifier(_) | Expr::CompoundIdentifier(_)) {
@@ -847,9 +825,8 @@ fn bare_columns(keys: &[IndexColumn]) -> Result<(), LineageError> {
 
 /// Turns a created relation's query columns into writes, one per column.
 ///
-/// # Errors
-/// [`LineageError::Unsupported`] when two columns share a name: `SQLite`
-/// keeps both under engine-made names (`name:1`) no rule can match.
+/// Two columns sharing a name are refused: `SQLite` keeps both under
+/// engine-made names (`name:1`) no rule can match.
 fn created(cols: Vec<Col>) -> Result<Vec<TargetColumn>, LineageError> {
     let mut writes: Vec<TargetColumn> = Vec::with_capacity(cols.len());
     for col in cols {
@@ -920,7 +897,6 @@ fn calls_values(expr: &Expr) -> bool {
     .is_break()
 }
 
-/// Returns whether a value is the `DEFAULT` keyword.
 pub(crate) fn is_default(expr: &Expr) -> bool {
     matches!(expr, Expr::Identifier(ident) if ident.quote_style.is_none() && ident.value.eq_ignore_ascii_case("default"))
 }

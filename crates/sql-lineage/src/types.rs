@@ -96,7 +96,6 @@ const POSTGRES: &[&str] = &[
 /// `MySQL` and `MariaDB` cast target names the parser leaves unmodeled, lowercase.
 const MYSQL: &[&str] = &["nchar", "year"];
 
-/// Returns the dialect's built-in names for types the parser leaves unmodeled.
 const fn names(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Postgres => POSTGRES,
@@ -111,10 +110,6 @@ const fn names(dialect: Dialect) -> &'static [&'static str] {
 /// `pg_catalog.`-qualified; an array is known when its element type is.
 /// Matching is by name only, so a same-named user type is still reported
 /// known.
-///
-/// # Errors
-///
-/// Returns [`LineageError::Unsupported`] if a name part is not an identifier.
 pub(crate) fn resolve(dialect: Dialect, data_type: &DataType) -> Result<(String, bool), LineageError> {
     let (name, listed) = match data_type {
         DataType::Array(
@@ -201,7 +196,6 @@ mod tests {
 
     const DIALECTS: [Dialect; 4] = [Dialect::Postgres, Dialect::Mysql, Dialect::Mariadb, Dialect::Sqlite];
 
-    /// Resolves the target type of `SELECT CAST(x AS <ty>)` or `SELECT x::<ty>` as `dialect` parses it.
     fn cast(dialect: Dialect, sql: &str) -> (String, bool) {
         let statements = dialect.parse(sql).expect("parse");
         let Statement::Query(query) = &statements[0] else {
