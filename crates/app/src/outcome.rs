@@ -9,7 +9,7 @@ pub enum ReloadOutcome {
         /// The extension sections that differ from the start's, sorted; only a restart applies them.
         pending_restart: Vec<String>,
     },
-    /// The running config keeps serving.
+    /// The running config keeps serving, and what the last `Applied` left pending still is.
     Refused {
         /// Why, as logged as `kind`.
         kind: &'static str,

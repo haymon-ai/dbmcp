@@ -25,6 +25,8 @@ pub trait Configuration: DeserializeOwned + JsonSchema {
     /// Checks rules the schema cannot state; pushes one value-free `section.key: reason` per problem.
     ///
     /// Runs in [`Sections::take`]. The default finds none.
+    ///
+    /// The only check a caller's reload may repeat, so every rule on a section's values belongs here.
     fn validate(&self, errors: &mut Vec<String>) {
         let _ = errors;
     }
