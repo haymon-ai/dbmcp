@@ -1881,12 +1881,12 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 25 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    // 27 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
     let rows = &without_cursor.rows;
     assert_eq!(
         rows.len(),
-        35,
-        "SHOW TABLES must not be paginated: expected all 35 seeded tables+views, got {}",
+        37,
+        "SHOW TABLES must not be paginated: expected all 37 seeded tables+views, got {}",
         rows.len()
     );
 }
@@ -3211,6 +3211,41 @@ async fn list_tables_detailed_synthesises_index_definitions() {
         sec_def.starts_with("CREATE INDEX") && sec_def.contains("USING BTREE"),
         "secondary BTREE definition shape: {sec_def}",
     );
+}
+
+#[tokio::test]
+async fn list_tables_detailed_escapes_key_column_names() {
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_objects(&source, "escaped_names").await;
+    let named = |table: &str, list: &str, name: &str| {
+        objects[table][list]
+            .as_array()
+            .expect("array")
+            .iter()
+            .find(|item| item["name"] == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {list} of {table}"))
+            .clone()
+    };
+
+    for list in ["constraints", "indexes"] {
+        assert_eq!(
+            named("escaped_names", list, "PRIMARY")["columns"],
+            serde_json::json!(["quo\"te"]),
+            "{list}"
+        );
+        assert_eq!(
+            named("escaped_names", list, "escaped_names_uidx")["columns"],
+            serde_json::json!(["back\\slash", "quo\"te"]),
+            "{list}"
+        );
+        assert_eq!(
+            named("escaped_names_child", list, "fk_escaped_names")["columns"],
+            serde_json::json!(["par\"ent\\id"]),
+            "{list}"
+        );
+    }
+    let foreign_key = named("escaped_names_child", "constraints", "fk_escaped_names");
+    assert_eq!(foreign_key["referencedColumns"], serde_json::json!(["quo\"te"]));
 }
 
 #[tokio::test]
