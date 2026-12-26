@@ -1,7 +1,10 @@
 //! [`App`] and its entry points.
 
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use dbmcp_config::{LoadOptions, load_with};
@@ -214,7 +217,14 @@ impl App {
                 // later ones, whatever their result, to name the missing type's provider.
                 let search = async {
                     for later in extensions {
-                        let _ = later.init(live.subscribe(), reloads.subscribe(), &mut hub).await;
+                        let mut init = later.init(live.subscribe(), reloads.subscribe(), &mut hub);
+                        // The start has failed already: a panic here must not replace its reason.
+                        poll_fn(|cx| {
+                            catch_unwind(AssertUnwindSafe(|| init.as_mut().poll(cx).map(drop)))
+                                .unwrap_or(Poll::Ready(()))
+                        })
+                        .await;
+                        drop(init);
                         if let Some(provider) = hub.provider(missed) {
                             return Some(provider);
                         }
@@ -605,6 +615,33 @@ mod tests {
         assert!(
             seen.lock().expect("lock").is_empty(),
             "the search stops at the provider"
+        );
+    }
+
+    /// Panics in `init`.
+    #[derive(Debug)]
+    struct Faulty;
+
+    impl Extension for Faulty {
+        type Config = ();
+
+        async fn init(&mut self, _: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
+            tokio::task::yield_now().await;
+            panic!("faulty");
+        }
+    }
+
+    #[test]
+    fn a_panic_in_the_provider_search_keeps_the_missing_requirement() {
+        let mut app = app().extension(Gate::default()).extension(Faulty).extension(Issuer);
+
+        let error = prepare(&mut app, "").expect_err("refused");
+
+        assert_eq!(
+            error.to_string(),
+            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`, \
+             which no extension plugged in before it provides; \
+             plug in `dbmcp_app::app::tests::Issuer` before it"
         );
     }
 
