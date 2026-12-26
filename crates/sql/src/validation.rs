@@ -42,11 +42,7 @@ pub enum StatementKind {
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
 /// 8. On `SQLite`, a `PRAGMA` only in a listed read form
-/// 9. On `SQLite` / `PostgreSQL`, no NUL byte
-///
-/// Returns the classified [`StatementKind`] on success so callers that
-/// paginate can dispatch `Select` to a paged fetch and route `NonSelect`
-/// through a single-page pass-through.
+/// 9. On `SQLite` / `PostgreSQL`, no NUL byte; on `PostgreSQL`, no `U&"…"` identifier
 ///
 /// # Errors
 ///
@@ -72,7 +68,6 @@ pub fn validate_read(sql: &str, dialect: Dialect) -> Result<StatementKind, SqlEr
         return pragma;
     }
 
-    // Must be exactly one statement
     let stmt = parse_single(trimmed, dialect)?.ok_or(SqlError::ReadonlyViolation)?;
 
     classify(&stmt, trimmed, dialect, true)
@@ -320,7 +315,9 @@ fn starts_with_use(statement: &[Token]) -> bool {
 /// # Errors
 ///
 /// Returns [`SqlError::MultiStatement`] if the input holds more than one
-/// statement, or [`SqlError::Parse`] if it is empty or fails to parse.
+/// statement, [`SqlError::Parse`] if it is empty or fails to parse, and
+/// [`SqlError::ExecutableCommentBlocked`] or [`SqlError::UnreadableCharacter`]
+/// for SQL the server may read otherwise.
 pub fn validate_single_statement(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     parse_one(sql, dialect).map(drop)
 }
@@ -351,7 +348,6 @@ pub fn validate_explain(sql: &str, dialect: Dialect, analyze: bool) -> Result<()
     }
 }
 
-/// Parses `sql` and returns its only statement, rejecting empty input.
 fn parse_one(sql: &str, dialect: Dialect) -> Result<Statement, SqlError> {
     parse_single(sql.trim(), dialect)?.ok_or_else(|| SqlError::Parse("Query must contain a statement".into()))
 }
@@ -360,7 +356,7 @@ fn parse_one(sql: &str, dialect: Dialect) -> Result<Statement, SqlError> {
 ///
 /// First rejects SQL the server may read differently: on `MySQL`/`MariaDB`,
 /// executable comments (matched on raw text, string literals included); on
-/// every dialect, tokens the server reads otherwise (see [`unreadable`]).
+/// every dialect but `SQLite`, tokens the server reads otherwise (see [`unreadable`]).
 fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlError> {
     if has_hints(dialect) && ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
         return Err(SqlError::ExecutableCommentBlocked);
@@ -566,7 +562,6 @@ const VALUE_FUNCTIONS: &[&str] = &[
     "user",
 ];
 
-/// Check for dangerous function calls like `LOAD_FILE()` in the AST.
 fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), SqlError> {
     let scalar_rows = dialect == Dialect::Postgres && stmt.visit(&mut ScalarRows).is_break();
     match stmt.visit(&mut DangerousFunctionChecker { dialect, scalar_rows }) {
@@ -575,7 +570,6 @@ fn check_dangerous_functions(stmt: &Statement, dialect: Dialect) -> Result<(), S
     }
 }
 
-/// Returns the error for a call to `name` if it is a dangerous function.
 fn dangerous_function(name: &ObjectName) -> Option<SqlError> {
     // Match the last segment so quoting (`LOAD_FILE`) or schema prefixes (pg_catalog.) don't evade it.
     let last = name.0.last()?;
@@ -618,7 +612,6 @@ fn last_dotted_name(expr: &Expr) -> Option<&str> {
     }
 }
 
-/// Whether `func` names a dangerous function.
 fn blocked(func: &str) -> bool {
     DANGEROUS_FUNCTIONS.contains(&func)
         || DANGEROUS_FUNCTION_PREFIXES
@@ -626,7 +619,6 @@ fn blocked(func: &str) -> bool {
             .any(|prefix| func.starts_with(prefix))
 }
 
-/// Stops a visit with `found`, if any.
 fn stop(found: Option<SqlError>) -> ControlFlow<SqlError> {
     found.map_or(ControlFlow::Continue(()), ControlFlow::Break)
 }
@@ -708,7 +700,6 @@ impl Visitor for ScalarRows {
     }
 }
 
-/// Whether `name` is a bare, unquoted keyword from `VALUE_FUNCTIONS`.
 fn is_value_function(name: &ObjectName) -> bool {
     matches!(
         name.0.as_slice(),
@@ -726,7 +717,6 @@ mod tests {
 
     #[test]
     fn classifies_select_vs_non_select() {
-        // Select-like: plain SELECT, CTE, compound queries all map to StatementKind::Select.
         assert_eq!(
             validate_read("SELECT 1", Dialect::Mysql).expect("query is valid"),
             StatementKind::Select,
@@ -740,7 +730,6 @@ mod tests {
             StatementKind::Select,
         );
 
-        // Catalog/metadata statements map to StatementKind::NonSelect.
         for sql in ["DESCRIBE users", "DESC users"] {
             assert_eq!(
                 validate_read(sql, Dialect::Mysql).expect("query is valid"),

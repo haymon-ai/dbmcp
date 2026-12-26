@@ -139,7 +139,6 @@ pub struct Member {
 }
 
 impl Relation {
-    /// Returns what lineage analysis reads: identity, kind, column names, and view body.
     pub(crate) fn lineage(&self) -> lineage::Relation {
         let columns = self
             .columns

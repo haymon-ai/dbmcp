@@ -127,7 +127,6 @@ impl Decision {
 pub(crate) struct Guards(Arc<[(&'static str, Arc<dyn CallGuard>)]>);
 
 impl Guards {
-    /// These guards, then `guard` under `name`.
     pub(crate) fn with(&self, name: &'static str, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
         Self(self.0.iter().cloned().chain([(name, added)]).collect())

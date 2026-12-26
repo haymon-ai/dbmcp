@@ -81,12 +81,10 @@ mod tests {
 
     use super::*;
 
-    /// Reads a query name of `parts` on `dialect` connected to `app`.
     fn read(dialect: Dialect, parts: Vec<NamePart>) -> Option<RelationRef> {
         RelationRef::new(dialect, Some("app"), &WrittenName::query(parts))
     }
 
-    /// A name of `parts` inside the body of a view stored in `schema`.
     fn in_view(schema: &str, parts: Vec<NamePart>) -> WrittenName {
         WrittenName {
             parts,
@@ -94,7 +92,6 @@ mod tests {
         }
     }
 
-    /// A reference to `name`, in `schema` when given.
     fn reference(schema: Option<&str>, name: &str) -> RelationRef {
         RelationRef {
             schema: schema.map(Into::into),

@@ -1,8 +1,7 @@
 //! HTTP transport.
 //!
-//! Runs the MCP server over Streamable HTTP with CORS support and
-//! optional bearer-token authentication, beside the unauthenticated
-//! [`probe`] routes. Requests share the source's connection pools.
+//! Serves MCP over Streamable HTTP with CORS support and optional bearer-token
+//! authentication, beside the unauthenticated [`probe`] routes.
 
 use axum::extract::{Request, State};
 use axum::http::uri::Authority;
@@ -35,11 +34,6 @@ use crate::probe;
 /// stops accepting, cancels running tool calls, and returns once open
 /// connections close or [`DRAIN_TIMEOUT`] later; connections still open
 /// then die with the runtime.
-///
-/// # Errors
-///
-/// Returns an error if TCP bind fails (port in use, permission denied)
-/// or the HTTP service fails to serve.
 pub(crate) async fn serve(
     server: &Server,
     config: &http::Config,
@@ -323,7 +317,6 @@ mod tests {
         router_with(hosts, origins, None, Vec::new(), Metrics::new([])).await
     }
 
-    /// A router with the default origins and [`TEST_TOKEN`].
     async fn router_with_token(contributions: Vec<Contribution>) -> axum::Router {
         router_with(
             http::Config::default_allowed_hosts(),

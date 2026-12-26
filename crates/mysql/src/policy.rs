@@ -99,7 +99,7 @@ const SESSION_ONLY_VARIABLES: &[&str] = &[
     "wsrep_gtid_seq_no",
 ];
 
-/// The only engine whose writes roll back.
+/// The only engine trusted to roll back writes; any other is refused (fail closed).
 const TRANSACTIONAL_ENGINE: &str = "InnoDB";
 
 /// Error numbers whose messages name schema objects or states, never values.
@@ -163,11 +163,6 @@ struct Probe {
 
 impl Probe {
     /// Reads the session state of `conn`.
-    ///
-    /// # Errors
-    ///
-    /// [`Refusal::BackendMismatch`] when the server is not the configured
-    /// `backend`, [`Stop::Sql`] when the probe query fails.
     async fn read(conn: &mut sqlx::MySqlConnection, backend: database::Backend) -> Result<Self, Stop> {
         let (database, lower_case, sql_mode, charset, version) = queries::policy::probe(conn).await?;
         let server = flavour::of(&version);
@@ -362,15 +357,6 @@ impl MysqlSource {
     /// Plans `sql` under the column rules, runs it into `window`, and redacts the kept rows.
     ///
     /// The window holds raw rows as JSON arrays; the kept rows return redacted, as objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError::MultiStatement`],
-    /// [`SqlError::ExecutableCommentBlocked`], or
-    /// [`SqlError::UnreadableCharacter`] for SQL the parser would read
-    /// unlike the server, [`SqlError::ReadonlyViolation`] for a write in
-    /// read-only mode, the reason the column rules stopped the statement,
-    /// or the [`SqlError`] of anything else that failed.
     pub(crate) async fn enforce(
         &self,
         ruled: Ruled<'_>,
@@ -395,7 +381,6 @@ impl MysqlSource {
     }
 }
 
-/// Plans one statement on `conn`, then executes it inside a transaction.
 async fn run<'c>(
     conn: &mut sqlx::MySqlConnection,
     config: &'c privacy::Config,
@@ -443,7 +428,7 @@ async fn run<'c>(
 /// still be undoable then. `CREATE TABLE … AS SELECT` commits implicitly,
 /// and only `InnoDB` targets roll back DML; an unknown engine cannot.
 fn rolls_back(statement: &StatementKind, target: Option<&RelationId>, owners: &[Owner]) -> bool {
-    // The views `views_unchanged` checks.
+    // Must match the views `views_unchanged` checks.
     let reads_view = owners
         .iter()
         .any(|owner| owner.view.is_some() && target != Some(&owner.id));
@@ -760,7 +745,6 @@ async fn cascades(
     Ok(())
 }
 
-/// Builds the catalog entry of one relation found in `information_schema`.
 fn entry(schema: &str, name: &str, found: &Found) -> Entry {
     let kind = match found.kind.as_str() {
         _ if schema.eq_ignore_ascii_case("information_schema") => RelationKind::System,
@@ -1164,7 +1148,6 @@ mod tests {
         }
     }
 
-    /// Reports whether `statement` writing `app.target` rolls back.
     fn write_rolls_back(statement: &StatementKind, owners: &[Owner]) -> bool {
         rolls_back(statement, Some(&RelationId::new(CATALOG, "app", "target")), owners)
     }
@@ -1215,7 +1198,6 @@ mod tests {
     mod db {
         use super::*;
 
-        /// Connects to the seeded `app` database that `./tests/run.sh` starts.
         async fn seeded() -> sqlx::MySqlConnection {
             let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
             let port = std::env::var("DBMCP_DB_PORT")

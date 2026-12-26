@@ -1,4 +1,4 @@
-//! The privacy state a backend runs with, built once at startup.
+//! The privacy state of one source, built with the source.
 //!
 //! [`Privacy::new`] is the only fallible step.
 
@@ -114,7 +114,6 @@ mod tests {
     use super::{Privacy, Process};
     use crate::RedactorInitError;
 
-    /// One `mask` rule on `main.public.users.ssn`.
     fn ruled() -> privacy::Config {
         privacy::Config {
             rules: privacy::Rules::new(vec![privacy::ColumnRule {

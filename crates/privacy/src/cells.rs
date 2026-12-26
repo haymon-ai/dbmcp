@@ -229,11 +229,8 @@ impl Redactor {
 
 /// How one output column's cells are redacted, its operator built once.
 enum Action {
-    /// Global detection under the column name.
     Global,
-    /// A whole-value rewrite of every non-null cell by the operator.
     Whole(Operator, Entity),
-    /// The entity's placeholder in every cell, `NULL` included.
     Placeholder(Entity),
 }
 
@@ -265,7 +262,6 @@ mod tests {
     const EMAIL: &str = "jane.doe@example.com";
     const KEY: &str = "0123456789abcdef0123456789abcdef";
 
-    /// A plan with no known names.
     fn plan(positions: Vec<Position>) -> Plan {
         let columns = positions
             .into_iter()
@@ -274,7 +270,6 @@ mod tests {
         Plan { columns }
     }
 
-    /// A result of value rows, its columns named `c0`, `c1`, ….
     fn cells(rows: Vec<Vec<Value>>) -> Cells {
         let mut cells = Cells::default();
         for values in rows {
@@ -289,7 +284,6 @@ mod tests {
         cells
     }
 
-    /// Redacts one row in place and returns its values.
     fn redact(redactor: &Redactor, positions: Vec<Position>, values: Vec<Value>) -> Vec<Value> {
         let mut cells = cells(vec![values]);
         redactor
@@ -298,7 +292,6 @@ mod tests {
         cells.rows.remove(0)
     }
 
-    /// A redactor from a config with `operator` and a fixed key.
     fn keyed(operator: privacy::Operator) -> Redactor {
         let config = privacy::Config {
             operator,
@@ -582,7 +575,6 @@ mod tests {
         assert_eq!(values[0], json!("*".repeat(SORTED.len())));
     }
 
-    /// Rewrites each value under one `operator` rule and returns the results.
     fn ruled(operator: privacy::Operator, values: Vec<Value>) -> Vec<Value> {
         let position = Position::Action(operator, Entity::EmailAddress);
         redact(&keyed(operator), vec![position; values.len()], values)
