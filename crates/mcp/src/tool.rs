@@ -138,7 +138,7 @@ impl Caller {
         }
     }
 
-    /// A call of `source`'s `tool` by this caller; without `id`, only its listing.
+    /// A call of `source`'s `tool` by this caller.
     pub(crate) fn call<'a>(&'a self, id: Option<CallId>, source: &'a str, tool: &'static str) -> Call<'a> {
         Call {
             id,

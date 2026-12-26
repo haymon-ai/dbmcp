@@ -16,7 +16,7 @@ use crate::tool::PANICKED;
 ///
 /// Also asked about every tool, concurrently, when a client lists the tools or
 /// reads the instructions; one not allowed within 10 seconds is left out.
-/// [`Call::id`] is `None` then. No call need follow, so record in a [`CallObserver`](crate::CallObserver).
+/// No call need follow, so record in a [`CallObserver`](crate::CallObserver).
 pub trait CallGuard: Send + Sync + 'static {
     /// Decides on `call`; a guard that cannot decide must return [`Verdict::Deny`].
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a>;

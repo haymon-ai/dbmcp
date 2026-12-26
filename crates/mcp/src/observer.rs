@@ -50,10 +50,9 @@ impl Refusal {
     }
 }
 
-/// Tells one routed tool call apart from every other, across restarts and replicas.
+/// A routed tool call's random id, unique across restarts and replicas.
 ///
-/// Random and made by the server, not the client's JSON-RPC id, which can
-/// repeat. Displays as an opaque string; do not parse it.
+/// Not the client's JSON-RPC id, which can repeat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CallId(Uuid);
 
@@ -75,8 +74,7 @@ impl fmt::Display for CallId {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Call<'a> {
-    /// The same in every hook and in the call's [`CallRecord`]; `None` when a
-    /// guard is only asked whether to list the tool.
+    /// The same in every hook; `None` when a guard is asked for a listing.
     pub id: Option<CallId>,
     /// The id of the source the call was routed to.
     pub source: &'a str,
@@ -117,7 +115,7 @@ impl CallObserver for () {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
-    /// The [`Call::id`] the guards and [`CallObserver::before`] saw.
+    /// The call's [`Call::id`].
     pub id: CallId,
     /// The id of the source the call was routed to.
     pub source: &'a str,

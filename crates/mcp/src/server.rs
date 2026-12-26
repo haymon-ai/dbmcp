@@ -1588,7 +1588,6 @@ mod tests {
         (Server::new(info(), recorder.clone(), mounts), recorder)
     }
 
-    /// A hook's name and the call id it saw.
     type Seen = (&'static str, Option<crate::CallId>);
 
     /// Guard and observer keeping the call id each hook sees.
@@ -1623,7 +1622,6 @@ mod tests {
         }
     }
 
-    /// A server over one fixture, and the ids its hooks see.
     fn identified() -> (Server, Ids) {
         let ids = Ids::default();
         let mounts = vec![Mount::new("default", Fixture::default())];
