@@ -287,9 +287,13 @@ impl App {
         let mut contributors = Vec::with_capacity(self.extensions.len());
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
-            let ended = extension
-                .init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub)
-                .await;
+            let name = extension.name();
+            let init = extension.init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub);
+            // The payload may quote values, so it is dropped unread; the name tells which one.
+            let ended = AssertUnwindSafe(init)
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| Err(format!("`{name}` panicked in init")));
             let Err(reason) = ended.map(|contributor| contributors.push(contributor)) else {
                 continue;
             };
@@ -708,6 +712,20 @@ mod tests {
             tokio::task::yield_now().await;
             panic!("faulty");
         }
+    }
+
+    #[test]
+    fn a_panicking_init_fails_the_start_naming_the_extension() {
+        let seen = Arc::default();
+        let mut app = app().extension(Faulty).extension(Witness("last", Arc::clone(&seen)));
+
+        let error = prepare(&mut app, "").expect_err("refused");
+
+        assert_eq!(
+            error.to_string(),
+            "extension: `dbmcp_app::app::tests::Faulty` panicked in init"
+        );
+        assert!(seen.lock().expect("lock").is_empty(), "no later extension initialises");
     }
 
     #[test]
