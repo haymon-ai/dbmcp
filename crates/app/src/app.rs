@@ -218,13 +218,13 @@ impl App {
     }
 
     async fn start(mut self, options: LoadOptions) -> Result<(), Failure> {
-        let (start, contributions) = self.prepare(options).await?;
+        let init = self.load(options).await?;
+        let (start, contributions) = self.initialise(init).await?;
         lifecycle::serve(&self, start, contributions).await
     }
 
-    /// Loads the storage and the config, starts tracing, then checks and
-    /// initialises the extensions, and reads what they contribute.
-    async fn prepare(&mut self, mut options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
+    /// Loads the storage and the config, starts tracing, then checks the extensions' sections.
+    async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
@@ -249,6 +249,32 @@ impl App {
             .iter_mut()
             .filter_map(|extension| extension.check(&sections).err())
             .collect();
+        if !findings.is_empty() {
+            return Err(ErrorKind::Extension {
+                class: "invalid settings",
+                problems: findings,
+                transport: loaded.config.transport,
+                warnings: loaded.warnings,
+            });
+        }
+        Ok(Initialise {
+            options,
+            schemas,
+            loaded,
+            sections,
+            watched,
+        })
+    }
+
+    /// Initialises the extensions in plug-in order, then reads what they contribute.
+    async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
+        let Initialise {
+            mut options,
+            schemas,
+            loaded,
+            sections,
+            watched,
+        } = init;
         let transport = loaded.config.transport;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Extension {
@@ -257,9 +283,6 @@ impl App {
             transport,
             warnings: warnings.clone(),
         };
-        if !findings.is_empty() {
-            return Err(refused("invalid settings", findings));
-        }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
         let documents = std::mem::take(&mut options.documents);
@@ -327,6 +350,15 @@ impl App {
         };
         Ok((start, contributions))
     }
+}
+
+/// What [`App::load`] read, for [`App::initialise`].
+struct Initialise {
+    options: LoadOptions,
+    schemas: Vec<serde_json::Value>,
+    loaded: Loaded,
+    sections: Sections,
+    watched: Watched,
 }
 
 fn runtime() -> Runtime {
@@ -478,8 +510,13 @@ mod tests {
             .start_paused(true)
             .build()
             .expect("runtime builds")
-            .block_on(app.prepare(options))
+            .block_on(load_and_initialise(app, options))
             .map(|(start, _)| start)
+    }
+
+    async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
+        let init = app.load(options).await?;
+        app.initialise(init).await
     }
 
     fn app() -> App {
@@ -924,7 +961,7 @@ mod tests {
             let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
 
             let checked = runtime().block_on(async {
-                let (start, _) = app.prepare(options).await.expect("prepares");
+                let (start, _) = load_and_initialise(&mut app, options).await.expect("prepares");
                 start.drafts.check(vec![draft]).await
             });
 
