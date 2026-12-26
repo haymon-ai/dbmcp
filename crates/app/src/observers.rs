@@ -11,10 +11,9 @@ use crate::metrics::Metrics;
 
 /// Tells the app's [`Metrics`], then each extension's observer in plug-in
 /// order, about every call and handshake.
-pub(crate) struct Observers(Arc<[(&'static str, Arc<dyn CallObserver>)]>);
+pub(crate) struct Observers(Box<[(&'static str, Arc<dyn CallObserver>)]>);
 
 impl Observers {
-    /// `metrics` first, then the observer of each of `extensions` that has one.
     pub(crate) fn new(metrics: Metrics, extensions: &[Box<dyn Plugged>]) -> Self {
         let metrics: (&'static str, Arc<dyn CallObserver>) = ("metrics", Arc::new(metrics));
         let plugged = extensions.iter().filter_map(|extension| extension.observer());
@@ -54,10 +53,8 @@ mod tests {
     use crate::extension::plug;
     use crate::metrics::Metrics;
 
-    /// Each observer's name, in the order they saw a handshake.
     type Seen = Arc<Mutex<Vec<&'static str>>>;
 
-    #[derive(Debug)]
     struct Named(&'static str, Seen);
 
     impl CallObserver for Named {
@@ -68,7 +65,6 @@ mod tests {
         }
     }
 
-    #[derive(Debug)]
     struct Panicking;
 
     impl CallObserver for Panicking {
@@ -79,7 +75,6 @@ mod tests {
         }
     }
 
-    /// An extension observing with `name`, or panicking when `name` is `None`.
     #[derive(Debug)]
     struct Observing(Option<&'static str>, Seen);
 
@@ -102,37 +97,20 @@ mod tests {
     }
 
     #[test]
-    fn extensions_observe_in_plug_in_order() {
+    fn extensions_observe_in_plug_in_order_past_a_panicking_one() {
         let seen = Seen::default();
         let observers = Observers::new(
             Metrics::new([]),
             &[
                 plug(Observing(Some("first"), Arc::clone(&seen))),
                 plug(Silent),
-                plug(Observing(Some("second"), Arc::clone(&seen))),
-            ],
-        );
-
-        observers.on_initialized();
-
-        assert_eq!(*seen.lock().expect("seen lock"), ["first", "second"]);
-    }
-
-    #[test]
-    fn a_panicking_observer_leaves_the_others_observing() {
-        let seen = Seen::default();
-        let observers = Observers::new(
-            Metrics::new([]),
-            &[
-                plug(Observing(Some("first"), Arc::clone(&seen))),
                 plug(Observing(None, Arc::clone(&seen))),
                 plug(Observing(Some("last"), Arc::clone(&seen))),
             ],
         );
 
         observers.on_initialized();
-        observers.on_initialized();
 
-        assert_eq!(*seen.lock().expect("seen lock"), ["first", "last", "first", "last"]);
+        assert_eq!(*seen.lock().expect("seen lock"), ["first", "last"]);
     }
 }

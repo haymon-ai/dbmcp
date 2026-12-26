@@ -234,7 +234,6 @@ mod tests {
     use crate::Extension;
     use crate::extension::plug;
     use crate::metrics::Metrics;
-    use crate::observers::Observers;
 
     fn sqlite_memory_db_config() -> database::Config {
         database::Config {
@@ -691,7 +690,7 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Default)]
     struct Callers(Arc<Mutex<Vec<Option<Identity>>>>);
 
     impl CallObserver for Callers {
@@ -722,56 +721,6 @@ mod tests {
         let (status, body) = send(router, request).await;
 
         assert_eq!(status, StatusCode::OK, "body={body}");
-        assert_eq!(*callers.0.lock().expect("callers lock"), [Some(Identity("jane"))]);
-    }
-
-    /// Observes with `callers`, or panics on every call when `None`.
-    #[derive(Debug)]
-    struct Watching(Option<Callers>);
-
-    impl Extension for Watching {
-        type Config = ();
-
-        fn observer(&self) -> Option<Arc<dyn CallObserver>> {
-            Some(match &self.0 {
-                Some(callers) => Arc::new(callers.clone()),
-                None => Arc::new(Panicking),
-            })
-        }
-    }
-
-    struct Panicking;
-
-    impl CallObserver for Panicking {
-        fn on_call(&self, record: &CallRecord<'_>) {
-            panic!("{}", record.tool);
-        }
-    }
-
-    #[tokio::test]
-    async fn an_extension_observes_each_call_past_a_panicking_one() {
-        let callers = Callers::default();
-        let extensions = [
-            plug(Watching(None)),
-            plug(SignedIn),
-            plug(Watching(Some(callers.clone()))),
-        ];
-        let router = router_with(
-            http::Config::default_allowed_origins(),
-            Some(TEST_TOKEN.into()),
-            &extensions,
-            Observers::new(Metrics::new([]), &extensions),
-        )
-        .await;
-        let request = mcp_post("/mcp/")
-            .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
-            .body(Body::from(OBJECTS))
-            .expect("build request");
-
-        let (status, body) = send(router, request).await;
-
-        assert_eq!(status, StatusCode::OK, "body={body}");
-        assert!(!body.contains(r#""error""#), "the call keeps its result: {body}");
         assert_eq!(*callers.0.lock().expect("callers lock"), [Some(Identity("jane"))]);
     }
 

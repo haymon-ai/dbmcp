@@ -47,11 +47,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
         false
     }
 
-    /// Sees every routed tool call and client handshake after the app's own
-    /// metrics, in plug-in order.
-    ///
-    /// Read once, after `init`. A panic in it is contained: the call keeps its
-    /// result and the other observers still see it.
+    /// Sees every routed tool call and handshake after the app's metrics, in
+    /// plug-in order. Read once, after `init`; a panic in it is contained.
     fn observer(&self) -> Option<Arc<dyn CallObserver>> {
         None
     }
@@ -83,7 +80,6 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
 
-    /// The extension's type name and its call observer, if it has one.
     fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
