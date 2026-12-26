@@ -317,6 +317,7 @@ mod tests {
 
     use crate::Extension;
     use crate::extension::plug;
+    use crate::hub::Hub;
     use crate::metrics::Metrics;
 
     fn sqlite_memory_db_config() -> database::Config {
@@ -717,7 +718,8 @@ mod tests {
         }));
         let reloads = tokio::sync::watch::Sender::new(None);
         extension
-            .init(live.subscribe(), reloads.subscribe())
+            .init(live.subscribe(), reloads.subscribe(), &mut Hub::default())
+            .await
             .expect("initialises");
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
