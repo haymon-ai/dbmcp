@@ -31,4 +31,5 @@ pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemet
 pub use extension::{Extension, ExtensionInit};
 pub use hub::Hub;
 pub use outcome::ReloadOutcome;
+pub use probe::{ProbeError, probe_source};
 pub use storage::{BoxFuture, Storage};

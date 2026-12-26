@@ -20,7 +20,7 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
     App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, Hub,
-    ReloadOutcome, Storage, Transport,
+    ReloadOutcome, Storage, Transport, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -223,9 +223,20 @@ impl Extension for Console {
                 Err(error) => error.to_string(),
             }
         };
+        let running = self.running.clone().expect("init runs before route");
+        // Tests a draft: the first source on another file.
+        let probe = move |file: String| async move {
+            let mut draft = running.live.borrow().sources[0].clone();
+            draft.database.name = Some(file);
+            match probe_source(&draft).await {
+                Ok(()) => "ok",
+                Err(error) => error.kind(),
+            }
+        };
         router
             .route("/console", get(show).put(edit))
             .route("/console/check", post(check))
+            .route("/console/probe", post(probe))
     }
 
     fn open(&self, router: axum::Router) -> axum::Router {
@@ -424,6 +435,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
         server.draft("auth:\n  token: ''\n"),
         "invalid settings: auth.token: must not be empty"
     );
+
+    // A draft is probed without being served.
+    let probe = |file| server.send("POST /console/probe", Some("jane-token"), file);
+    assert_eq!(probe(":memory:"), (200, "ok".to_owned()));
+    assert_eq!(probe("/nonexistent-dbmcp-dir/hr.db"), (200, "unreachable".to_owned()));
     assert_eq!(server.console()["serving"], json!(["sales"]));
 
     // A stored edit goes live.
