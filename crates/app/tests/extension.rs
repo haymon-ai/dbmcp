@@ -11,7 +11,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
@@ -21,7 +21,7 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
     App, BoxFuture, Call, CallGuard, CallObserver, CallRecord, Check, Config, Configuration, Document, Extension,
-    ExtensionInit, Hub, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
+    ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -112,7 +112,8 @@ struct Auth(Option<Arc<Login>>);
 
 #[derive(Debug)]
 struct Login {
-    section: AuthSection,
+    /// Replaced when a hotreload changes it.
+    section: RwLock<Arc<AuthSection>>,
     trail: Arc<Trail>,
 }
 
@@ -121,8 +122,22 @@ impl Extension for Auth {
 
     async fn init(&mut self, init: ExtensionInit<AuthConfig>, hub: &mut Hub) -> Result<(), String> {
         let trail = hub.require::<Arc<Trail>>()?;
-        self.0 = init.config.auth.map(|section| Arc::new(Login { section, trail }));
+        self.0 = init.config.auth.map(|section| {
+            let section = RwLock::new(Arc::new(section));
+            Arc::new(Login { section, trail })
+        });
         Ok(())
+    }
+
+    async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
+        // `authenticates` is not read again, so turning auth on or off needs a restart.
+        let (Some(login), Some(section)) = (self.0.clone(), config.auth) else {
+            return Ok(Reconfigure::Restart);
+        };
+        let section = Arc::new(section);
+        Ok(Reconfigure::commit(move || {
+            *login.section.write().expect("section lock") = section;
+        }))
     }
 
     fn authenticates(&self) -> bool {
@@ -138,12 +153,13 @@ impl Extension for Auth {
 }
 
 async fn authenticate(State(login): State<Arc<Login>>, mut request: Request, next: Next) -> Response {
-    let expected = format!("Bearer {}", login.section.token);
+    let section = Arc::clone(&login.section.read().expect("section lock"));
+    let expected = format!("Bearer {}", section.token);
     if request.headers().get(header::AUTHORIZATION).map(HeaderValue::as_bytes) != Some(expected.as_bytes()) {
         login.trail.push("- refused".to_owned());
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    request.extensions_mut().insert(Identity(login.section.user.clone()));
+    request.extensions_mut().insert(Identity(section.user.clone()));
     next.run(request).await
 }
 
@@ -338,7 +354,7 @@ impl Server {
              http:\n  port: {port}\n  auth_token: community-token\n\
              database:\n  backend: sqlite\n  name: ':memory:'\n\
              auth:\n  token: jane-token\n  user: jane\n\
-             access:\n  jane: [sales, hr]\n"
+             access:\n  jane: [sales, hr]\n  joan: [hr]\n"
         );
         std::fs::write(&config, yaml).expect("write config");
         let mut command = Command::new(std::env::current_exe().expect("test binary path"));
@@ -507,6 +523,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(console["settled"], "refused load []");
     assert_eq!(console["serving"], json!(["sales", "hr", "crm"]));
     server.assert_reads("hr_read");
+
+    // An edited section goes live too: its extension takes it.
+    let edit = "auth:\n  user: joan\nsources:\n  sales: {}\n  hr: {}\n";
+    server.edit(edit, "applied []");
+    server.assert_reads("hr_read");
     assert_eq!(
         server.console()["trail"],
         json!([
@@ -516,7 +537,8 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "jane sales read ok",
             "jane hr read ok",
             "jane crm read refused",
-            "jane hr read ok"
+            "jane hr read ok",
+            "joan hr read ok"
         ])
     );
 

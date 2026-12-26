@@ -124,6 +124,14 @@ impl Sections {
             .collect()
     }
 
+    /// Makes section `name` what it is in `other`, unset included.
+    pub fn replace(&mut self, name: &str, other: &Self) {
+        match other.0.get(name) {
+            Some(section) => self.0.insert(name.to_owned(), section.clone()),
+            None => self.0.shift_remove(name),
+        };
+    }
+
     /// Deserializes `E` from its sections, then runs [`Configuration::validate`].
     ///
     /// # Errors
@@ -507,6 +515,18 @@ mod tests {
         let fields = &fragment["properties"]["strict"]["properties"];
         assert!(fields["properties"].is_object(), "{fragment}");
         assert!(fragment["properties"]["strict"].get("required").is_none(), "{fragment}");
+    }
+
+    #[test]
+    fn a_replaced_section_no_longer_differs() {
+        let mut running = sections(serde_json::json!({ "auth": 1, "audit": 1, "rbac": 1 }));
+        let loaded = sections(serde_json::json!({ "auth": 2, "rbac": 2, "console": 2 }));
+
+        for name in ["auth", "audit", "console"] {
+            running.replace(name, &loaded);
+        }
+
+        assert_eq!(running.changed(&loaded), ["rbac"]);
     }
 
     #[test]

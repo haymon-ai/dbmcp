@@ -6,7 +6,7 @@
 pub enum ReloadOutcome {
     /// The reloaded config serves.
     Applied {
-        /// Changed extension sections, sorted; only a restart applies them.
+        /// Changed extension sections not taken live, sorted; only a restart applies them.
         pending_restart: Vec<String>,
     },
     /// The running config keeps serving.

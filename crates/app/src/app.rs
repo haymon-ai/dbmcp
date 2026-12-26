@@ -55,7 +55,7 @@ pub struct App {
     /// YAML read after the config files.
     pub(crate) storage: Option<Box<dyn Storage>>,
 
-    /// In plug-in order.
+    /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
     guard_required: bool,
@@ -319,6 +319,7 @@ impl App {
             reloads,
             log_level: loaded.log_level,
             sections,
+            extensions: std::mem::take(&mut self.extensions).into(),
             watched,
             storage: self.storage.take(),
         })
