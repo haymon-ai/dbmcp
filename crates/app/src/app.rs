@@ -223,7 +223,7 @@ impl App {
     }
 
     /// Loads the storage and the config, starts tracing, then checks and
-    /// initialises the extensions, reading what each contributes once every `init` ended.
+    /// initialises the extensions, and reads what they contribute.
     async fn prepare(&mut self, mut options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
@@ -325,7 +325,7 @@ impl App {
             reloads,
             log_level: loaded.log_level,
             sections,
-            extensions: std::mem::take(&mut self.extensions).into(),
+            extensions: std::mem::take(&mut self.extensions),
             watched,
             storage: self.storage.take(),
         };

@@ -1,12 +1,7 @@
-//! [`Contributions`]: what the extensions give once their `init` ends.
+//! [`Contributions`]: what the extensions give, read once after every `init`.
 //!
-//! Each extension's `init` gives a [`Contributor`]. Once every `init` ended,
-//! the start reads each one's `authenticates`, `guard`, `observer`, `route`
-//! and `open` into a [`Contribution`], collects them into [`Contributions`]
-//! and hands that to the transport and the server; a hotreload never gets it,
-//! so it cannot read them again.
+//! A hotreload never gets it, so it cannot read the hooks again.
 
-use std::fmt;
 use std::sync::Arc;
 
 use dbmcp_mcp::{Call, CallGuard, CallObserver, Check, Server};
@@ -21,13 +16,13 @@ impl Contributor {
         Self(Box::new(move || Contribution::read(&extension)))
     }
 
-    /// Reads the contribution; call it once every extension's `init` ended.
+    /// Call it once every extension's `init` ended.
     pub(crate) fn read(self) -> Contribution {
         (self.0)()
     }
 }
 
-/// What one extension gives once every `init` ended, with its type name.
+/// What one extension gives.
 pub(crate) struct Contribution {
     name: &'static str,
     authenticates: bool,
@@ -45,17 +40,6 @@ impl Contribution {
             observer: extension.observer(),
             routes: Arc::clone(extension) as Arc<dyn Routes>,
         }
-    }
-}
-
-impl fmt::Debug for Contribution {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Contribution")
-            .field("name", &self.name)
-            .field("authenticates", &self.authenticates)
-            .field("guard", &self.guard.is_some())
-            .field("observer", &self.observer.is_some())
-            .finish_non_exhaustive()
     }
 }
 
@@ -77,7 +61,7 @@ impl<T: Extension> Routes for T {
 }
 
 /// Every extension's [`Contribution`], in plug-in order.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Contributions(Box<[Contribution]>);
 
 impl FromIterator<Contribution> for Contributions {
@@ -101,12 +85,10 @@ impl Contributions {
         self.0.iter().any(|contribution| contribution.authenticates)
     }
 
-    /// Whether an extension guards tool calls.
     pub(crate) fn guarded(&self) -> bool {
         self.0.iter().any(|contribution| contribution.guard.is_some())
     }
 
-    /// Adds each extension's guard to `server`, in plug-in order.
     pub(crate) fn guard(&self, mut server: Server) -> Server {
         for contribution in &self.0 {
             if let Some(guard) = &contribution.guard {
@@ -116,7 +98,6 @@ impl Contributions {
         server
     }
 
-    /// Each extension's observer with its type name, in plug-in order.
     pub(crate) fn observers(&self) -> impl Iterator<Item = (&'static str, Arc<dyn CallObserver>)> + '_ {
         self.0.iter().filter_map(|contribution| {
             let observer = contribution.observer.as_ref()?;
@@ -124,14 +105,12 @@ impl Contributions {
         })
     }
 
-    /// Whether an extension may add routes, and so needs the `Host`/`Origin` check.
-    ///
-    /// Every extension may: the hooks cannot tell an added route from none.
+    /// Whether any extension is plugged in: the hooks cannot tell an added route from none.
     pub(crate) fn routed(&self) -> bool {
         !self.0.is_empty()
     }
 
-    /// Wraps `mcp` and adds to `open` with each extension's hooks; the last plugged in is outermost.
+    /// Runs each extension's HTTP hooks; the last plugged in is outermost.
     pub(crate) fn mount(&self, mut mcp: axum::Router, mut open: axum::Router) -> (axum::Router, axum::Router) {
         for contribution in &self.0 {
             mcp = contribution.routes.route(mcp);

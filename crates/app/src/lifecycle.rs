@@ -286,7 +286,7 @@ mod tests {
             reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
             sections: Sections::default(),
-            extensions: Arc::new([]),
+            extensions: Vec::new(),
             watched: Watched::new(&[]),
             storage,
         }

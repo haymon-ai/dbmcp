@@ -186,7 +186,6 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    /// Runs [`Extension::init`]; the [`Contributor`] reads what the extension gives.
     fn init<'a>(
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,

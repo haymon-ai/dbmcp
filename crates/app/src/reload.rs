@@ -51,7 +51,7 @@ pub(crate) struct Start {
     /// The ones the extensions run on: the start's, until an extension takes its own live.
     pub(crate) sections: Sections,
     /// In plug-in order.
-    pub(crate) extensions: Arc<[Box<dyn Plugged>]>,
+    pub(crate) extensions: Vec<Box<dyn Plugged>>,
     pub(crate) watched: Watched,
     /// Each change loads it again, then reloads.
     pub(crate) storage: Option<Box<dyn Storage>>,
@@ -814,7 +814,7 @@ mod tests {
                 reloads: watch::Sender::new(None),
                 log_level: loaded.log_level,
                 sections,
-                extensions: extensions.into(),
+                extensions,
                 storage: None,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
