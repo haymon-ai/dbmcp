@@ -33,8 +33,8 @@ impl Observers {
     }
 }
 
-/// What the client reads when a `before` stage panicked, as dbmcp answers a panic.
-const PANICKED: Refusal = Refusal::new("internal error");
+/// What the client reads when a guard or a `before` stage panicked, as dbmcp answers a panic.
+pub(crate) const PANICKED: Refusal = Refusal::new("internal error");
 
 /// Awaits `observer`'s `before`; a panic refuses the call, its payload dropped unread.
 async fn guarded(name: &str, observer: &dyn CallObserver, call: &Call<'_>) -> Result<(), Refusal> {

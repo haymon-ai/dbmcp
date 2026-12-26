@@ -4,11 +4,12 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use dbmcp_config::{Configuration, Sections, fragment};
-use dbmcp_mcp::CallObserver;
+use dbmcp_mcp::{CallGuard, CallObserver};
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
 use crate::check::Drafts;
+use crate::guard::Guard;
 use crate::hub::Hub;
 use crate::outcome::ReloadOutcome;
 use crate::storage::BoxFuture;
@@ -63,6 +64,16 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// host without `http.auth_token` and turns that token's check off.
     fn authenticates(&self) -> bool {
         false
+    }
+
+    /// Decides which tool calls may run, over HTTP and stdio alike.
+    ///
+    /// Read once, after `init`. Once any extension returns a guard, a call runs
+    /// only if at least one allows it and none denies it; a panic in one refuses
+    /// the call. `None` leaves calls unguarded, so a build that must never
+    /// serve without a guard calls [`App::require_guard`](crate::App::require_guard).
+    fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+        None
     }
 
     /// Sees every routed tool call and handshake after the app's metrics, in
@@ -128,6 +139,9 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
 
+    /// The extension's guard; `None` before `init`.
+    fn guard(&self) -> Option<Guard>;
+
     fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
@@ -140,6 +154,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
         extension,
         config: None,
         authenticates: false,
+        guard: None,
     })
 }
 
@@ -148,6 +163,7 @@ struct Plug<T: Extension> {
     extension: T,
     config: Option<T::Config>,
     authenticates: bool,
+    guard: Option<Guard>,
 }
 
 impl<T: Extension> Plugged for Plug<T> {
@@ -184,12 +200,20 @@ impl<T: Extension> Plugged for Plug<T> {
         Box::pin(async move {
             self.extension.init(init, hub).await?;
             self.authenticates = self.extension.authenticates();
+            self.guard = self
+                .extension
+                .guard()
+                .map(|guard| Guard::new(std::any::type_name::<T>(), guard));
             Ok(())
         })
     }
 
     fn authenticator(&self) -> Option<&'static str> {
         self.authenticates.then(std::any::type_name::<T>)
+    }
+
+    fn guard(&self) -> Option<Guard> {
+        self.guard.clone()
     }
 
     fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)> {

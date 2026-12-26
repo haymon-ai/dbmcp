@@ -57,6 +57,9 @@ pub struct App {
 
     /// In plug-in order.
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
+
+    /// Whether a start without a guard fails.
+    guard_required: bool,
 }
 
 impl App {
@@ -69,6 +72,7 @@ impl App {
             homepage: None,
             storage: None,
             extensions: Vec::new(),
+            guard_required: false,
         }
     }
 
@@ -94,6 +98,16 @@ impl App {
     /// Plugs in `extension`; call it once per extension.
     pub fn extension(mut self, extension: impl Extension) -> Self {
         self.extensions.push(extension::plug(extension));
+        self
+    }
+
+    /// Fails the start unless an extension guards tool calls.
+    ///
+    /// For a build that must never serve unguarded: without it, a config that
+    /// leaves out the guarding extension's section lets every call run.
+    /// [`App::check`] and a draft cannot tell, since a guard is known only after `init`.
+    pub fn require_guard(mut self) -> Self {
+        self.guard_required = true;
         self
     }
 
@@ -296,6 +310,10 @@ impl App {
         {
             return Err(error.into());
         }
+        if self.guard_required && self.extensions.iter().all(|extension| extension.guard().is_none()) {
+            let problem = "this build requires a call guard, which no extension provides with this config";
+            return Err(refused("extension", vec![problem.to_owned()]));
+        }
         Ok(Start {
             drafts,
             documents,
@@ -322,6 +340,7 @@ mod tests {
     use std::sync::Mutex;
 
     use dbmcp_config::{Configuration, Document};
+    use dbmcp_mcp::{Call, CallGuard, Check, Verdict};
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -776,6 +795,49 @@ mod tests {
 
         fn authenticates(&self) -> bool {
             self.on
+        }
+    }
+
+    /// Guards calls only when its `farewell:` section is set.
+    #[derive(Debug, Default)]
+    struct Bouncer {
+        on: bool,
+    }
+
+    impl Extension for Bouncer {
+        type Config = Farewell;
+
+        async fn init(&mut self, init: ExtensionInit<Farewell>, _: &mut Hub) -> Result<(), String> {
+            self.on = init.config.farewell.is_some();
+            Ok(())
+        }
+
+        fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+            self.on.then(|| Arc::new(Closed) as Arc<dyn CallGuard>)
+        }
+    }
+
+    struct Closed;
+
+    impl CallGuard for Closed {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            Box::pin(std::future::ready(Verdict::NoOpinion))
+        }
+    }
+
+    #[test]
+    fn a_build_that_requires_a_guard_does_not_start_without_one() {
+        let plugged = || app().extension(Greeter::default()).extension(Bouncer::default());
+
+        prepare(&mut plugged(), "").expect("no guard is required");
+        prepare(&mut plugged().require_guard(), "farewell: 1\n").expect("the guard is on");
+        for mut app in [app().require_guard(), plugged().require_guard()] {
+            let error = prepare(&mut app, "").expect_err("refused");
+
+            assert_eq!(
+                error.to_string(),
+                "extension: this build requires a call guard, which no extension provides with this config"
+            );
         }
     }
 
