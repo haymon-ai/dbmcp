@@ -1,7 +1,10 @@
 //! [`CallObserver`], the [`Call`] it may refuse and the [`CallRecord`] it sees.
 
+use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
+
+use uuid::Uuid;
 
 use crate::guard::Decision;
 use crate::outcome::Outcome;
@@ -47,12 +50,34 @@ impl Refusal {
     }
 }
 
+/// Tells one routed tool call apart from every other, across restarts and replicas.
+///
+/// Random and made by the server, not the client's JSON-RPC id, which can
+/// repeat. Displays as an opaque string; do not parse it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CallId(Uuid);
+
+impl CallId {
+    pub(crate) fn random() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl fmt::Display for CallId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// The facts of a routed tool call before it runs, with no argument.
 ///
 /// Value-free but for [`caller`](Self::caller), which may identify a person.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Call<'a> {
+    /// The same in every hook and in the call's [`CallRecord`]; `None` when a
+    /// guard is only asked whether to list the tool.
+    pub id: Option<CallId>,
     /// The id of the source the call was routed to.
     pub source: &'a str,
     pub tool: &'static str,
@@ -67,10 +92,11 @@ pub struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    /// A call with no client or protocol.
+    /// A call with no id, client or protocol.
     #[must_use]
     pub const fn new(source: &'a str, tool: &'static str, caller: &'a http::Extensions) -> Self {
         Self {
+            id: None,
             source,
             tool,
             caller,
@@ -91,6 +117,8 @@ impl CallObserver for () {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
+    /// The [`Call::id`] the guards and [`CallObserver::before`] saw.
+    pub id: CallId,
     /// The id of the source the call was routed to.
     pub source: &'a str,
     pub tool: &'static str,
