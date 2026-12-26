@@ -2,14 +2,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for IBAN.
 const CONTEXT: &[&str] = &["iban", "bank", "transaction"];
 
 /// Build the `IBAN_CODE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score constant is rejected at construction.
 #[must_use]
 pub fn iban() -> Recognizer {
     let pattern = Pattern::new(

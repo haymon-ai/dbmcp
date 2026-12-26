@@ -3,10 +3,6 @@
 use crate::recognizers::prelude::*;
 
 /// Build the `PRIVATE_KEY` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn private_key() -> Recognizer {
     let pattern = Pattern::new(

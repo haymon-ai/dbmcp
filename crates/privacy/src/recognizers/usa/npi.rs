@@ -8,7 +8,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US NPI.
 const CONTEXT: &[&str] = &[
     "npi",
     "npi number",
@@ -18,10 +17,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `NPI_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex sources or score literals are rejected at construction.
 #[must_use]
 pub fn npi_usa() -> Recognizer {
     let bare = Pattern::new("US NPI", r"\b[12]\d{9}\b", Score::from_static(0.1))

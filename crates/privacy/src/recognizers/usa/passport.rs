@@ -3,14 +3,9 @@
 use crate::recognizers::families::PASSPORT_CONTEXT;
 use crate::recognizers::prelude::*;
 
-/// Country cues for US passport.
 const CUES: &[&str] = &["us passport", "u s passport", "usa passport", "united states"];
 
 /// Build the `PASSPORT_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if either bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn passport_usa() -> Recognizer {
     let patterns = vec![

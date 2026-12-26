@@ -5,14 +5,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US SSN.
 const CONTEXT: &[&str] = &["ssn", "ssns", "social security"];
 
 /// Build the `US_SSN` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn ssn_usa() -> Recognizer {
     let separated = Pattern::new("US SSN", r"\b\d{3}([- ])\d{2}\1\d{4}\b", Score::from_static(0.6))

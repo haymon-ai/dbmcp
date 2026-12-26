@@ -2,14 +2,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for MAC addresses.
 const CONTEXT: &[&str] = &["mac", "mac address", "hardware address", "physical address", "ethernet"];
 
 /// Build the `MAC_ADDRESS` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn mac_address() -> Recognizer {
     let pattern = Pattern::new(

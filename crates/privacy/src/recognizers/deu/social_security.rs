@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Rentenversicherungsnummer.
 const CONTEXT: &[&str] = &[
     "rentenversicherungsnummer",
     "sozialversicherungsnummer",
@@ -20,10 +19,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `SOCIAL_SECURITY_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn social_security_deu() -> Recognizer {
     let patterns = vec![

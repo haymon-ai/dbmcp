@@ -4,7 +4,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Postleitzahl.
 pub(crate) const CONTEXT: &[&str] = &[
     "plz",
     "postleitzahl",
@@ -24,10 +23,6 @@ pub(crate) const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `POSTCODE_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn postcode_deu() -> Recognizer {
     let pattern = Pattern::new(

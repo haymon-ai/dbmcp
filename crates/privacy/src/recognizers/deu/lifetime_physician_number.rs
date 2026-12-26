@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Lebenslange Arztnummer (LANR).
 const CONTEXT: &[&str] = &[
     "arztnummer",
     "lanr",
@@ -23,10 +22,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `LIFETIME_PHYSICIAN_NUMBER_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn lifetime_physician_number_deu() -> Recognizer {
     let pattern = Pattern::new("DE Lifetime Physician Number", r"\b\d{9}\b", Score::from_static(0.3))

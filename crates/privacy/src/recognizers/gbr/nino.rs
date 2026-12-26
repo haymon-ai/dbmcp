@@ -4,17 +4,12 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for UK NINO.
 const CONTEXT: &[&str] = &["national insurance", "ni number", "nino"];
 
 /// Prefix letters (blocklist applied) and the six digits.
 const BODY: &str = r"(?i)\b(?!BG|GB|KN|NK|NT|TN|ZZ)[ABCEGHJ-PRSTWXYZ][ABCEGHJ-NPR-TWXYZ][ -]?\d{2}[ -]?\d{2}[ -]?\d{2}";
 
 /// Build the `NINO_UK` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn nino_gbr() -> Recognizer {
     let suffixed = Pattern::new("UK NINO", format!(r"{BODY}[ -]?[A-D]\b"), Score::from_static(0.4))

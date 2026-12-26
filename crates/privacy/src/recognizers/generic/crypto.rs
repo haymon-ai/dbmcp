@@ -5,14 +5,9 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for crypto wallet addresses.
 const CONTEXT: &[&str] = &["wallet", "btc", "bitcoin", "crypto"];
 
 /// Build the `CRYPTO` recognizer.
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score constant is rejected at construction.
 #[must_use]
 pub fn crypto() -> Recognizer {
     let s = Score::from_static(0.5);

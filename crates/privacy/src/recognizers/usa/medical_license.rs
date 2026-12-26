@@ -6,7 +6,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US medical license.
 const CONTEXT: &[&str] = &["dea", "dea number", "drug enforcement", "medical certificate"];
 
 const PATTERN: &str = concat!(
@@ -16,10 +15,6 @@ const PATTERN: &str = concat!(
 );
 
 /// Build the `MEDICAL_LICENSE_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn medical_license_usa() -> Recognizer {
     let pattern = Pattern::new("US DEA", PATTERN, Score::from_static(0.4))

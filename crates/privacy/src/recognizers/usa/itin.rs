@@ -4,17 +4,12 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US ITIN.
 const CONTEXT: &[&str] = &["itin", "taxpayer", "individual taxpayer", "taxid", "tin"];
 
 /// The IRS ITIN group digits (positions 4–5).
 const GROUP: &str = r"(7\d|8[0-8]|9[0-2]|9[4-9])";
 
 /// Build the `ITIN` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn itin_usa() -> Recognizer {
     let separated = Pattern::new(

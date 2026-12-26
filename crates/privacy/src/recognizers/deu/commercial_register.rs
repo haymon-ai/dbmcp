@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Handelsregisternummer.
 const CONTEXT: &[&str] = &[
     "handelsregister",
     "handelsregisternummer",
@@ -26,10 +25,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `COMMERCIAL_REGISTER_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn commercial_register_deu() -> Recognizer {
     let pattern = Pattern::new(

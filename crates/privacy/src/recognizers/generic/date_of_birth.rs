@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for date of birth (English + German).
 const CONTEXT: &[&str] = &[
     "birth",
     "dob",
@@ -17,10 +16,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `DATE_OF_BIRTH` recognizer.
-///
-/// # Panics
-///
-/// Panics only if a bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn date_of_birth() -> Recognizer {
     let iso = Pattern::new(

@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for US EIN.
 const CONTEXT: &[&str] = &[
     "ein",
     "fein",
@@ -15,10 +14,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `TAX_ID_EIN` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn tax_id_ein_usa() -> Recognizer {
     let pattern = Pattern::new("US EIN", r"\b\d{2}-\d{7}\b", Score::from_static(0.5))

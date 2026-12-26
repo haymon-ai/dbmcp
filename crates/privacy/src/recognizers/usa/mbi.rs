@@ -1,23 +1,16 @@
 //! `MBI_US` recognizer (Medicare Beneficiary Identifier).
 //!
 //! Eleven-character identifier with position-specific numeric/alpha rules
-//! (letters S, L, O, I, B, Z deliberately omitted). Two patterns: bare
-//! (`0.3`) and dashed `XXXX-XXX-XXXX` (`0.5`); both regex-only — no
-//! published checksum.
+//! (letters S, L, O, I, B, Z deliberately omitted). It has no published checksum.
 
 use crate::recognizers::prelude::*;
 
 const ALPHA: &str = "ACDEFGHJKMNPQRTUVWXY";
 const ALNUM: &str = "0-9ACDEFGHJKMNPQRTUVWXY";
 
-/// Context keywords for US MBI.
 const CONTEXT: &[&str] = &["medicare", "mbi", "beneficiary", "cms", "medicaid", "hic", "hicn"];
 
 /// Build the `MBI_US` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex sources or score literals are rejected at construction.
 #[must_use]
 pub fn mbi_usa() -> Recognizer {
     let no_dash = format!(r"\b[0-9][{ALPHA}][{ALNUM}][0-9][{ALPHA}][{ALNUM}][0-9][{ALPHA}][{ALPHA}][0-9][0-9]\b");

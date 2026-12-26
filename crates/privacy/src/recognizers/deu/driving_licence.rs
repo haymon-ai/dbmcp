@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE Führerschein.
 const CONTEXT: &[&str] = &[
     "fuehrerscheinnummer",
     "fuhrerscheinnummer",
@@ -27,10 +26,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `DRIVING_LICENCE_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn driving_licence_deu() -> Recognizer {
     let pattern = Pattern::new(

@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords for DE KFZ-Kennzeichen.
 const CONTEXT: &[&str] = &[
     "kennzeichen",
     "kfz-kennzeichen",
@@ -22,10 +21,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `LICENSE_PLATE_DE` recognizer.
-///
-/// # Panics
-///
-/// Panics only if any bundled regex source or score literal is rejected at construction.
 #[must_use]
 pub fn license_plate_deu() -> Recognizer {
     let patterns = vec![

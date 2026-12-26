@@ -2,7 +2,6 @@
 
 use crate::recognizers::prelude::*;
 
-/// Context keywords boosted by the context-aware scoring pass.
 const CONTEXT: &[&str] = &[
     "credit",
     "card",
@@ -18,10 +17,6 @@ const CONTEXT: &[&str] = &[
 ];
 
 /// Build the `CREDIT_CARD` recognizer.
-///
-/// # Panics
-///
-/// Panics only if the bundled regex source or score constant is rejected at construction.
 #[must_use]
 pub fn credit_card() -> Recognizer {
     let pattern = Pattern::new(
