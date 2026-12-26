@@ -5,7 +5,8 @@
 //! [`probe`] routes. Requests share the source's connection pools.
 
 use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use dbmcp_mcp::Server;
@@ -106,9 +107,11 @@ fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
 /// empty list disables rmcp's validator but grants no CORS access, so
 /// browsers stay blocked. When an auth token is configured, every request
 /// must pass [`require_bearer`] before it reaches the MCP service, unless an
-/// extension authenticates requests in its place. The
+/// extension authenticates requests in its place. With extensions,
+/// [`require_allowed_host`] wraps everything they return, so the routes they
+/// add get the Host/Origin check rmcp gives only `/mcp`. The
 /// [`probe`] routes sit beside the MCP service, outside bearer auth and
-/// rmcp's Host/Origin validation, so probes need no credentials. CORS
+/// Host/Origin validation, so probes need no credentials. CORS
 /// stays outermost so browser preflights, which never carry credentials,
 /// are answered without authentication.
 fn build_http_router(
@@ -138,6 +141,12 @@ fn build_http_router(
     for extension in extensions {
         mcp = extension.route(mcp);
     }
+    if !extensions.is_empty() {
+        mcp = mcp.layer(axum::middleware::from_fn_with_state(
+            Arc::new(RebindingGuard::new(http_config)),
+            require_allowed_host,
+        ));
+    }
     probes.merge(mcp).layer(build_cors_layer(http_config))
 }
 
@@ -158,6 +167,83 @@ pub(crate) fn router<H: ServerHandler>(
             .with_allowed_origins(http_config.allowed_origins.clone()),
     );
     axum::Router::new().nest_service("/mcp", service)
+}
+
+/// The configured `Host` and `Origin` allowlists, for routes rmcp does not serve.
+struct RebindingGuard {
+    hosts: http::AllowedHosts,
+    /// `None` when `http.allowed_origins` is empty, which turns the check off.
+    origins: Option<http::AllowedOrigins>,
+}
+
+impl RebindingGuard {
+    fn new(http_config: &http::Config) -> Self {
+        let origins = &http_config.allowed_origins;
+        Self {
+            hosts: http::AllowedHosts::new(&http_config.allowed_hosts),
+            origins: (!origins.is_empty()).then(|| http::AllowedOrigins::new(origins)),
+        }
+    }
+
+    /// Checks a request the way rmcp does, but also accepts the server's own origin.
+    ///
+    /// A page an extension serves may post back to it without being listed in
+    /// `http.allowed_origins`; its origin names the `Host` just checked.
+    fn check(&self, uri: &Uri, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
+        let host = match headers.get(header::HOST) {
+            Some(host) => Authority::try_from(host.as_bytes()).ok(),
+            // HTTP/2 carries the host in `:authority`.
+            None => uri.authority().cloned(),
+        };
+        let Some(host) = host else {
+            return Err((StatusCode::BAD_REQUEST, "Bad Request: missing or invalid Host header"));
+        };
+        if !self.hosts.allows(&host) {
+            return Err((StatusCode::FORBIDDEN, "Forbidden: Host header is not allowed"));
+        }
+        if let Some(origins) = &self.origins
+            && let Some(origin) = headers.get(header::ORIGIN)
+            && !origins.allows(origin)
+            && !is_own_origin(origin, &host, headers)
+        {
+            return Err((StatusCode::FORBIDDEN, "Forbidden: Origin header is not allowed"));
+        }
+        Ok(())
+    }
+}
+
+/// Whether `origin` names the request's own `host`, a missing port being its scheme's default.
+///
+/// The server cannot see its own scheme behind a TLS proxy, so a browser's
+/// `Sec-Fetch-Site` decides whether `http://` and `https://` pages are the same.
+fn is_own_origin(origin: &HeaderValue, host: &Authority, headers: &HeaderMap) -> bool {
+    let Ok(origin) = Uri::try_from(origin.as_bytes()) else {
+        return false;
+    };
+    let default_port = match origin.scheme_str() {
+        Some("http") => 80,
+        Some("https") => 443,
+        _ => return false,
+    };
+    origin.authority().is_some_and(|own| {
+        own.host().eq_ignore_ascii_case(host.host())
+            && own.port_u16().unwrap_or(default_port) == host.port_u16().unwrap_or(default_port)
+    }) && headers.get("sec-fetch-site").is_none_or(|site| site == "same-origin")
+}
+
+/// Rejects requests for a foreign `Host` or from a foreign `Origin` (DNS rebinding).
+async fn require_allowed_host(State(guard): State<Arc<RebindingGuard>>, request: Request, next: Next) -> Response {
+    match guard.check(request.uri(), request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err((status, reason)) => {
+            warn!(
+                host = ?request.headers().get(header::HOST),
+                origin = ?request.headers().get(header::ORIGIN),
+                "rejected request: {reason}"
+            );
+            (status, reason).into_response()
+        }
+    }
 }
 
 /// SHA-256 digest of the expected bearer token.
@@ -221,7 +307,7 @@ mod tests {
     use super::*;
 
     use axum::body::{Body, to_bytes};
-    use axum::http::{HeaderValue, Method, Request, request::Builder};
+    use axum::http::{HeaderName, Method, Request, request::Builder};
     use dbmcp_policy::Process;
     use dbmcp_types::{Source, database};
     use rmcp::model::Implementation;
@@ -261,11 +347,21 @@ mod tests {
         auth_token: Option<String>,
         extensions: &[Box<dyn Plugged>],
     ) -> axum::Router {
+        let hosts = http::Config::default_allowed_hosts();
+        router_allowing(hosts, origins, auth_token, extensions).await
+    }
+
+    async fn router_allowing(
+        hosts: Vec<String>,
+        origins: Vec<String>,
+        auth_token: Option<String>,
+        extensions: &[Box<dyn Plugged>],
+    ) -> axum::Router {
         let http_config = http::Config {
             host: http::Config::DEFAULT_HOST.into(),
             port: http::Config::DEFAULT_PORT,
             allowed_origins: origins,
-            allowed_hosts: http::Config::default_allowed_hosts(),
+            allowed_hosts: hosts,
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
@@ -650,6 +746,165 @@ mod tests {
 
         let (status, body) = knock(Doorman { on: false }, TEST_TOKEN).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
+    }
+
+    /// The status of `/mcp` as rmcp alone checks it, and of an extension's route.
+    async fn both_checks(hosts: &[&str], origins: &[String], headers: &[(HeaderName, &[u8])]) -> [StatusCode; 2] {
+        let hosts: Vec<String> = hosts.iter().map(ToString::to_string).collect();
+        let plain = router_allowing(hosts.clone(), origins.to_vec(), None, &[]).await;
+        let extended = router_allowing(hosts, origins.to_vec(), None, &[plug(Metadata)]).await;
+
+        let mut mcp = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
+        let mut metadata = probe("/metadata", "localhost");
+        for request in [&mut mcp, &mut metadata] {
+            request.headers_mut().remove(header::HOST);
+            for (name, value) in headers {
+                let value = HeaderValue::from_bytes(value).expect("valid header value");
+                request.headers_mut().insert(name, value);
+            }
+        }
+        [send(plain, mcp).await.0, send(extended, metadata).await.0]
+    }
+
+    /// Pins [`RebindingGuard`] and [`dbmcp_types::http::AllowedHosts`] to rmcp's private `Host` check.
+    #[tokio::test]
+    async fn extension_routes_and_rmcp_agree_on_hosts() {
+        let ok = StatusCode::OK;
+        let forbidden = StatusCode::FORBIDDEN;
+        let bad = StatusCode::BAD_REQUEST;
+        let cases: &[(&str, Option<&[u8]>, StatusCode)] = &[
+            ("localhost", Some(b"localhost"), ok),
+            ("localhost", Some(b"LOCALHOST:9001"), ok),
+            ("localhost", Some(b"evil.example"), forbidden),
+            ("localhost", Some(b"localhost.evil.example"), forbidden),
+            ("App.Example:8080", Some(b"app.example:8080"), ok),
+            ("app.example:8080", Some(b"app.example:9090"), forbidden),
+            ("app.example:8080", Some(b"app.example"), forbidden),
+            ("::1", Some(b"[::1]:9001"), ok),
+            ("[::1]", Some(b"[::1]"), ok),
+            ("::1", Some(b"[::2]"), forbidden),
+            (" app.example ", Some(b"app.example"), ok),
+            ("*.example", Some(b"app.example"), forbidden),
+            ("localhost", Some(b"not a host"), bad),
+            ("localhost", Some(b"\xFF\xFE"), bad),
+            ("localhost", None, bad),
+        ];
+        for (allowed, host, expected) in cases {
+            let headers: Vec<_> = host.iter().map(|host| (header::HOST, *host)).collect();
+            let [mcp, extension] = both_checks(&[*allowed], &[], &headers).await;
+
+            assert_eq!(extension, *expected, "allowed={allowed} host={host:?}");
+            assert_eq!(mcp, *expected, "rmcp: allowed={allowed} host={host:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn extension_routes_and_rmcp_agree_on_foreign_origins() {
+        let ok = StatusCode::OK;
+        let forbidden = StatusCode::FORBIDDEN;
+        let listed = http::Config::default_allowed_origins();
+        let cases: &[(&[String], &[u8], StatusCode)] = &[
+            (&listed, b"http://localhost:5173", ok),
+            (&listed, b"https://evil.example", forbidden),
+            (&listed, b"null", forbidden),
+            (&listed, b"not a url", forbidden),
+            (&listed, b"\xFF\xFE", forbidden),
+            (&[], b"https://evil.example", ok),
+        ];
+        for (origins, origin, expected) in cases {
+            let headers = [(header::HOST, b"localhost".as_slice()), (header::ORIGIN, origin)];
+            let [mcp, extension] = both_checks(&["localhost"], origins, &headers).await;
+
+            assert_eq!(extension, *expected, "origins={origins:?} origin={origin:?}");
+            assert_eq!(mcp, *expected, "rmcp: origins={origins:?} origin={origin:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_extension_route_accepts_its_own_origin() {
+        let listed = http::Config::default_allowed_origins();
+        for (host, origin, site, expected) in [
+            ("app.example", "https://app.example", None, StatusCode::OK),
+            (
+                "app.example",
+                "https://app.example",
+                Some("same-origin"),
+                StatusCode::OK,
+            ),
+            ("app.example:443", "https://app.example", None, StatusCode::OK),
+            ("app.example:8443", "https://App.Example:8443", None, StatusCode::OK),
+            (
+                "app.example:8443",
+                "https://app.example:9443",
+                None,
+                StatusCode::FORBIDDEN,
+            ),
+            ("app.example:443", "http://app.example", None, StatusCode::FORBIDDEN),
+            (
+                "app.example",
+                "http://app.example",
+                Some("cross-site"),
+                StatusCode::FORBIDDEN,
+            ),
+            ("app.example", "app.example", None, StatusCode::FORBIDDEN),
+            ("evil.example", "https://evil.example", None, StatusCode::FORBIDDEN),
+        ] {
+            let mut headers = vec![(header::HOST, host.as_bytes()), (header::ORIGIN, origin.as_bytes())];
+            headers.extend(site.map(|site| (HeaderName::from_static("sec-fetch-site"), site.as_bytes())));
+            let [_, status] = both_checks(&["app.example"], &listed, &headers).await;
+
+            assert_eq!(status, expected, "host={host} origin={origin} site={site:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_extension_route_reads_the_authority_without_a_host_header() {
+        for (uri, expected) in [
+            ("http://localhost/metadata", StatusCode::OK),
+            ("http://evil.example/metadata", StatusCode::FORBIDDEN),
+        ] {
+            let router = router_with_token(&[plug(Metadata)]).await;
+            let request = Request::builder().uri(uri).body(Body::empty()).expect("build request");
+
+            let (status, body) = send(router, request).await;
+
+            assert_eq!(status, expected, "uri={uri} body={body}");
+        }
+    }
+
+    #[derive(Debug)]
+    struct Fallback;
+
+    impl Extension for Fallback {
+        type Config = ();
+
+        fn route(&self, router: axum::Router) -> axum::Router {
+            router.fallback(|| async { "page" })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_host_check_covers_an_extension_fallback_but_no_probe() {
+        let router = router_with_token(&[plug(Fallback)]).await;
+
+        for (uri, host, expected) in [
+            ("/any", "localhost", StatusCode::OK),
+            ("/any", "evil.example", StatusCode::FORBIDDEN),
+            ("/healthz", "evil.example", StatusCode::OK),
+        ] {
+            let (status, body) = send(router.clone(), probe(uri, host)).await;
+            assert_eq!(status, expected, "uri={uri} host={host} body={body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_host_check_runs_before_an_extension_layer() {
+        let router = router_with_token(&[plug(Tag("first"))]).await;
+
+        let response = router.oneshot(probe("/mcp/", "evil.example")).await.expect("oneshot");
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(response.headers().get("x-order").is_none());
     }
 
     #[derive(Debug)]

@@ -49,9 +49,14 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
     /// the last extension plugged in is outermost.
     ///
-    /// Added routes skip the bearer check and the `Host`/`Origin` check (DNS
-    /// rebinding protection), so they must check `Host` themselves before
-    /// they serve anything not meant for every caller.
+    /// Added routes and a fallback skip the bearer check, but get the
+    /// `Host`/`Origin` check (DNS rebinding protection) before any extension
+    /// runs: a request needs a `Host` in `http.allowed_hosts`, and an `Origin`,
+    /// if sent, in `http.allowed_origins` or naming that same host and port.
+    /// `Origin: null`, which a form sends under `Referrer-Policy: no-referrer`,
+    /// is refused unless listed. An empty `http.allowed_origins` turns the
+    /// `Origin` check off, so a route that changes state by cookie still needs
+    /// its own cross-site protection.
     fn route(&self, router: axum::Router) -> axum::Router {
         router
     }
