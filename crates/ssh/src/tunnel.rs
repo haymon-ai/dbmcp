@@ -10,7 +10,7 @@ use std::time::Duration;
 use dbmcp_types::ssh;
 use russh::client::DisconnectReason;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
-use russh::{Preferred, client};
+use russh::{Preferred, client, kex};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -36,6 +36,18 @@ const CONNECT_BACKOFF_MIN: Duration = Duration::from_secs(1);
 
 /// Longest wait between failed connects.
 const CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
+
+/// Key exchanges offered after russh's defaults.
+///
+/// Some hardened or FIPS-mode servers offer nothing else. The client's order
+/// decides, so a default that both sides share still wins.
+const FALLBACK_KEX: [kex::Name; 5] = [
+    kex::ECDH_SHA2_NISTP256,
+    kex::ECDH_SHA2_NISTP384,
+    kex::ECDH_SHA2_NISTP521,
+    kex::DH_G16_SHA512,
+    kex::DH_G18_SHA512,
+];
 
 /// Entry point for starting an SSH tunnel.
 #[derive(Debug)]
@@ -346,6 +358,7 @@ impl Inner {
         // The handler lives as long as the session; keep only this host's lines.
         let known_hosts = known_hosts.for_host(&host);
         let preferred = Preferred {
+            kex: Preferred::DEFAULT.kex.iter().copied().chain(FALLBACK_KEX).collect(),
             key: Cow::Owned(known_hosts::preferred(
                 &known_hosts.algorithms(&host),
                 &Preferred::DEFAULT.key,
@@ -803,6 +816,19 @@ mod tests {
         config.methods = MethodSet::from(&[MethodKind::PublicKey, MethodKind::Password][..]);
         config.auth_rejection_time = rejection;
         config.auth_rejection_time_initial = Some(Duration::ZERO);
+        serve_ssh(config).await
+    }
+
+    /// Starts the SSH test server offering only the `kex` key exchanges.
+    async fn start_ssh_server_offering(kex: Vec<kex::Name>) -> (SocketAddr, TestServer) {
+        let mut config = server::Config::default();
+        config.keys = vec![host_key()];
+        config.preferred.kex = Cow::Owned(kex);
+        serve_ssh(config).await
+    }
+
+    /// Runs the SSH test server under `config` on an ephemeral loopback port.
+    async fn serve_ssh(config: server::Config) -> (SocketAddr, TestServer) {
         let config = Arc::new(config);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bind ssh");
         let addr = listener.local_addr().expect("ssh addr");
@@ -1306,6 +1332,24 @@ mod tests {
             open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes))
                 .await
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    /// Hardened and FIPS-mode servers may offer nothing but one of these.
+    #[tokio::test]
+    async fn connects_to_server_offering_one_key_exchange() {
+        for name in [
+            kex::ECDH_SHA2_NISTP256,
+            kex::ECDH_SHA2_NISTP384,
+            kex::ECDH_SHA2_NISTP521,
+            kex::DH_G16_SHA512,
+            kex::DH_G18_SHA512,
+        ] {
+            let (ssh, _server) = start_ssh_server_offering(vec![name]).await;
+
+            open_session(&ssh_config(ssh))
+                .await
+                .unwrap_or_else(|e| panic!("{}: {}", name.as_ref(), error_chain(&e)));
         }
     }
 
