@@ -1261,10 +1261,7 @@ mod tests {
             recorder.clone(),
             vec![Mount::new("default", Fixture::default())],
         );
-        let (mut over_http, _running) = request();
-        let (mut parts, ()) = http::Request::new(()).into_parts();
-        parts.extensions.insert(Identity("jane"));
-        over_http.extensions.insert(parts);
+        let (over_http, _running) = as_caller("jane");
         let (over_stdio, _running) = request();
 
         server.call_tool(echo("hi"), over_http).await.expect("routes");
@@ -1276,12 +1273,10 @@ mod tests {
         );
     }
 
-    /// Observer whose `before` keeps each call's source, tool and caller, and
-    /// refuses every caller but `jane`.
+    /// Observer whose `before` keeps what it was asked and refuses all but `jane`.
     #[derive(Clone, Default)]
     struct Gate(Arc<Mutex<Vec<Asked>>>);
 
-    /// The source, tool and caller a [`Gate`] was asked about.
     type Asked = (String, &'static str, Option<Identity>);
 
     impl CallObserver for Gate {

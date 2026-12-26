@@ -940,6 +940,7 @@ dependencies = [
  "dbmcp-ssh",
  "dbmcp-telemetry",
  "dbmcp-types",
+ "futures-util",
  "rmcp",
  "schemars",
  "secrecy",

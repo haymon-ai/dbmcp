@@ -1,5 +1,4 @@
-//! [`CallObserver`], the [`Call`] its `before` stage may refuse, and the
-//! [`CallRecord`] it sees per routed call.
+//! [`CallObserver`], the [`Call`] it may refuse and the [`CallRecord`] it sees.
 
 use std::pin::Pin;
 use std::time::Duration;
@@ -8,20 +7,17 @@ use crate::outcome::Outcome;
 
 /// Observes every routed tool call and client handshake of a [`Server`](crate::Server).
 pub trait CallObserver: Send + Sync + 'static {
-    /// Awaited before the call's arguments are read; a [`Refusal`] answers
-    /// the call with its message and the tool does not run.
-    ///
-    /// A cancel while it is pending ends the call as cancelled. It runs while
-    /// the call holds its source, so a slow one delays a remount's close.
+    /// Awaited before the arguments are read; a [`Refusal`] answers the call
+    /// and the tool does not run. A cancel ends it; a slow one delays a
+    /// remount's close, as the call holds its source.
     fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
         let _ = call;
         Box::pin(std::future::ready(Ok(())))
     }
 
-    /// Called once per tool call, inside the call before its result is
-    /// returned, whether or not `before` passed it; a call whose future is
-    /// dropped unfinished is reported as cancelled. Must not block: queue and return. Must not panic: the
-    /// call's result is lost.
+    /// Called once per tool call, refused or dropped ones included, inside the
+    /// call before its result is returned. Must not block: queue and return.
+    /// Must not panic: the call's result is lost.
     fn on_call(&self, record: &CallRecord<'_>);
 
     /// Called when a client finishes its handshake. Must not block or panic.
@@ -37,13 +33,12 @@ pub type Before<'a> = Pin<Box<dyn Future<Output = Result<(), Refusal>> + Send + 
 pub struct Refusal(&'static str);
 
 impl Refusal {
-    /// A refusal the client reads as `message`, as written: it is not redacted.
+    /// A refusal the client reads as `message`, not redacted.
     #[must_use]
     pub const fn new(message: &'static str) -> Self {
         Self(message)
     }
 
-    /// The message the client reads.
     #[must_use]
     pub const fn message(self) -> &'static str {
         self.0
@@ -70,7 +65,7 @@ pub struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    /// A call to `tool` on `source` from `caller`, with no client or protocol.
+    /// A call with no client or protocol.
     #[must_use]
     pub const fn new(source: &'a str, tool: &'static str, caller: &'a http::Extensions) -> Self {
         Self {

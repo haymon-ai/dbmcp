@@ -2,17 +2,16 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::task::Poll;
 
 use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Refusal};
+use futures_util::FutureExt;
 use tracing::warn;
 
 use crate::extension::Plugged;
 use crate::metrics::Metrics;
 
 /// Tells the app's [`Metrics`], then each extension's observer in plug-in
-/// order, about every call and handshake; asks each before every call until
-/// one refuses it.
+/// order, about every call and handshake, and asks each whether a call may run.
 pub(crate) struct Observers(Box<[(&'static str, Arc<dyn CallObserver>)]>);
 
 impl Observers {
@@ -34,30 +33,18 @@ impl Observers {
     }
 }
 
-/// Refuses a call whose `before` stage panicked; as dbmcp answers a panic.
+/// What the client reads when a `before` stage panicked, as dbmcp answers a panic.
 const PANICKED: Refusal = Refusal::new("internal error");
 
-/// Awaits `observer`'s `before` stage; a panic refuses the call with [`PANICKED`].
-///
-/// The payload may quote values, so it is dropped unread.
+/// Awaits `observer`'s `before`; a panic refuses the call, its payload dropped unread.
 async fn guarded(name: &str, observer: &dyn CallObserver, call: &Call<'_>) -> Result<(), Refusal> {
-    let caught = match catch_unwind(AssertUnwindSafe(|| observer.before(call))) {
-        Ok(mut before) => {
-            std::future::poll_fn(
-                |context| match catch_unwind(AssertUnwindSafe(|| before.as_mut().poll(context))) {
-                    Ok(Poll::Ready(passed)) => Poll::Ready(Some(passed)),
-                    Ok(Poll::Pending) => Poll::Pending,
-                    Err(_) => Poll::Ready(None),
-                },
-            )
-            .await
-        }
-        Err(_) => None,
-    };
-    caught.unwrap_or_else(|| {
-        warn!("the call observer of {name} panicked before a call");
-        Err(PANICKED)
-    })
+    AssertUnwindSafe(async { observer.before(call).await })
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            warn!("the call observer of {name} panicked before a call");
+            Err(PANICKED)
+        })
 }
 
 impl CallObserver for Observers {
@@ -133,7 +120,6 @@ mod tests {
         type Config = ();
     }
 
-    /// What a [`Gate`]'s `before` does once it noted its name.
     #[derive(Debug, Clone, Copy)]
     enum Act {
         Pass,
@@ -141,8 +127,7 @@ mod tests {
         Panic,
     }
 
-    /// Observer whose `before` notes its name, then acts.
-    #[derive(Debug)]
+    #[derive(Debug, Clone)]
     struct Gate(&'static str, Act, Seen);
 
     impl CallObserver for Gate {
@@ -164,7 +149,7 @@ mod tests {
         type Config = ();
 
         fn observer(&self) -> Option<Arc<dyn CallObserver>> {
-            Some(Arc::new(Self(self.0, self.1, Arc::clone(&self.2))))
+            Some(Arc::new(self.clone()))
         }
     }
 

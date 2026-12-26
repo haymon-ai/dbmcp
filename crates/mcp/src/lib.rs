@@ -3,7 +3,7 @@
 //! Provides the [`tool`] definitions and routes, [`validate`] argument
 //! checks, the [`Features`] trait, the [`Server`] with its source
 //! [`Mount`]s (swapped by [`Server::remount`]) and the [`CallObserver`]
-//! that may refuse each routed call before it runs and sees how it ended.
+//! that may refuse and sees each routed call.
 
 mod observer;
 mod outcome;
