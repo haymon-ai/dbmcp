@@ -37,12 +37,9 @@ const CONNECT_BACKOFF_MIN: Duration = Duration::from_secs(1);
 /// Longest wait between failed connects.
 const CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
-/// Key exchanges offered after russh's defaults.
+/// Key exchanges offered after russh's defaults, for hardened or FIPS-mode servers.
 ///
-/// Some hardened or FIPS-mode servers offer nothing else. The client's order
-/// decides, so a default that both sides share still wins. Group 18 is left
-/// out: a server could force its 8192-bit modular exponentiation, which russh
-/// runs on the async task, on every reconnect.
+/// Group 18 is left out: its 8192-bit exponentiation would block the async task.
 const FALLBACK_KEX: [kex::Name; 4] = [
     kex::ECDH_SHA2_NISTP256,
     kex::ECDH_SHA2_NISTP384,
@@ -820,14 +817,6 @@ mod tests {
         serve_ssh(config).await
     }
 
-    /// Starts the SSH test server offering only the `kex` key exchanges.
-    async fn start_ssh_server_offering(kex: Vec<kex::Name>) -> (SocketAddr, TestServer) {
-        let mut config = server::Config::default();
-        config.keys = vec![host_key()];
-        config.preferred.kex = Cow::Owned(kex);
-        serve_ssh(config).await
-    }
-
     /// Runs the SSH test server under `config` on an ephemeral loopback port.
     async fn serve_ssh(config: server::Config) -> (SocketAddr, TestServer) {
         let config = Arc::new(config);
@@ -1336,16 +1325,13 @@ mod tests {
         }
     }
 
-    /// Hardened and FIPS-mode servers may offer nothing but one of these.
     #[tokio::test]
     async fn connects_to_server_offering_one_key_exchange() {
-        for name in [
-            kex::ECDH_SHA2_NISTP256,
-            kex::ECDH_SHA2_NISTP384,
-            kex::ECDH_SHA2_NISTP521,
-            kex::DH_G16_SHA512,
-        ] {
-            let (ssh, _server) = start_ssh_server_offering(vec![name]).await;
+        for name in FALLBACK_KEX {
+            let mut config = server::Config::default();
+            config.keys = vec![host_key()];
+            config.preferred.kex = Cow::Owned(vec![name]);
+            let (ssh, _server) = serve_ssh(config).await;
 
             open_session(&ssh_config(ssh))
                 .await
