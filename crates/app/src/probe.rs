@@ -159,6 +159,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     draft.database.connection_timeout = Some(limit.as_secs());
     draft.database.query_timeout = limit.as_secs();
 
+    let (started, start) = oneshot::channel();
     let (sender, answer) = oneshot::channel();
     // Own task, so a timeout or a dropped caller neither cuts the connect nor skips the close.
     tokio::spawn(async move {
@@ -168,11 +169,12 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
                 Ok(tunnel) => Some(tunnel),
                 Err(error) => {
                     warn!(source = %draft.id, "source probe failed: {error}");
-                    sender.send(Err(ProbeError::Ssh)).ok();
+                    started.send(Err(ProbeError::Ssh)).ok();
                     return;
                 }
             },
         };
+        started.send(Ok(())).ok();
         let check = Arc::new(Check::new(Some(draft.id.as_str().into())));
         let mount = sources::mount(&draft, Privacy::default(), check, tunnel.as_ref());
         let answered = mount.ping().await;
@@ -181,6 +183,13 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
         mount.shutdown().await;
         drop(tunnel);
     });
+    // The limit covers the ping alone, as in a hotreload: reading the key is not the database's time.
+    match start.await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(error),
+        // The tunnel's start panicked.
+        Err(_) => return Err(ProbeError::Ssh),
+    }
     match tokio::time::timeout(limit, answer).await {
         Ok(Ok(probed)) => probed,
         // Too late, or the ping panicked.
