@@ -263,6 +263,7 @@ impl Reloader {
 
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
     fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
+        Metrics::reload(reloaded.as_ref().err().map(Refused::kind));
         self.report(
             reloaded
                 .as_ref()

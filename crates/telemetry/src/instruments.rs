@@ -54,6 +54,21 @@ const UNKNOWN: &str = "unknown";
 
 const OTHER: &str = "other";
 
+/// The `error.type` values of a refused reload on `dbmcp.config.reloads`.
+///
+/// Adding one is a schema change; a kind not listed records nothing.
+pub const RELOAD_ERRORS: [&str; 9] = [
+    "storage",
+    "load",
+    "restart",
+    "extension",
+    "ssh",
+    "port",
+    "privacy",
+    "remount",
+    "unreachable",
+];
+
 /// The instruments of the running pipeline; unset while telemetry is off.
 static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
 
@@ -132,6 +147,7 @@ pub(crate) struct Instruments {
     /// Catalog fetches per statement checked against column rules.
     rounds: Histogram<u64>,
     refusals: Counter<u64>,
+    reloads: Counter<u64>,
     _uptime: ObservableCounter<u64>,
     /// `network.transport`, on every point.
     network: KeyValue,
@@ -168,6 +184,7 @@ impl Instruments {
                 .u64_counter("dbmcp.policy.refusals")
                 .with_unit("{refusal}")
                 .build(),
+            reloads: meter.u64_counter("dbmcp.config.reloads").with_unit("{reload}").build(),
             _uptime: meter
                 .u64_observable_counter("dbmcp.uptime")
                 .with_unit("s")
@@ -267,6 +284,17 @@ impl Instruments {
         self.refusals.add(1, &attributes);
     }
 
+    pub(crate) fn record_reload(&self, error: Option<&str>) {
+        let mut attributes = vec![self.network.clone()];
+        if let Some(error) = error {
+            let Some(known) = RELOAD_ERRORS.iter().find(|known| **known == error) else {
+                return;
+            };
+            attributes.push(KeyValue::new("error.type", *known));
+        }
+        self.reloads.add(1, &attributes);
+    }
+
     pub(crate) fn connected(&self) {
         self.wake.trigger();
     }
@@ -329,6 +357,15 @@ pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
 pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: &str) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_refusal(name, backend, gate);
+    }
+}
+
+/// Counts one concluded config reload: `error` is its refusal kind, `None` once it applied.
+///
+/// Records nothing for a kind outside [`RELOAD_ERRORS`]; a no-op while telemetry is off.
+pub fn record_reload(error: Option<&str>) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.record_reload(error);
     }
 }
 
@@ -559,6 +596,7 @@ mod tests {
         );
         record_catalog_rounds(Backend::Postgres, 1);
         record_refusal("read".into(), Backend::Postgres, "reference");
+        record_reload(Some("storage"));
 
         assert!(INSTRUMENTS.get().is_none());
     }
@@ -586,6 +624,24 @@ mod tests {
             })
             .collect();
         assert_eq!(harness.points("dbmcp.process.exits"), expected);
+    }
+
+    #[test]
+    fn each_reload_counts_under_its_closed_error_type() {
+        let harness = Harness::new();
+        harness.instruments.record_reload(None);
+        for error in RELOAD_ERRORS {
+            harness.instruments.record_reload(Some(error));
+        }
+        harness.instruments.record_reload(Some("a kind no release lists"));
+
+        let mut expected: Vec<Point> = RELOAD_ERRORS
+            .into_iter()
+            .map(|error| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
+            .collect();
+        expected.push((attributes(&[("network.transport", "pipe")]), 1));
+        expected.sort();
+        assert_eq!(harness.points("dbmcp.config.reloads"), expected);
     }
 
     #[test]
@@ -660,13 +716,15 @@ mod tests {
             harness
                 .instruments
                 .record_refusal("read".into(), Backend::Postgres, "reference");
+            harness.instruments.record_reload(Some("storage"));
             Exits::new(&harness.provider.meter(SCOPE), transport).count(ExitReason::Stopped);
 
             let exported = harness.export();
             let shape: Vec<_> = exported
                 .into_iter()
                 .map(|(name, Metric { kind, unit, points, .. })| {
-                    let per_process = ["dbmcp.process.exits", "dbmcp.uptime"].contains(&name.as_str());
+                    let per_process =
+                        ["dbmcp.config.reloads", "dbmcp.process.exits", "dbmcp.uptime"].contains(&name.as_str());
                     for (attributes, _) in &points {
                         assert_eq!(
                             attributes.get("network.transport").map(String::as_str),
@@ -689,6 +747,12 @@ mod tests {
                 })
                 .collect();
             let expected = [
+                (
+                    "dbmcp.config.reloads",
+                    "counter",
+                    "{reload}",
+                    vec!["error.type", "network.transport"],
+                ),
                 (
                     "dbmcp.policy.catalog.rounds",
                     "histogram",

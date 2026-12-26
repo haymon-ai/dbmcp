@@ -4,7 +4,7 @@ title: Telemetry
 
 Telemetry is **off by default**: <Dbmcp /> sends nothing unless you turn it on.
 
-If you turn it on, <Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database types, version line, and support tier, number of sources, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, which column-rule check refused a statement, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. While telemetry is on, every start prints one `telemetry:` line on stderr that says what is sent and where.
+If you turn it on, <Dbmcp /> sends usage metrics to the dbmcp maintainers' collector at `telemetry.haymon.ai` when a client connects, after tool calls, about hourly, and at exit: dbmcp version, OS and architecture, install channel, database types, version line, and support tier, number of sources, MCP client name and protocol version, transport, the state of one randomly picked feature setting, tool-call counts, durations and output sizes, how many catalog reads a statement's column-rule check needs, which column-rule check refused a statement, how config reloads ended, and why the process exited. It never sends SQL, query results, error text, database or table names, or identifiers. While telemetry is on, every start prints one `telemetry:` line on stderr that says what is sent and where.
 
 ## Turn it on
 
@@ -21,7 +21,7 @@ Want to look first? Set `telemetry.mode: log`: <Dbmcp /> prints each request to 
 
 ## What is sent
 
-<Dbmcp /> sends OTLP metrics only: one resource, nine instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
+<Dbmcp /> sends OTLP metrics only: one resource, ten instruments under the scope `dbmcp`, and the attributes below. Nothing else is sent, and every value is one listed here or, for `service.version` and `dbmcp.mcp.client.name`, described here. The schema is the same for every collector, except for what you add to your own (see [Differences for your own collector](#differences-for-your-own-collector)).
 
 ### Service information
 
@@ -46,6 +46,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `dbmcp.tool.duration` | Histogram | `s` | Seconds per tool call | `gen_ai.tool.name`, `db.system.name`, `error.type`, `network.transport` |
 | `dbmcp.tool.output.size` | Histogram | `{char}` | Characters per successful tool call's result | `gen_ai.tool.name`, `db.system.name`, `dbmcp.tool.output.truncated`, `network.transport` |
 | `dbmcp.policy.catalog.rounds` | Histogram | `{round}` | Catalog reads per statement checked against column rules | `db.system.name`, `network.transport` |
+| `dbmcp.config.reloads` | Counter | `{reload}` | +1 each time a [hot reload](/configuration/hotreload) attempt ends | `error.type`, `network.transport` |
 | `dbmcp.policy.refusals` | Counter | `{refusal}` | +1 per statement refused by a column-rule check | `dbmcp.policy.gate`, `gen_ai.tool.name`, `db.system.name`, `network.transport` |
 | `dbmcp.uptime` | Observable counter | `s` | Whole seconds since the previous export, counted from when telemetry started (summed over exports, about the process's run time, short of a lost exit export) | `network.transport` |
 
@@ -56,7 +57,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `gen_ai.tool.name` | `objects`, `read`, `write`, or `explain` |
 | `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the `database.backend` of the point's source (on `dbmcp.process.starts`, the sampled source) |
 | `dbmcp.source.count` | How many sources are configured: `1`, `2`, `3-5`, or `6+` |
-| `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure) |
+| `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure). On `dbmcp.config.reloads`, the reasons listed under **Reloads** below. |
 | `dbmcp.db.line` | The version line of the call's source server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match its `database.backend` |
 | `dbmcp.mcp.client.name` | The name the MCP client reports for itself, guarded as below |
@@ -87,6 +88,20 @@ Every instrument has delta temporality: each export carries what changed since t
 | `http.auth` | `token` when `http.auth_token` is set, else `loopback` on a loopback bind, else `off`; HTTP transport only |
 
 **Exits.** `dbmcp.process.exits` counts once per process that started telemetry, just before the exit export, so it rides that export. A start that never becomes ready shows up here with the reason it ended. A configuration that fails to load is not counted: telemetry starts only after the configuration is valid. A process killed outright, one that exits at once on a repeated signal, or one that panics on its way out sends no exit export and so no exit.
+
+**Reloads.** `dbmcp.config.reloads` counts each [hot reload](/configuration/hotreload) attempt once it ends: without `error.type` when it applied, else with the reason it was refused. A refusal that is tried again counts once per attempt. The first load at startup is not a reload, and a reload cut off by shutdown is not counted. The names of settings that wait for a restart are never sent.
+
+| `error.type` | The reload was refused because |
+|---|---|
+| `storage` | the build's config storage could not be loaded |
+| `load` | the config did not load or check (a parse error, an invalid value, or a section an extension refused) |
+| `restart` | a setting changed that only a restart applies |
+| `extension` | an extension refused to take its changed section live |
+| `ssh` | an SSH tunnel failed to start |
+| `port` | an SSH tunnel's `ssh.local_port` is still held by the running tunnel |
+| `privacy` | redaction or its NER model failed to load |
+| `remount` | the new sources could not be mounted |
+| `unreachable` | an added or reconnected source's database did not answer |
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 
@@ -158,7 +173,7 @@ When telemetry is on but cannot start, it is off and the startup line names the 
 
 - SQL text (`db.query.text`) isn't sent. Only the tool called is recorded and, under column rules, how many catalog reads checking the statement needed.
 - Tool arguments, tool results, and row content aren't sent. Only each call's outcome and duration are recorded.
-- Error messages and any other error text aren't sent. Only the error kind (`error.type`), the column-rule check that refused a statement (`dbmcp.policy.gate`), and the exit reason (`dbmcp.exit.reason`) are recorded.
+- Error messages and any other error text aren't sent. Only the error kind (`error.type`, also the reason a reload was refused), the column-rule check that refused a statement (`dbmcp.policy.gate`), and the exit reason (`dbmcp.exit.reason`) are recorded.
 - Database, schema, table, and column names aren't sent. Only the database type, version line, and support tier are recorded.
 - Host names, IP addresses (beyond the TCP connection itself), `service.instance.id`, and any other identifier aren't sent.
 - Traces, logs, and exemplars aren't sent. <Dbmcp /> exports metrics only.
