@@ -1,13 +1,12 @@
 //! MCP tools and server instructions for [`SqliteSource`].
 
-use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use dbmcp_mcp::{Features, ToolManager};
+use dbmcp_mcp::{ExplainTool, Features, ObjectsTool, ReadTool, ToolManager, WriteTool};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
 
-use crate::SqliteSource;
 use crate::types::{ExplainRequest, ObjectsRequest};
+use crate::{SqliteSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -17,6 +16,7 @@ struct Instructions {
 
 impl Features for SqliteSource {
     const BACKEND: &'static str = "SQLite";
+    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;

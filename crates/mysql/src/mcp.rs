@@ -1,15 +1,14 @@
 //! MCP tools and server instructions for [`MysqlSource`].
 
-use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, WriteTool};
-use dbmcp_mcp::{Features, ToolManager};
+use dbmcp_mcp::{ExplainTool, Features, ObjectsTool, ReadTool, ToolManager, WriteTool};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
     ExplainRequest, ReadRequest, UnpinnedExplainRequest, UnpinnedReadRequest, UnpinnedWriteRequest, WriteRequest,
 };
 use sailfish::TemplateSimple;
 
-use crate::MysqlSource;
 use crate::types::{ObjectsRequest, UnpinnedObjectsRequest};
+use crate::{MysqlSource, ToolError};
 
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
@@ -19,6 +18,7 @@ struct Instructions {
 
 impl Features for MysqlSource {
     const BACKEND: &'static str = "MySQL or MariaDB";
+    type Error = ToolError;
 
     fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mode = self.mode;
