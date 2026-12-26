@@ -86,6 +86,7 @@ pub(crate) struct Routed {
 struct CallPart {
     context: Option<ErrorContext>,
     routed: Option<Routed>,
+    caller: http::Extensions,
     /// The request's `_meta` client info, else the peer's `initialize` one;
     /// stateless HTTP reports rmcp's own name.
     client: Option<String>,
@@ -97,7 +98,7 @@ struct CallPart {
 
 impl<C: AsRequestContext> FromContextPart<C> for CallPart {
     fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
-        let context = context.as_request_context();
+        let context = context.as_request_context_mut();
         let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
@@ -115,9 +116,15 @@ impl<C: AsRequestContext> FromContextPart<C> for CallPart {
             .filter(|_| !synthesized)
             .and_then(|version| ProtocolVersion::KNOWN_VERSIONS.iter().find(|known| **known == version))
             .map(ProtocolVersion::as_str);
+        // Nothing after routing reads them.
+        let caller = context
+            .extensions
+            .get_mut::<http::request::Parts>()
+            .map_or_default(|parts| std::mem::take(&mut parts.extensions));
         Ok(Self {
             context: context.extensions.get::<ErrorContext>().cloned(),
             routed: context.extensions.get::<Routed>().cloned(),
+            caller,
             client,
             protocol,
             cancel: context.ct.clone(),
@@ -485,6 +492,7 @@ where
             routed.observer.on_call(&CallRecord {
                 source: &routed.source,
                 tool: name,
+                caller: &part.caller,
                 outcome,
                 client: part.client.as_deref(),
                 protocol: part.protocol,
