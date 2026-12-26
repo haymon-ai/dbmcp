@@ -113,7 +113,7 @@ pub(crate) async fn source(
     })
 }
 
-/// How long `configured`'s database may take to answer a ping before it serves.
+/// How long `configured`'s database may take to answer a ping.
 pub(crate) fn ping_limit(configured: &Source) -> Duration {
     configured
         .database

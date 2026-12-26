@@ -4,8 +4,6 @@
 //! Kubernetes probes, load balancers, and gateways. The probes are
 //! unauthenticated, so readiness bounds how often and how long it reaches
 //! the database, and its bodies never carry a failure cause.
-//!
-//! [`probe_source`] tells whether one source would answer, without serving it.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -105,11 +103,10 @@ impl Readiness {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProbeError {
-    /// The SSH tunnel could not start: no credentials or an unusable key; the log says which.
+    /// No credentials or an unusable key; the log says which.
     #[error("the SSH tunnel could not start")]
     Ssh,
-    /// The database did not answer in time, or refused the login; a bastion
-    /// that cannot be reached counts too.
+    /// No answer in time, or a refused login; an unreachable bastion counts too.
     #[error("the database did not answer")]
     Unreachable,
 }
@@ -148,7 +145,7 @@ impl ProbeError {
 ///
 /// # Panics
 ///
-/// Panics outside a Tokio runtime.
+/// Panics outside a Tokio runtime, or if the key-loading task panics.
 pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     let limit = sources::ping_limit(source);
     let mut draft = source.clone();
@@ -159,41 +156,30 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     draft.database.connection_timeout = Some(limit.as_secs());
     draft.database.query_timeout = limit.as_secs();
 
-    let (started, start) = oneshot::channel();
+    // Outside the limit, as in a hotreload: only local work, the bastion is reached by the ping.
+    let tunnel = match &draft.ssh {
+        None => None,
+        Some(ssh) => match Tunnel::start(ssh, &draft.database.host, draft.database.port).await {
+            Ok(tunnel) => Some(tunnel),
+            Err(error) => {
+                warn!(source = %draft.id, "source probe failed: {error}");
+                return Err(ProbeError::Ssh);
+            }
+        },
+    };
     let (sender, answer) = oneshot::channel();
     // Own task, so a timeout or a dropped caller neither cuts the connect nor skips the close.
     tokio::spawn(async move {
-        let tunnel = match &draft.ssh {
-            None => None,
-            Some(ssh) => match Tunnel::start(ssh, &draft.database.host, draft.database.port).await {
-                Ok(tunnel) => Some(tunnel),
-                Err(error) => {
-                    warn!(source = %draft.id, "source probe failed: {error}");
-                    started.send(Err(ProbeError::Ssh)).ok();
-                    return;
-                }
-            },
-        };
-        started.send(Ok(())).ok();
         let check = Arc::new(Check::new(Some(draft.id.as_str().into())));
         let mount = sources::mount(&draft, Privacy::default(), check, tunnel.as_ref());
-        let answered = mount.ping().await;
-        sender.send(answered.then_some(()).ok_or(ProbeError::Unreachable)).ok();
+        sender.send(mount.ping().await).ok();
         // Pool before tunnel: it connects through it.
         mount.shutdown().await;
         drop(tunnel);
     });
-    // The limit covers the ping alone, as in a hotreload: reading the key is not the database's time.
-    match start.await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => return Err(error),
-        // The tunnel's start panicked.
-        Err(_) => return Err(ProbeError::Ssh),
-    }
     match tokio::time::timeout(limit, answer).await {
-        Ok(Ok(probed)) => probed,
-        // Too late, or the ping panicked.
-        Ok(Err(_)) | Err(_) => Err(ProbeError::Unreachable),
+        Ok(Ok(true)) => Ok(()),
+        _ => Err(ProbeError::Unreachable),
     }
 }
 
@@ -335,14 +321,14 @@ mod tests {
     fn bastion(password: Option<&str>, local_port: Option<u16>) -> ssh::Config {
         ssh::Config {
             host: "bastion.invalid".to_owned(),
-            port: 22,
+            port: ssh::Config::DEFAULT_PORT,
             user: "ops".to_owned(),
             password: password.map(Into::into),
             key: None,
             key_passphrase: None,
             known_hosts: None,
             strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
-            keepalive_interval: Duration::from_secs(30),
+            keepalive_interval: Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
             local_port,
         }
     }
