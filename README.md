@@ -4,6 +4,8 @@
 [![Release](https://img.shields.io/github/v/release/haymon-ai/dbmcp)](https://github.com/haymon-ai/dbmcp/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-dbmcp.haymon.ai-black)](https://dbmcp.haymon.ai/)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-haymon-ai-dbmcp-8e39ed6b/badge.svg)](https://www.tensorblock.co/mcp/servers/github-haymon-ai-dbmcp-8e39ed6b)
+
 
 The privacy first [MCP](https://modelcontextprotocol.io/) server for SQL databases.
 
