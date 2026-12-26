@@ -27,7 +27,7 @@ pub struct LoadOptions {
     ///
     /// A non-loopback bind nothing in the config authenticates then loads,
     /// with its refusal in [`Loaded::unauthenticated`](crate::Loaded::unauthenticated).
-    pub may_authenticate: bool,
+    pub authenticates: bool,
 }
 
 /// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.

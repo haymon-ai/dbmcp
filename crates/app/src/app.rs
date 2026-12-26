@@ -134,7 +134,7 @@ impl App {
     async fn prepare(&mut self, options: &LoadOptions) -> Result<Start, ErrorKind> {
         let schemas: Vec<_> = self.extensions.iter().map(|extension| extension.schema()).collect();
         let mut options = options.clone();
-        options.may_authenticate = !self.extensions.is_empty();
+        options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
@@ -176,12 +176,12 @@ impl App {
                 .map_err(|reason| refused("extension", vec![reason]))?;
         }
         // A reload loads with these options, so it refuses what a restart would.
-        options.may_authenticate = self
+        options.authenticates = self
             .extensions
             .iter()
             .any(|extension| extension.authenticator().is_some());
         if let Some(error) = loaded.unauthenticated
-            && !options.may_authenticate
+            && !options.authenticates
         {
             return Err(error.into());
         }

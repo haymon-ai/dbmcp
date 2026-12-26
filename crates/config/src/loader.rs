@@ -48,7 +48,7 @@ pub struct Loaded {
     pub files: Vec<PathBuf>,
     /// Why this config must not be served unless the caller authenticates every request.
     ///
-    /// Only set under [`LoadOptions::may_authenticate`]; without it the load fails with this error.
+    /// Only set under [`LoadOptions::authenticates`]; without it the load fails with this error.
     pub unauthenticated: Option<LoadError>,
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn load_inner(
             kind: LoadErrorKind::Invalid(diagnostics),
         }
     };
-    match resolver.build(options.may_authenticate) {
+    match resolver.build(options.authenticates) {
         Ok((config, log_level, unauthenticated)) => {
             warnings.extend(resolver.telemetry_warning());
             let unauthenticated = unauthenticated.map(|diagnostic| invalid(warnings.clone(), vec![diagnostic]));
@@ -212,9 +212,9 @@ impl Resolver<'_> {
     /// `none` included. Telemetry resolves here as well (see
     /// [`Self::telemetry`]), its settings checked in every telemetry mode.
     ///
-    /// With `may_authenticate` the refusal of an unauthenticated bind is
+    /// With `authenticates` the refusal of an unauthenticated bind is
     /// returned beside the config instead of failing it.
-    fn build(&self, may_authenticate: bool) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
+    fn build(&self, authenticates: bool) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
             .unwrap_or(Transport::Stdio);
@@ -254,7 +254,7 @@ impl Resolver<'_> {
         let unauthenticated = validated
             .iter()
             .position(|diagnostic| matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_)))
-            .filter(|_| may_authenticate)
+            .filter(|_| authenticates)
             .map(|at| validated.remove(at));
         if !validated.is_empty() {
             return Err(validated);
@@ -658,10 +658,10 @@ mod tests {
     }
 
     #[test]
-    fn a_caller_that_may_authenticate_gets_the_exposed_bind_refusal_beside_the_config() {
+    fn a_caller_that_authenticates_gets_the_exposed_bind_refusal_beside_the_config() {
         let mut fixture = exposed();
         let refused = fixture.err();
-        fixture.options.may_authenticate = true;
+        fixture.options.authenticates = true;
 
         let loaded = fixture.ok();
 
@@ -680,15 +680,15 @@ mod tests {
             exposed().env("DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED", "true"),
             Fixture::new(),
         ] {
-            fixture.options.may_authenticate = true;
+            fixture.options.authenticates = true;
             assert!(fixture.ok().unauthenticated.is_none());
         }
     }
 
     #[test]
-    fn a_caller_that_may_authenticate_still_gets_every_other_error() {
+    fn a_caller_that_authenticates_still_gets_every_other_error() {
         let mut fixture = exposed().config("dbmcp.yaml", "http:\n  allowed_hosts: []\n");
-        fixture.options.may_authenticate = true;
+        fixture.options.authenticates = true;
         let error = fixture.err();
         assert!(error.contains("http.allowed_hosts"), "{error}");
         assert!(!error.contains("0.0.0.0"), "{error}");
