@@ -116,12 +116,22 @@ fn file_error(file: &Path, location: serde_saphyr::Location, path: String, reaso
 ///
 /// # Panics
 ///
-/// Panics when `id` is not an absolute URI or has a fragment, when a fragment
-/// has no `properties`, or names a dbmcp section or a section of another fragment.
+/// Panics when `id` is not an absolute `http` or `https` URI, has a fragment,
+/// whitespace or a control character, when a fragment has no `properties`, or
+/// names a dbmcp section or a section of another fragment.
 #[must_use]
 pub fn schema(id: &str, title: &str, fragments: &[Value]) -> Value {
     let url = Url::parse(id).expect("schema id must be an absolute URI");
+    assert!(
+        matches!(url.scheme(), "http" | "https"),
+        "schema id must be an http or https URI"
+    );
     assert!(url.fragment().is_none(), "schema id must not have a fragment");
+    // `Url::parse` trims and drops these, so the parsed URL is not the `id` written below.
+    assert!(
+        !id.contains(|c: char| c.is_whitespace() || c.is_control()),
+        "schema id must not have whitespace or control characters"
+    );
     let mut document: Value = serde_json::from_str(SCHEMA).expect("embedded schema is valid JSON");
     document["$id"] = Value::from(id);
     document["title"] = Value::from(title);
@@ -762,6 +772,24 @@ pub(crate) mod tests {
     #[should_panic(expected = "schema id must not have a fragment")]
     fn an_id_with_a_fragment_panics() {
         let _ = schema("https://example.com/ee.schema.json#root", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must be an http or https URI")]
+    fn an_id_with_another_scheme_panics() {
+        let _ = schema("localhost:8080/ee.schema.json", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must not have whitespace or control characters")]
+    fn an_id_with_surrounding_whitespace_panics() {
+        let _ = schema(" https://example.com/ee.schema.json\n", "ee", &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schema id must not have whitespace or control characters")]
+    fn an_id_with_an_inner_tab_panics() {
+        let _ = schema("https://example.com/ee\t.schema.json", "ee", &[]);
     }
 
     #[test]
