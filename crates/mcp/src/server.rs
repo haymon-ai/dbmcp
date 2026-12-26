@@ -33,7 +33,7 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub struct Server {
     info: Arc<Implementation>,
     observer: Arc<dyn CallObserver>,
-    guards: Arc<[Arc<dyn CallGuard>]>,
+    guards: Arc<[(&'static str, Arc<dyn CallGuard>)]>,
     /// Swapped whole by [`Server::remount`], so a poisoned lock is safe to recover.
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
     list_changed: bool,
@@ -77,14 +77,15 @@ impl Server {
         }
     }
 
-    /// Adds a guard asked before each tool call.
+    /// Adds a guard asked before each tool call, after those added earlier.
     ///
+    /// `name` tells it apart in [`CallRecord::verdict`](crate::CallRecord::verdict).
     /// Without guards every call may run; with any, a call runs only if at
     /// least one allows it and none denies it. `tools/list` is not filtered.
     #[must_use]
-    pub fn guard(mut self, guard: impl CallGuard) -> Self {
+    pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
         let added: Arc<dyn CallGuard> = Arc::new(guard);
-        self.guards = self.guards.iter().cloned().chain([added]).collect();
+        self.guards = self.guards.iter().cloned().chain([(name, added)]).collect();
         self
     }
 
@@ -674,7 +675,7 @@ mod tests {
 
     use super::*;
     use crate::Outcome;
-    use crate::guard::Verdict;
+    use crate::guard::{Decision, Verdict};
     use crate::tool::{ToolDefinition, ToolExecution};
 
     const INSTRUCTIONS: &str = "Call `echo` first.";
@@ -844,12 +845,13 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct Identity(&'static str);
 
-    /// Observer keeping each call's source, tool, caller and outcome, and counting handshakes.
+    /// Observer keeping each call's source, tool, caller, outcome and verdict, and counting handshakes.
     #[derive(Clone, Default)]
     struct Recorder {
         calls: Arc<Mutex<Vec<(String, &'static str)>>>,
         callers: Arc<Mutex<Vec<Option<Identity>>>>,
         outcomes: Arc<Mutex<Vec<Outcome>>>,
+        verdicts: Arc<Mutex<Vec<Option<Decision>>>>,
         handshakes: Arc<AtomicUsize>,
     }
 
@@ -860,6 +862,7 @@ mod tests {
             let caller = record.caller.get::<Identity>().cloned();
             self.callers.lock().expect("callers lock").push(caller);
             self.outcomes.lock().expect("outcomes lock").push(record.outcome);
+            self.verdicts.lock().expect("verdicts lock").push(record.verdict);
         }
 
         fn on_initialized(&self) {
@@ -1369,7 +1372,8 @@ mod tests {
         }
     }
 
-    const DENIED: Verdict = Verdict::Deny(crate::Refusal::new("no role grants it"));
+    const NO_ROLE: crate::Refusal = crate::Refusal::new("no role grants it");
+    const DENIED: Verdict = Verdict::Deny(NO_ROLE);
 
     #[tokio::test]
     async fn a_denied_call_answers_a_tool_error_and_never_reaches_before_or_the_tool() {
@@ -1380,7 +1384,7 @@ mod tests {
             ..Fixture::default()
         };
         let mounts = vec![Mount::new("sales", Fixture::default()), Mount::new("crm", untouched)];
-        let server = Server::new(info(), gate.clone(), mounts).guard(judge.clone());
+        let server = Server::new(info(), gate.clone(), mounts).guard("judge", judge.clone());
         let (jane, _running) = as_caller("jane");
 
         let denied = server.call_tool(named("crm_echo", "hi"), jane).await.expect("routes");
@@ -1397,40 +1401,65 @@ mod tests {
     async fn a_call_runs_only_if_a_guard_allows_it_and_none_denies_it() {
         use Verdict::{Allow, NoOpinion};
 
-        let runs = [&[] as &[Verdict], &[Allow], &[NoOpinion, Allow], &[Allow, NoOpinion]];
-        let refusals: [(&[Verdict], &str); 4] = [
-            (&[NoOpinion], "not allowed to call this tool"),
-            (&[NoOpinion, NoOpinion], "not allowed to call this tool"),
-            (&[Allow, DENIED], "no role grants it"),
-            (&[DENIED, Allow], "no role grants it"),
+        let allowed = |guard| Some(Decision::Allowed { guard });
+        let denied = |guard| {
+            Some(Decision::Denied {
+                guard: Some(guard),
+                refusal: NO_ROLE,
+            })
+        };
+        let unanswered = Some(Decision::Denied {
+            guard: None,
+            refusal: crate::Refusal::new("not allowed to call this tool"),
+        });
+        let runs = [
+            (&[] as &[Verdict], None),
+            (&[Allow], allowed("first")),
+            (&[NoOpinion, Allow], allowed("second")),
+            (&[Allow, NoOpinion], allowed("first")),
+            (&[Allow, Allow], allowed("first")),
+        ];
+        let refusals: [(&[Verdict], &str, Option<Decision>); 4] = [
+            (&[NoOpinion], "not allowed to call this tool", unanswered),
+            (&[NoOpinion, NoOpinion], "not allowed to call this tool", unanswered),
+            (&[Allow, DENIED], "no role grants it", denied("second")),
+            (&[DENIED, Allow], "no role grants it", denied("first")),
         ];
 
-        for verdicts in runs {
-            let (called, outcome) = judged(verdicts).await;
+        for (verdicts, decision) in runs {
+            let (called, recorder) = judged(verdicts).await;
             assert_eq!(
                 echoed(called),
                 Some(serde_json::json!({ "echoed": "hi" })),
                 "{verdicts:?}"
             );
-            assert_eq!(outcome, [Outcome::Ok], "{verdicts:?}");
+            recorder.assert_ended(Outcome::Ok, decision);
         }
-        for (verdicts, message) in refusals {
-            let (called, outcome) = judged(verdicts).await;
+        for (verdicts, message, decision) in refusals {
+            let (called, recorder) = judged(verdicts).await;
             assert!(refused(called).contains(message), "{verdicts:?}");
-            assert_eq!(outcome, [Outcome::Refused], "{verdicts:?}");
+            recorder.assert_ended(Outcome::Refused, decision);
         }
     }
 
-    /// A call's answer and observed outcomes under these verdicts.
-    async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Vec<Outcome>) {
+    /// A call's answer and what was observed under these verdicts.
+    async fn judged(verdicts: &[Verdict]) -> (CallToolResponse, Recorder) {
         let (mut server, recorder) = recorded();
-        for &verdict in verdicts {
-            server = server.guard(Judge::new(verdict));
+        for (name, &verdict) in ["first", "second"].into_iter().zip(verdicts) {
+            server = server.guard(name, Judge::new(verdict));
         }
         let (context, _running) = request();
         let called = server.call_tool(echo("hi"), context).await.expect("routes");
-        let outcomes = recorder.outcomes.lock().expect("outcomes lock").clone();
-        (called, outcomes)
+        (called, recorder)
+    }
+
+    impl Recorder {
+        /// Asserts that one call was observed, with this outcome and verdict.
+        #[track_caller]
+        fn assert_ended(&self, outcome: Outcome, verdict: Option<Decision>) {
+            assert_eq!(*self.outcomes.lock().expect("outcomes lock"), [outcome]);
+            assert_eq!(*self.verdicts.lock().expect("verdicts lock"), [verdict]);
+        }
     }
 
     /// A server over one fixture, and what it observes.
@@ -1452,14 +1481,16 @@ mod tests {
     #[tokio::test]
     async fn a_panicking_guard_refuses_the_call_with_a_value_free_message() {
         let (server, recorder) = recorded();
-        let server = server.guard(Judge::new(Verdict::Allow)).guard(Broken);
+        let server = server
+            .guard("judge", Judge::new(Verdict::Allow))
+            .guard("broken", Broken);
         let (jane, _running) = as_caller("jane");
 
         let reply = refused(server.call_tool(echo("hi"), jane).await.expect("routes"));
 
         assert!(reply.contains(PANICKED), "{reply}");
         assert!(!reply.contains("jane"), "{reply}");
-        assert_eq!(*recorder.outcomes.lock().expect("outcomes lock"), [Outcome::Refused]);
+        recorder.assert_ended(Outcome::Refused, Some(Decision::Failed { guard: "broken" }));
     }
 
     /// Guard that allows each call once told to.
@@ -1477,8 +1508,8 @@ mod tests {
     #[tokio::test]
     async fn a_remount_during_the_check_does_not_move_the_call_to_the_new_source() {
         let allow = Arc::new(tokio::sync::Notify::new());
-        let server =
-            Server::new(info(), (), vec![Mount::new("default", Fixture::default())]).guard(Waiting(Arc::clone(&allow)));
+        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())])
+            .guard("waiting", Waiting(Arc::clone(&allow)));
         let unchecked = Fixture {
             panics: true,
             ..Fixture::default()
@@ -1499,14 +1530,14 @@ mod tests {
     #[tokio::test]
     async fn a_cancel_during_the_check_ends_the_call_as_cancelled() {
         let (server, recorder) = recorded();
-        let server = server.guard(Waiting(Arc::default()));
+        let server = server.guard("waiting", Waiting(Arc::default()));
         let (context, _running) = request();
         context.ct.cancel();
 
         let reply = refused(server.call_tool(echo("hi"), context).await.expect("routes"));
 
         assert!(reply.contains("tool call cancelled"), "{reply}");
-        assert_eq!(*recorder.outcomes.lock().expect("outcomes lock"), [Outcome::Cancelled]);
+        recorder.assert_ended(Outcome::Cancelled, None);
     }
 
     /// The text of a call answered with a tool error.
