@@ -33,17 +33,17 @@ pub(crate) async fn names(
         .await
 }
 
-/// `events` holds `EVENT_MANIPULATION` as one element; newer `MariaDB` can
-/// list several events in it (`INSERT,UPDATE`). `activationLevel` is always `ROW`. Trigger names are unique
-/// per schema, so `ORDER BY TRIGGER_NAME` needs no tiebreaker.
-const DETAILS: &str = r"
+/// `EVENT_MANIPULATION` holds one event, or on `MariaDB` 12.0 and later a list
+/// such as `INSERT,UPDATE`; `CREATE TRIGGER` wants `OR` between them. Trigger
+/// names are unique per schema, so `ORDER BY TRIGGER_NAME` needs no tiebreaker.
+const DETAILS: &str = r#"
     SELECT
         CAST(TRIGGER_NAME AS CHAR) AS name,
         JSON_OBJECT(
             'schema',              CAST(EVENT_OBJECT_SCHEMA AS CHAR),
             'table',               CAST(EVENT_OBJECT_TABLE  AS CHAR),
             'timing',              CAST(ACTION_TIMING       AS CHAR),
-            'events',              JSON_ARRAY(CAST(EVENT_MANIPULATION AS CHAR)),
+            'events',              JSON_EXTRACT(CONCAT('["', REPLACE(EVENT_MANIPULATION, ',', '","'), '"]'), '$'),
             'activationLevel',     CAST(ACTION_ORIENTATION  AS CHAR),
             'definition',          CONCAT(
                 'CREATE DEFINER=`',
@@ -53,7 +53,7 @@ const DETAILS: &str = r"
                 '`',
                 ' TRIGGER ',
                 '`', REPLACE(TRIGGER_NAME, '`', '``'), '`',
-                ' ', ACTION_TIMING, ' ', EVENT_MANIPULATION,
+                ' ', ACTION_TIMING, ' ', REPLACE(EVENT_MANIPULATION, ',', ' OR '),
                 ' ON ',
                 '`', REPLACE(EVENT_OBJECT_TABLE,  '`', '``'), '`',
                 ' FOR EACH ROW ', ACTION_STATEMENT
@@ -67,7 +67,7 @@ const DETAILS: &str = r"
     WHERE TRIGGER_SCHEMA = ?
       AND (? IS NULL OR LOWER(TRIGGER_NAME) LIKE LOWER(CONCAT('%', ?, '%')))
     ORDER BY TRIGGER_NAME
-    LIMIT ? OFFSET ?";
+    LIMIT ? OFFSET ?"#;
 
 pub(crate) async fn details(
     connection: &MysqlConnection,

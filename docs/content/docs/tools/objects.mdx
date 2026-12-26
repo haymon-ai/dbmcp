@@ -106,7 +106,7 @@ Column metadata, tablespace, and storage parameters are omitted; columns appear 
 User-defined triggers only: internal constraint, foreign-key, and `sqlite_*` triggers are excluded.
 
 - **PostgreSQL** — `schema` (always `"public"`), `table`, `status` (`ENABLED` / `DISABLED` / `REPLICA` / `ALWAYS`), `timing` (`BEFORE` / `AFTER` / `INSTEAD OF`), `events` (non-empty subset of `INSERT` / `UPDATE` / `DELETE` / `TRUNCATE` in that order), `activationLevel` (`ROW` / `STATEMENT`), `functionName`, and `definition` (from `pg_get_triggerdef`).
-- **MySQL / MariaDB** — `schema`, `table`, `timing` (`BEFORE` / `AFTER`), `events` (one of `["INSERT"]`, `["UPDATE"]`, `["DELETE"]`), `activationLevel` (always `"ROW"`), `definition` (reconstructed `CREATE DEFINER=… TRIGGER …`), plus the session context at creation: `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`. There is no `status` or `functionName`.
+- **MySQL / MariaDB** — `schema`, `table`, `timing` (`BEFORE` / `AFTER`), `events` (one of `INSERT` / `UPDATE` / `DELETE`; on MariaDB 12.0 and later possibly several, in that order), `activationLevel` (always `"ROW"`), `definition` (reconstructed `CREATE DEFINER=… TRIGGER …`), plus the session context at creation: `sqlMode`, `characterSetClient`, `collationConnection`, `databaseCollation`. There is no `status` or `functionName`.
 - **SQLite** — `schema` (always `"main"`), `table` (may be a view for `INSTEAD OF` triggers), and `definition` (the stored `CREATE TRIGGER` text). Timing and events can be read off the start of `definition`. A trigger whose stored SQL is `NULL` is listed by name but omitted from `detail: "full"`.
 
 ```json

@@ -1881,8 +1881,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 26 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
-    assert_eq!(without_cursor.rows.len(), 36, "SHOW TABLES must not be paginated");
+    // 27 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    assert_eq!(without_cursor.rows.len(), 37, "SHOW TABLES must not be paginated");
 }
 
 #[tokio::test]
@@ -2657,6 +2657,41 @@ async fn test_list_triggers_detailed_per_event_returns_single_element_events_arr
             events[0].as_str(),
             Some(expected_event),
             "{name} expected events=[{expected_event:?}]"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_list_triggers_detailed_splits_multiple_events() {
+    if database_backend() != database::Backend::Mariadb || server_version().await < Line::new(12, 0) {
+        eprintln!("skip: needs MariaDB 12.0 (triggers on several events)");
+        return;
+    }
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let response = source
+        .objects(
+            ObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some("multi_event_before_write".into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
+        .await
+        .expect("list_triggers");
+    let trigger = &response.objects.as_detailed().expect("detailed mode")["multi_event_before_write"];
+    assert_eq!(trigger["events"], serde_json::json!(["INSERT", "UPDATE", "DELETE"]));
+
+    let tables = detailed_objects(&source, "multi_event").await;
+    for definition in [
+        &trigger["definition"],
+        &tables["multi_event"]["triggers"][0]["definition"],
+    ] {
+        let definition = definition.as_str().expect("definition string");
+        assert!(
+            definition.contains(" BEFORE INSERT OR UPDATE OR DELETE ON "),
+            "{definition}"
         );
     }
 }

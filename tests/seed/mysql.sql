@@ -176,6 +176,8 @@ CREATE TABLE `app`.`escaped_names` (
     CONSTRAINT `fk_escaped_names` FOREIGN KEY (`back\slash`) REFERENCES `app`.`escaped_names`(`quo"te`)
 ) ENGINE=InnoDB;
 
+CREATE TABLE `app`.`multi_event` (`id` INT PRIMARY KEY) ENGINE=InnoDB;
+
 -- Sample data: 1 temporal row
 INSERT INTO `app`.`temporal` (`id`, `date`, `time`, `datetime`, `timestamp`) VALUES
     (1, '2026-04-20', '14:30:00', '2026-04-20 14:30:00', '2026-04-20 14:30:00');
@@ -281,6 +283,10 @@ CREATE TRIGGER `app`.`users_audit_after_insert` AFTER INSERT ON `app`.`users`
     FOR EACH ROW INSERT INTO `app`.`posts_audit`(`post_id`)
     SELECT NEW.`id` FROM DUAL WHERE 'a note
 spans two lines' IS NOT NULL;
+
+-- One trigger on several events: only MariaDB 12.0 and later run this comment.
+/*M!120000 CREATE TRIGGER `app`.`multi_event_before_write` BEFORE INSERT OR UPDATE OR DELETE ON `app`.`multi_event`
+    FOR EACH ROW SET @multi_event = 1 */;
 
 -- Note: MySQL/MariaDB enforce per-schema trigger-name uniqueness via the
 -- `(TRIGGER_SCHEMA, TRIGGER_NAME)` primary key on `information_schema.TRIGGERS`,
