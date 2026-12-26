@@ -24,6 +24,11 @@ pub enum ConfigError {
     #[error("database.max_query_timeout ({0}) must not be below database.query_timeout ({1})")]
     MaxQueryTimeoutBelowTimeout(u64, u64),
 
+    #[error(
+        "database.host: PGHOSTADDR in the environment would override this host name; unset it or use an IP address"
+    )]
+    HostOverridden,
+
     #[error("{0}: file not found: {1}")]
     FileNotFound(&'static str, String),
 

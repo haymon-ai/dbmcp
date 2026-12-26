@@ -125,7 +125,9 @@ impl ProbeError {
 /// It connects wherever `source` points and sends the credentials there. A
 /// caller that takes drafts from users must allow only those who may edit
 /// sources, limit how many probes run at once, and never fill a stored secret
-/// into a draft whose host, port or tunnel changed.
+/// into a draft whose host, port or tunnel changed. Load drafts through
+/// [`Drafts`](crate::Drafts): it refuses a PostgreSQL host name that the
+/// `PGHOSTADDR` environment variable would override, which this does not check.
 ///
 /// # Errors
 ///

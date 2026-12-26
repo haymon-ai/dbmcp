@@ -34,7 +34,8 @@ impl std::fmt::Debug for PostgresSource {
 impl PostgresSource {
     /// Creates a new `PostgreSQL` source.
     ///
-    /// No network I/O happens here.
+    /// No network I/O happens here. The driver prefers `PGHOSTADDR` over a host
+    /// name; the config loader refuses that pair, a hand-built `database` is not checked.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {

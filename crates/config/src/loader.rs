@@ -9,10 +9,11 @@
 //!    against that file's directory, then run [`validate::config`] on it.
 //!    This stage collects all of its errors.
 //!
-//! `DO_NOT_TRACK` and the install channel come from [`LoadOptions`]'s
-//! environment alone, never from env files; no CI is detected.
+//! `DO_NOT_TRACK`, the install channel and `PGHOSTADDR` come from
+//! [`LoadOptions`]'s environment alone, never from env files; no CI is detected.
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -117,7 +118,7 @@ struct Resolver<'a> {
     settings: &'a Settings,
     /// The home directory, for `~` and the `known_hosts` default.
     home: Option<&'a Path>,
-    /// The process environment, for the install channel and `DO_NOT_TRACK`.
+    /// The process environment, for the install channel, `DO_NOT_TRACK` and `PGHOSTADDR`.
     environment: &'a HashMap<String, String>,
 }
 
@@ -278,6 +279,9 @@ impl Resolver<'_> {
                     .missing(&[registry::SSH_HOST]),
             );
         }
+        if ssh.is_none() && self.host_overridden(&database) {
+            diagnostics.push(Diagnostic::new(ConfigError::HostOverridden).involving(&[registry::DB_HOST]));
+        }
         if let Some(key) = self.string(registry::PRIVACY_KEY) {
             let error = if key.trim().is_empty() {
                 Some(ConfigError::EmptyPrivacyKey)
@@ -298,6 +302,23 @@ impl Resolver<'_> {
             privacy,
             ssh,
         }
+    }
+
+    /// Whether the `PostgreSQL` driver would connect to `PGHOSTADDR` instead of `database.host`.
+    ///
+    /// sqlx ignores a value that is no IP address, and any value for a socket
+    /// directory. `dbmcp-postgres` overrides it only with an IP address.
+    fn host_overridden(&self, database: &database::Config) -> bool {
+        let is_address = |text: &str| text.parse::<IpAddr>().is_ok();
+        database.backend == database::Backend::Postgres
+            && !database.host.starts_with('/')
+            && !is_address(database.host.trim_matches(['[', ']']))
+            && self.environment.iter().any(|(name, address)| {
+                // Windows ignores the case of names, so the driver finds `PgHostAddr` too.
+                let named = name == registry::PGHOSTADDR_VAR
+                    || cfg!(windows) && name.eq_ignore_ascii_case(registry::PGHOSTADDR_VAR);
+                named && is_address(address)
+            })
     }
 
     fn database(&self) -> database::Config {
@@ -613,6 +634,64 @@ mod tests {
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    fn hostaddr(address: &str, backend: &str, host: &str) -> Fixture {
+        Fixture::new()
+            .env("PGHOSTADDR", address)
+            .env("DBMCP_DB_BACKEND", backend)
+            .env("DBMCP_DB_HOST", host)
+    }
+
+    #[test]
+    fn pghostaddr_refuses_a_postgres_host_name() {
+        assert_eq!(
+            hostaddr("10.0.0.9", "postgres", "db.internal").err(),
+            "configuration validation failed:\n  - database.host: PGHOSTADDR in the environment would override \
+             this host name; unset it or use an IP address (from DBMCP_DB_HOST)"
+        );
+        let mut default_host = hostaddr("::1", "postgres", "");
+        default_host.options.environment.remove("DBMCP_DB_HOST");
+        assert!(default_host.err().contains("PGHOSTADDR"), "`localhost` is a name too");
+    }
+
+    #[test]
+    fn pghostaddr_in_another_case_counts_on_windows_only() {
+        let fixture = hostaddr("", "postgres", "db.internal").env("PgHostAddr", "10.0.0.9");
+        assert_eq!(fixture.load().is_err(), cfg!(windows));
+    }
+
+    #[test]
+    fn pghostaddr_loads_where_the_driver_does_not_prefer_it() {
+        for (address, backend, host) in [
+            ("10.0.0.9", "postgres", "10.0.0.1"),
+            ("10.0.0.9", "postgres", "[::1]"),
+            ("10.0.0.9", "postgres", "/run/postgresql"),
+            ("10.0.0.9", "mysql", "db.internal"),
+            ("", "postgres", "db.internal"),
+            ("db.other", "postgres", "db.internal"),
+        ] {
+            hostaddr(address, backend, host).ok();
+        }
+        hostaddr("10.0.0.9", "postgres", "db.internal")
+            .env("DBMCP_SSH_HOST", "bastion")
+            .env("DBMCP_SSH_USER", "ops")
+            .env("DBMCP_SSH_PASSWORD", "secret")
+            .ok();
+    }
+
+    #[test]
+    fn pghostaddr_names_the_refused_entry_only() {
+        let error = Fixture::new()
+            .env("PGHOSTADDR", "10.0.0.9")
+            .config(
+                "dbmcp.yaml",
+                "database:\n  backend: postgres\nsources:\n  sales:\n    database:\n      host: 10.0.0.1\n  \
+                 hr:\n    database:\n      host: db.internal\n",
+            )
+            .err();
+        assert!(error.contains("sources.hr.database.host: PGHOSTADDR"), "{error}");
+        assert!(!error.contains("sources.sales."), "{error}");
     }
 
     /// HTTP on every interface, without a token.

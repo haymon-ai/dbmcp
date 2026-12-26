@@ -5,6 +5,7 @@
 //! `DISCARD ALL` clears. The reset may take [`RESET_TIMEOUT`] (2 s). After a
 //! failed or late reset sqlx closes the connection, see [`bounded_reset`].
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -141,7 +142,9 @@ impl Connection for PostgresConnection {
 /// Creates a lazy `PostgreSQL` pool for `database`.
 ///
 /// Never reads a `.pgpass` file, but sqlx still takes what is not set here
-/// from `PG*` variables, such as `PGAPPNAME`. In read-only mode every connection
+/// from `PG*` variables, such as `PGAPPNAME`. It prefers `PGHOSTADDR` over the
+/// host and cannot clear it (0.9.1), so an IP host is set as the address too;
+/// `dbmcp-config` refuses a host name. In read-only mode every connection
 /// starts with `default_transaction_read_only = on` and sets it again
 /// after connect, because a pooler such as `PgBouncer` can drop the
 /// startup option; so the server rejects writes through any
@@ -154,6 +157,9 @@ fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>
         .username(&config.user)
         .disable_statement_logging();
 
+    if let Ok(address) = config.host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        conn_ops = conn_ops.hostaddr(address);
+    }
     if let Some(ref password) = config.password {
         conn_ops = conn_ops.password(password.expose_secret());
     }

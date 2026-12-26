@@ -260,3 +260,68 @@ async fn every_source_down_fails_readiness() {
     // The root template points both sources at a closed port.
     probe::assert_unready(probe::unreachable(command(&config))).await;
 }
+
+fn redirected(dir: &Path, host: &str, port: u16) -> Command {
+    let config = config(
+        dir,
+        &format!("database:\n  backend: postgres\n  host: {host}\n  port: {port}\n  connection_timeout: 5\n"),
+    );
+    let mut command = command(&config);
+    command.env("PGHOSTADDR", "127.0.0.9");
+    command
+}
+
+#[tokio::test]
+async fn pghostaddr_does_not_redirect_a_postgres_source() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("local address").port();
+    let transport = TokioChildProcess::new(redirected(dir.path(), "127.0.0.1", port)).expect("spawn dbmcp");
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    tokio::select! {
+        accepted = listener.accept() => drop(accepted.expect("a connection")),
+        result = call(&client, "read", "SELECT 1") => panic!("connected elsewhere: {}", text(&result)),
+    }
+    client.cancel().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn pghostaddr_does_not_bypass_the_ssh_tunnel() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bastion = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let mut command = redirected(dir.path(), "db.invalid", 5432);
+    command
+        .env("DBMCP_SSH_HOST", "127.0.0.1")
+        .env(
+            "DBMCP_SSH_PORT",
+            bastion.local_addr().expect("local address").port().to_string(),
+        )
+        .env("DBMCP_SSH_USER", "ops")
+        .env("DBMCP_SSH_PASSWORD", "secret")
+        .env("DBMCP_SSH_STRICT_HOST_KEY_CHECKING", "no");
+    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    // The tunnel opens its SSH session on the first database connection.
+    tokio::select! {
+        accepted = bastion.accept() => drop(accepted.expect("a connection")),
+        result = call(&client, "read", "SELECT 1") => panic!("bypassed the tunnel: {}", text(&result)),
+    }
+    client.cancel().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn pghostaddr_refuses_a_postgres_host_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = redirected(dir.path(), "db.invalid", 5432)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .expect("run dbmcp");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("configuration validation failed:"), "{stderr}");
+    assert!(stderr.contains("PGHOSTADDR"), "{stderr}");
+}

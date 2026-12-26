@@ -39,6 +39,24 @@ On MariaDB, JSON values come back as a JSON **string**, not an object as on MySQ
 
 SQLite does not use host, port, or user — only `database.name` (the file path) is required. In a YAML or env file, a relative SQLite path resolves against that file's directory; `:memory:` is passed through unchanged.
 
+## PostgreSQL environment variables
+
+The PostgreSQL driver also reads some of the standard `PG*` variables from the process environment.
+
+`PGHOSTADDR` never replaces `database.host`. An IP address, a socket directory, or a source behind an [SSH tunnel](/features/ssh-tunnel) connects as configured. The driver cannot ignore `PGHOSTADDR` for a host name, including the default `localhost`, so <Dbmcp /> refuses to start while it holds an IP address: unset it, set it to an empty value in the server's `env`, or use an IP address as `database.host`.
+
+These variables fill in only what your settings leave unset. Unset them if they belong to another server:
+
+| Variable | Used when |
+|----------|-----------|
+| `PGPASSWORD` | `database.password` is unset |
+| `PGSSLMODE` | `database.ssl` is `false` |
+| `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` | `database.ssl` is `false`, or the matching `database.ssl_ca`, `database.ssl_cert`, `database.ssl_key` is unset |
+| `PGOPTIONS` | Always; [read-only mode](/security/read-only) is set after it and wins |
+| `PGAPPNAME` | Always; sets `application_name` |
+
+`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, and `.pgpass` have no effect.
+
 ## SSL / TLS
 
 | YAML key | Env var | Type | Default | Description |
