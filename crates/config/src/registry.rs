@@ -28,6 +28,9 @@ pub(crate) const INSTALL_CHANNEL_VAR: &str = "DBMCP_INSTALL_CHANNEL";
 /// Console Do Not Track opt-out; read by the loader, not a setting.
 pub(crate) const DO_NOT_TRACK_VAR: &str = "DO_NOT_TRACK";
 
+/// Address the `PostgreSQL` driver prefers over `database.host`; read by the loader, not a setting.
+pub(crate) const PGHOSTADDR_VAR: &str = "PGHOSTADDR";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
     /// Dotted YAML key path, e.g. `database.host`.
