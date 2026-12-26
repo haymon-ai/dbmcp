@@ -120,6 +120,7 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
                 &contributions,
                 serving,
                 signal,
+                app.status.subscribe(),
             )
             .await
         }
