@@ -22,15 +22,44 @@ pub struct ExtensionInit<T> {
     pub config: T,
     /// The dbmcp config loaded at start.
     pub global: Arc<Config>,
-    /// The dbmcp config, updated on each applied hotreload; extension sections stay restart-only.
+    /// The dbmcp config, updated on each applied hotreload, after every [`Reconfigure::Commit`].
     ///
-    /// It can run ahead of `config`: an extension that keys its section by source
-    /// id must refuse ids the section does not name.
+    /// It can run ahead of the extension's own sections: an extension that keys
+    /// its section by source id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
+}
+
+/// How an extension takes its changed sections; see [`Extension::reconfigure`].
+#[non_exhaustive]
+pub enum Reconfigure {
+    /// Only a restart applies them: the extension keeps what it runs on.
+    Restart,
+    /// Makes them live; dropped unrun if the reload is refused.
+    ///
+    /// Runs while tool calls are served, so only swap a pointer: it must not
+    /// block or panic, and cannot fail.
+    Commit(Box<dyn FnOnce() + Send>),
+}
+
+impl Reconfigure {
+    /// Makes the sections live by running `commit`.
+    #[must_use]
+    pub fn commit(commit: impl FnOnce() + Send + 'static) -> Self {
+        Self::Commit(Box::new(commit))
+    }
+}
+
+impl Debug for Reconfigure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Restart => "Restart",
+            Self::Commit(_) => "Commit",
+        })
+    }
 }
 
 /// A plug-in for [`App`](crate::App); every hook defaults to a no-op.
@@ -44,7 +73,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// call. After a failed [`Hub::require`], later extensions may still run,
     /// only to name the provider.
     ///
-    /// Check section values in [`Configuration::validate`] instead: a hotreload runs only that.
+    /// Check section values in [`Configuration::validate`] instead: a hotreload never runs `init`.
     ///
     /// # Errors
     ///
@@ -56,6 +85,47 @@ pub trait Extension: Debug + Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), String>> + Send {
         let _ = (init, hub);
         async { Ok(()) }
+    }
+
+    /// Prepares the extension's changed sections, so a hotreload can take them live.
+    ///
+    /// Write it as `async fn reconfigure`. Called while the extension serves, one
+    /// extension at a time in plug-in order, when its sections passed
+    /// [`Configuration::validate`] and differ from the ones it runs on. The
+    /// default leaves them to a restart.
+    ///
+    /// `global` is the dbmcp config of this reload; [`ExtensionInit::live`] holds
+    /// the running one until the commits ran.
+    ///
+    /// Change nothing here: the reload can still be refused, by a later extension
+    /// or a source, and the future can be dropped at any await. Build the new
+    /// state, then return a [`Reconfigure::commit`] that swaps it in. It must not
+    /// block the thread: that would hold up later reloads and the shutdown.
+    ///
+    /// The commits run right after the sources are swapped, not in one step with
+    /// it: for a moment a call can reach a changed source under the old sections,
+    /// even one whose id stayed the same.
+    ///
+    /// Once any commit ran, clients are sent `notifications/tools/list_changed`:
+    /// a commit may change what a [guard](Extension::guard) allows.
+    ///
+    /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
+    /// `authenticates`, `guard`, `observer`, `route` and `open` are not read again,
+    /// so a change that would alter their answer needs a restart: turning
+    /// authentication off live would leave `/mcp` open.
+    ///
+    /// # Errors
+    ///
+    /// A value-free reason the whole reload is refused with, for sections `init`
+    /// would refuse too. A panic, or taking over 10 seconds, also refuses it.
+    /// It is asked again at the next edit, not before.
+    fn reconfigure(
+        &self,
+        config: Self::Config,
+        global: Arc<Config>,
+    ) -> impl Future<Output = Result<Reconfigure, String>> + Send {
+        let _ = (config, global);
+        async { Ok(Reconfigure::Restart) }
     }
 
     /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
@@ -135,6 +205,16 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<(), String>>;
 
+    /// The extension's type name.
+    fn name(&self) -> &'static str;
+
+    /// Prepares the extension's sections; see [`Extension::reconfigure`].
+    fn reconfigure<'a>(
+        &'a self,
+        sections: &'a Sections,
+        global: Arc<Config>,
+    ) -> BoxFuture<'a, Result<Reconfigure, String>>;
+
     /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
     fn authenticator(&self) -> Option<&'static str>;
 
@@ -205,6 +285,18 @@ impl<T: Extension> Plugged for Plug<T> {
             });
             Ok(())
         })
+    }
+
+    fn name(&self) -> &'static str {
+        std::any::type_name::<T>()
+    }
+
+    fn reconfigure<'a>(
+        &'a self,
+        sections: &'a Sections,
+        global: Arc<Config>,
+    ) -> BoxFuture<'a, Result<Reconfigure, String>> {
+        Box::pin(async move { self.extension.reconfigure(sections.take()?, global).await })
     }
 
     fn authenticator(&self) -> Option<&'static str> {

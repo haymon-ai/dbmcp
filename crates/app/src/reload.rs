@@ -1,9 +1,10 @@
 //! [`Reloader`]: reloads the config and swaps in the sources that changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::hash::{BuildHasher as _, RandomState};
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,7 @@ use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::Process;
 use dbmcp_ssh::{SshError, TunnelHandle};
 use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
+use futures_util::FutureExt as _;
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
@@ -23,6 +25,7 @@ use tracing::{info, warn};
 
 use crate::check::{CheckError, Drafts};
 use crate::error::{SourceError, named};
+use crate::extension::{Plugged, Reconfigure};
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built, ping_limit};
@@ -34,6 +37,9 @@ const INTERVAL: Duration = Duration::from_secs(2);
 /// Cap on the retry backoff, before jitter.
 const RETRY_MAX: Duration = Duration::from_secs(60);
 
+/// Time limit on one extension's [`Extension::reconfigure`](crate::Extension::reconfigure).
+const RECONFIGURE_LIMIT: Duration = Duration::from_secs(10);
+
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
     pub(crate) drafts: Drafts,
@@ -42,8 +48,10 @@ pub(crate) struct Start {
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
-    /// The start's; a reload never replaces them.
+    /// The ones the extensions run on: the start's, until an extension takes its own live.
     pub(crate) sections: Sections,
+    /// In plug-in order.
+    pub(crate) extensions: Arc<[Box<dyn Plugged>]>,
     pub(crate) watched: Watched,
     /// Each change loads it again, then reloads.
     pub(crate) storage: Option<Box<dyn Storage>>,
@@ -63,6 +71,8 @@ pub(crate) struct Reloader {
     stale: bool,
     /// The storage's last load has not applied yet.
     unsettled: bool,
+    /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
+    broken: BTreeSet<String>,
 }
 
 /// Source ids per outcome, in config order.
@@ -72,7 +82,9 @@ struct Reloaded {
     changed: Vec<String>,
     kept: Vec<String>,
     removed: Vec<String>,
-    /// Extension sections that differ from the start's.
+    /// Extension sections taken live, in plug-in order.
+    reconfigured: Vec<String>,
+    /// Extension sections that differ from the ones the extensions run on.
     pending_restart: Vec<String>,
 }
 
@@ -85,6 +97,9 @@ enum Refused {
     Restart(Vec<String>),
     #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
     Port { id: Option<Box<str>>, port: u16 },
+    /// An extension refused its changed sections; the reason is value-free.
+    #[error("extension: {0}")]
+    Extension(String),
     #[error(transparent)]
     Source(#[from] SourceError),
     #[error(transparent)]
@@ -101,6 +116,7 @@ impl Refused {
             Self::Check(CheckError::Storage(_)) => "storage",
             Self::Check(_) => "load",
             Self::Restart(_) => "restart",
+            Self::Extension(_) => "extension",
             Self::Source(SourceError::Ssh { .. }) => "ssh",
             Self::Port { .. } => "port",
             Self::Source(SourceError::Privacy(_)) => "privacy",
@@ -134,6 +150,7 @@ impl Refused {
             }
             Self::Check(_)
             | Self::Restart(_)
+            | Self::Extension(_)
             | Self::Port { .. }
             | Self::Unreachable { .. }
             | Self::Source(SourceError::Privacy(_))
@@ -160,6 +177,7 @@ impl Reloader {
             closing: JoinSet::new(),
             stale: false,
             unsettled: false,
+            broken: BTreeSet::new(),
         }
     }
 
@@ -227,6 +245,8 @@ impl Reloader {
                         added = ?reloaded.added,
                         changed = ?reloaded.changed,
                         removed = ?reloaded.removed,
+                        reconfigured = (!reloaded.reconfigured.is_empty())
+                            .then(|| tracing::field::debug(&reloaded.reconfigured)),
                         "Config reloaded."
                     );
                     if !reloaded.pending_restart.is_empty() {
@@ -300,17 +320,19 @@ impl Reloader {
             warn!("{warning}");
         }
         let (loaded, sections) = checked?;
-        // The extensions keep the start's sections, so a changed one only waits.
-        let pending_restart = sections.changed(&self.start.sections);
+        let pending_restart = self.changed(&sections);
         let mut restart = self.restart_only(&loaded);
         if !restart.is_empty() {
             restart.extend(pending_restart);
             return Err(Refused::Restart(restart));
         }
+        // Before the sources, so a refusal opens no connection.
+        let config = Arc::new(loaded.config);
+        let prepared = prepare(&self.start.extensions, &sections, &pending_restart, &config).await?;
 
         let old = self.start.live.borrow().clone();
         let old = &old.sources;
-        let new = &loaded.config.sources;
+        let new = &config.sources;
         // Errors and log lines name a source only beside others.
         let named = new.len() > 1;
         let regrouped = named != (old.len() > 1);
@@ -380,9 +402,10 @@ impl Reloader {
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
         self.swap(plan, &reloaded)?;
+        self.reconfigure(prepared, &sections, &mut reloaded);
 
         self.start.watched = watched;
-        self.start.live.send_replace(Arc::new(loaded.config));
+        self.start.live.send_replace(config);
         self.start.log_level = loaded.log_level;
         Ok(reloaded)
     }
@@ -430,6 +453,35 @@ impl Reloader {
         Ok(())
     }
 
+    /// The extension sections that differ from the running or are broken, sorted.
+    fn changed(&self, sections: &Sections) -> Vec<String> {
+        let changed = sections.changed(&self.start.sections);
+        let names: BTreeSet<String> = changed.into_iter().chain(self.broken.iter().cloned()).collect();
+        names.into_iter().collect()
+    }
+
+    /// Runs the `prepared` commits, then signals the tool-list subscribers if any ran;
+    /// a panicking one leaves its sections pending a restart.
+    fn reconfigure(&mut self, prepared: Vec<Prepared>, sections: &Sections, reloaded: &mut Reloaded) {
+        for (extension, names, commit) in prepared {
+            if catch_unwind(AssertUnwindSafe(commit)).is_err() {
+                warn!("{extension} panicked taking its config live");
+                self.broken.extend(names);
+                continue;
+            }
+            for name in &names {
+                self.start.sections.replace(name, sections);
+                self.broken.remove(name);
+            }
+            reloaded.pending_restart.retain(|name| !names.contains(name));
+            reloaded.reconfigured.extend(names);
+        }
+        // A commit may change a guard's answers, and with them a caller's tool list.
+        if !reloaded.reconfigured.is_empty() {
+            self.server.tool_list_changed();
+        }
+    }
+
     /// Restart-only settings that differ in `loaded`.
     fn restart_only(&self, loaded: &Loaded) -> Vec<String> {
         let old = self.start.live.borrow();
@@ -461,6 +513,48 @@ impl Reloader {
             .map(|(key, _)| key.to_owned())
             .collect()
     }
+}
+
+/// An extension's type name, its changed sections and what takes them live.
+type Prepared = (&'static str, Vec<String>, Box<dyn FnOnce() + Send>);
+
+/// Asks each extension that owns a `changed` section to prepare it, in plug-in
+/// order; leaves out those that need a restart.
+async fn prepare(
+    extensions: &[Box<dyn Plugged>],
+    sections: &Sections,
+    changed: &[String],
+    config: &Arc<Config>,
+) -> Result<Vec<Prepared>, Refused> {
+    let mut prepared = Vec::new();
+    if changed.is_empty() {
+        return Ok(prepared);
+    }
+    for extension in extensions {
+        let schema = extension.schema();
+        let owned = |name: &&String| schema["properties"].get(name.as_str()).is_some();
+        let names: Vec<String> = changed.iter().filter(owned).cloned().collect();
+        if names.is_empty() {
+            continue;
+        }
+        let name = extension.name();
+        // Async, so a panic before the first await is caught too.
+        let asked =
+            AssertUnwindSafe(async { extension.reconfigure(sections, Arc::clone(config)).await }).catch_unwind();
+        let answer = match tokio::time::timeout(RECONFIGURE_LIMIT, asked).await {
+            Ok(Ok(answer)) => answer,
+            // The payload may quote values, so it is dropped unread.
+            Ok(Err(_)) => Err(format!("`{name}` panicked preparing its config")),
+            Err(_) => Err(format!(
+                "`{name}` did not prepare its config within {}s",
+                RECONFIGURE_LIMIT.as_secs()
+            )),
+        };
+        if let Reconfigure::Commit(commit) = answer.map_err(Refused::Extension)? {
+            prepared.push((name, names, commit));
+        }
+    }
+    Ok(prepared)
 }
 
 /// Refuses the reload unless every added source, and every rebuilt one whose
@@ -664,7 +758,7 @@ mod tests {
     use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
-    use dbmcp_types::{Source, database, http, privacy, ssh};
+    use dbmcp_types::{Config, Source, database, http, privacy, ssh};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -677,7 +771,7 @@ mod tests {
 
     use super::{INTERVAL, Refused, Reloaded, Reloader, SourceError, Start, Watched, connection, fingerprint};
     use crate::check::{CheckError, Drafts};
-    use crate::extension::{Extension, Plugged, plug};
+    use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::outcome::ReloadOutcome;
     use crate::sources;
     use crate::storage::{BoxFuture, Storage};
@@ -695,11 +789,11 @@ mod tests {
 
     impl Fixture {
         async fn start(yaml: &str) -> Self {
-            Self::extended(yaml, &[]).await
+            Self::extended(yaml, Vec::new()).await
         }
 
         /// As [`Fixture::start`], with `extensions` plugged in.
-        async fn extended(yaml: &str, extensions: &[Box<dyn Plugged>]) -> Self {
+        async fn extended(yaml: &str, extensions: Vec<Box<dyn Plugged>>) -> Self {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join("dbmcp.yaml"), yaml).expect("write config");
             let mut options = LoadOptions::default();
@@ -726,6 +820,7 @@ mod tests {
                 reloads: watch::Sender::new(None),
                 log_level: loaded.log_level,
                 sections,
+                extensions: extensions.into(),
                 storage: None,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
@@ -1093,7 +1188,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_changed_extension_section_stays_pending_until_reverted_while_sources_reload() {
-        let mut fixture = Fixture::extended(&format!("greeting: 1\n{}", sqlite(&["sales"])), &[plug(Greeter)]).await;
+        let mut fixture = Fixture::extended(&format!("greeting: 1\n{}", sqlite(&["sales"])), vec![plug(Greeter)]).await;
 
         let edited = fixture
             .reload(&format!("greeting: 2\n{}", sqlite(&["sales", "crm"])))
@@ -1117,9 +1212,191 @@ mod tests {
         assert!(reverted.pending_restart.is_empty(), "{reverted:?}");
     }
 
+    /// Takes its section live with the number of sources, unless the value asks for something else.
+    #[derive(Debug, Default)]
+    struct Speaker(Arc<Mutex<Vec<Taken>>>);
+
+    /// A `greeting` and the number of sources it came with.
+    type Taken = (Option<u8>, usize);
+
+    const NEEDS_RESTART: u8 = 100;
+    const REFUSED: u8 = 101;
+    const PANICS: u8 = 102;
+    const HANGS: u8 = 103;
+    const COMMIT_PANICS: u8 = 104;
+
+    impl Extension for Speaker {
+        type Config = Greeting;
+
+        async fn reconfigure(&self, config: Greeting, global: Arc<Config>) -> Result<Reconfigure, String> {
+            match config.greeting {
+                Some(NEEDS_RESTART) => return Ok(Reconfigure::Restart),
+                Some(REFUSED) => return Err("greeting: refused".to_owned()),
+                Some(PANICS) => panic!("s3cret"),
+                Some(HANGS) => std::future::pending().await,
+                Some(COMMIT_PANICS) => return Ok(Reconfigure::commit(|| panic!("s3cret"))),
+                _ => {}
+            }
+            let taken = Arc::clone(&self.0);
+            Ok(Reconfigure::commit(move || {
+                taken
+                    .lock()
+                    .expect("taken lock")
+                    .push((config.greeting, global.sources.len()));
+            }))
+        }
+    }
+
+    /// `greeting` over the SQLite sources `ids`.
+    fn greeting(greeting: u8, ids: &[&str]) -> String {
+        format!("greeting: {greeting}\n{}", sqlite(ids))
+    }
+
+    #[tokio::test]
+    async fn an_extension_takes_its_changed_section_live_once_per_change() {
+        let speaker = Speaker::default();
+        let taken = Arc::clone(&speaker.0);
+        let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(speaker)]).await;
+
+        let edited = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
+        assert_eq!(edited.reconfigured, ["greeting"]);
+        assert!(edited.pending_restart.is_empty(), "{edited:?}");
+
+        let later = fixture.reload(&greeting(2, &["sales", "crm"])).await.expect("applies");
+        assert!(later.reconfigured.is_empty(), "the section did not change: {later:?}");
+
+        fixture
+            .reload(&greeting(1, &["sales", "crm", "hr"]))
+            .await
+            .expect("applies");
+        fixture
+            .reload(&sqlite(&["sales"]))
+            .await
+            .expect("a removed section applies");
+        assert_eq!(
+            *taken.lock().expect("taken lock"),
+            [(Some(2), 1), (Some(1), 3), (None, 1)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_section_the_extension_cannot_take_live_waits_until_it_can() {
+        let speaker = Speaker::default();
+        let taken = Arc::clone(&speaker.0);
+        let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(speaker)]).await;
+
+        let waiting = fixture
+            .reload(&greeting(NEEDS_RESTART, &["sales", "crm"]))
+            .await
+            .expect("the sources apply");
+        assert_eq!(waiting.pending_restart, ["greeting"]);
+        assert_eq!(waiting.added, ids(&["crm"]));
+
+        let live = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
+        assert_eq!(live.reconfigured, ["greeting"]);
+        assert!(live.pending_restart.is_empty(), "{live:?}");
+        assert_eq!(*taken.lock().expect("taken lock"), [(Some(2), 1)]);
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Farewell {
+        farewell: Option<u8>,
+    }
+
+    impl Configuration for Farewell {}
+
+    /// Refuses any `farewell`.
+    #[derive(Debug)]
+    struct Refuser;
+
+    impl Extension for Refuser {
+        type Config = Farewell;
+
+        async fn reconfigure(&self, config: Farewell, _: Arc<Config>) -> Result<Reconfigure, String> {
+            match config.farewell {
+                Some(_) => Err("farewell: refused".to_owned()),
+                None => Ok(Reconfigure::Restart),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn no_section_goes_live_when_a_later_extension_or_a_source_refuses() {
+        let speaker = Speaker::default();
+        let taken = Arc::clone(&speaker.0);
+        let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(speaker), plug(Refuser)]).await;
+        let unreachable = "  crm:\n    database:\n      backend: sqlite\n      name: /nonexistent-dbmcp-dir/crm.db\n";
+
+        let refused = fixture
+            .reload(&format!("farewell: 1\n{}", greeting(2, &["sales", "crm"])))
+            .await
+            .expect_err("the second extension refuses");
+        assert_eq!(refused.to_string(), "extension: farewell: refused");
+        assert_eq!(refused.kind(), "extension");
+        assert!(!refused.transient(), "the same section is refused again");
+        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+
+        let refused = fixture
+            .reload(&format!("{}{unreachable}", greeting(2, &["sales"])))
+            .await
+            .expect_err("the source refuses");
+        assert_eq!(refused.kind(), "unreachable");
+        assert!(taken.lock().expect("taken lock").is_empty());
+
+        let applied = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
+        assert_eq!(applied.reconfigured, ["greeting"], "still changed after the refusals");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_extension_that_refuses_panics_or_hangs_keeps_the_running_config() {
+        let name = std::any::type_name::<Speaker>();
+        let cases = [
+            (REFUSED, "extension: greeting: refused".to_owned()),
+            (PANICS, format!("extension: `{name}` panicked preparing its config")),
+            (
+                HANGS,
+                format!("extension: `{name}` did not prepare its config within 10s"),
+            ),
+        ];
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Speaker::default())]).await;
+        for (value, message) in cases {
+            let refused = fixture
+                .reload(&greeting(value, &["sales", "crm"]))
+                .await
+                .expect_err(&message);
+
+            assert_eq!(refused.to_string(), message);
+            assert_eq!(fixture.tools().await, ["explain", "objects", "read"], "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_commit_leaves_its_section_pending_while_the_rest_applies() {
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Speaker::default())]).await;
+
+        let reloaded = fixture
+            .reload(&greeting(COMMIT_PANICS, &["sales", "crm"]))
+            .await
+            .expect("the sources serve already");
+
+        assert_eq!(reloaded.pending_restart, ["greeting"]);
+        assert!(reloaded.reconfigured.is_empty(), "{reloaded:?}");
+        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+
+        let reverted = fixture.reload(&sqlite(&["sales"])).await.expect("the revert applies");
+        assert_eq!(
+            reverted.reconfigured,
+            ["greeting"],
+            "the commit may have stopped halfway"
+        );
+        let later = fixture.reload(&sqlite(&["sales", "crm"])).await.expect("applies");
+        assert!(later.reconfigured.is_empty(), "{later:?}");
+    }
+
     #[tokio::test]
     async fn an_extension_section_failing_its_checks_refuses_the_reload() {
-        let mut fixture = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
 
         let refused = fixture
             .reload(&format!("greeting: 0\n{}", sqlite(&["sales", "crm"])))
@@ -1133,7 +1410,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_only_refusal_also_names_the_pending_extension_sections() {
-        let mut fixture = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+        let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
 
         let refused = fixture
             .reload(&format!("log_level: debug\ngreeting: 2\n{}", sqlite(&["sales"])))
@@ -1854,7 +2131,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_applied_reload_reports_and_logs_the_sections_pending_a_restart() {
-        let Fixture { dir, reloader, .. } = Fixture::extended(&sqlite(&["sales"]), &[plug(Greeter)]).await;
+        let Fixture { dir, reloader, .. } = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
         let reloads = reloader.start.reloads.subscribe();
         let (log, stop) = Log::watch(reloader);
 
