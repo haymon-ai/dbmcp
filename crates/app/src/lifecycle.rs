@@ -14,6 +14,7 @@ use tracing::{info, warn};
 
 use crate::answer::Answer;
 use crate::error::{ErrorKind, Failure, SourceError};
+use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
 use crate::reload::{Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
@@ -73,7 +74,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
-    let mut server = Server::new(info, metrics.clone(), mounts);
+    let mut server = Server::new(info, Observers::new(metrics.clone(), &app.extensions), mounts);
     if watching {
         server = server.enable_tool_list_changed();
     }
