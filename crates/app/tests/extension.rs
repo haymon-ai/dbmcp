@@ -10,7 +10,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
@@ -20,7 +20,7 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
     App, BoxFuture, CallObserver, CallRecord, Config, Configuration, Document, Extension, ExtensionInit, Hub,
-    ReloadOutcome, Storage, Transport, probe_source,
+    Reconfigure, ReloadOutcome, Storage, Transport, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -109,7 +109,8 @@ struct Auth(Option<Arc<Check>>);
 
 #[derive(Debug)]
 struct Check {
-    section: AuthSection,
+    /// Replaced when a hotreload changes it.
+    section: RwLock<Arc<AuthSection>>,
     trail: Arc<Trail>,
 }
 
@@ -118,8 +119,22 @@ impl Extension for Auth {
 
     async fn init(&mut self, init: ExtensionInit<AuthConfig>, hub: &mut Hub) -> Result<(), String> {
         let trail = hub.require::<Arc<Trail>>()?;
-        self.0 = init.config.auth.map(|section| Arc::new(Check { section, trail }));
+        self.0 = init.config.auth.map(|section| {
+            let section = RwLock::new(Arc::new(section));
+            Arc::new(Check { section, trail })
+        });
         Ok(())
+    }
+
+    async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
+        // `authenticates` is not read again, so turning auth on or off needs a restart.
+        let (Some(check), Some(section)) = (self.0.clone(), config.auth) else {
+            return Ok(Reconfigure::Restart);
+        };
+        let section = Arc::new(section);
+        Ok(Reconfigure::commit(move || {
+            *check.section.write().expect("section lock") = section;
+        }))
     }
 
     fn authenticates(&self) -> bool {
@@ -135,12 +150,13 @@ impl Extension for Auth {
 }
 
 async fn authenticate(State(check): State<Arc<Check>>, mut request: Request, next: Next) -> Response {
-    let expected = format!("Bearer {}", check.section.token);
+    let section = Arc::clone(&check.section.read().expect("section lock"));
+    let expected = format!("Bearer {}", section.token);
     if request.headers().get(header::AUTHORIZATION).map(HeaderValue::as_bytes) != Some(expected.as_bytes()) {
         check.trail.push("- refused".to_owned());
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    request.extensions_mut().insert(Identity(check.section.user.clone()));
+    request.extensions_mut().insert(Identity(section.user.clone()));
     next.run(request).await
 }
 
@@ -453,6 +469,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(console["settled"], "refused load []");
     assert_eq!(console["serving"], json!(["sales", "hr"]));
     server.assert_reads("hr_read");
+
+    // An edited section goes live too: its extension takes it.
+    let edit = "auth:\n  user: joan\nsources:\n  sales: {}\n  hr: {}\n";
+    server.edit(edit, "applied []");
+    server.assert_reads("hr_read");
     assert_eq!(
         server.console()["trail"],
         json!([
@@ -461,7 +482,8 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "jane sales read ok",
             "jane hr read ok",
-            "jane hr read ok"
+            "jane hr read ok",
+            "joan hr read ok"
         ])
     );
 

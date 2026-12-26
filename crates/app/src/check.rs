@@ -86,7 +86,8 @@ impl Drafts {
     ///
     /// Reads the config and env files again, as a hotreload does. Once every
     /// `init` returned, a non-loopback bind no extension authenticates is
-    /// refused. It does not tell which changes need a restart.
+    /// refused. It asks no [`Extension::reconfigure`](crate::Extension::reconfigure),
+    /// so it does not tell what that would refuse or which changes need a restart.
     ///
     /// A draft can read any environment variable through `${}`, and the error and
     /// the warnings can quote it: accept drafts only from those who may edit the

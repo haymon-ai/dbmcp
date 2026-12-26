@@ -47,6 +47,7 @@ const _: () =
 /// Pools open on the first tool call, so the server starts with the database down.
 pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
+    let extensions = Arc::clone(&start.extensions);
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
     if let Some(notice) = telemetry.notice() {
@@ -74,7 +75,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
-    let mut server = Server::new(info, Observers::new(metrics.clone(), &app.extensions), mounts);
+    let mut server = Server::new(info, Observers::new(metrics.clone(), &extensions), mounts);
     if watching {
         server = server.enable_tool_list_changed();
     }
@@ -107,7 +108,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server.clone().stateless(), http_config, &app.extensions, signal).await
+            http::serve(&server.clone().stateless(), http_config, &extensions, signal).await
         }
     };
 
@@ -277,6 +278,7 @@ mod tests {
             reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
             sections: Sections::default(),
+            extensions: Arc::new([]),
             watched: Watched::new(&[]),
             storage,
         }

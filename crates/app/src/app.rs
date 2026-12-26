@@ -303,6 +303,7 @@ impl App {
             reloads,
             log_level: loaded.log_level,
             sections,
+            extensions: std::mem::take(&mut self.extensions).into(),
             watched,
             storage: self.storage.take(),
         })
