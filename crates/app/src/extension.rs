@@ -70,7 +70,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     ///
     /// Write it as `async fn init`. It has no time limit, so bound any network
     /// call. After a failed [`Hub::require`], later extensions may still run,
-    /// only to name the provider.
+    /// only to name the provider. A panic refuses the start, naming the extension.
     ///
     /// Check section values in [`Configuration::validate`] instead: a hotreload never runs `init`.
     ///
