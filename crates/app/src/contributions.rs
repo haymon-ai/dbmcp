@@ -9,16 +9,21 @@ use dbmcp_mcp::{Call, CallGuard, CallObserver, Check, Server};
 use crate::extension::Extension;
 
 /// An initialised extension whose contribution is still to be read.
-pub(crate) struct Contributor(Box<dyn FnOnce() -> Contribution + Send>);
+pub(crate) struct Contributor(Arc<dyn Hooks>);
 
 impl Contributor {
     pub(crate) fn new<T: Extension>(extension: Arc<T>) -> Self {
-        Self(Box::new(move || Contribution::read(&extension)))
+        Self(extension)
     }
 
-    /// Call it once every extension's `init` ended.
     pub(crate) fn read(self) -> Contribution {
-        (self.0)()
+        Contribution {
+            name: self.0.name(),
+            authenticates: self.0.authenticates(),
+            guard: self.0.guard(),
+            observer: self.0.observer(),
+            hooks: self.0,
+        }
     }
 }
 
@@ -28,29 +33,41 @@ pub(crate) struct Contribution {
     authenticates: bool,
     guard: Option<Arc<dyn CallGuard>>,
     observer: Option<Arc<dyn CallObserver>>,
-    routes: Arc<dyn Routes>,
+    hooks: Arc<dyn Hooks>,
 }
 
-impl Contribution {
-    fn read<T: Extension>(extension: &Arc<T>) -> Self {
-        Self {
-            name: std::any::type_name::<T>(),
-            authenticates: extension.authenticates(),
-            guard: extension.guard(),
-            observer: extension.observer(),
-            routes: Arc::clone(extension) as Arc<dyn Routes>,
-        }
-    }
-}
+/// [`Extension`]'s hooks, type-erased.
+trait Hooks: Send + Sync {
+    fn name(&self) -> &'static str;
 
-/// An extension's HTTP hooks, kept after `init`.
-trait Routes: Send + Sync {
+    fn authenticates(&self) -> bool;
+
+    fn guard(&self) -> Option<Arc<dyn CallGuard>>;
+
+    fn observer(&self) -> Option<Arc<dyn CallObserver>>;
+
     fn route(&self, router: axum::Router) -> axum::Router;
 
     fn open(&self, router: axum::Router) -> axum::Router;
 }
 
-impl<T: Extension> Routes for T {
+impl<T: Extension> Hooks for T {
+    fn name(&self) -> &'static str {
+        std::any::type_name::<T>()
+    }
+
+    fn authenticates(&self) -> bool {
+        Extension::authenticates(self)
+    }
+
+    fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+        Extension::guard(self)
+    }
+
+    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+        Extension::observer(self)
+    }
+
     fn route(&self, router: axum::Router) -> axum::Router {
         Extension::route(self, router)
     }
@@ -80,7 +97,7 @@ impl Contributions {
             .collect()
     }
 
-    /// Whether an extension authenticates HTTP requests in place of `http.auth_token`.
+    /// Whether an extension replaces `http.auth_token`.
     pub(crate) fn authenticated(&self) -> bool {
         self.0.iter().any(|contribution| contribution.authenticates)
     }
@@ -89,7 +106,7 @@ impl Contributions {
         self.0.iter().any(|contribution| contribution.guard.is_some())
     }
 
-    pub(crate) fn guard(&self, mut server: Server) -> Server {
+    pub(crate) fn guards(&self, mut server: Server) -> Server {
         for contribution in &self.0 {
             if let Some(guard) = &contribution.guard {
                 server = server.guard(contribution.name, Shared(Arc::clone(guard)));
@@ -105,7 +122,7 @@ impl Contributions {
         })
     }
 
-    /// Whether any extension is plugged in: the hooks cannot tell an added route from none.
+    /// Whether any extension is plugged in.
     pub(crate) fn routed(&self) -> bool {
         !self.0.is_empty()
     }
@@ -113,8 +130,8 @@ impl Contributions {
     /// Runs each extension's HTTP hooks; the last plugged in is outermost.
     pub(crate) fn mount(&self, mut mcp: axum::Router, mut open: axum::Router) -> (axum::Router, axum::Router) {
         for contribution in &self.0 {
-            mcp = contribution.routes.route(mcp);
-            open = contribution.routes.open(open);
+            mcp = contribution.hooks.route(mcp);
+            open = contribution.hooks.open(open);
         }
         (mcp, open)
     }
@@ -129,8 +146,8 @@ impl CallGuard for Shared {
     }
 }
 
-/// `extension`'s contribution without `check` or `init`.
+/// Test helper: skips `check` and `init`.
 #[cfg(test)]
 pub(crate) fn contribution(extension: impl Extension) -> Contribution {
-    Contribution::read(&Arc::new(extension))
+    Contributor::new(Arc::new(extension)).read()
 }

@@ -75,11 +75,8 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
-    let mut server = contributions.guard(Server::new(
-        info,
-        Observers::new(metrics.clone(), &contributions),
-        mounts,
-    ));
+    let server = Server::new(info, Observers::new(metrics.clone(), &contributions), mounts);
+    let mut server = contributions.guards(server);
     if watching {
         server = server.enable_tool_list_changed();
     }

@@ -213,7 +213,6 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
 
 #[derive(Debug)]
 struct Plug<T: Extension> {
-    /// Shared with its [`Contributor`] once `init` ends.
     extension: Arc<T>,
     config: Option<T::Config>,
 }

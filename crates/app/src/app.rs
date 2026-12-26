@@ -271,12 +271,8 @@ impl App {
             let ended = extension
                 .init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub)
                 .await;
-            let reason = match ended {
-                Ok(contributor) => {
-                    contributors.push(contributor);
-                    continue;
-                }
-                Err(reason) => reason,
+            let Err(reason) = ended.map(|contributor| contributors.push(contributor)) else {
+                continue;
             };
             let mut problems = vec![reason];
             if let Some(missed) = hub.missed(&problems[0]) {
