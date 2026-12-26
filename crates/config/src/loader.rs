@@ -46,6 +46,10 @@ pub struct Loaded {
     pub warnings: Vec<String>,
     /// The env files, then the config files, in the order read.
     pub files: Vec<PathBuf>,
+    /// Why this config must not be served unless the caller authenticates every request.
+    ///
+    /// Only set under [`LoadOptions::authenticates`].
+    pub unauthenticated: Option<LoadError>,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -87,29 +91,32 @@ pub(crate) fn load_inner(
         home: options.home.as_deref(),
         environment: &options.environment,
     };
-    match resolver.build() {
-        Ok((config, log_level)) => {
+    let invalid = |warnings, mut diagnostics: Vec<Diagnostic>| {
+        for diagnostic in &mut diagnostics {
+            diagnostic.attach_sources(settings.sources());
+        }
+        LoadError {
+            warnings,
+            transport: settings.transport(),
+            kind: LoadErrorKind::Invalid(diagnostics),
+        }
+    };
+    match resolver.build(options.authenticates) {
+        Ok((config, log_level, unauthenticated)) => {
             warnings.extend(resolver.telemetry_warning());
+            let unauthenticated = unauthenticated.map(|diagnostic| invalid(warnings.clone(), vec![diagnostic]));
             Ok((
                 Loaded {
                     config,
                     log_level,
                     warnings,
                     files,
+                    unauthenticated,
                 },
                 sections,
             ))
         }
-        Err(mut diagnostics) => {
-            for diagnostic in &mut diagnostics {
-                diagnostic.attach_sources(settings.sources());
-            }
-            Err(LoadError {
-                warnings,
-                transport: settings.transport(),
-                kind: LoadErrorKind::Invalid(diagnostics),
-            })
-        }
+        Err(diagnostics) => Err(invalid(warnings, diagnostics)),
     }
 }
 
@@ -204,7 +211,10 @@ impl Resolver<'_> {
     /// are checked here too, so their errors show in every privacy mode,
     /// `none` included. Telemetry resolves here as well (see
     /// [`Self::telemetry`]), its settings checked in every telemetry mode.
-    fn build(&self) -> Result<(Config, LogLevel), Vec<Diagnostic>> {
+    ///
+    /// With `authenticates` the refusal of an unauthenticated bind is
+    /// returned beside the config instead of failing it.
+    fn build(&self, authenticates: bool) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
             .unwrap_or(Transport::Stdio);
@@ -241,10 +251,15 @@ impl Resolver<'_> {
             }
         }
         validated.extend(telemetry_errors);
+        let unauthenticated = validated
+            .extract_if(.., |diagnostic| {
+                authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
+            })
+            .next();
         if !validated.is_empty() {
             return Err(validated);
         }
-        Ok((config, log_level))
+        Ok((config, log_level, unauthenticated))
     }
 
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
@@ -633,6 +648,50 @@ mod tests {
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    /// HTTP on every interface, without a token.
+    fn exposed() -> Fixture {
+        Fixture::new()
+            .env("DBMCP_TRANSPORT", "http")
+            .env("DBMCP_HTTP_HOST", "0.0.0.0")
+    }
+
+    #[test]
+    fn a_caller_that_authenticates_gets_the_exposed_bind_refusal_beside_the_config() {
+        let mut fixture = exposed();
+        let refused = fixture.err();
+        fixture.options.authenticates = true;
+
+        let loaded = fixture.ok();
+
+        assert_eq!(loaded.config.http.expect("http").host, "0.0.0.0");
+        let unauthenticated = loaded.unauthenticated.expect("the refusal is handed back");
+        assert_eq!(unauthenticated.to_string(), refused);
+        assert_eq!(unauthenticated.transport, Some(Transport::Http));
+        assert!(refused.contains("DBMCP_HTTP_HOST"), "{refused}");
+    }
+
+    #[test]
+    fn a_bind_that_needs_no_authentication_hands_back_no_refusal() {
+        for mut fixture in [
+            Fixture::new().env("DBMCP_TRANSPORT", "http"),
+            exposed().env("DBMCP_HTTP_AUTH_TOKEN", "s3cret"),
+            exposed().env("DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED", "true"),
+            Fixture::new(),
+        ] {
+            fixture.options.authenticates = true;
+            assert!(fixture.ok().unauthenticated.is_none());
+        }
+    }
+
+    #[test]
+    fn a_caller_that_authenticates_still_gets_every_other_error() {
+        let mut fixture = exposed().config("dbmcp.yaml", "http:\n  allowed_hosts: []\n");
+        fixture.options.authenticates = true;
+        let error = fixture.err();
+        assert!(error.contains("http.allowed_hosts"), "{error}");
+        assert!(!error.contains("0.0.0.0"), "{error}");
     }
 
     #[test]

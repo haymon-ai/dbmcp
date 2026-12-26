@@ -735,6 +735,7 @@ mod tests {
 
     impl Features for Fixture {
         const BACKEND: &'static str = "Echo DB";
+        type Error = ErrorData;
 
         fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
             tools.register::<Echo, Request>(self.mode)

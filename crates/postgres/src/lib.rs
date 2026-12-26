@@ -9,7 +9,7 @@ mod operations;
 mod policy;
 mod queries;
 mod source;
-mod tools;
+mod tool;
 pub mod types;
 mod version;
 

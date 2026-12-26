@@ -38,6 +38,14 @@ pub trait Extension: Debug + Send + Sync + 'static {
         Ok(())
     }
 
+    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
+    ///
+    /// Read once, after `init`, and trusted: `true` lets HTTP bind a non-loopback
+    /// host without `http.auth_token` and turns that token's check off.
+    fn authenticates(&self) -> bool {
+        false
+    }
+
     /// Wraps the HTTP `/mcp` router outside its bearer check and inside CORS;
     /// the last extension plugged in is outermost.
     ///
@@ -62,6 +70,9 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         reloads: watch::Receiver<Option<ReloadOutcome>>,
     ) -> Result<(), String>;
 
+    /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
+    fn authenticator(&self) -> Option<&'static str>;
+
     fn route(&self, router: axum::Router) -> axum::Router;
 }
 
@@ -69,6 +80,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
         extension,
         config: None,
+        authenticates: false,
     })
 }
 
@@ -76,6 +88,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
 struct Plug<T: Extension> {
     extension: T,
     config: Option<T::Config>,
+    authenticates: bool,
 }
 
 impl<T: Extension> Plugged for Plug<T> {
@@ -100,7 +113,13 @@ impl<T: Extension> Plugged for Plug<T> {
             global,
             live,
             reloads,
-        })
+        })?;
+        self.authenticates = self.extension.authenticates();
+        Ok(())
+    }
+
+    fn authenticator(&self) -> Option<&'static str> {
+        self.authenticates.then(std::any::type_name::<T>)
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {

@@ -1,9 +1,7 @@
 //! Checks the source crates' tests share.
 
-use dbmcp_mcp::{Features, ToolManager};
+use dbmcp_mcp::{ExplainTool, Features, ObjectsTool, ReadTool, ToolDescription, ToolManager, WriteTool};
 use dbmcp_source::{Mode, Timeout};
-
-use crate::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
 
 /// Every combination of the mode switches.
 pub fn modes() -> impl Iterator<Item = Mode> {

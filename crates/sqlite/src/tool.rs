@@ -1,8 +1,6 @@
-//! This source's side of the shared tools in [`dbmcp_backend::tools`]: their
-//! descriptions and one `invoke` per request type.
+//! This source's side of the shared tools in [`dbmcp_mcp::tool`].
 
-use dbmcp_backend::tools::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, WriteTool};
-use dbmcp_mcp::ToolExecution;
+use dbmcp_mcp::{ExplainTool, ObjectsTool, ReadTool, ToolDescription, ToolExecution, WriteTool};
 use dbmcp_source::Mode;
 use dbmcp_source::types::{ReadRequest, WriteRequest};
 use sailfish::TemplateSimple;
