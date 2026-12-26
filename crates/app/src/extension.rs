@@ -9,7 +9,7 @@ use dbmcp_types::Config;
 use tokio::sync::watch;
 
 use crate::check::Drafts;
-use crate::guard::Guard;
+use crate::contributions::Contributor;
 use crate::hub::Hub;
 use crate::outcome::ReloadOutcome;
 use crate::storage::BoxFuture;
@@ -186,13 +186,14 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
+    /// Runs [`Extension::init`]; the [`Contributor`] reads what the extension gives.
     fn init<'a>(
         &'a mut self,
         live: watch::Receiver<Arc<Config>>,
         reloads: watch::Receiver<Option<ReloadOutcome>>,
         drafts: Drafts,
         hub: &'a mut Hub,
-    ) -> BoxFuture<'a, Result<(), String>>;
+    ) -> BoxFuture<'a, Result<Contributor, String>>;
 
     fn name(&self) -> &'static str;
 
@@ -202,35 +203,20 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         sections: &'a Sections,
         global: Arc<Config>,
     ) -> BoxFuture<'a, Result<Reconfigure, String>>;
-
-    /// The extension's type name if it authenticates HTTP requests; `None` before `init`.
-    fn authenticator(&self) -> Option<&'static str>;
-
-    /// The extension's guard; `None` before `init`.
-    fn guard(&self) -> Option<Guard>;
-
-    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)>;
-
-    fn route(&self, router: axum::Router) -> axum::Router;
-
-    fn open(&self, router: axum::Router) -> axum::Router;
 }
 
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
-        extension,
+        extension: Arc::new(extension),
         config: None,
-        authenticates: false,
-        guard: None,
     })
 }
 
 #[derive(Debug)]
 struct Plug<T: Extension> {
-    extension: T,
+    /// Shared with its [`Contributor`] once `init` ends.
+    extension: Arc<T>,
     config: Option<T::Config>,
-    authenticates: bool,
-    guard: Option<Guard>,
 }
 
 impl<T: Extension> Plugged for Plug<T> {
@@ -253,7 +239,7 @@ impl<T: Extension> Plugged for Plug<T> {
         reloads: watch::Receiver<Option<ReloadOutcome>>,
         drafts: Drafts,
         hub: &'a mut Hub,
-    ) -> BoxFuture<'a, Result<(), String>> {
+    ) -> BoxFuture<'a, Result<Contributor, String>> {
         let config = self.config.take().expect("check runs before init");
         let global = Arc::clone(&live.borrow());
         let init = ExtensionInit {
@@ -265,13 +251,9 @@ impl<T: Extension> Plugged for Plug<T> {
         };
         hub.enter(std::any::type_name::<T>());
         Box::pin(async move {
-            self.extension.init(init, hub).await?;
-            self.authenticates = self.extension.authenticates();
-            self.guard = self.extension.guard().map(|guard| Guard {
-                extension: std::any::type_name::<T>(),
-                guard,
-            });
-            Ok(())
+            let extension = Arc::get_mut(&mut self.extension).expect("init runs before a contribution shares it");
+            extension.init(init, hub).await?;
+            Ok(Contributor::new(Arc::clone(&self.extension)))
         })
     }
 
@@ -285,27 +267,5 @@ impl<T: Extension> Plugged for Plug<T> {
         global: Arc<Config>,
     ) -> BoxFuture<'a, Result<Reconfigure, String>> {
         Box::pin(async move { self.extension.reconfigure(sections.take()?, global).await })
-    }
-
-    fn authenticator(&self) -> Option<&'static str> {
-        self.authenticates.then(std::any::type_name::<T>)
-    }
-
-    fn guard(&self) -> Option<Guard> {
-        self.guard.clone()
-    }
-
-    fn observer(&self) -> Option<(&'static str, Arc<dyn CallObserver>)> {
-        self.extension
-            .observer()
-            .map(|observer| (std::any::type_name::<T>(), observer))
-    }
-
-    fn route(&self, router: axum::Router) -> axum::Router {
-        self.extension.route(router)
-    }
-
-    fn open(&self, router: axum::Router) -> axum::Router {
-        self.extension.open(router)
     }
 }

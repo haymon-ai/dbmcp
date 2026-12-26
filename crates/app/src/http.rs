@@ -24,8 +24,8 @@ use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
 
+use crate::contributions::Contributions;
 use crate::error::ErrorKind;
-use crate::extension::Plugged;
 use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::probe;
 
@@ -43,11 +43,11 @@ use crate::probe;
 pub(crate) async fn serve(
     server: &Server,
     config: &http::Config,
-    extensions: &[Box<dyn Plugged>],
+    contributions: &Contributions,
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, extensions, &cancel_token);
+    let router = build_http_router(config, server, contributions, &cancel_token);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -57,7 +57,7 @@ pub(crate) async fn serve(
         .map_err(ErrorKind::Bind)?;
     info!("Listening on http://{bind_addr}/mcp");
     info!("Health probes on http://{bind_addr}/healthz and /readyz");
-    let authenticators = authenticators(extensions);
+    let authenticators = contributions.authenticators();
     if !authenticators.is_empty() {
         info!("Requests are authenticated by {}", authenticators.join(", "));
         if config.auth_token.is_some() {
@@ -91,14 +91,6 @@ pub(crate) async fn serve(
     Ok(())
 }
 
-/// The type names of the extensions that authenticate requests.
-fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
-    extensions
-        .iter()
-        .filter_map(|extension| extension.authenticator())
-        .collect()
-}
-
 /// Builds the axum router that serves MCP over Streamable HTTP.
 ///
 /// Wires the configured allowed-origins list into BOTH the rmcp
@@ -115,11 +107,11 @@ fn authenticators(extensions: &[Box<dyn Plugged>]) -> Vec<&'static str> {
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,
-    extensions: &[Box<dyn Plugged>],
+    contributions: &Contributions,
     cancel_token: &CancellationToken,
 ) -> axum::Router {
     let pinged = server.clone();
-    let mut open = probe::router(
+    let open = probe::router(
         move || -> probe::PingFuture {
             let server = pinged.clone();
             Box::pin(async move { server.ping().await })
@@ -129,18 +121,15 @@ fn build_http_router(
     let mcp_server = server.clone();
     let mut mcp = router(move || mcp_server.clone(), http_config, cancel_token);
     if let Some(token) = &http_config.auth_token
-        && authenticators(extensions).is_empty()
+        && !contributions.authenticated()
     {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             BearerAuth::new(token.expose_secret()),
             require_bearer,
         ));
     }
-    for extension in extensions {
-        mcp = extension.route(mcp);
-        open = extension.open(open);
-    }
-    if !extensions.is_empty() {
+    let (mut mcp, open) = contributions.mount(mcp, open);
+    if contributions.routed() {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             Arc::new(RebindingGuard::new(http_config)),
             require_allowed_host,
@@ -316,9 +305,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::Extension;
-    use crate::check::Drafts;
-    use crate::extension::plug;
-    use crate::hub::Hub;
+    use crate::contributions::{Contribution, contribution};
     use crate::metrics::Metrics;
 
     fn sqlite_memory_db_config() -> database::Config {
@@ -333,16 +320,16 @@ mod tests {
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
         let hosts = http::Config::default_allowed_hosts();
-        router_with(hosts, origins, None, &[], Metrics::new([])).await
+        router_with(hosts, origins, None, Vec::new(), Metrics::new([])).await
     }
 
     /// A router with the default origins and [`TEST_TOKEN`].
-    async fn router_with_token(extensions: &[Box<dyn Plugged>]) -> axum::Router {
+    async fn router_with_token(contributions: Vec<Contribution>) -> axum::Router {
         router_with(
             http::Config::default_allowed_hosts(),
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
-            extensions,
+            contributions,
             Metrics::new([]),
         )
         .await
@@ -352,7 +339,7 @@ mod tests {
         hosts: Vec<String>,
         origins: Vec<String>,
         auth_token: Option<String>,
-        extensions: &[Box<dyn Plugged>],
+        contributions: Vec<Contribution>,
         observer: impl CallObserver,
     ) -> axum::Router {
         let http_config = http::Config {
@@ -374,7 +361,7 @@ mod tests {
             crate::sources::split(crate::sources::build(&process, &[source]).await.expect("source builds"));
         let server = Server::new(Implementation::new("test", "0"), observer, mounts);
         let cancel = CancellationToken::new();
-        build_http_router(&http_config, &server, extensions, &cancel)
+        build_http_router(&http_config, &server, &contributions.into_iter().collect(), &cancel)
     }
 
     async fn send(router: axum::Router, request: Request<Body>) -> (StatusCode, String) {
@@ -558,7 +545,11 @@ mod tests {
     }
 
     async fn assert_unauthorized(request: Request<Body>) {
-        let response = router_with_token(&[]).await.oneshot(request).await.expect("oneshot");
+        let response = router_with_token(Vec::new())
+            .await
+            .oneshot(request)
+            .await
+            .expect("oneshot");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
@@ -605,7 +596,7 @@ mod tests {
                 .header(header::AUTHORIZATION, format!("{scheme} {TEST_TOKEN}"))
                 .body(Body::from(INITIALIZE))
                 .expect("build request");
-            let (status, body) = send(router_with_token(&[]).await, request).await;
+            let (status, body) = send(router_with_token(Vec::new()).await, request).await;
             assert_eq!(status, StatusCode::OK, "scheme={scheme} body={body}");
         }
     }
@@ -621,14 +612,14 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream")
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let (status, body) = send(router_with_token(&[]).await, request).await;
+        let (status, body) = send(router_with_token(Vec::new()).await, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
         assert_eq!(body, "Forbidden: Host header is not allowed");
     }
 
     #[tokio::test]
     async fn token_cors_preflight_skips_auth() {
-        let response = router_with_token(&[])
+        let response = router_with_token(Vec::new())
             .await
             .oneshot(preflight("http://localhost"))
             .await
@@ -647,7 +638,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_200_without_token() {
-        let (status, body) = send(router_with_token(&[]).await, probe("/healthz", "localhost")).await;
+        let (status, body) = send(router_with_token(Vec::new()).await, probe("/healthz", "localhost")).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
         assert_eq!(body, "ok");
     }
@@ -655,7 +646,7 @@ mod tests {
     #[tokio::test]
     async fn probes_skip_host_validation() {
         for uri in ["/healthz", "/readyz"] {
-            let (status, body) = send(router_with_token(&[]).await, probe(uri, "evil.example")).await;
+            let (status, body) = send(router_with_token(Vec::new()).await, probe(uri, "evil.example")).await;
             assert_eq!(status, StatusCode::OK, "uri={uri} body={body}");
         }
     }
@@ -673,7 +664,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_skips_the_bearer_check() {
-        let router = router_with_token(&[plug(Metadata)]).await;
+        let router = router_with_token(vec![contribution(Metadata)]).await;
 
         let (status, body) = send(router, probe("/metadata", "localhost")).await;
 
@@ -706,28 +697,11 @@ mod tests {
 
     /// The status and body of an `initialize` presenting `token` to `doorman` beside [`TEST_TOKEN`].
     async fn knock(doorman: Doorman, token: &str) -> (StatusCode, String) {
-        let mut extension = plug(doorman);
-        extension
-            .check(&dbmcp_config::Sections::default())
-            .expect("no sections");
-        let live = tokio::sync::watch::Sender::new(Arc::new(dbmcp_types::Config {
-            transport: dbmcp_types::Transport::Http,
-            sources: Vec::new(),
-            http: None,
-            telemetry: Err(dbmcp_types::telemetry::Off::Mode),
-            hotreload: false,
-        }));
-        let reloads = tokio::sync::watch::Sender::new(None);
-        let drafts = Drafts::new(dbmcp_config::LoadOptions::default(), Vec::new(), Vec::new());
-        extension
-            .init(live.subscribe(), reloads.subscribe(), drafts, &mut Hub::default())
-            .await
-            .expect("initialises");
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        send(router_with_token(&[extension]).await, request).await
+        send(router_with_token(vec![contribution(doorman)]).await, request).await
     }
 
     #[tokio::test]
@@ -751,8 +725,15 @@ mod tests {
     /// The status of `/mcp` as rmcp alone checks it, and of an extension's route.
     async fn both_checks(hosts: &[&str], origins: &[String], headers: &[(HeaderName, &[u8])]) -> [StatusCode; 2] {
         let hosts: Vec<String> = hosts.iter().map(ToString::to_string).collect();
-        let plain = router_with(hosts.clone(), origins.to_vec(), None, &[], Metrics::new([])).await;
-        let extended = router_with(hosts, origins.to_vec(), None, &[plug(Metadata)], Metrics::new([])).await;
+        let plain = router_with(hosts.clone(), origins.to_vec(), None, Vec::new(), Metrics::new([])).await;
+        let extended = router_with(
+            hosts,
+            origins.to_vec(),
+            None,
+            vec![contribution(Metadata)],
+            Metrics::new([]),
+        )
+        .await;
 
         let mut mcp = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let mut metadata = probe("/metadata", "localhost");
@@ -831,7 +812,7 @@ mod tests {
             vec!["app.example".into()],
             origins,
             None,
-            &[plug(Metadata)],
+            vec![contribution(Metadata)],
             Metrics::new([]),
         )
         .await;
@@ -862,7 +843,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_extension_route_reads_the_authority_without_a_host_header() {
-        let router = router_with_token(&[plug(Metadata)]).await;
+        let router = router_with_token(vec![contribution(Metadata)]).await;
         for (uri, expected) in [
             ("http://localhost/metadata", StatusCode::OK),
             ("http://evil.example/metadata", StatusCode::FORBIDDEN),
@@ -888,7 +869,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_open_extension_route_skips_the_host_and_bearer_checks() {
-        let router = router_with_token(&[plug(Scrape)]).await;
+        let router = router_with_token(vec![contribution(Scrape)]).await;
 
         for request in [
             probe("/metrics", "10.1.2.3:9001"),
@@ -915,7 +896,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_host_check_covers_an_extension_fallback_but_no_probe() {
-        let router = router_with_token(&[plug(Fallback)]).await;
+        let router = router_with_token(vec![contribution(Fallback)]).await;
 
         for (uri, host, expected) in [
             ("/any", "localhost", StatusCode::OK),
@@ -929,7 +910,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_host_check_runs_before_an_extension_layer() {
-        let router = router_with_token(&[plug(Tag("first"))]).await;
+        let router = router_with_token(vec![contribution(Tag("first"))]).await;
 
         let response = router.oneshot(probe("/mcp/", "evil.example")).await.expect("oneshot");
 
@@ -990,7 +971,7 @@ mod tests {
             http::Config::default_allowed_hosts(),
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
-            &[plug(SignedIn)],
+            vec![contribution(SignedIn)],
             callers.clone(),
         )
         .await;
@@ -1007,7 +988,7 @@ mod tests {
 
     #[tokio::test]
     async fn extensions_wrap_the_bearer_check_last_plugged_outermost() {
-        let router = router_with_token(&[plug(Tag("first")), plug(Tag("second"))]).await;
+        let router = router_with_token(vec![contribution(Tag("first")), contribution(Tag("second"))]).await;
 
         let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
         let response = router.clone().oneshot(request).await.expect("oneshot");

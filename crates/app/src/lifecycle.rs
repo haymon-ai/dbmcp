@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::answer::Answer;
+use crate::contributions::Contributions;
 use crate::error::{ErrorKind, Failure, SourceError};
 use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
@@ -45,9 +46,8 @@ const _: () =
 /// Serves `config`'s sources over its transport as `app`, then closes the pools.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
+pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), Failure> {
     let config = start.live.borrow().clone();
-    let extensions = Arc::clone(&start.extensions);
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
     if let Some(notice) = telemetry.notice() {
@@ -75,10 +75,11 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
-    let mut server = Server::new(info, Observers::new(metrics.clone(), &extensions), mounts);
-    for guard in extensions.iter().filter_map(|extension| extension.guard()) {
-        server = server.guard(guard.extension, guard);
-    }
+    let mut server = contributions.guard(Server::new(
+        info,
+        Observers::new(metrics.clone(), &contributions),
+        mounts,
+    ));
     if watching {
         server = server.enable_tool_list_changed();
     }
@@ -111,7 +112,7 @@ pub(crate) async fn serve(app: &App, start: Start) -> Result<(), Failure> {
                 .http
                 .as_ref()
                 .expect("http config is built when transport is http");
-            http::serve(&server.clone().stateless(), http_config, &extensions, signal).await
+            http::serve(&server.clone().stateless(), http_config, &contributions, signal).await
         }
     };
 
@@ -184,6 +185,7 @@ mod tests {
     use dbmcp_sql::ErrorKind;
 
     use crate::ReloadOutcome;
+    use crate::contributions::Contributions;
     use crate::storage::{BoxFuture, Storage};
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
@@ -241,11 +243,14 @@ mod tests {
         let app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid");
-        tokio::time::timeout(Duration::from_secs(5), super::serve(&app, http_start(sources, storage)))
-            .await
-            .expect("fails before serving")
-            .expect_err("the start fails")
-            .error
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::serve(&app, http_start(sources, storage), Contributions::default()),
+        )
+        .await
+        .expect("fails before serving")
+        .expect_err("the start fails")
+        .error
     }
 
     /// A start serving `sources` over HTTP on a free port, hot reloading from `storage` when set.
@@ -309,10 +314,13 @@ mod tests {
 
         let app = crate::App::new("dbmcp", "0.0.0");
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(Panicking)));
-        let ended = tokio::time::timeout(Duration::from_secs(5), super::serve(&app, start))
-            .await
-            .expect("serving ends once the hot reload task died")
-            .expect_err("serving fails");
+        let ended = tokio::time::timeout(
+            Duration::from_secs(5),
+            super::serve(&app, start, Contributions::default()),
+        )
+        .await
+        .expect("serving ends once the hot reload task died")
+        .expect_err("serving fails");
 
         assert!(matches!(ended.error, ErrorKind::Reload), "{:?}", ended.error);
     }
@@ -340,7 +348,9 @@ mod tests {
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
-        let serving = tokio::spawn(async move { super::serve(&crate::App::new("dbmcp", "0.0.0"), start).await });
+        let serving = tokio::spawn(async move {
+            super::serve(&crate::App::new("dbmcp", "0.0.0"), start, Contributions::default()).await
+        });
 
         for _ in 0..50 {
             if !settled.lock().expect("settled lock").is_empty() {
