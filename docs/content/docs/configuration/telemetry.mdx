@@ -64,7 +64,7 @@ Every instrument has delta temporality: each export carries what changed since t
 | `network.transport` | `pipe` (stdio transport) or `tcp` (HTTP transport) |
 | `dbmcp.config.key` | The setting this start samples, as listed under **Config sample** below |
 | `dbmcp.config.state` | That setting's effective state, as listed under **Config sample** below |
-| `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as the stdio server task crashing) |
+| `dbmcp.exit.reason` | `stopped` (a shutdown signal, or the client ended the session), `ssh` (the SSH tunnel failed to start), `privacy` (redaction or its NER model failed to load), `bind` (the HTTP listener could not bind), `transport` (the MCP handshake or transport setup failed, for example a client that closed stdin before the handshake), or `other` (any other failure, such as a crash of the transport task or of a lifecycle step) |
 | `dbmcp.policy.gate` | The column-rule check that refused the statement, as listed under **Refusals** below |
 | `dbmcp.tool.output.truncated` | `true` when `database.max_cell_chars` or `database.max_response_chars` cut a value or dropped rows from the result, else `false` |
 | `mcp.protocol.version` | The MCP protocol revision the first successful tool call used, for example `2025-11-25` or `2026-07-28`, when it is one the release supports. Absent when no version is known: HTTP clients older than `2025-06-18` send none. |
