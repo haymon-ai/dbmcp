@@ -16,6 +16,7 @@ use tracing::warn;
 
 use crate::answer::{self, Answer};
 use crate::check::{self, CheckError, Drafts};
+use crate::contributions::{Contributions, Contributor};
 use crate::error::{ErrorKind, Failure};
 use crate::extension::{self, Checker, Extension, Plugged};
 use crate::hub::Hub;
@@ -217,13 +218,13 @@ impl App {
     }
 
     async fn start(mut self, options: LoadOptions) -> Result<(), Failure> {
-        let start = self.prepare(options).await?;
-        lifecycle::serve(&self, start).await
+        let (start, contributions) = self.prepare(options).await?;
+        lifecycle::serve(&self, start, contributions).await
     }
 
     /// Loads the storage and the config, starts tracing, then checks and
-    /// initialises the extensions.
-    async fn prepare(&mut self, mut options: LoadOptions) -> Result<Start, ErrorKind> {
+    /// initialises the extensions, and reads what they contribute.
+    async fn prepare(&mut self, mut options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
@@ -264,12 +265,15 @@ impl App {
         let documents = std::mem::take(&mut options.documents);
         let drafts = Drafts::new(options, schemas, self.checkers());
         let mut hub = Hub::default();
+        let mut contributors = Vec::with_capacity(self.extensions.len());
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
             let ended = extension
                 .init(live.subscribe(), reloads.subscribe(), drafts.clone(), &mut hub)
                 .await;
-            let Err(reason) = ended else { continue };
+            let Err(reason) = ended.map(|contributor| contributors.push(contributor)) else {
+                continue;
+            };
             let mut problems = vec![reason];
             if let Some(missed) = hub.missed(&problems[0]) {
                 // Only running an extension tells what it provides, so run the
@@ -297,10 +301,8 @@ impl App {
             }
             return Err(refused("extension", problems));
         }
-        let authenticated = self
-            .extensions
-            .iter()
-            .any(|extension| extension.authenticator().is_some());
+        let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
+        let authenticated = contributions.authenticated();
         // A reload checks with this answer, so it refuses what a restart would.
         drafts.authenticated(authenticated);
         if let Some(error) = loaded.unauthenticated
@@ -308,21 +310,22 @@ impl App {
         {
             return Err(error.into());
         }
-        if self.guard_required && self.extensions.iter().all(|extension| extension.guard().is_none()) {
+        if self.guard_required && !contributions.guarded() {
             let problem = "this build requires a call guard, which no extension provides with this config";
             return Err(refused("extension", vec![problem.to_owned()]));
         }
-        Ok(Start {
+        let start = Start {
             drafts,
             documents,
             live,
             reloads,
             log_level: loaded.log_level,
             sections,
-            extensions: std::mem::take(&mut self.extensions).into(),
+            extensions: std::mem::take(&mut self.extensions),
             watched,
             storage: self.storage.take(),
-        })
+        };
+        Ok((start, contributions))
     }
 }
 
@@ -476,6 +479,7 @@ mod tests {
             .build()
             .expect("runtime builds")
             .block_on(app.prepare(options))
+            .map(|(start, _)| start)
     }
 
     fn app() -> App {
@@ -920,7 +924,7 @@ mod tests {
             let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
 
             let checked = runtime().block_on(async {
-                let start = app.prepare(options).await.expect("prepares");
+                let (start, _) = app.prepare(options).await.expect("prepares");
                 start.drafts.check(vec![draft]).await
             });
 

@@ -7,7 +7,7 @@ use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Decision, Refusal};
 use futures_util::FutureExt;
 use tracing::warn;
 
-use crate::extension::Plugged;
+use crate::contributions::Contributions;
 use crate::metrics::Metrics;
 
 /// Tells the app's [`Metrics`], then each extension's observer in plug-in
@@ -15,10 +15,9 @@ use crate::metrics::Metrics;
 pub(crate) struct Observers(Box<[(&'static str, Arc<dyn CallObserver>)]>);
 
 impl Observers {
-    pub(crate) fn new(metrics: Metrics, extensions: &[Box<dyn Plugged>]) -> Self {
+    pub(crate) fn new(metrics: Metrics, contributions: &Contributions) -> Self {
         let metrics: (&'static str, Arc<dyn CallObserver>) = ("metrics", Arc::new(metrics));
-        let plugged = extensions.iter().filter_map(|extension| extension.observer());
-        Self(std::iter::once(metrics).chain(plugged).collect())
+        Self(std::iter::once(metrics).chain(contributions.observers()).collect())
     }
 
     /// Runs `notify` on each observer in turn; a panic skips that observer only.
@@ -79,7 +78,7 @@ mod tests {
 
     use super::Observers;
     use crate::Extension;
-    use crate::extension::plug;
+    use crate::contributions::{Contributions, contribution};
     use crate::metrics::Metrics;
 
     type Seen = Arc<Mutex<Vec<&'static str>>>;
@@ -160,11 +159,11 @@ mod tests {
 
     async fn before(gates: &[(&'static str, Act)]) -> (Result<(), Refusal>, Vec<&'static str>) {
         let seen = Seen::default();
-        let plugged: Vec<_> = gates
+        let contributions: Contributions = gates
             .iter()
-            .map(|&(name, act)| plug(Gate(name, act, Arc::clone(&seen))))
+            .map(|&(name, act)| contribution(Gate(name, act, Arc::clone(&seen))))
             .collect();
-        let observers = Observers::new(Metrics::new([]), &plugged);
+        let observers = Observers::new(Metrics::new([]), &contributions);
         let caller = axum::http::Extensions::new();
 
         let passed = observers.before(&Call::new("default", "read", &caller)).await;
@@ -199,11 +198,13 @@ mod tests {
         let observers = Observers::new(
             Metrics::new([]),
             &[
-                plug(Observing(Some("first"), Arc::clone(&seen))),
-                plug(Silent),
-                plug(Observing(None, Arc::clone(&seen))),
-                plug(Observing(Some("last"), Arc::clone(&seen))),
-            ],
+                contribution(Observing(Some("first"), Arc::clone(&seen))),
+                contribution(Silent),
+                contribution(Observing(None, Arc::clone(&seen))),
+                contribution(Observing(Some("last"), Arc::clone(&seen))),
+            ]
+            .into_iter()
+            .collect(),
         );
 
         observers.on_initialized();
