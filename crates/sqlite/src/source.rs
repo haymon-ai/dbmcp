@@ -1,7 +1,4 @@
 //! `SQLite` source: composes a [`SqliteConnection`] with privacy and mode.
-//!
-//! Pools live in [`SqliteConnection`], tool logic in [`operations`](crate::operations),
-//! MCP wiring in [`mcp`](crate::mcp).
 
 use std::sync::Arc;
 
@@ -16,9 +13,6 @@ use crate::ToolError;
 use crate::connection::SqliteConnection;
 
 /// `SQLite` file-based source.
-///
-/// Composes one `SqliteConnection` (which owns the pool and
-/// the pool initialization logic) with the privacy and mode it serves.
 #[derive(Clone)]
 pub struct SqliteSource {
     pub(crate) config: database::Config,
@@ -40,8 +34,7 @@ impl std::fmt::Debug for SqliteSource {
 impl SqliteSource {
     /// Creates a new `SQLite` source.
     ///
-    /// Constructs the `SqliteConnection` (which builds the
-    /// lazy pool). No file I/O happens here.
+    /// No file I/O happens here.
     #[must_use]
     pub fn new(database: &database::Config, privacy: Privacy, mode: Mode, check: Arc<Check>) -> Self {
         Self {
@@ -56,16 +49,6 @@ impl SqliteSource {
     ///
     /// With column rules this is [`enforce`](Self::enforce); without them
     /// the window holds rows as JSON objects. A read reports no write counts.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SqlError::ReadonlyViolation`] for a write in read-only
-    /// mode, the [`SqlError`] of a failed statement, [`RedactionError`]
-    /// when redaction fails, or the errors of [`enforce`](Self::enforce).
-    ///
-    /// [`SqlError`]: dbmcp_sql::SqlError
-    /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
-    /// [`RedactionError`]: dbmcp_policy::RedactionError
     pub(crate) async fn execute(
         &self,
         sql: &str,

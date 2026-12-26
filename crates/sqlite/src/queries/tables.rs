@@ -6,21 +6,8 @@ use serde_json::Value;
 
 use crate::connection::SqliteConnection;
 
-/// Brief-mode SQL: `pragma_table_list` scan with optional `LIKE` filter.
-///
-/// `pragma_table_list` distinguishes ordinary tables (`type = 'table'`),
-/// virtual tables (`type = 'virtual'`), views (`type = 'view'`), and the
-/// automatically-generated shadow tables that back FTS5 / R-Tree / etc.
-/// (`type = 'shadow'`). Restricting to `('table', 'virtual')` hides shadow
-/// tables from users while still surfacing user-declared virtual tables.
-///
-/// `SQLite`'s `LIKE` operator is case-insensitive for ASCII by default and
-/// `dbmcp` does not toggle the `case_sensitive_like` PRAGMA, so a bare
-/// `LIKE` already matches case-insensitively (a `COLLATE NOCASE` on the
-/// RHS pattern would be a no-op — `LIKE` does not honor right-hand-side
-/// collation; see <https://www.sqlite.org/lang_expr.html>). User-facing
-/// wildcards (`%`, `_`) in `?1` flow straight into LIKE semantics — this
-/// matches the `PostgreSQL` contract established in commit `dbe917f`.
+/// `type IN ('table', 'virtual')` hides the shadow tables that back FTS5,
+/// R-Tree, and other virtual tables, but keeps the virtual tables themselves.
 const NAMES: &str = r"
     SELECT tl.name
     FROM pragma_table_list tl
@@ -31,11 +18,6 @@ const NAMES: &str = r"
     ORDER BY tl.name
     LIMIT ?2 OFFSET ?3";
 
-/// Lists one `page` of table names, filtered by `pattern` when given.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn names(
     connection: &SqliteConnection,
     page: Page,
@@ -49,11 +31,7 @@ pub(crate) async fn names(
         .await
 }
 
-/// Detailed-mode SQL: single CTE joining `sqlite_master` with `pragma_*`
-/// table-valued functions and aggregating each table's columns, constraints,
-/// indexes, and triggers into JSON via `json_object` / `json_group_array`.
-/// Every aggregate carries its own `ORDER BY` (`SQLite` 3.44+): columns by
-/// position, constraints, indexes, and triggers by name. Every scalar
+/// Every aggregate carries its own `ORDER BY`, which needs `SQLite` 3.44+. Every scalar
 /// subquery feeding `json_object` is wrapped in `json(...)`: `SQLite` 3.54.1
 /// drops the JSON subtype across a subquery, which would embed the array as
 /// a string.
@@ -61,14 +39,10 @@ pub(crate) async fn names(
 /// `LIMIT`/`OFFSET` are pushed into `table_info` so every downstream CTE scans
 /// at most `page_size + 1` tables, never the full schema.
 ///
-/// `SQLite`-specific carve-outs (intentionally silent to clients per FR-012):
-/// CHECK constraints are not exposed by `SQLite`'s catalog, so `constraints[]`
-/// only emits PRIMARY KEY / FOREIGN KEY / UNIQUE entries. `owner`, `comment`,
-/// and column-level `comment` are always `NULL`. `method` is always `btree`,
-/// trigger `enabled` is always `true`, and `indexes[].definition` is either
-/// the raw `sqlite_master.sql` or, for auto-generated indexes with no user
-/// SQL, a synthesised `CREATE [UNIQUE] INDEX …` string so the field is never
-/// null. Columns use 1-based `ordinalPosition` (`cid + 1`) for cross-backend
+/// `SQLite`'s catalog does not expose `CHECK` constraints, so `constraints`
+/// leaves them out, on purpose without telling the client. Auto-generated
+/// indexes have no SQL in `sqlite_master`, so their `definition` is
+/// synthesised and never null. Columns use 1-based `ordinalPosition` (`cid + 1`) for cross-backend
 /// parity with `PostgreSQL`'s `pg_attribute.attnum`.
 const DETAILS: &str = r#"
     WITH table_info AS (
@@ -215,11 +189,6 @@ const DETAILS: &str = r#"
     FROM table_info ti
     ORDER BY ti.table_name"#;
 
-/// Lists one `page` of table names with their detail objects.
-///
-/// # Errors
-///
-/// Returns the [`SqlError`] of a failed query.
 pub(crate) async fn details(
     connection: &SqliteConnection,
     page: Page,

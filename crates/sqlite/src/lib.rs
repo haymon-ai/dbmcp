@@ -1,7 +1,4 @@
-//! `SQLite` source crate.
-//!
-//! Provides [`SqliteSource`] for database operations, served as an MCP
-//! [`Server`](dbmcp_mcp::Server).
+//! `SQLite` source crate: [`SqliteSource`], served as an MCP [`Server`](dbmcp_mcp::Server).
 
 mod connection;
 mod mcp;

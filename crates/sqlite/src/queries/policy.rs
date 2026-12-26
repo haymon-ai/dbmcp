@@ -9,17 +9,12 @@ use dbmcp_sql::sanitize::quote_ident;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, SqlStr, Transaction};
 
-/// Starts a read transaction.
 const BEGIN_READ: &str = "BEGIN";
 
 /// Starts a write transaction, taking the write lock before anything runs.
 const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
 
-/// Starts the transaction a planned statement runs in under `access`; a write takes the write lock.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed `BEGIN`.
+/// Starts the transaction a planned statement runs in under `access`.
 pub(crate) async fn begin(
     conn: &mut sqlx::SqliteConnection,
     access: Access,
@@ -31,14 +26,9 @@ pub(crate) async fn begin(
     sqlx::Connection::begin_with(conn, SqlStr::from_static(begin)).await
 }
 
-/// Lists every schema name, `main` first, in attach order.
 const SCHEMAS: &str = "SELECT name FROM pragma_database_list ORDER BY seq";
 
-/// Lists every schema name in search order.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
+/// Lists every schema name, `main` first, in attach order.
 pub(crate) async fn schemas(conn: &mut sqlx::SqliteConnection) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(SCHEMAS).fetch_all(conn).await
 }
@@ -55,10 +45,6 @@ const LOOKUP: &str = "SELECT t.schema, t.name, t.type \
      ORDER BY t.schema <> 'temp', d.seq";
 
 /// Lists `(schema, name, type)` of each relation named `tables`, in name-resolution order.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn lookup(
     conn: &mut sqlx::SqliteConnection,
     tables: &[&str],
@@ -82,10 +68,6 @@ const COLUMNS: &str = "SELECT j.key, x.name, x.hidden, \
 pub(crate) type Column = (i64, String, i64, bool);
 
 /// Lists the columns of each `(schema, name)` pair; [`Column`]'s first field indexes `pairs`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn columns(
     conn: &mut sqlx::SqliteConnection,
     pairs: &[(&str, &str)],
@@ -98,7 +80,7 @@ pub(crate) async fn columns(
     sqlx::query_as(COLUMNS).bind(pairs).fetch_all(conn).await
 }
 
-/// Lists the tables of `?1` that a trigger names, the `temp` schema's triggers included.
+/// Lists the tables of `{schema}` that a trigger names, the `temp` schema's triggers included.
 ///
 /// `{schema}` is the quoted schema. A temporary trigger may fire on a table
 /// of any schema; it is matched by table name alone (fail closed).
@@ -106,10 +88,6 @@ const TRIGGERED: &str = "SELECT tbl_name FROM {schema}.sqlite_schema WHERE type 
      UNION SELECT tbl_name FROM temp.sqlite_schema WHERE type = 'trigger'";
 
 /// Lists the table names, as stored, that a trigger in `schema` or `temp` names.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn triggered(conn: &mut sqlx::SqliteConnection, schema: &str) -> Result<Vec<String>, sqlx::Error> {
     let sql = TRIGGERED.replace("{schema}", &quote_ident(schema, Dialect::Sqlite));
     sqlx::query_scalar(AssertSqlSafe(sql)).fetch_all(conn).await
@@ -146,10 +124,6 @@ const CASCADES: &str = "WITH RECURSIVE \
 pub(crate) type Edge = (String, String, String, String, String, bool);
 
 /// Walks the referential-action edges below `table` of `schema`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn cascades(
     conn: &mut sqlx::SqliteConnection,
     schema: &str,
@@ -158,14 +132,9 @@ pub(crate) async fn cascades(
     sqlx::query_as(CASCADES).bind(schema).bind(table).fetch_all(conn).await
 }
 
-/// Reads the `CREATE VIEW` text of view `?1`; `{schema}` is the quoted schema.
 const VIEW_BODY: &str = "SELECT sql FROM {schema}.sqlite_schema WHERE type = 'view' AND name = ?1";
 
 /// Reads the `CREATE VIEW` statement of `view` in `schema`; `None` when missing or `NULL`.
-///
-/// # Errors
-///
-/// Returns the [`sqlx::Error`] of a failed query.
 pub(crate) async fn view_body(
     conn: &mut sqlx::SqliteConnection,
     schema: &str,

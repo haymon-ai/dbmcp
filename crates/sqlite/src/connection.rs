@@ -1,6 +1,5 @@
-//! `SQLite` connection: pool ownership, initialization, and [`Connection`] impl.
+//! `SQLite` connection: its single pool, pool initialization, and [`Connection`] impl.
 //!
-//! Owns the single lazy [`SqlitePool`] used by [`SqliteSource`](crate::SqliteSource).
 //! `SQLite` is a single-file, single-writer backend; the pool is fixed
 //! at one connection. In read-only mode the file is opened with
 //! `SQLITE_OPEN_READONLY`, so `SQLite` itself rejects every write.
@@ -27,7 +26,6 @@ use crate::queries;
 /// Virtual machine instructions `SQLite` runs between deadline checks.
 const PROGRESS_OPS: i32 = 1000;
 
-/// Owns the lazy `SQLite` pool and the logic that builds it.
 #[derive(Clone)]
 pub(crate) struct SqliteConnection {
     config: database::Config,
@@ -41,7 +39,6 @@ impl std::fmt::Debug for SqliteConnection {
 }
 
 impl SqliteConnection {
-    /// Builds the connection and its lazy pool.
     pub(crate) fn new(config: &database::Config, check: Arc<Check>) -> Self {
         info!("SQLite lazy connection pool created");
 
@@ -51,9 +48,7 @@ impl SqliteConnection {
         }
     }
 
-    /// Closes the single pool, awaiting a clean shutdown.
-    ///
-    /// Idempotent — `SqlitePool::close` is safe to call more than once.
+    /// Closes the pool and waits for it; safe to call more than once.
     pub(crate) async fn shutdown(&self) {
         self.pool.close().await;
     }
@@ -155,10 +150,7 @@ impl Connection for SqliteConnection {
 }
 /// Creates a lazy `SQLite` pool from a [`database::Config`].
 ///
-/// Forces `max_connections` to 1 — `SQLite` is a single-writer backend.
-/// Opens the file read-only when `config.readonly` is set, backing the
-/// statement filter at the database: `SQLite` has no read-only transactions.
-/// Otherwise switches `query_only` off on every acquire, undoing
+/// In read-write mode it switches `query_only` off on every acquire, undoing
 /// [`fetch_readonly`](Connection::fetch_readonly). Also warns once when
 /// the library is outside Supported; that check never fails the connection.
 fn create_lazy_pool(config: &database::Config, check: Arc<Check>) -> SqlitePool {
@@ -405,7 +397,6 @@ mod tests {
         assert!(error.to_string().contains("readonly"), "unexpected error: {error}");
     }
 
-    /// Counts an endless recursive CTE, asserting `SQLite` stops it at the 1 s timeout.
     async fn assert_endless_times_out(connection: &SqliteConnection) {
         let result = tokio::time::timeout(
             Duration::from_secs(10),
@@ -453,8 +444,6 @@ mod tests {
         connection.shutdown().await;
     }
 
-    /// Opens a writable in-memory database holding table `t`.
-    ///
     /// The pool's single connection keeps the change count and rowid
     /// between statements, as in production.
     async fn memory_with_table() -> SqliteConnection {
