@@ -30,14 +30,15 @@ use crate::probe;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
-/// Requests share `server`'s connection pools. Once `signal` resolves it
-/// stops accepting, cancels running tool calls, and returns once open
-/// connections close or [`DRAIN_TIMEOUT`] later; connections still open
-/// then die with the runtime.
+/// Requests share `server`'s connection pools. `listening` runs once the port
+/// is bound. Once `signal` resolves it stops accepting, cancels running tool
+/// calls, and returns once open connections close or [`DRAIN_TIMEOUT`] later;
+/// connections still open then die with the runtime.
 pub(crate) async fn serve(
     server: &Server,
     config: &http::Config,
     contributions: &Contributions,
+    listening: impl FnOnce(),
     signal: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
@@ -49,6 +50,7 @@ pub(crate) async fn serve(
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .map_err(ErrorKind::Bind)?;
+    listening();
     info!("Listening on http://{bind_addr}/mcp");
     info!("Health probes on http://{bind_addr}/healthz and /readyz");
     let authenticators = contributions.authenticators();
@@ -343,6 +345,12 @@ mod tests {
             auth_token: auth_token.map(SecretString::from),
             allow_unauthenticated: false,
         };
+        let server = server(observer).await;
+        let cancel = CancellationToken::new();
+        build_http_router(&http_config, &server, &contributions.into_iter().collect(), &cancel)
+    }
+
+    async fn server(observer: impl CallObserver) -> Server {
         let source = Source {
             id: Source::DEFAULT_ID.to_owned(),
             database: sqlite_memory_db_config(),
@@ -352,9 +360,34 @@ mod tests {
         let process = Process::new([]).expect("process builds");
         let (mounts, _, _) =
             crate::sources::split(crate::sources::build(&process, &[source]).await.expect("source builds"));
-        let server = Server::new(Implementation::new("test", "0"), observer, mounts);
-        let cancel = CancellationToken::new();
-        build_http_router(&http_config, &server, &contributions.into_iter().collect(), &cancel)
+        Server::new(Implementation::new("test", "0"), observer, mounts)
+    }
+
+    #[tokio::test]
+    async fn a_failed_bind_never_reports_listening() {
+        let taken = std::net::TcpListener::bind((http::Config::DEFAULT_HOST, 0)).expect("binds");
+        let http_config = http::Config {
+            host: http::Config::DEFAULT_HOST.into(),
+            port: taken.local_addr().expect("bound").port(),
+            allowed_origins: http::Config::default_allowed_origins(),
+            allowed_hosts: http::Config::default_allowed_hosts(),
+            auth_token: None,
+            allow_unauthenticated: true,
+        };
+        let server = server(Metrics::new([])).await;
+        let mut listening = false;
+
+        let ended = serve(
+            &server,
+            &http_config,
+            &Contributions::default(),
+            || listening = true,
+            std::future::pending(),
+        )
+        .await;
+
+        assert!(matches!(ended, Err(ErrorKind::Bind(_))), "{ended:?}");
+        assert!(!listening);
     }
 
     async fn send(router: axum::Router, request: Request<Body>) -> (StatusCode, String) {
