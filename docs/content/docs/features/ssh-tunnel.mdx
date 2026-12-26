@@ -49,6 +49,7 @@ description: Reach MySQL, MariaDB, or PostgreSQL through an SSH bastion
 - If the session drops, the next database connection reconnects it. Concurrent connections share one reconnect attempt.
 - After a failed connect, database connections fail at once for **1 second**, doubling per failure up to **30 seconds**; a successful connect resets it.
 - Keepalives are sent every `ssh.keepalive_interval` seconds; when keepalives go unanswered for about four intervals (~2 minutes at the default 30 s) the session is treated as dead. `0` disables keepalives (a silently dropped connection is then only noticed when the operating system gives up on it).
+- Key exchange prefers post-quantum and Curve25519 algorithms and falls back to NIST-curve ECDH and `diffie-hellman-group16-sha512`. SHA-1 key exchanges are not offered.
 - With [multiple sources](/features/multiple-sources), each source with `ssh.host` gets its own tunnel and SSH session; root `ssh` settings fill every source that leaves them unset. A set `ssh.local_port` must differ between sources.
 
 ## Authentication
@@ -99,6 +100,8 @@ SSH host key for bastion.example.com (SHA256:…) is not in /home/me/.ssh/known_
 Compare the fingerprint with one obtained out-of-band (e.g. from the server's console via `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before running the suggested command.
 
 **Host key does not match** — `… does not match <file>:<line>; the server may be impersonated`. If the server was legitimately re-keyed, remove the old entry with `ssh-keygen -R <host>` (or `ssh-keygen -R '[host]:port'`) and add the new one.
+
+**`No common Kex algorithm`** — the SSH server shares no key exchange with the tunnel. The error names both sides' lists; enable one of ours in the server's `KexAlgorithms`.
 
 **Unsupported or legacy key encryption** — `SSH key <path> uses an unsupported encryption format; re-encrypt it with ssh-keygen -p -f <path>`. This covers legacy PEM keys encrypted with AES-256 or 3DES, encrypted SEC1 EC keys, and PKCS#8 PBES1. `ssh-keygen -p` rewrites the key in the OpenSSH format. An encrypted key without `DBMCP_SSH_KEY_PASSPHRASE` fails with `SSH key <path> is encrypted; set DBMCP_SSH_KEY_PASSPHRASE`.
 
