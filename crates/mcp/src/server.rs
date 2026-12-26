@@ -305,7 +305,7 @@ impl Snapshot {
         cancel: &CancellationToken,
     ) -> Result<Vec<(&Route, &Tool)>, ErrorData> {
         let asked = join_all(self.offered().map(|(route, name, tool)| async move {
-            let call = caller.call(&route.id, name);
+            let call = caller.call(None, &route.id, name);
             let decided = tokio::time::timeout(LIST_TIMEOUT, authorize(guards, &call)).await;
             let allowed = decided.is_ok_and(|decision| decision.and_then(Decision::refusal).is_none());
             allowed.then_some((route, tool))
@@ -1586,6 +1586,75 @@ mod tests {
         let recorder = Recorder::default();
         let mounts = vec![Mount::new("default", Fixture::default())];
         (Server::new(info(), recorder.clone(), mounts), recorder)
+    }
+
+    type Seen = (&'static str, Option<crate::CallId>);
+
+    /// Guard and observer keeping the call id each hook sees.
+    #[derive(Clone, Default)]
+    struct Ids(Arc<Mutex<Vec<Seen>>>);
+
+    impl Ids {
+        fn push(&self, hook: &'static str, id: Option<crate::CallId>) {
+            self.0.lock().expect("ids lock").push((hook, id));
+        }
+
+        fn take(&self) -> Vec<Seen> {
+            std::mem::take(&mut *self.0.lock().expect("ids lock"))
+        }
+    }
+
+    impl CallGuard for Ids {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.push("check", call.id);
+            Box::pin(std::future::ready(Verdict::Allow))
+        }
+    }
+
+    impl CallObserver for Ids {
+        fn before<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Before<'a> {
+            self.push("before", call.id);
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            self.push("on_call", Some(record.id));
+        }
+    }
+
+    fn identified() -> (Server, Ids) {
+        let ids = Ids::default();
+        let mounts = vec![Mount::new("default", Fixture::default())];
+        (Server::new(info(), ids.clone(), mounts).guard("ids", ids.clone()), ids)
+    }
+
+    #[tokio::test]
+    async fn every_hook_sees_the_id_of_its_call_even_when_the_client_repeats_its_own() {
+        let (server, ids) = identified();
+        let mut seen = Vec::new();
+
+        for _ in 0..2 {
+            // Each context carries the same JSON-RPC id.
+            let (context, _running) = request();
+            server.call_tool(echo("hi"), context).await.expect("routes");
+            let hooks = ids.take();
+            let id = hooks[0].1.expect("a call has an id");
+            assert_eq!(hooks, ["check", "before", "on_call"].map(|hook| (hook, Some(id))));
+            seen.push(id);
+        }
+
+        assert_ne!(seen[0], seen[1]);
+    }
+
+    #[tokio::test]
+    async fn a_guard_asked_for_a_listing_or_the_instructions_sees_no_call_id() {
+        let (server, ids) = identified();
+
+        listed(&server, request()).await;
+        assert_eq!(ids.take(), [("check", None)]);
+
+        initialized(&server, request()).await;
+        assert_eq!(ids.take(), [("check", None)]);
     }
 
     /// Guard that panics with the caller's name.
