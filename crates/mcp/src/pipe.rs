@@ -2,7 +2,7 @@
 //!
 //! [`crate::Server`] finds the route and tool, then [`run`] awaits the
 //! [`CallGuard`]s and [`CallObserver::before`]; either may refuse the call, and
-//! then the tool does not run and its arguments are not read. The observer gets
+//! then the tool does not run and its arguments are not parsed. The observer gets
 //! exactly one [`CallRecord`], even if the call is dropped, unless code outside
 //! the tool panics.
 //!
@@ -31,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::guard::{Decision, Guards};
-use crate::observer::{Call, CallId, CallObserver, CallRecord};
+use crate::observer::{Call, CallId, CallObserver, CallRecord, Statement};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
 
@@ -71,6 +71,7 @@ pub(crate) fn run<'a>(
     tool: &'static str,
     running: BoxFuture<'a, Ran>,
     caller: Caller,
+    statement: Option<String>,
     cancel: CancellationToken,
 ) -> BoxFuture<'a, Result<CallToolResult, ErrorData>> {
     // Built outside the future, so a call dropped unpolled is reported too.
@@ -80,6 +81,7 @@ pub(crate) fn run<'a>(
         sent: false,
         tool,
         caller,
+        statement,
         started: Instant::now(),
         verdict: None,
     };
@@ -112,10 +114,14 @@ async fn admit(report: &mut Report<'_>, cancel: &CancellationToken) -> Result<()
         routed,
         tool,
         caller,
+        statement,
         verdict,
         ..
     } = report;
-    let call = caller.call(Some(*id), routed.source, tool);
+    let call = Call {
+        statement: statement.as_deref().map(Statement::new),
+        ..caller.call(Some(*id), routed.source, tool)
+    };
     let passed = AssertUnwindSafe(async {
         let decision = routed.guards.decide(&call).await;
         if let Some(refusal) = verdict.insert(decision).refusal() {
@@ -184,6 +190,7 @@ struct Report<'a> {
     sent: bool,
     tool: &'static str,
     caller: Caller,
+    statement: Option<String>,
     started: Instant,
     verdict: Option<Decision>,
 }
@@ -202,6 +209,7 @@ impl Report<'_> {
             outcome,
             client: self.caller.client.as_deref(),
             protocol: self.caller.protocol,
+            statement: self.statement.as_deref().map(Statement::new),
             gate,
             chars: output.map(|(chars, _)| chars),
             truncated: output.is_some_and(|(_, truncated)| truncated),
@@ -315,6 +323,7 @@ impl Caller {
             caller: &self.extensions,
             client: self.client.as_deref(),
             protocol: self.protocol,
+            statement: None,
         }
     }
 }
@@ -335,6 +344,8 @@ mod tests {
 
     /// A database error that quotes a value.
     const ERROR: &str = "Duplicate entry 'jane@doe.com' for key 'email'";
+
+    const SQL: &str = "INSERT INTO users VALUES ('jane@doe.com')";
 
     const REDACTED: &str = "Duplicate entry '<EMAIL_ADDRESS>' for key 'email'";
 
@@ -427,6 +438,7 @@ mod tests {
                 "rows",
                 Box::pin(async { tool() }),
                 Caller::default(),
+                Some(SQL.to_owned()),
                 self.cancel.clone(),
             )
         }
@@ -710,6 +722,7 @@ mod tests {
     struct Recorder {
         records: Arc<Mutex<Vec<Recorded>>>,
         verdicts: Arc<Mutex<Vec<Option<Decision>>>>,
+        statements: Arc<Mutex<Vec<Option<String>>>>,
     }
 
     impl Recorder {
@@ -734,6 +747,8 @@ mod tests {
                 .lock()
                 .expect("verdicts lock")
                 .push(record.verdict.clone());
+            let statement = record.statement.map(|statement| statement.as_str().to_owned());
+            self.statements.lock().expect("statements lock").push(statement);
         }
     }
 
@@ -758,6 +773,39 @@ mod tests {
                 (Outcome::Invalid, None, None, false),
                 (Outcome::ToolError, None, None, false),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_record_holds_the_statement_however_the_call_ends() {
+        let recorder = Recorder::default();
+        let hooks = Hooks::new(recorder.clone());
+        let denying = Hooks::new(recorder.clone()).guard("deny", Judge::new(Verdict::deny(Refusal::new(REFUSAL))));
+        let cancelled = Hooks::new(Gated(recorder.clone(), || Box::pin(std::future::pending())));
+        cancelled.cancel.cancel();
+
+        let _ = hooks.call(&Masking, rows).await;
+        let _ = hooks.call(&Masking, || Ran::Rejected(ERROR.into())).await;
+        let _ = hooks.call(&Masking, panics).await;
+        let _ = denying.call(&Masking, rows).await;
+        let _ = cancelled.call(&Masking, rows).await;
+        drop(hooks.call(&Masking, rows));
+
+        let outcomes: Vec<_> = recorder.records().into_iter().map(|(outcome, ..)| outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Ok,
+                Outcome::Invalid,
+                Outcome::ToolError,
+                Outcome::Refused,
+                Outcome::Cancelled,
+                Outcome::Cancelled
+            ]
+        );
+        assert_eq!(
+            *recorder.statements.lock().expect("statements lock"),
+            vec![Some(SQL.to_owned()); 6]
         );
     }
 

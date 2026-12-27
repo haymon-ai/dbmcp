@@ -15,7 +15,7 @@ use crate::pipe::PANICKED;
 /// Decides whether a routed tool call may run; see [`Server::guard`](crate::Server::guard).
 ///
 /// Asked before [`CallObserver::before`](crate::CallObserver::before) and
-/// before the arguments are read. A panic refuses the call, as does no
+/// before the arguments are parsed. A panic refuses the call, as does no
 /// decision from all guards together within 10 seconds.
 ///
 /// Also asked about every tool, concurrently, when a client lists the tools or
@@ -23,6 +23,8 @@ use crate::pipe::PANICKED;
 /// No call need follow, so record in a [`CallObserver`](crate::CallObserver).
 pub trait CallGuard: Send + Sync + 'static {
     /// Decides on `call`; a guard that cannot decide must return [`Verdict::Deny`].
+    ///
+    /// Deciding on the SQL text is no security boundary; see [`Call::statement`].
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a>;
 }
 

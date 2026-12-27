@@ -12,7 +12,7 @@ use crate::outcome::Outcome;
 /// Observes every routed tool call and client handshake of a [`Server`](crate::Server).
 pub trait CallObserver: Send + Sync + 'static {
     /// Awaited after the [guards](crate::CallGuard), before the arguments are
-    /// read; a [`Refusal`] answers the call and the tool does not run. A cancel
+    /// parsed; a [`Refusal`] answers the call and the tool does not run. A cancel
     /// ends it; a slow one delays a remount's close, as the call holds its source.
     /// Not asked when tools are listed.
     fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
@@ -68,9 +68,36 @@ impl fmt::Display for CallId {
     }
 }
 
-/// The facts of a routed tool call before it runs, with no argument.
+/// The SQL text of a tool call, as the client sent it.
 ///
-/// Value-free but for [`caller`](Self::caller), which may identify a person.
+/// It may hold values and secrets, so its `Debug` leaves the text out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Statement<'a>(&'a str);
+
+impl<'a> Statement<'a> {
+    /// Wraps `text`, as to test a guard or observer.
+    #[must_use]
+    pub const fn new(text: &'a str) -> Self {
+        Self(text)
+    }
+
+    /// The text itself; do not log it.
+    #[must_use]
+    pub const fn as_str(self) -> &'a str {
+        self.0
+    }
+}
+
+impl fmt::Debug for Statement<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Statement(..)")
+    }
+}
+
+/// The facts of a routed tool call before it runs.
+///
+/// Value-free but for [`caller`](Self::caller), which may identify a person,
+/// and [`statement`](Self::statement).
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Call<'a> {
@@ -87,10 +114,18 @@ pub struct Call<'a> {
     pub client: Option<&'a str>,
     /// The call's protocol revision, when real and in rmcp's known versions.
     pub protocol: Option<&'static str>,
+    /// The call's `query` argument, exactly as the tool gets it; unchecked.
+    ///
+    /// `None` for a tool without one, when it is missing or no string, and
+    /// when a guard is asked for a listing.
+    ///
+    /// Deciding on it is no security boundary: SQL can spell one effect in many
+    /// ways, and reach a table through a view or function it does not name.
+    pub statement: Option<Statement<'a>>,
 }
 
 impl<'a> Call<'a> {
-    /// A call with no id, client or protocol.
+    /// A call with no id, client, protocol or statement.
     #[must_use]
     pub const fn new(source: &'a str, tool: &'static str, caller: &'a http::Extensions) -> Self {
         Self {
@@ -100,6 +135,7 @@ impl<'a> Call<'a> {
             caller,
             client: None,
             protocol: None,
+            statement: None,
         }
     }
 }
@@ -111,7 +147,8 @@ impl CallObserver for () {
 /// The facts of one tool call, with no result value or error message.
 ///
 /// Value-free but for [`caller`](Self::caller), which may identify a person,
-/// and the rule name in [`verdict`](Self::verdict), which its guard chose.
+/// [`statement`](Self::statement), and the rule name in
+/// [`verdict`](Self::verdict), which its guard chose.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
@@ -130,6 +167,8 @@ pub struct CallRecord<'a> {
     pub client: Option<&'a str>,
     /// As [`Call::protocol`].
     pub protocol: Option<&'static str>,
+    /// As [`Call::statement`]; set however the call ended.
+    pub statement: Option<Statement<'a>>,
     /// The column-rule gate the tool error names; unchecked.
     pub gate: Option<&'a str>,
     /// The chars of a successful result's text, before the envelope.
@@ -138,4 +177,41 @@ pub struct CallRecord<'a> {
     pub truncated: bool,
     /// From route entry to the final result.
     pub duration: Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SQL: &str = "SELECT 'jane@doe.com'";
+
+    #[test]
+    fn debug_output_leaves_the_statement_text_out() {
+        let caller = http::Extensions::new();
+        let statement = Some(Statement::new(SQL));
+        let call = Call {
+            statement,
+            ..Call::new("sales", "read", &caller)
+        };
+        let record = CallRecord {
+            id: CallId::random(),
+            source: "sales",
+            tool: "read",
+            caller: &caller,
+            verdict: None,
+            outcome: Outcome::Ok,
+            client: None,
+            protocol: None,
+            statement,
+            gate: None,
+            chars: None,
+            truncated: false,
+            duration: Duration::ZERO,
+        };
+
+        for debug in [format!("{call:?}"), format!("{record:?}")] {
+            assert!(debug.contains("statement: Some(Statement(..))"), "{debug}");
+            assert!(!debug.contains("jane"), "{debug}");
+        }
+    }
 }
