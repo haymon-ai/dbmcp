@@ -306,16 +306,9 @@ pub(crate) async fn details(
     }
     let triggers = rows
         .iter_mut()
-        .filter_map(|(_, entry)| Some((entry["schema"].as_str()?.to_owned(), entry["triggers"].as_array_mut()?)))
-        .flat_map(|(schema, triggers)| {
-            triggers.iter_mut().filter_map(move |trigger| {
-                Some((
-                    schema.clone(),
-                    trigger["name"].as_str()?.to_owned(),
-                    &mut trigger["definition"],
-                ))
-            })
-        })
+        .filter_map(|(_, entry)| entry["triggers"].as_array_mut())
+        .flatten()
+        .filter_map(|trigger| Some((trigger["name"].as_str()?.to_owned(), &mut trigger["definition"])))
         .collect();
     triggers::add_update_columns(connection, database, triggers).await?;
     Ok(rows)

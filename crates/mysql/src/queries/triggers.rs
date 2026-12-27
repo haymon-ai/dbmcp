@@ -91,13 +91,7 @@ pub(crate) async fn details(
         .await?;
     let triggers = rows
         .iter_mut()
-        .filter_map(|(name, entry)| {
-            Some((
-                entry["schema"].as_str()?.to_owned(),
-                name.clone(),
-                &mut entry["definition"],
-            ))
-        })
+        .map(|(name, entry)| (name.clone(), &mut entry["definition"]))
         .collect();
     add_update_columns(connection, database, triggers).await?;
     Ok(rows)
@@ -110,7 +104,6 @@ const SUPPORT: &str = "SELECT 0 /*M!110800 + 1 */ /*M!120200 + 1 */, CAST(@@vers
 /// The rows of a trigger come in the order its author wrote the columns.
 const UPDATE_COLUMNS: &str = r"
     SELECT
-        CAST(TRIGGER_SCHEMA      AS CHAR),
         CAST(TRIGGER_NAME        AS CHAR),
         CAST(EVENT_OBJECT_COLUMN AS CHAR)
     FROM information_schema.TRIGGERED_UPDATE_COLUMNS
@@ -118,14 +111,14 @@ const UPDATE_COLUMNS: &str = r"
 
 const CREATE: &str = "SHOW CREATE TRIGGER";
 
-/// A listed trigger: its schema, its name, and its definition.
-pub(crate) type Trigger<'a> = (String, String, &'a mut Value);
+/// A trigger of `database`: its name and its listed definition.
+pub(crate) type Trigger<'a> = (String, &'a mut Value);
 
-/// Adds the missing `UPDATE OF` column lists to the definitions of the `triggers`.
+/// Adds the `UPDATE OF` column lists that the listed definitions lack.
 ///
 /// `MariaDB` 11.8 has such triggers, but `information_schema` lists their columns
-/// only from 12.2, so 11.8 to 12.1 read them with one `SHOW CREATE TRIGGER` per
-/// update trigger. A timeout keeps the definitions read before it.
+/// only from 12.2; 11.8 to 12.1 read each one with `SHOW CREATE TRIGGER`.
+/// A timeout keeps the definitions read before it.
 pub(crate) async fn add_update_columns(
     connection: &MysqlConnection,
     database: &str,
@@ -133,7 +126,7 @@ pub(crate) async fn add_update_columns(
 ) -> Result<(), SqlError> {
     let mut updates: Vec<_> = triggers
         .into_iter()
-        .filter(|(_, name, definition)| {
+        .filter(|(name, definition)| {
             definition
                 .as_str()
                 .and_then(|definition| split_events(name, definition))
@@ -150,10 +143,10 @@ pub(crate) async fn add_update_columns(
                 0 => {}
                 1 => {
                     let version = version_id(&version);
-                    for (schema, name, definition) in &mut updates {
+                    for (name, definition) in &mut updates {
                         let sql = format!(
                             "{CREATE} {}.{}",
-                            quote_ident(schema, Dialect::Mariadb),
+                            quote_ident(database, Dialect::Mariadb),
                             quote_ident(name, Dialect::Mariadb)
                         );
                         let row = match sqlx::raw_sql(AssertSqlSafe(sql)).fetch_one(&mut *conn).await {
@@ -173,15 +166,15 @@ pub(crate) async fn add_update_columns(
                     }
                 }
                 _ => {
-                    let rows = sqlx::query_as::<_, (String, String, String)>(UPDATE_COLUMNS)
+                    let rows = sqlx::query_as::<_, (String, String)>(UPDATE_COLUMNS)
                         .bind(database)
                         .fetch_all(&mut *conn)
                         .await?;
-                    for (schema, name, definition) in &mut updates {
+                    for (name, definition) in &mut updates {
                         let columns: Vec<_> = rows
                             .iter()
-                            .filter(|row| row.0 == *schema && row.1 == *name)
-                            .map(|row| quote_ident(&row.2, Dialect::Mariadb))
+                            .filter(|(trigger, _)| trigger == name)
+                            .map(|(_, column)| quote_ident(column, Dialect::Mariadb))
                             .collect();
                         if !columns.is_empty() {
                             add_columns(name, definition, &columns.join(", "));
@@ -213,6 +206,8 @@ fn add_columns(name: &str, definition: &mut Value, columns: &str) {
 /// The number for a version such as `11.8.10-MariaDB`, as executable comments write it: `110810`.
 fn version_id(version: &str) -> u32 {
     version
+        .strip_prefix("5.5.5-")
+        .unwrap_or(version)
         .split(|c: char| !c.is_ascii_digit())
         .take(3)
         .map(|part| part.parse().unwrap_or(0))
@@ -297,7 +292,8 @@ impl Tokens<'_> {
                 };
                 let runs = rest[..digits]
                     .parse()
-                    .map_or(true, |version: u32| version <= self.version);
+                    .ok()
+                    .is_none_or(|version: u32| version <= self.version);
                 if runs {
                     self.executable = true;
                     self.sql = &rest[digits..];
@@ -425,7 +421,7 @@ mod tests {
     #[test]
     fn version_id_reads_the_leading_numbers() {
         assert_eq!(version_id("11.8.10-MariaDB-ubu2404"), 110_810);
-        assert_eq!(version_id("12.3.4-MariaDB"), 120_304);
+        assert_eq!(version_id("5.5.5-12.3.4-MariaDB"), 120_304);
     }
 
     #[test]
