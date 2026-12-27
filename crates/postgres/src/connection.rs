@@ -155,13 +155,12 @@ fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>
         .host(&config.host)
         .port(config.port)
         .username(&config.user)
+        // Always set: sqlx would send `PGPASSWORD` for an unset password.
+        .password(config.password.as_ref().map_or("", |password| password.expose_secret()))
         .disable_statement_logging();
 
     if let Ok(address) = config.host.trim_matches(['[', ']']).parse::<IpAddr>() {
         conn_ops = conn_ops.hostaddr(address);
-    }
-    if let Some(ref password) = config.password {
-        conn_ops = conn_ops.password(password.expose_secret());
     }
     if !database.is_empty() {
         conn_ops = conn_ops.database(database);

@@ -12,6 +12,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{RoleClient, RunningService, ServiceExt as _};
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
 /// Two privacy keys of at least 32 bytes.
@@ -324,4 +325,38 @@ async fn pghostaddr_refuses_a_postgres_host_name() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("configuration validation failed:"), "{stderr}");
     assert!(stderr.contains("PGHOSTADDR"), "{stderr}");
+}
+
+#[tokio::test]
+async fn pgpassword_is_not_sent_for_an_unset_password() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("local address").port();
+    let mut command = redirected(dir.path(), "127.0.0.1", port);
+    command
+        .env("PGPASSWORD", "for-another-server")
+        .env("PGSSLMODE", "disable");
+    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
+    let client = ().serve(transport).await.expect("mcp handshake");
+
+    let password = async {
+        let (mut stream, _) = listener.accept().await.expect("a connection");
+        let length = stream.read_u32().await.expect("startup length");
+        let mut startup = vec![0; length as usize - 4];
+        stream.read_exact(&mut startup).await.expect("startup message");
+        stream
+            .write_all(b"R\0\0\0\x08\0\0\0\x03")
+            .await
+            .expect("ask for a cleartext password");
+        assert_eq!(stream.read_u8().await.expect("message type"), b'p');
+        let length = stream.read_u32().await.expect("password length");
+        let mut password = vec![0; length as usize - 4];
+        stream.read_exact(&mut password).await.expect("password");
+        password
+    };
+    tokio::select! {
+        password = password => assert_eq!(password, b"\0", "{}", String::from_utf8_lossy(&password)),
+        result = call(&client, "read", "SELECT 1") => panic!("no login: {}", text(&result)),
+    }
+    client.cancel().await.expect("shutdown");
 }
