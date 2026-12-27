@@ -34,6 +34,8 @@ pub struct Server {
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
     list_changed: bool,
     stateless: bool,
+    /// Holds a token per running tool call; closed by [`Server::finish_calls`].
+    calls: TaskTracker,
     /// Signalled when the tool list changes, or may have.
     tool_list: watch::Sender<()>,
     /// Legacy sessions' list-changed notifiers and their stop, both ended by [`Server::shutdown`].
@@ -67,6 +69,7 @@ impl Server {
             snapshot: Arc::new(RwLock::new(Arc::new(snapshot))),
             list_changed: false,
             stateless: false,
+            calls: TaskTracker::new(),
             tool_list: watch::Sender::new(()),
             notifiers: TaskTracker::new(),
             stop: CancellationToken::new(),
@@ -171,6 +174,14 @@ impl Server {
             closes.spawn(async move { source.shutdown().await });
         }
         tokio::join!(closes.join_all(), self.notifiers.wait());
+    }
+
+    /// Refuses new tool calls, then waits until the observer has seen every running one.
+    ///
+    /// Has no time limit, and cancels no call: the transport does.
+    pub async fn finish_calls(&self) {
+        self.calls.close();
+        self.calls.wait().await;
     }
 
     async fn instructions(&self, caller: &Caller, cancel: &CancellationToken) -> Result<Option<String>, ErrorData> {
@@ -403,6 +414,11 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // Taken before the check, so `finish_calls` waits for every call it does not refuse.
+        let _call = self.calls.token();
+        if self.calls.is_closed() {
+            return Err(ErrorData::internal_error("server is shutting down", None));
+        }
         // Subscribed under the read lock, so no call joins a route after a swap removed it.
         let (route, _in_flight) = {
             let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
@@ -1786,6 +1802,55 @@ mod tests {
 
         assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
         assert!(closed.load(Ordering::SeqCst), "the source closed after its call");
+    }
+
+    #[tokio::test]
+    async fn finished_calls_are_observed_and_later_ones_refused() {
+        let recorder = Recorder::default();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let gated = Fixture {
+            gate: Some(Arc::clone(&gate)),
+            ..Fixture::default()
+        };
+        let server = Server::new(info(), recorder.clone(), vec![Mount::new("default", gated)]);
+        let (context, _running) = request();
+        let blocked = std::time::Duration::from_millis(50);
+        let at_once = std::time::Duration::from_secs(5);
+
+        let call = tokio::spawn({
+            let server = server.clone();
+            async move { server.call_tool(echo("hi"), context).await }
+        });
+        tokio::time::sleep(blocked).await;
+        assert!(
+            recorder.calls.lock().expect("recorder lock").is_empty(),
+            "the call waits on its gate"
+        );
+        let _removed = server
+            .remount(vec![Slot::Mount(Mount::new("default", Fixture::default()))])
+            .expect("remounts");
+        let finish = server.finish_calls();
+        tokio::pin!(finish);
+        assert!(
+            tokio::time::timeout(blocked, &mut finish).await.is_err(),
+            "a call on a removed source is waited for too"
+        );
+        gate.notify_one();
+        tokio::time::timeout(at_once, finish)
+            .await
+            .expect("ends once the call does");
+        assert_eq!(recorder.calls.lock().expect("recorder lock").len(), 1);
+
+        let (context, _running) = request();
+        let late = server.call_tool(echo("late"), context).await;
+
+        assert!(late.is_err(), "a later call is refused");
+        assert_eq!(
+            recorder.calls.lock().expect("recorder lock").len(),
+            1,
+            "and not observed"
+        );
+        call.await.expect("no panic").expect("routes");
     }
 
     #[tokio::test]
