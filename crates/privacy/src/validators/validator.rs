@@ -90,7 +90,7 @@ impl Validator {
     #[cfg(test)]
     pub(crate) const fn can_accept(&self) -> bool {
         match self {
-            Self::Noop | Self::AwsSecret | Self::Panic => false,
+            Self::Noop | Self::AwsSecret | Self::MedicalPracticeIdDeu | Self::Panic => false,
             Self::AbaRoutingUsa
             | Self::BicCountry
             | Self::Crypto
@@ -106,7 +106,6 @@ impl Validator {
             | Self::PrivateKeyType
             | Self::SsnUsa
             | Self::VatCountryLengthEur
-            | Self::MedicalPracticeIdDeu
             | Self::HealthInsuranceDeu
             | Self::LifetimePhysicianNumberDeu
             | Self::SocialSecurityDeu

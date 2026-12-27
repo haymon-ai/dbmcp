@@ -42,13 +42,6 @@ pub enum LineageError {
         column: String,
     },
 
-    /// A table function in `FROM` that the dialect's function table lacks.
-    #[error("unknown table function `{name}`")]
-    UnknownTableFunction {
-        /// The function name as written.
-        name: String,
-    },
-
     /// A statement, clause, or expression kind that lineage does not model.
     #[error("unsupported SQL: {0}")]
     Unsupported(String),

@@ -337,8 +337,6 @@ pub enum LineageClass {
     MultiStatement,
     /// A column was missing, ambiguous, or miscounted.
     Column,
-    /// A table function missing from the dialect's table.
-    UnknownTableFunction,
     /// A construct lineage does not model.
     Unsupported,
     /// The server lexes SQL differently from the parser.
@@ -356,7 +354,6 @@ impl LineageClass {
             Self::Parse => "parse error",
             Self::MultiStatement => "multiple statements",
             Self::Column => "unresolved column",
-            Self::UnknownTableFunction => "unknown table function",
             Self::Unsupported => "unsupported SQL",
             Self::LexicalMismatch => "server SQL lexing differs from the parser",
             Self::Recursion => "nesting or circular reference",
@@ -377,7 +374,6 @@ pub(crate) fn reject_lineage(error: &LineageError) -> Rejection {
         LineageError::ColumnNotFound { .. }
         | LineageError::AmbiguousColumn { .. }
         | LineageError::ColumnCountMismatch { .. } => LineageClass::Column,
-        LineageError::UnknownTableFunction { .. } => LineageClass::UnknownTableFunction,
         LineageError::Unsupported(_) => LineageClass::Unsupported,
         LineageError::LexicalMismatch(_) => LineageClass::LexicalMismatch,
         LineageError::DepthLimit | LineageError::CircularReference { .. } => LineageClass::Recursion,
