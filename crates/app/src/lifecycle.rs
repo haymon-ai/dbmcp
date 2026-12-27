@@ -993,9 +993,11 @@ mod tests {
     /// One input per test: a state, the input, the next state and its phase.
     mod transitions {
         use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex, Weak};
         use std::time::Duration;
 
+        use dbmcp_config::Document;
         use dbmcp_mcp::{CallObserver, CallRecord, Server};
         use dbmcp_policy::Process;
         use dbmcp_ssh::TunnelHandle;
@@ -1007,6 +1009,7 @@ mod tests {
 
         use super::super::{End, Live, Served, State, Step, conditions, drive};
         use super::{http_start, no_credentials, sqlite};
+        use crate::ReloadOutcome;
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
         use crate::phase::{Phase, Status};
@@ -1409,6 +1412,81 @@ mod tests {
             assert!(ended.is_ok(), "{ended:?}");
             assert_eq!(seen.borrow().phase(), Phase::Stopped);
             assert!(!seen.borrow().reload_pending());
+        }
+
+        /// A storage that changes once to two new sources, then panics as their applied reload settles it.
+        #[derive(Debug, Default)]
+        struct Settling {
+            changed: bool,
+            applied: Arc<AtomicBool>,
+        }
+
+        impl Storage for Settling {
+            fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+                let replaced = "transport: http\nhttp:\n  port: 0\n  allow_unauthenticated: true\nprivacy:\n  mode: none\n\
+                                sources:\n  sales:\n    database:\n      backend: sqlite\n      name: ':memory:'\n  \
+                                crm:\n    database:\n      backend: sqlite\n      name: ':memory:'\n";
+                Box::pin(async move { Ok(vec![Document::new("settings", replaced)]) })
+            }
+
+            fn changed(&mut self) -> BoxFuture<'_, bool> {
+                let first = !std::mem::replace(&mut self.changed, true);
+                Box::pin(async move {
+                    if !first {
+                        std::future::pending::<()>().await;
+                    }
+                    true
+                })
+            }
+
+            fn settled(&self, outcome: &ReloadOutcome) {
+                if matches!(outcome, ReloadOutcome::Applied { .. }) {
+                    self.applied.store(true, Ordering::SeqCst);
+                    panic!("the storage broke");
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_panic_after_a_reload_swapped_drains_closes_the_old_and_new_pools_and_fails() {
+            let storage = Settling::default();
+            let applied = Arc::clone(&storage.applied);
+            let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
+            let config = start.live.borrow().clone();
+            let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
+            let (mounts, tunnels, metrics) = crate::sources::split(
+                crate::sources::build(&process, &config.sources)
+                    .await
+                    .expect("sources build"),
+            );
+            // Each owns the replaced source, so its pool outlives the swap.
+            let (before, after) = (mounts[0].ping(), mounts[0].ping());
+            let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
+            let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
+            let mut live = super::super::live(reloader, None, &CancellationToken::new());
+            let drain = live.serving.drain.clone();
+            let draining = drain.clone();
+            live.serving.transport = Some(tokio::spawn(async move {
+                draining.cancelled().await;
+                Ok(())
+            }));
+            let status = watch::Sender::new(Status::STARTING);
+            let seen = status.subscribe();
+            assert!(before.await, "the replaced source's pool is open");
+
+            let ended = tokio::time::timeout(Duration::from_secs(10), drive(&status, State::Live(live)))
+                .await
+                .expect("the loop ends once the reload panicked");
+
+            assert!(
+                applied.load(Ordering::SeqCst),
+                "the panic comes after the new sources swapped in"
+            );
+            assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
+            assert_eq!(seen.borrow().phase(), Phase::Failed);
+            assert!(drain.is_cancelled(), "the transport is told to drain");
+            assert!(!after.await, "the replaced source's pool is closed");
+            assert!(!server.ping().await, "the new sources' pools are closed");
         }
 
         #[tokio::test]
