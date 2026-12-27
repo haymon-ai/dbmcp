@@ -1,9 +1,8 @@
 //! [`run`]: the lifecycle loop, from the first load until the process ends.
 //!
 //! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
-//! [`End`]ed, and only the loop publishes the [`Status`]. A start loads,
-//! initialises the extensions, then builds the sources and the transport. A
-//! live process is in one [`Step`]: up (running, reloading or retrying, the
+//! [`End`]ed, and only the loop publishes the [`Status`]. A live process is
+//! in one [`Step`]: up (running, reloading or retrying, the
 //! [`reload::State`]), then draining, then closing. Each wait returns its own
 //! type: [`Waited`] while running or retrying, [`Raced`] while a reload runs,
 //! so a step sees only the inputs it asks for and no match needs an arm for an
@@ -85,13 +84,13 @@ pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), Error
     drive(app, State::Starting(Starting::Loading(Box::new(options)))).await
 }
 
-/// Runs the lifecycle loop from the build step, as [`run`] does once initialised.
+/// Like [`run`], from the build step.
 #[cfg(test)]
 async fn serve(app: &mut App, start: Start, contributions: Contributions) -> Result<(), ErrorKind> {
     drive(app, State::Starting(Starting::Building(Box::new(start), contributions))).await
 }
 
-/// Builds the sources and the transport; returns what serves once the transport listens.
+/// Builds the sources and the transport; `Ok` once the transport listens.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
 async fn build(app: &App, start: Start, contributions: Contributions) -> Result<Serving, Box<Failed>> {
@@ -197,10 +196,6 @@ async fn transport(
 }
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
-///
-/// # Errors
-///
-/// Why it failed, already answered once on stderr and to a waiting stdio client.
 async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
@@ -239,16 +234,13 @@ enum State {
     Ended(End),
 }
 
-/// The start steps, each run once in order; none serves yet.
+/// The start steps, run once in order.
 ///
 /// No signal handler exists before [`Building`](Self::Building) installs the
 /// stop signal, so until then a signal takes the OS default.
 enum Starting {
-    /// Loads the storage and the config, starts logging, checks the extensions' sections.
     Loading(Box<LoadOptions>),
-    /// Runs each extension's `init`.
     Initialising(Box<Initialise>),
-    /// Starts telemetry and privacy, builds every source, then starts the transport.
     Building(Box<Start>, Contributions),
 }
 
@@ -257,12 +249,11 @@ enum End {
     Failed(Box<Failed>),
 }
 
-/// A failed start or serve, answered once the loop ends.
+/// A failed start or serve, answered once the loop ends; `config` and
+/// `telemetry` are `Some` only after a failed build.
 struct Failed {
     error: ErrorKind,
-    /// `Some` once a build failed, for the answer's report; else `None`.
     config: Option<Arc<Config>>,
-    /// Closed beside the answer; `None` unless a build failed.
     telemetry: Option<Telemetry>,
 }
 
@@ -330,7 +321,6 @@ impl State {
 }
 
 impl Starting {
-    /// The step as logged; private names, never a contract.
     const fn name(&self) -> &'static str {
         match self {
             Self::Loading(_) => "loading",
@@ -358,7 +348,6 @@ impl Starting {
 }
 
 impl End {
-    /// Failed with `error`, with no config to report and no telemetry to close.
     fn failed(error: ErrorKind) -> Self {
         Self::Failed(Box::new(Failed {
             error,
@@ -378,7 +367,6 @@ impl From<Served> for End {
 }
 
 impl Failed {
-    /// A build that failed with `error` after it loaded `config` and started `telemetry`.
     fn built(error: ErrorKind, config: Arc<Config>, telemetry: Telemetry) -> Box<Self> {
         Box::new(Self {
             error,
@@ -854,10 +842,7 @@ mod tests {
     /// Set for a child that runs one of the answered-once tests.
     const ANSWER_CHILD: &str = "DBMCP_APP_ANSWER_CHILD";
 
-    /// Runs `test` again as a child, then checks it wrote `line` once to stderr.
-    ///
-    /// The answer goes to the process's stderr, hence the child. The child
-    /// selects HTTP, so no stdio client waits for an early answer.
+    /// Runs `test` again as a child (the answer goes to its stderr), then checks it wrote `line` there once.
     fn answered_once(test: &str, line: &str) {
         use std::process::{Command, Stdio};
 
