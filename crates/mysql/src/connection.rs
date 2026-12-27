@@ -54,7 +54,7 @@ impl MysqlConnection {
         }
     }
 
-    /// Returns the fork the source's version check found, or `None` before it settles.
+    /// The server's fork; also `None` until the version check settles.
     pub(crate) fn variant(&self) -> Option<Variant> {
         self.check.observed().and_then(|observed| observed.variant)
     }

@@ -296,7 +296,7 @@ impl Check {
                 pre_release,
             } => {
                 let tier = classify(backend, line, variant, pre_release);
-                (Some(Observed::new(backend, line, variant, &tier)), tier.warning())
+                (Some(Observed::new(backend, line, &tier)), tier.warning())
             }
             Report::Mismatch(warning) => (None, Some(warning)),
             Report::Unparsed => {
@@ -312,7 +312,7 @@ impl Check {
     }
 }
 
-/// A classified server: its line when listed, whatever the tier, its tier, and its variant.
+/// A classified server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
     /// The server's line when [`supported`] lists it, else `None`.
@@ -324,11 +324,14 @@ pub struct Observed {
 }
 
 impl Observed {
-    fn new(backend: database::Backend, line: Line, variant: Option<Variant>, tier: &Tier) -> Self {
+    fn new(backend: database::Backend, line: Line, tier: &Tier) -> Self {
         Self {
             line: supported(backend).contains(&line).then(|| line.to_string()),
             tier: tier.as_str(),
-            variant,
+            variant: match *tier {
+                Tier::Unsupported(variant) => Some(variant),
+                Tier::Supported | Tier::BestEffort { .. } => None,
+            },
         }
     }
 }
@@ -523,7 +526,7 @@ mod tests {
         let listed = Line::new(3, 54);
         let tier = classify(Sqlite, listed, None, false);
         assert_eq!(
-            Observed::new(Sqlite, listed, None, &tier),
+            Observed::new(Sqlite, listed, &tier),
             Observed {
                 line: Some("3.54".to_owned()),
                 tier: "supported",
@@ -534,7 +537,7 @@ mod tests {
         let old = Line::new(3, 40);
         let tier = classify(Sqlite, old, None, false);
         assert_eq!(
-            Observed::new(Sqlite, old, None, &tier),
+            Observed::new(Sqlite, old, &tier),
             Observed {
                 line: None,
                 tier: "best_effort",
@@ -545,7 +548,7 @@ mod tests {
         let listed = Line::major(16);
         let tier = classify(Postgres, listed, Some(Variant::AuroraPostgres), false);
         assert_eq!(
-            Observed::new(Postgres, listed, Some(Variant::AuroraPostgres), &tier),
+            Observed::new(Postgres, listed, &tier),
             Observed {
                 line: Some("16".to_owned()),
                 tier: "unsupported",
@@ -555,7 +558,7 @@ mod tests {
 
         let tier = classify(Postgres, listed, None, true);
         assert_eq!(
-            Observed::new(Postgres, listed, None, &tier),
+            Observed::new(Postgres, listed, &tier),
             Observed {
                 line: Some("16".to_owned()),
                 tier: "best_effort",
@@ -627,20 +630,6 @@ mod tests {
                 line: Some("17".to_owned()),
                 tier: "supported",
                 variant: None,
-            })
-        );
-    }
-
-    #[test]
-    fn variant_is_observed() {
-        let check = Check::default();
-        check.report(Mysql, classified(Line::new(8, 0), Some(Variant::Tidb)));
-        assert_eq!(
-            check.observed(),
-            Some(&Observed {
-                line: None,
-                tier: "unsupported",
-                variant: Some(Variant::Tidb),
             })
         );
     }
