@@ -34,7 +34,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::answer::Answer;
 use crate::app::Initialise;
@@ -200,18 +200,16 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
         phase::publish(&app.status, phase, conditions);
+        let from = state.name();
         // A panic payload may quote values, so it is dropped unread.
         state = match state {
-            State::Starting(starting) => {
-                let step = starting.name();
-                AssertUnwindSafe(starting.advance(app))
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|_| {
-                        error!(step, "a lifecycle step panicked");
-                        State::Ended(End::failed(ErrorKind::Panicked))
-                    })
-            }
+            State::Starting(starting) => AssertUnwindSafe(starting.advance(app))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| {
+                    error!(step = from, "a lifecycle step panicked");
+                    State::Ended(End::failed(ErrorKind::Panicked))
+                }),
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
                 // What served drops here: server before tunnels.
@@ -224,6 +222,10 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
             State::Ended(End::Stopped) => return Ok(()),
             State::Ended(End::Failed(failed)) => return Err(failed.answer().await),
         };
+        let to = state.name();
+        if from != to {
+            debug!(from, to, "lifecycle step");
+        }
     }
 }
 
@@ -306,6 +308,15 @@ enum Raced {
 }
 
 impl State {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Starting(starting) => starting.name(),
+            Self::Live(live) => live.step.name(),
+            Self::Ended(End::Stopped) => "stopped",
+            Self::Ended(End::Failed(_)) => "failed",
+        }
+    }
+
     /// The phase, and the conditions beside it.
     fn status(&self) -> (Phase, Conditions) {
         match self {

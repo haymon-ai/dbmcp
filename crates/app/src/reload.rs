@@ -2401,6 +2401,7 @@ mod tests {
                 .with_writer(move || writer.clone())
                 .with_ansi(false)
                 .without_time()
+                .with_max_level(tracing::Level::DEBUG)
                 .finish();
             tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()).with_subscriber(subscriber));
             (log, stop)
@@ -2424,6 +2425,30 @@ mod tests {
         assert!(text.contains(r#"outcome="refused" kind="restart""#), "{text}");
         assert!(
             text.contains(r#"pending_restart=["transport", "http", "log_level"]"#),
+            "{text}"
+        );
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reload_logs_each_step_change() {
+        let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+        let reloads = reloader.start.reloads.subscribe();
+        let (log, stop) = Log::watch(reloader);
+
+        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
+        ticks_until(3, || reloads.borrow().is_some()).await;
+        tick(INTERVAL).await;
+
+        assert_eq!(*reloads.borrow(), Some(APPLIED));
+        let text = log.text();
+        let steps: Vec<_> = text.lines().filter(|line| line.contains("lifecycle step")).collect();
+        assert_eq!(
+            steps,
+            [
+                r#"DEBUG dbmcp_app::lifecycle: lifecycle step from="running" to="reloading""#,
+                r#"DEBUG dbmcp_app::lifecycle: lifecycle step from="reloading" to="running""#,
+            ],
             "{text}"
         );
         stop.cancel();
