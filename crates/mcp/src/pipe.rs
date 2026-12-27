@@ -118,8 +118,7 @@ async fn admit(report: &mut Report<'_>, cancel: &CancellationToken) -> Result<()
     let call = caller.call(Some(*id), routed.source, tool);
     let passed = AssertUnwindSafe(async {
         let decision = routed.guards.decide(&call).await;
-        *verdict = Some(decision);
-        if let Some(refusal) = decision.refusal() {
+        if let Some(refusal) = verdict.insert(decision).refusal() {
             return Err(refusal);
         }
         routed.observer.before(&call).await
@@ -199,7 +198,7 @@ impl Report<'_> {
             source: self.routed.source,
             tool: self.tool,
             caller: &self.caller.extensions,
-            verdict: self.verdict,
+            verdict: self.verdict.take(),
             outcome,
             client: self.caller.client.as_deref(),
             protocol: self.caller.protocol,
@@ -731,7 +730,10 @@ mod tests {
                 record.chars,
                 record.truncated,
             ));
-            self.verdicts.lock().expect("verdicts lock").push(record.verdict);
+            self.verdicts
+                .lock()
+                .expect("verdicts lock")
+                .push(record.verdict.clone());
         }
     }
 
@@ -861,7 +863,7 @@ mod tests {
     impl CallGuard for Judge {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
             *self.1.lock().expect("judge lock") += 1;
-            Box::pin(std::future::ready(self.0))
+            Box::pin(std::future::ready(self.0.clone()))
         }
     }
 
@@ -881,6 +883,7 @@ mod tests {
                 [Some(Decision::Allowed {
                     guard: "roles",
                     reason: Some("role:analyst"),
+                    rule: None,
                 })]
             );
         }
@@ -906,6 +909,7 @@ mod tests {
                 guard: Some("judge"),
                 refusal: NO_ROLE,
                 reason: None,
+                rule: None,
             })]
         );
     }
@@ -915,18 +919,26 @@ mod tests {
         const ALLOW: Verdict = Verdict::allow();
         const NO_OPINION: Verdict = Verdict::NoOpinion;
 
-        let allowed = |guard| Some(Decision::Allowed { guard, reason: None });
+        let allowed = |guard| {
+            Some(Decision::Allowed {
+                guard,
+                reason: None,
+                rule: None,
+            })
+        };
         let denied = |guard| {
             Some(Decision::Denied {
                 guard: Some(guard),
                 refusal: NO_ROLE,
                 reason: None,
+                rule: None,
             })
         };
         let unanswered = Some(Decision::Denied {
             guard: None,
             refusal: Refusal::new("not allowed to call this tool"),
             reason: None,
+            rule: None,
         });
         let cases: [(&[Verdict], Outcome, Option<Decision>); 9] = [
             (&[], Outcome::Ok, Some(Decision::Unguarded)),
@@ -934,7 +946,7 @@ mod tests {
             (&[NO_OPINION, ALLOW], Outcome::Ok, allowed("second")),
             (&[ALLOW, NO_OPINION], Outcome::Ok, allowed("first")),
             (&[ALLOW, ALLOW], Outcome::Ok, allowed("first")),
-            (&[NO_OPINION], Outcome::Refused, unanswered),
+            (&[NO_OPINION], Outcome::Refused, unanswered.clone()),
             (&[NO_OPINION, NO_OPINION], Outcome::Refused, unanswered),
             (&[ALLOW, DENIED], Outcome::Refused, denied("second")),
             (&[DENIED, ALLOW], Outcome::Refused, denied("first")),
@@ -944,7 +956,7 @@ mod tests {
             let recorder = Recorder::default();
             let output = judged(&recorder, verdicts).call(&Masking, rows).await;
 
-            match decision.and_then(Decision::refusal) {
+            match decision.as_ref().and_then(Decision::refusal) {
                 Some(refusal) => assert_eq!(error_text(&output), refusal.message(), "{verdicts:?}"),
                 None => assert_eq!(unwrapped(&output).1, serde_json::json!({ "note": NOTE }).to_string()),
             }
@@ -957,20 +969,24 @@ mod tests {
     fn judged(recorder: &Recorder, verdicts: &[Verdict]) -> Hooks {
         let mut hooks = Hooks::new(recorder.clone());
         for (name, verdict) in ["first", "second", "third"].into_iter().zip(verdicts) {
-            hooks = hooks.guard(name, Judge::new(*verdict));
+            hooks = hooks.guard(name, Judge::new(verdict.clone()));
         }
         hooks
     }
 
     #[tokio::test]
-    async fn the_deciding_guards_reason_reaches_the_observer_but_not_the_client() {
-        let analyst = || Verdict::allow().because("role:analyst");
-        let intern = || DENIED.because("role:intern");
+    async fn the_deciding_guards_reason_and_rule_reach_the_observer_but_not_the_client() {
+        let analyst = || Verdict::allow().because("role:allows").by_rule("role:analyst");
+        let intern = || DENIED.by_rule("role:intern").because("role:denies");
 
         let allowed = Recorder::default();
         let output = judged(
             &allowed,
-            &[Verdict::NoOpinion, analyst(), Verdict::allow().because("role:admin")],
+            &[
+                Verdict::NoOpinion.by_rule("role:none"),
+                analyst(),
+                Verdict::allow().by_rule("role:admin"),
+            ],
         )
         .call(&Masking, rows)
         .await;
@@ -980,7 +996,8 @@ mod tests {
             allowed.verdicts(),
             [Some(Decision::Allowed {
                 guard: "second",
-                reason: Some("role:analyst"),
+                reason: Some("role:allows"),
+                rule: Some("role:analyst".into()),
             })]
         );
 
@@ -994,7 +1011,8 @@ mod tests {
             [Some(Decision::Denied {
                 guard: Some("second"),
                 refusal: NO_ROLE,
-                reason: Some("role:intern"),
+                reason: Some("role:denies"),
+                rule: Some("role:intern".into()),
             })]
         );
     }

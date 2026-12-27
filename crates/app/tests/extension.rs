@@ -195,21 +195,25 @@ impl Extension for Access {
 impl CallGuard for Grants {
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
         Box::pin(async move {
-            let granted = call
+            let entry = call
                 .caller
                 .get::<Identity>()
-                .and_then(|identity| self.0.get(&identity.0))
-                .is_some_and(|sources| sources.iter().any(|source| source == call.source));
-            if granted {
+                .and_then(|identity| self.0.get_key_value(&identity.0));
+            let denied = Verdict::deny(Refusal::new("no grant for this source")).because("grant:none");
+            let Some((user, sources)) = entry else {
+                return denied;
+            };
+            let verdict = if sources.iter().any(|source| source == call.source) {
                 Verdict::allow().because("granted")
             } else {
-                Verdict::deny(Refusal::new("no grant for this source")).because("grant:none")
-            }
+                denied
+            };
+            verdict.by_rule(format!("access.{user}"))
         })
     }
 }
 
-/// One line per call (caller, source, tool, outcome, reason) or refused request.
+/// One line per call (caller, source, tool, outcome, reason, rule) or refused request.
 #[derive(Debug, Default)]
 struct Trail {
     lines: Mutex<Vec<String>>,
@@ -233,17 +237,20 @@ impl CallObserver for Trail {
     fn on_call(&self, record: &CallRecord<'_>) {
         let caller = record.caller.get::<Identity>().map_or("-", |identity| &identity.0);
         let outcome = record.outcome.error_type().unwrap_or("ok");
-        let reason = match record.verdict {
-            Some(Decision::Allowed { reason, .. } | Decision::Denied { reason, .. }) => reason,
-            _ => None,
+        let (reason, rule) = match &record.verdict {
+            Some(Decision::Allowed { reason, rule, .. } | Decision::Denied { reason, rule, .. }) => {
+                (*reason, rule.as_deref())
+            }
+            _ => (None, None),
         };
         let begun = self.begun.lock().expect("begun lock").remove(&record.id);
         let suffix = if begun { "" } else { " (never begun)" };
         self.push(format!(
-            "{caller} {} {} {outcome} {}{suffix}",
+            "{caller} {} {} {outcome} {} {}{suffix}",
             record.source,
             record.tool,
-            reason.unwrap_or("-")
+            reason.unwrap_or("-"),
+            rule.unwrap_or("-")
         ));
     }
 }
@@ -511,7 +518,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "reload": null,
             "phase": "serving",
             "settled": "applied []",
-            "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted"],
+            "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted access.jane"],
         })
     );
 
@@ -539,6 +546,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("no grant for this source"), "{body}");
     assert!(!body.contains("grant:none"), "the reason is for the trail only: {body}");
+    assert!(!body.contains("access.jane"), "the rule is for the trail only: {body}");
 
     // A bad one is refused, and the last good one keeps serving.
     let console = server.edit("sources: 1\n", "refused load []");
@@ -556,11 +564,11 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "- refused",
             "- refused",
-            "jane sales read ok granted",
-            "jane hr read ok granted",
-            "jane crm read refused grant:none (never begun)",
-            "jane hr read ok granted",
-            "joan hr read ok granted"
+            "jane sales read ok granted access.jane",
+            "jane hr read ok granted access.jane",
+            "jane crm read refused grant:none access.jane (never begun)",
+            "jane hr read ok granted access.jane",
+            "joan hr read ok granted access.joan"
         ])
     );
 

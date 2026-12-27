@@ -35,19 +35,23 @@ pub type Check<'a> = Pin<Box<dyn Future<Output = Verdict> + Send + 'a>>;
 /// use dbmcp_mcp::{Refusal, Verdict};
 ///
 /// let _ = Verdict::allow().because("role-granted");
-/// let _ = Verdict::deny(Refusal::new("not granted")).because("no-role");
+/// let _ = Verdict::deny(Refusal::new("not granted")).because("role-denies").by_rule("intern");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub enum Verdict {
     /// The call may run unless another guard denies it; see [`Verdict::allow`].
     #[non_exhaustive]
-    Allow { reason: Option<&'static str> },
+    Allow {
+        reason: Option<&'static str>,
+        rule: Option<Arc<str>>,
+    },
     /// Refuses the call; see [`Verdict::deny`].
     #[non_exhaustive]
     Deny {
         refusal: Refusal,
         reason: Option<&'static str>,
+        rule: Option<Arc<str>>,
     },
     /// Leaves the call to the other guards.
     NoOpinion,
@@ -56,37 +60,56 @@ pub enum Verdict {
 impl Verdict {
     /// Lets the call run unless another guard denies it.
     pub const fn allow() -> Self {
-        Self::Allow { reason: None }
+        Self::Allow {
+            reason: None,
+            rule: None,
+        }
     }
 
     /// Refuses the call; the client reads the refusal's message.
     pub const fn deny(refusal: Refusal) -> Self {
-        Self::Deny { refusal, reason: None }
+        Self::Deny {
+            refusal,
+            reason: None,
+            rule: None,
+        }
     }
 
-    /// Says why with a value-free code, such as the rule that decided;
+    /// Says why with a value-free code, such as the kind of rule that decided;
     /// [`NoOpinion`](Self::NoOpinion) keeps none.
     ///
     /// Reaches every observer in [`CallRecord::verdict`](crate::CallRecord::verdict),
     /// never the client. A `&'static str`, like [`Refusal`], so it carries no
-    /// value of the call: a guard that wants more logs it to its own sink.
-    pub const fn because(self, why: &'static str) -> Self {
-        match self {
-            Self::Allow { .. } => Self::Allow { reason: Some(why) },
-            Self::Deny { refusal, .. } => Self::Deny {
-                refusal,
-                reason: Some(why),
-            },
-            Self::NoOpinion => Self::NoOpinion,
+    /// value of the call: [`by_rule`](Self::by_rule) names a rule known only at
+    /// runtime, and a guard that wants more logs it to its own sink.
+    pub const fn because(mut self, why: &'static str) -> Self {
+        if let Self::Allow { reason, .. } | Self::Deny { reason, .. } = &mut self {
+            *reason = Some(why);
         }
+        self
+    }
+
+    /// Names the rule that decided, such as a role from the guard's config;
+    /// [`NoOpinion`](Self::NoOpinion) keeps none.
+    ///
+    /// The name must come from the guard's own rules, never from the call:
+    /// nothing checks it. Reaches every observer in
+    /// [`CallRecord::verdict`](crate::CallRecord::verdict), never the client;
+    /// dbmcp itself neither logs nor counts it.
+    pub fn by_rule(mut self, name: impl Into<Arc<str>>) -> Self {
+        if let Self::Allow { rule, .. } | Self::Deny { rule, .. } = &mut self {
+            *rule = Some(name.into());
+        }
+        self
     }
 }
 
-/// What a server's guards decided on a call, and which one did; value-free.
+/// What a server's guards decided on a call, and which one did.
 ///
-/// `guard` is the name given to [`Server::guard`](crate::Server::guard), and
-/// `reason` the code that guard gave to [`Verdict::because`], never sent to the client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `guard` is the name given to [`Server::guard`](crate::Server::guard),
+/// `reason` the code that guard gave to [`Verdict::because`], and `rule` the
+/// name it gave to [`Verdict::by_rule`]; neither is sent to the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Decision {
     /// No guard was added; the call may run.
@@ -96,6 +119,7 @@ pub enum Decision {
     Allowed {
         guard: &'static str,
         reason: Option<&'static str>,
+        rule: Option<Arc<str>>,
     },
     /// `guard` denied the call; `None` when no guard had an opinion.
     #[non_exhaustive]
@@ -103,6 +127,7 @@ pub enum Decision {
         guard: Option<&'static str>,
         refusal: Refusal,
         reason: Option<&'static str>,
+        rule: Option<Arc<str>>,
     },
     /// `guard` panicked, which refuses the call.
     Failed { guard: &'static str },
@@ -112,10 +137,10 @@ pub enum Decision {
 
 impl Decision {
     /// What the client reads when the call may not run.
-    pub(crate) const fn refusal(self) -> Option<Refusal> {
+    pub(crate) const fn refusal(&self) -> Option<Refusal> {
         match self {
             Self::Unguarded | Self::Allowed { .. } => None,
-            Self::Denied { refusal, .. } => Some(refusal),
+            Self::Denied { refusal, .. } => Some(*refusal),
             Self::Failed { .. } => Some(Refusal::new(PANICKED)),
             Self::TimedOut { .. } => Some(TIMED_OUT),
         }
@@ -145,14 +170,19 @@ impl Guards {
                 return Decision::TimedOut { guard: name };
             };
             match checked {
-                Ok(Verdict::Allow { reason }) => {
-                    allowed.get_or_insert(Decision::Allowed { guard: name, reason });
+                Ok(Verdict::Allow { reason, rule }) => {
+                    allowed.get_or_insert(Decision::Allowed {
+                        guard: name,
+                        reason,
+                        rule,
+                    });
                 }
-                Ok(Verdict::Deny { refusal, reason }) => {
+                Ok(Verdict::Deny { refusal, reason, rule }) => {
                     return Decision::Denied {
                         guard: Some(name),
                         refusal,
                         reason,
+                        rule,
                     };
                 }
                 Ok(Verdict::NoOpinion) => {}
@@ -163,6 +193,7 @@ impl Guards {
             guard: None,
             refusal: NOT_ALLOWED,
             reason: None,
+            rule: None,
         })
     }
 

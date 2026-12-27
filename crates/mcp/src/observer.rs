@@ -110,7 +110,8 @@ impl CallObserver for () {
 
 /// The facts of one tool call, with no result value or error message.
 ///
-/// Value-free but for [`caller`](Self::caller), which may identify a person.
+/// Value-free but for [`caller`](Self::caller), which may identify a person,
+/// and the rule name in [`verdict`](Self::verdict), which its guard chose.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CallRecord<'a> {
