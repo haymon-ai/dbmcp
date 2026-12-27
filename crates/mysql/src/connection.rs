@@ -74,8 +74,8 @@ impl MysqlConnection {
     ///
     /// In read-only mode every new connection runs
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
-    /// through any [`Connection`] method. A new connection also runs
-    /// [`check_version`], which never fails it.
+    /// through any [`Connection`] method. A new connection also raises the
+    /// `GROUP_CONCAT` limit and runs [`check_version`], which never fails it.
     fn lazy_pool(&self, database: &str) -> MySqlPool {
         let config = &self.config;
         let mut conn_ops = MySqlConnectOptions::new()
@@ -129,6 +129,7 @@ impl MysqlConnection {
                 if readonly {
                     queries::session::readonly(&mut *conn).await?;
                 }
+                queries::session::raise_group_concat_limit(&mut *conn).await?;
                 check_version(conn, backend, &check).await;
                 Ok(())
             })

@@ -1,4 +1,5 @@
-//! Connection hook statements: read-only mode, version probes, lexing settings, session id, timeout, and kill.
+//! Connection hook statements: read-only mode, `GROUP_CONCAT` limit, version probes,
+//! lexing settings, session id, timeout, and kill.
 
 use std::time::Duration;
 
@@ -11,6 +12,17 @@ const READONLY: &str = "SET SESSION TRANSACTION READ ONLY";
 /// Makes every later transaction of the session read-only, so the server rejects writes.
 pub(crate) async fn readonly(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(READONLY).execute(conn).await.map(|_| ())
+}
+
+/// Sets `MariaDB`'s default limit, or keeps a higher server setting.
+/// `MySQL` rejects the assignment without the cast.
+const RAISE_GROUP_CONCAT_LIMIT: &str =
+    "SET SESSION group_concat_max_len = GREATEST(@@group_concat_max_len, CAST(1048576 AS UNSIGNED))";
+
+/// Raises the length, in bytes, at which the server silently cuts `GROUP_CONCAT` results.
+/// `MySQL`'s default of 1024 is too short for the catalog queries.
+pub(crate) async fn raise_group_concat_limit(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(RAISE_GROUP_CONCAT_LIMIT).execute(conn).await.map(|_| ())
 }
 
 const VERSION: &str = "SELECT CAST(VERSION() AS CHAR)";
