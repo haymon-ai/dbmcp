@@ -74,7 +74,7 @@ Keys marked `@revoked` are rejected under every policy, as long as `known_hosts`
 
 ## Database TLS Through the Tunnel
 
-All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. The certificate must name `database.host` as you configured it, not the tunnel's `127.0.0.1`. If `database.host` is a private IP address, an internal alias or `localhost` that the certificate does not contain, the connection fails; see [SSL / TLS](/features/database#ssl--tls) for the checks and for `DBMCP_DB_SSL_VERIFY_IDENTITY`.
+All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. The certificate must name `database.host` as you configured it, not the tunnel's `127.0.0.1`. See [SSL / TLS](/features/database#ssl--tls).
 
 A host name in `database.host` is also sent as the TLS server name (SNI).
 

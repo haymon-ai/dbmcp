@@ -2,8 +2,9 @@
 
 use std::io::{self, Read as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use dbmcp_mcp::{ExplainTool, Features, ObjectsTool, ReadTool, ToolDescription, ToolManager, WriteTool};
 use dbmcp_source::{Mode, Timeout};
@@ -89,13 +90,18 @@ where
     }
 }
 
-/// Accepts one connection, lets `upgrade` agree to TLS, and sends the client's first TLS record.
+/// The first TLS record `connect` sends to a server that lets `upgrade` agree to TLS.
 ///
 /// # Panics
 ///
-/// Panics if no local port can be bound.
-#[must_use]
-pub fn tls_server(upgrade: fn(&mut TcpStream) -> io::Result<()>) -> (SocketAddr, Receiver<Vec<u8>>) {
+/// Panics if no local port can be bound or no TLS record arrives within five seconds.
+pub async fn client_hello<F>(
+    upgrade: fn(&mut TcpStream) -> io::Result<()>,
+    connect: impl FnOnce(SocketAddr) -> F,
+) -> Vec<u8>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = listener.local_addr().expect("local address");
     let (sender, hello) = mpsc::channel();
@@ -108,5 +114,10 @@ pub fn tls_server(upgrade: fn(&mut TcpStream) -> io::Result<()>) -> (SocketAddr,
         stream.read_exact(&mut record).expect("TLS record");
         sender.send(record).ok();
     });
-    (address, hello)
+    let connect = tokio::spawn(connect(address));
+    let record = tokio::task::spawn_blocking(move || hello.recv_timeout(Duration::from_secs(5)))
+        .await
+        .expect("receiver task");
+    connect.abort();
+    record.expect("the driver connects to the tunnel address and starts TLS")
 }

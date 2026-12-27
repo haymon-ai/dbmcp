@@ -317,7 +317,7 @@ mod tests {
     use std::assert_matches;
     use std::io::{Read as _, Write as _};
 
-    use dbmcp_backend::testing::tls_server;
+    use dbmcp_backend::testing;
 
     use super::*;
 
@@ -557,20 +557,17 @@ mod tests {
 
     /// The first TLS record a source on `host` sends through a tunnel.
     async fn client_hello(host: &str) -> Vec<u8> {
-        let (address, hello) = tls_server(agree);
-        let config = database::Config {
-            host: host.into(),
-            tunnel: Some(address),
-            ssl: true,
-            ..base_config()
-        };
-        let pool = create_lazy_pool(&config, "mydb", Arc::default());
-        let connect = tokio::spawn(async move { pool.acquire().await.map(drop) });
-        let record = tokio::task::spawn_blocking(move || hello.recv_timeout(Duration::from_secs(5)))
-            .await
-            .expect("receiver task");
-        connect.abort();
-        record.expect("the driver connects to the tunnel address and starts TLS")
+        let host = host.to_owned();
+        testing::client_hello(agree, |address| async move {
+            let config = database::Config {
+                host,
+                tunnel: Some(address),
+                ssl: true,
+                ..base_config()
+            };
+            create_lazy_pool(&config, "mydb", Arc::default()).acquire().await.ok();
+        })
+        .await
     }
 
     #[tokio::test]

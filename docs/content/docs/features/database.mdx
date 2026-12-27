@@ -70,21 +70,11 @@ These variables take effect too. Unset any that belong to another server; do not
 
 When `database.ssl` is enabled, the server validates that any provided certificate paths exist before connecting.
 
-With `database.ssl: true`, <Dbmcp /> checks this before it sends the password:
+The name must be a DNS name, or an IP address, in the certificate's Subject Alternative Name (SAN); the Common Name is ignored. Behind an [SSH tunnel](/features/ssh-tunnel) the name is still `database.host`. Revocation is not checked.
 
-| `ssl_verify_cert` | `ssl_verify_identity` | Encrypted | Issued by a trusted CA | Names `database.host` |
-|-------------------|-----------------------|-----------|------------------------|-----------------------|
-| `true` | `true` | Yes | Yes | Yes |
-| `true` | `false` | Yes | Yes | **No** |
-| `false` | any | Yes | **No** | **No** |
+If the certificate does not name the host, the connection fails with `certificate not valid for name`. This is common with an IP address, a private DNS alias, MySQL's self-generated certificates, and Google Cloud SQL's per-instance CA. Set `database.host` to a name in the certificate. If that is not possible, set `database.ssl_verify_identity: false` and keep `database.ssl_verify_cert: true`.
 
-- **Name:** `database.host` must match a DNS name in the certificate's Subject Alternative Name (SAN) extension, or an IP address in it when `database.host` is an IP address. The Common Name (CN) is ignored. Behind an [SSH tunnel](/features/ssh-tunnel) the name is still `database.host`, not the tunnel's local address.
-- **CA:** `database.ssl_ca` adds a CA, it does not replace the bundled Mozilla root certificates. A certificate from a public CA is therefore trusted too. The operating system's certificate store is not used.
-- **Revocation** is not checked.
-
-If the certificate does not name the host, the connection fails with `certificate not valid for name`. This is common with an IP address, a private DNS alias, the certificates that MySQL generates itself, and Google Cloud SQL's per-instance CA. Set `database.host` to a name in the certificate, or issue a certificate that contains it. If neither is possible, set `database.ssl_verify_identity: false` and keep `database.ssl_verify_cert: true`.
-
-> **Warning:** With `database.ssl_verify_identity: false`, anyone who can redirect the connection and holds a certificate from any trusted CA, for a domain of their own, can impersonate the database.
+> **Warning:** With `database.ssl_verify_identity: false`, anyone who can redirect the connection and holds a certificate from any trusted CA can impersonate the database.
 
 ## Connection pool
 

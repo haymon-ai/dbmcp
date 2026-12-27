@@ -508,10 +508,7 @@ mod tests {
         )
         .await;
         let err = result.expect_err("should fail");
-        assert_matches!(err, SqlError::Connection(ref m) if m.ends_with(
-            "certificate is not valid for any names (database.host must be a name in the certificate; \
-             database.ssl_verify_identity: false turns off only this check)"
-        ));
+        assert_matches!(err, SqlError::Connection(ref m) if m.ends_with(&format!("any names ({WRONG_NAME})")));
     }
 
     #[tokio::test]
