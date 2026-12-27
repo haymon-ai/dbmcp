@@ -14,14 +14,14 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tracing::warn;
 
-use crate::answer::{self, Answer};
+use crate::answer;
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
-use crate::error::{ErrorKind, Failure};
+use crate::error::ErrorKind;
 use crate::extension::{self, Checker, Extension, Plugged};
 use crate::hub::Hub;
 use crate::panic;
-use crate::phase::{self, Phase, Status};
+use crate::phase::Status;
 use crate::reload::{Start, Watched};
 use crate::storage::Storage;
 use crate::{lifecycle, logging};
@@ -206,33 +206,19 @@ impl App {
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
         runtime.shutdown_background();
+        // The lifecycle answered a failure itself.
         match result {
             Ok(()) => ExitCode::SUCCESS,
-            Err(Failure { error, answered }) => {
-                if !answered {
-                    Answer::new(&error, None).send();
-                }
-                ExitCode::FAILURE
-            }
+            Err(_) => ExitCode::FAILURE,
         }
     }
 
-    async fn start(mut self, options: LoadOptions) -> Result<(), Failure> {
-        let ended = async {
-            let init = self.load(options).await?;
-            let (start, contributions) = self.initialise(init).await?;
-            lifecycle::serve(&self, start, contributions).await
-        }
-        .await;
-        // For a start that never reached the lifecycle loop: the loop sets its own end.
-        if ended.is_err() {
-            phase::enter(&self.status, Phase::Failed);
-        }
-        ended
+    async fn start(mut self, options: LoadOptions) -> Result<(), ErrorKind> {
+        lifecycle::run(&mut self, options).await
     }
 
     /// Loads the storage and the config, starts tracing, then checks the extensions' sections.
-    async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
+    pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
         if let Some(storage) = &self.storage {
@@ -275,7 +261,7 @@ impl App {
     }
 
     /// Initialises the extensions in plug-in order, then reads what they contribute.
-    async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
+    pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
         let Initialise {
             mut options,
             schemas,
@@ -372,7 +358,7 @@ impl App {
 }
 
 /// What [`App::load`] read, for [`App::initialise`].
-struct Initialise {
+pub(crate) struct Initialise {
     options: LoadOptions,
     schemas: Vec<serde_json::Value>,
     loaded: Loaded,
@@ -402,6 +388,7 @@ mod tests {
     use super::*;
     use crate::ExtensionInit;
     use crate::outcome::ReloadOutcome;
+    use crate::phase::Phase;
     use crate::storage::BoxFuture;
 
     #[derive(Debug, Deserialize, JsonSchema)]

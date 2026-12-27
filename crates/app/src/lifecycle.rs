@@ -1,4 +1,4 @@
-//! [`serve`]: builds every configured source, then runs the lifecycle loop until the process ends.
+//! [`run`]: loads, builds every configured source, then runs the lifecycle loop until the process ends.
 //!
 //! One loop owns the process once its transport listens. Its [`State`] is
 //! [`Live`] or [`End`]ed, and only the loop publishes the [`Status`]. A live
@@ -22,6 +22,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use dbmcp_config::LoadOptions;
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
@@ -36,7 +37,7 @@ use tracing::{error, info, warn};
 
 use crate::answer::Answer;
 use crate::contributions::Contributions;
-use crate::error::{ErrorKind, Failure, SourceError};
+use crate::error::{ErrorKind, SourceError};
 use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
 use crate::phase::{self, Conditions, Phase, Status};
@@ -72,10 +73,27 @@ type Served = Result<(), ErrorKind>;
 /// The stop signal; dropped before it fires, it restores each signal's previous action.
 type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// Loads and initialises `app` from `options`, then serves it until the process ends.
+///
+/// # Errors
+///
+/// Why it failed, already answered once on stderr and to a waiting stdio client.
+pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), ErrorKind> {
+    let started = async {
+        let init = app.load(options).await?;
+        app.initialise(init).await
+    }
+    .await;
+    match started {
+        Ok((start, contributions)) => serve(app, start, contributions).await,
+        Err(error) => Err(fail(&app.status, None, None, error).await),
+    }
+}
+
 /// Builds the sources and the transport, then runs the lifecycle loop until it ends.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), Failure> {
+async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), ErrorKind> {
     let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
@@ -89,11 +107,19 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
             .await
         {
             Ok(process) => Arc::new(process),
-            Err(error) => return fail(&config, telemetry, SourceError::Privacy(error).into()).await,
+            Err(error) => {
+                return Err(fail(
+                    &app.status,
+                    Some(&config),
+                    Some(telemetry),
+                    SourceError::Privacy(error).into(),
+                )
+                .await);
+            }
         };
     let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
         Ok(built) => sources::split(built),
-        Err(error) => return fail(&config, telemetry, error.into()).await,
+        Err(error) => return Err(fail(&app.status, Some(&config), Some(telemetry), error.into()).await),
     };
     if let Some(storage) = &start.storage {
         storage.settled(&ReloadOutcome::Applied {
@@ -128,7 +154,7 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
         // It ended before it listened, as a failed bind does.
         let error = joined(transport).await.err().unwrap_or(ErrorKind::Task);
         drop(shutdown);
-        return fail(&config, telemetry, error).await;
+        return Err(fail(&app.status, Some(&config), Some(telemetry), error).await);
     }
     let serving = Serving {
         transport: Some(transport),
@@ -138,9 +164,10 @@ pub(crate) async fn serve(app: &App, start: Start, contributions: Contributions)
         ticks: watching.then(reload::ticks),
         reloader,
     };
-    drive(&app.status, State::Live(Box::new(Live::up(serving))))
-        .await
-        .map_err(Failure::from)
+    match drive(&app.status, State::Live(Box::new(Live::up(serving)))).await {
+        Ok(()) => Ok(()),
+        Err(error) => Err(fail(&app.status, None, None, error).await),
+    }
 }
 
 /// Serves `server` over `config`'s transport until `drain` is cancelled or the transport ends.
@@ -181,17 +208,31 @@ async fn transport(
     }
 }
 
-/// Answers a failed start beside the telemetry close, so the client does not
-/// wait for the export. A panicked answer counts as answered too: the stderr
-/// line comes first, and a second try from [`App::run_with`] could only write
-/// it again.
-async fn fail(config: &Config, telemetry: Telemetry, error: ErrorKind) -> Result<(), Failure> {
-    let answer = Answer::new(&error, Some(config));
+/// Enters [`Phase::Failed`], then answers `error` once beside the telemetry close.
+///
+/// The client does not wait for the export. `config` is `Some` once loaded;
+/// `telemetry` is `None` before it starts and once the loop closed it. A
+/// panicked answer is not retried: the stderr line comes first.
+async fn fail(
+    status: &watch::Sender<Status>,
+    config: Option<&Config>,
+    telemetry: Option<Telemetry>,
+    error: ErrorKind,
+) -> ErrorKind {
+    // For a start that never reached the lifecycle loop: the loop sets its own end.
+    phase::enter(status, Phase::Failed);
+    let answer = Answer::new(&error, config);
     let respond = async move {
         let _ = tokio::task::spawn_blocking(move || answer.send()).await;
     };
-    tokio::join!(telemetry.shutdown(exit_reason(Some(&error))), respond);
-    Err(Failure { error, answered: true })
+    let reason = exit_reason(Some(&error));
+    let flush = async move {
+        if let Some(telemetry) = telemetry {
+            telemetry.shutdown(reason).await;
+        }
+    };
+    tokio::join!(flush, respond);
+    error
 }
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `status`.
@@ -645,7 +686,6 @@ mod tests {
         .await
         .expect("fails before serving")
         .expect_err("the start fails")
-        .error
     }
 
     fn http_start(
@@ -713,8 +753,7 @@ mod tests {
         .expect("serving ends once a step panicked")
         .expect_err("serving fails");
 
-        assert!(matches!(ended.error, ErrorKind::Panicked), "{:?}", ended.error);
-        assert!(!ended.answered, "answered by `App::run_with`");
+        assert!(matches!(ended, ErrorKind::Panicked), "{ended:?}");
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
@@ -737,11 +776,61 @@ mod tests {
 
         failed_start(&app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
 
-        assert_eq!(
-            app.status.borrow().phase(),
-            crate::Phase::Starting,
-            "`App::start` ends it"
-        );
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+    }
+
+    /// Set for the child that runs [`a_load_failure_is_answered_once_on_stderr`].
+    const LOAD_FAILURE_CHILD: &str = "DBMCP_APP_LOAD_FAILURE_CHILD";
+
+    /// A bad port under the HTTP transport: no stdio client waits for the answer.
+    fn bad_port() -> dbmcp_config::LoadOptions {
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.environment = [("DBMCP_TRANSPORT", "http"), ("DBMCP_DB_PORT", "abc")]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        options
+    }
+
+    /// The answer goes to the process's stderr, so the test runs again as a child.
+    #[test]
+    fn a_load_failure_is_answered_once_on_stderr() {
+        use std::process::{Command, Stdio};
+
+        use crate::error::ErrorKind;
+
+        if std::env::var_os(LOAD_FAILURE_CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().expect("test binary path"))
+                .args([
+                    "--exact",
+                    "lifecycle::tests::a_load_failure_is_answered_once_on_stderr",
+                    "--nocapture",
+                ])
+                .env(LOAD_FAILURE_CHILD, "1")
+                .stdin(Stdio::null())
+                .output()
+                .expect("child runs");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            // A filter that matches no test also exits successfully.
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "child failed: {stdout}{stderr}"
+            );
+            let line = ErrorKind::Config(dbmcp_config::load(&bad_port()).expect_err("bad port")).to_string();
+            assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
+            assert!(!stdout.contains("jsonrpc"), "{stdout}");
+            return;
+        }
+        let mut app = crate::App::new("dbmcp", "0.0.0");
+        let ended = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime builds")
+            .block_on(super::run(&mut app, bad_port()));
+
+        assert!(matches!(ended, Err(ErrorKind::Config(_))), "{ended:?}");
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
     #[derive(Debug, Default)]
