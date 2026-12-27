@@ -970,6 +970,7 @@ dependencies = [
  "rmcp",
  "serde_json",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

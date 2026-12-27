@@ -155,6 +155,15 @@
           ],
           "default": true
         },
+        "ssl_verify_identity": {
+          "description": "Check that a verified server certificate names database.host.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ],
+          "default": true
+        },
         "readonly": {
           "description": "Block write operations.",
           "type": [

@@ -84,6 +84,12 @@ impl MysqlConnection {
             .username(&config.user)
             .disable_statement_logging();
 
+        if let Some(tunnel) = config.tunnel {
+            conn_ops = conn_ops
+                .host(&tunnel.ip().to_string())
+                .port(tunnel.port())
+                .tls_sni_servername(config.host.trim_matches(['[', ']']));
+        }
         if let Some(ref password) = config.password {
             conn_ops = conn_ops.password(password.expose_secret());
         }
@@ -95,11 +101,11 @@ impl MysqlConnection {
         }
 
         if config.ssl {
-            conn_ops = if config.ssl_verify_cert {
-                conn_ops.ssl_mode(MySqlSslMode::VerifyCa)
-            } else {
-                conn_ops.ssl_mode(MySqlSslMode::Required)
-            };
+            conn_ops = conn_ops.ssl_mode(match (config.ssl_verify_cert, config.ssl_verify_identity) {
+                (true, true) => MySqlSslMode::VerifyIdentity,
+                (true, false) => MySqlSslMode::VerifyCa,
+                (false, _) => MySqlSslMode::Required,
+            });
             if let Some(ref ca) = config.ssl_ca {
                 conn_ops = conn_ops.ssl_ca(ca);
             }
@@ -264,6 +270,11 @@ impl Connection for MysqlConnection {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+    use std::io::{Read as _, Write as _};
+
+    use dbmcp_backend::testing;
+
     use super::*;
 
     fn base_config() -> database::Config {
@@ -357,5 +368,66 @@ mod tests {
             "cached pools exceeded cap: {} > {POOL_CACHE_CAPACITY}",
             connection.pools.entry_count()
         );
+    }
+
+    fn agree(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+        // Protocol 10, version, connection id and salt, then the PROTOCOL_41 and SSL capabilities.
+        let greeting = b"\x0a8.4.0\0\0\0\0\0saltsalt\0\x01\x0a\x2d\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let length = u8::try_from(greeting.len()).expect("a short greeting");
+        stream.write_all(&[length, 0, 0, 0])?;
+        stream.write_all(greeting)?;
+        let mut request = [0; 36];
+        stream.read_exact(&mut request)
+    }
+
+    /// The first TLS record a source on `host` sends through a tunnel.
+    async fn client_hello(host: &str) -> Vec<u8> {
+        let host = host.to_owned();
+        testing::client_hello(agree, |address| async move {
+            let config = database::Config {
+                host,
+                tunnel: Some(address),
+                ssl: true,
+                ..base_config()
+            };
+            MysqlConnection::new(&config, Arc::default())
+                .pool(None)
+                .await
+                .acquire()
+                .await
+                .ok();
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn verified_certificate_must_name_the_host_unless_turned_off() {
+        let mode = async |ssl_verify_cert, ssl_verify_identity| {
+            let config = database::Config {
+                ssl: true,
+                ssl_verify_cert,
+                ssl_verify_identity,
+                ..base_config()
+            };
+            MysqlConnection::new(&config, Arc::default())
+                .pool(None)
+                .await
+                .connect_options()
+                .get_ssl_mode()
+        };
+        assert_matches!(mode(true, true).await, MySqlSslMode::VerifyIdentity);
+        assert_matches!(mode(true, false).await, MySqlSslMode::VerifyCa);
+        assert_matches!(mode(false, true).await, MySqlSslMode::Required);
+    }
+
+    #[tokio::test]
+    async fn tls_through_a_tunnel_names_the_configured_host() {
+        let hello = client_hello("db.example.com").await;
+        assert!(hello.windows(14).any(|name| name == b"db.example.com"), "{hello:?}");
+    }
+
+    #[tokio::test]
+    async fn a_bracketed_ipv6_host_works_through_a_tunnel() {
+        client_hello("[fd00::1]").await;
     }
 }

@@ -118,11 +118,7 @@ pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tu
         masking: privacy.masks(),
         timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
     };
-    if let Some(tunnel) = tunnel {
-        let local_addr = tunnel.local_addr();
-        database.host = local_addr.ip().to_string();
-        database.port = local_addr.port();
-    }
+    database.tunnel = tunnel.map(TunnelHandle::local_addr);
     let mut mount = match database.backend {
         database::Backend::Sqlite => Mount::new(id, SqliteSource::new(&database, privacy, mode, check)),
         database::Backend::Postgres => Mount::new(id, PostgresSource::new(&database, privacy, mode, check)),

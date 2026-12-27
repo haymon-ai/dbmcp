@@ -1,5 +1,7 @@
 //! The `database` section's [`Config`].
 
+use std::net::SocketAddr;
+
 use secrecy::SecretString;
 
 use super::Backend;
@@ -15,6 +17,11 @@ pub struct Config {
 
     /// Database port (resolved default: backend-dependent).
     pub port: u16,
+
+    /// Local SSH tunnel address to connect to in place of `host` and `port`.
+    ///
+    /// Never a setting: set once the tunnel listens. TLS still names `host`.
+    pub tunnel: Option<SocketAddr>,
 
     /// Database user (resolved default: backend-dependent).
     pub user: String,
@@ -42,6 +49,9 @@ pub struct Config {
 
     /// Whether to verify the server certificate.
     pub ssl_verify_cert: bool,
+
+    /// Whether a verified certificate must also name `host`.
+    pub ssl_verify_identity: bool,
 
     /// Whether the server runs in read-only mode.
     pub readonly: bool,
@@ -89,6 +99,8 @@ impl Config {
     pub const DEFAULT_SSL: bool = false;
     /// Default SSL certificate verification.
     pub const DEFAULT_SSL_VERIFY_CERT: bool = true;
+    /// Default SSL host name verification.
+    pub const DEFAULT_SSL_VERIFY_IDENTITY: bool = true;
     /// Default read-only mode.
     pub const DEFAULT_READONLY: bool = true;
     /// Default connection pool size.
@@ -116,6 +128,7 @@ impl Config {
             backend: _,
             host: _,
             port: _,
+            tunnel: _,
             user: _,
             password,
             name: _,
@@ -125,6 +138,7 @@ impl Config {
             ssl_cert: _,
             ssl_key: _,
             ssl_verify_cert: _,
+            ssl_verify_identity: _,
             readonly: _,
             max_pool_size: _,
             connection_timeout: _,
@@ -144,6 +158,7 @@ impl Default for Config {
             backend: Self::DEFAULT_BACKEND,
             host: Self::DEFAULT_HOST.into(),
             port: Self::DEFAULT_BACKEND.default_port(),
+            tunnel: None,
             user: Self::DEFAULT_BACKEND.default_user().into(),
             password: None,
             name: None,
@@ -153,6 +168,7 @@ impl Default for Config {
             ssl_cert: None,
             ssl_key: None,
             ssl_verify_cert: Self::DEFAULT_SSL_VERIFY_CERT,
+            ssl_verify_identity: Self::DEFAULT_SSL_VERIFY_IDENTITY,
             readonly: Self::DEFAULT_READONLY,
             max_pool_size: Self::DEFAULT_MAX_POOL_SIZE,
             connection_timeout: None,

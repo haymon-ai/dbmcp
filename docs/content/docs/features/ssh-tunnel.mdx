@@ -74,9 +74,9 @@ Keys marked `@revoked` are rejected under every policy, as long as `known_hosts`
 
 ## Database TLS Through the Tunnel
 
-All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. `DBMCP_DB_SSL_VERIFY_CERT=true` validates the certificate chain (against system roots and `DBMCP_DB_SSL_CA`) but not the hostname, so connecting via `127.0.0.1` does not cause a name mismatch.
+All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <Dbmcp /> and the database. The certificate must name `database.host` as you configured it, not the tunnel's `127.0.0.1`. See [SSL / TLS](/features/database#ssl--tls).
 
-**Limitation:** because the driver connects to an IP address, no TLS SNI is sent. Services that route on SNI (for example Neon's proxy) cannot be reached through the tunnel.
+A host name in `database.host` is also sent as the TLS server name (SNI).
 
 ## Not Supported
 
@@ -87,7 +87,6 @@ All `DBMCP_DB_SSL_*` settings work unchanged, and TLS stays end-to-end between <
 - Host-key fingerprint pinning (use a dedicated `known_hosts` file instead)
 - DSA keys, FIDO/security-key (`sk-*`) keys, user certificates
 - Host certificates and `@cert-authority` entries
-- Hostname-verifying database TLS (`verify-full`)
 
 ## Troubleshooting
 

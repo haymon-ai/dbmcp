@@ -813,6 +813,7 @@ fn connection(configured: &Source) -> [u8; 32] {
         backend,
         host,
         port,
+        tunnel: _,
         user,
         password,
         name,
@@ -822,6 +823,7 @@ fn connection(configured: &Source) -> [u8; 32] {
         ssl_cert,
         ssl_key,
         ssl_verify_cert,
+        ssl_verify_identity,
         readonly: _,
         max_pool_size: _,
         connection_timeout: _,
@@ -842,11 +844,10 @@ fn connection(configured: &Source) -> [u8; 32] {
             user,
             name,
             charset,
-            ssl,
+            (ssl, ssl_verify_cert, ssl_verify_identity),
             ssl_ca,
             ssl_cert,
             ssl_key,
-            ssl_verify_cert,
         ),
         secrets,
     )
@@ -1105,6 +1106,7 @@ mod tests {
             edited(|db| db.password = Some("new".to_owned().into()))
         );
         assert_ne!(connection(&running), edited(|db| db.ssl = true));
+        assert_ne!(connection(&running), edited(|db| db.ssl_verify_identity = false));
         assert_eq!(connection(&running), edited(|db| db.max_pool_size = 2));
         assert_eq!(connection(&running), edited(|db| db.connection_timeout = Some(1)));
     }

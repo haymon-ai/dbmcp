@@ -553,8 +553,8 @@ pub(crate) mod tests {
             check("database:\n  hots: s3cret\nextra: 1\n"),
             [
                 "f.yaml:2:3: database.hots: unknown field; expected one of backend, host, port, user, password, \
-                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
-                 connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
+                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, ssl_verify_identity, readonly, \
+                 max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
                 "f.yaml:3:1: extra: unknown field; expected one of transport, log_level, hotreload, database, http, privacy, ssh, \
                  telemetry, sources",
             ]
@@ -590,8 +590,8 @@ pub(crate) mod tests {
                 "f.yaml:3:5: sources.hr.transport: unknown field; expected one of database, privacy, ssh",
                 "f.yaml:5:14: sources.hr.privacy.model: allowed at the root only",
                 "f.yaml:7:7: sources.hr.database.hots: unknown field; expected one of backend, host, port, user, password, \
-                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, max_pool_size, \
-                 connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
+                 name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, ssl_verify_identity, readonly, \
+                 max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
             ]
         );
         assert_eq!(
