@@ -4377,8 +4377,9 @@ async fn list_procedures_detailed_keeps_every_long_parameter() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_procedure_objects(&source, "long_parameters").await;
     let procedure = &objects["long_parameters"];
+    let names = long_names("p");
     let list = |quote: &str| {
-        long_names("p")
+        names
             .iter()
             .map(|name| format!("IN {quote}{name}{quote} int"))
             .collect::<Vec<_>>()
