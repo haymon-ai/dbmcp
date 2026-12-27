@@ -1881,8 +1881,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 28 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
-    assert_eq!(without_cursor.rows.len(), 38, "SHOW TABLES must not be paginated");
+    // 29 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    assert_eq!(without_cursor.rows.len(), 39, "SHOW TABLES must not be paginated");
 }
 
 #[tokio::test]
@@ -3240,6 +3240,47 @@ async fn list_tables_detailed_synthesises_index_definitions() {
         sec_def.starts_with("CREATE INDEX") && sec_def.contains("USING BTREE"),
         "secondary BTREE definition shape: {sec_def}",
     );
+}
+
+#[tokio::test]
+async fn list_tables_detailed_defines_expression_indexes() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_objects(&source, "expression_indexes").await;
+    let indexes = objects["expression_indexes"]["indexes"]
+        .as_array()
+        .expect("indexes array");
+    for (name, columns, parts) in [
+        ("expression_only", serde_json::json!([]), "(lower(`name`))"),
+        (
+            "expression_mixed",
+            serde_json::json!(["name"]),
+            "`name`(3), ((`id` + 1))",
+        ),
+        (
+            "expression_literal",
+            serde_json::json!([]),
+            r#"(concat(`name`,_utf8mb4'it\'s a \\ "b"'))"#,
+        ),
+        (
+            "expression_non_ascii",
+            serde_json::json!([]),
+            "(concat(`name`,_utf8mb4'À€'))",
+        ),
+    ] {
+        let index = indexes
+            .iter()
+            .find(|index| index["name"] == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {indexes:?}"));
+        assert_eq!(index["columns"], columns, "{name}");
+        assert_eq!(
+            index["definition"],
+            format!("CREATE INDEX `{name}` ON `app`.`expression_indexes`({parts}) USING BTREE")
+        );
+    }
 }
 
 #[tokio::test]

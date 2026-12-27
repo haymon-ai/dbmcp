@@ -54,6 +54,11 @@ impl MysqlConnection {
         }
     }
 
+    /// The server's fork; also `None` until the version check settles.
+    pub(crate) fn variant(&self) -> Option<Variant> {
+        self.check.observed().and_then(|observed| observed.variant)
+    }
+
     pub(crate) fn default_database_name(&self) -> &str {
         self.config.name.as_deref().filter(|n| !n.is_empty()).unwrap_or("")
     }
