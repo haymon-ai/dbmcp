@@ -196,9 +196,6 @@ async fn transport(
 }
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
-///
-/// Each change of [`State::name`] logs at debug, beside the phase change that
-/// [`phase::publish`] logs at info.
 async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
@@ -206,16 +203,13 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
         let from = state.name();
         // A panic payload may quote values, so it is dropped unread.
         state = match state {
-            State::Starting(starting) => {
-                let step = starting.name();
-                AssertUnwindSafe(starting.advance(app))
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|_| {
-                        error!(step, "a lifecycle step panicked");
-                        State::Ended(End::failed(ErrorKind::Panicked))
-                    })
-            }
+            State::Starting(starting) => AssertUnwindSafe(starting.advance(app))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| {
+                    error!(step = from, "a lifecycle step panicked");
+                    State::Ended(End::failed(ErrorKind::Panicked))
+                }),
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
                 // What served drops here: server before tunnels.
@@ -314,7 +308,6 @@ enum Raced {
 }
 
 impl State {
-    /// The state as logged; private names, never a contract.
     fn name(&self) -> &'static str {
         match self {
             Self::Starting(starting) => starting.name(),
