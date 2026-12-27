@@ -1881,8 +1881,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 27 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
-    assert_eq!(without_cursor.rows.len(), 37, "SHOW TABLES must not be paginated");
+    // 28 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    assert_eq!(without_cursor.rows.len(), 38, "SHOW TABLES must not be paginated");
 }
 
 #[tokio::test]
@@ -3261,6 +3261,26 @@ async fn list_tables_detailed_escapes_key_column_names() {
     assert_eq!(foreign_key["referencedColumns"], serde_json::json!(["quo\"te"]));
 }
 
+/// The 16 seeded names of 64 characters that start with `prefix`.
+fn long_names(prefix: &str) -> Vec<String> {
+    (1..=16)
+        .map(|i| format!("{:x<64}", format!("{prefix}{i:02}")))
+        .collect()
+}
+
+#[tokio::test]
+async fn list_tables_detailed_keeps_every_long_key_column_name() {
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_objects(&source, "long_names").await;
+    let index = &objects["long_names"]["indexes"][0];
+    let names = long_names("c");
+
+    assert_eq!(index["columns"], serde_json::json!(names));
+    let definition = index["definition"].as_str().expect("index definition");
+    let columns = format!("(`{}`)", names.join("`, `"));
+    assert!(definition.contains(&columns), "{definition}");
+}
+
 #[tokio::test]
 async fn list_tables_detailed_generated_column_expression_in_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
@@ -4349,6 +4369,32 @@ async fn test_list_procedures_detailed_renders_in_out_inout_modes_in_arguments()
     assert!(
         in_pos < out_pos && out_pos < inout_pos,
         "parameter order must follow ORDINAL_POSITION: {arguments:?}"
+    );
+}
+
+#[tokio::test]
+async fn list_procedures_detailed_keeps_every_long_parameter() {
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_procedure_objects(&source, "long_parameters").await;
+    let procedure = &objects["long_parameters"];
+    let names = long_names("p");
+    let list = |quote: &str| {
+        names
+            .iter()
+            .map(|name| format!("IN {quote}{name}{quote} int"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    // MariaDB adds a display width: `int(11)`.
+    let arguments = procedure["arguments"].as_str().expect("arguments");
+    assert_eq!(arguments.replace("int(11)", "int"), list(""));
+    let definition = procedure["definition"].as_str().expect("definition");
+    assert!(
+        definition
+            .replace("int(11)", "int")
+            .contains(&format!("({})", list("`"))),
+        "{definition}"
     );
 }
 

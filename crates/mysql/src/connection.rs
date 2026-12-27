@@ -11,7 +11,7 @@ use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
 use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlQueryResult, MySqlSslMode};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::flavour::{self, BackendMismatch};
 use crate::lexical;
@@ -74,8 +74,8 @@ impl MysqlConnection {
     ///
     /// In read-only mode every new connection runs
     /// `SET SESSION TRANSACTION READ ONLY`, so the server rejects writes
-    /// through any [`Connection`] method. A new connection also runs
-    /// [`check_version`], which never fails it.
+    /// through any [`Connection`] method. A new connection also raises the
+    /// `GROUP_CONCAT` limit and runs [`check_version`], which never fails it.
     fn lazy_pool(&self, database: &str) -> MySqlPool {
         let config = &self.config;
         let mut conn_ops = MySqlConnectOptions::new()
@@ -134,6 +134,9 @@ impl MysqlConnection {
             Box::pin(async move {
                 if readonly {
                     queries::session::readonly(&mut *conn).await?;
+                }
+                if let Err(error) = queries::session::raise_group_concat_limit(&mut *conn).await {
+                    warn!("could not raise group_concat_max_len ({error}); detailed listings may be cut short");
                 }
                 check_version(conn, backend, &check).await;
                 Ok(())

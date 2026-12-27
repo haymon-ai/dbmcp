@@ -13,6 +13,15 @@ pub(crate) async fn readonly(conn: &mut sqlx::MySqlConnection) -> Result<(), sql
     sqlx::raw_sql(READONLY).execute(conn).await.map(|_| ())
 }
 
+/// `MySQL` rejects the assignment without the cast.
+const RAISE_GROUP_CONCAT_LIMIT: &str =
+    "SET SESSION group_concat_max_len = GREATEST(@@group_concat_max_len, CAST(1048576 AS UNSIGNED))";
+
+/// Raises `group_concat_max_len`, whose `MySQL` default of 1024 bytes silently cuts catalog listings.
+pub(crate) async fn raise_group_concat_limit(conn: &mut sqlx::MySqlConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(RAISE_GROUP_CONCAT_LIMIT).execute(conn).await.map(|_| ())
+}
+
 const VERSION: &str = "SELECT CAST(VERSION() AS CHAR)";
 
 /// Reads the server version text, such as `8.4.5` or `11.4.7-MariaDB`.
