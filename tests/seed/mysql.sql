@@ -187,7 +187,7 @@ CREATE TABLE `app`.`expression_indexes` (
     KEY `expression_non_ascii` ((CONCAT(`name`, _utf8mb4 X'C380E282AC'))) */
 ) ENGINE=InnoDB;
 
-CREATE TABLE `app`.`multi_event` (`id` INT PRIMARY KEY) ENGINE=InnoDB;
+CREATE TABLE `app`.`multi_event` (`id` INT PRIMARY KEY, `a` INT, `b``c` INT) ENGINE=InnoDB;
 
 -- The most columns a key can have, each with the longest name allowed.
 CREATE TABLE `app`.`long_names` (
@@ -336,6 +336,15 @@ spans two lines' IS NOT NULL;
 -- One trigger on several events: only MariaDB 12.0 and later run this comment.
 /*M!120000 CREATE TRIGGER `app`.`multi_event_before_write` BEFORE INSERT OR UPDATE OR DELETE ON `app`.`multi_event`
     FOR EACH ROW SET @multi_event = 1 */;
+
+-- Update triggers limited to some columns: MariaDB 11.8 and later, on several events 12.0 and later.
+/*M!110800 CREATE TRIGGER `app`.`update_of_single` BEFORE UPDATE OF a, `b``c` ON `app`.`multi_event`
+    FOR EACH ROW SET @update_of = 1 */;
+/*M!120000 CREATE TRIGGER `app`.`update_of_multi` BEFORE DELETE OR INSERT OR UPDATE OF `b``c` ON `app`.`multi_event`
+    FOR EACH ROW SET @update_of = 1 */;
+-- `SHOW CREATE TRIGGER` returns this body's byte as it is, which is not valid UTF-8.
+/*M!110800 EXECUTE IMMEDIATE CONCAT('CREATE TRIGGER `app`.`update_of_raw_byte` BEFORE UPDATE OF a ON `app`.`multi_event`
+    FOR EACH ROW SET @update_of = _binary''', X'FF', '''') */;
 
 -- Note: MySQL/MariaDB enforce per-schema trigger-name uniqueness via the
 -- `(TRIGGER_SCHEMA, TRIGGER_NAME)` primary key on `information_schema.TRIGGERS`,
