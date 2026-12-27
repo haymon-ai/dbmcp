@@ -5,6 +5,7 @@ use dbmcp_sql::{Connection as _, SqlError};
 use serde_json::Value;
 
 use crate::connection::MysqlConnection;
+use crate::queries::triggers;
 
 const NAMES: &str = r"
     SELECT CAST(TABLE_NAME AS CHAR)
@@ -303,6 +304,13 @@ pub(crate) async fn details(
     for (_, entry) in &mut rows {
         order_arrays(entry);
     }
+    let definitions = rows
+        .iter_mut()
+        .filter_map(|(_, entry)| entry["triggers"].as_array_mut())
+        .flatten()
+        .filter_map(|trigger| Some((trigger["name"].as_str()?.to_owned(), &mut trigger["definition"])))
+        .collect();
+    triggers::add_update_columns(connection, database, definitions).await?;
     Ok(rows)
 }
 

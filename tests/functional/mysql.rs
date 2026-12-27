@@ -2696,6 +2696,56 @@ async fn test_list_triggers_detailed_splits_multiple_events() {
     }
 }
 
+/// Checks that both detailed listings define `trigger` with `event`.
+async fn assert_trigger_event(trigger: &str, event: &str) {
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let response = source
+        .objects(
+            ObjectsRequest {
+                kind: ObjectKind::Trigger,
+                search: Some(trigger.into()),
+                detail: Detail::Full,
+                ..Default::default()
+            },
+            Some("app".into()),
+        )
+        .await
+        .expect("list_triggers");
+    let listed = &response.objects.as_detailed().expect("detailed mode")[trigger];
+
+    let tables = detailed_objects(&source, "multi_event").await;
+    let triggers = tables["multi_event"]["triggers"].as_array().expect("triggers array");
+    let nested = triggers
+        .iter()
+        .find(|entry| entry["name"] == trigger)
+        .expect("trigger of the table");
+
+    for (entry, table) in [(listed, "`multi_event`"), (nested, "`app`.`multi_event`")] {
+        let definition = entry["definition"].as_str().expect("definition string");
+        let expected = format!(" TRIGGER `{trigger}` {event} ON {table} FOR EACH ROW ");
+        assert!(definition.contains(&expected), "{definition}");
+    }
+}
+
+#[tokio::test]
+async fn test_detailed_trigger_definitions_keep_update_columns() {
+    if database_backend() != database::Backend::Mariadb || server_version().await < Line::new(11, 8) {
+        eprintln!("skip: needs MariaDB 11.8 (UPDATE OF triggers)");
+        return;
+    }
+    assert_trigger_event("update_of_single", "BEFORE UPDATE OF `a`, `b``c`").await;
+    assert_trigger_event("update_of_raw_byte", "BEFORE UPDATE OF `a`").await;
+}
+
+#[tokio::test]
+async fn test_detailed_trigger_definitions_keep_update_columns_of_multiple_events() {
+    if database_backend() != database::Backend::Mariadb || server_version().await < Line::new(12, 0) {
+        eprintln!("skip: needs MariaDB 12.0 (triggers on several events)");
+        return;
+    }
+    assert_trigger_event("update_of_multi", "BEFORE INSERT OR DELETE OR UPDATE OF `b``c`").await;
+}
+
 #[tokio::test]
 async fn test_list_triggers_detailed_session_context_fields_are_populated() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
