@@ -528,7 +528,7 @@ async fn test_read_query_with_line_comment() {
 async fn test_read_query_null_values() {
     let source = source(false);
     let request = ReadRequest {
-        query: "SELECT title, body FROM posts WHERE title = 'My First Post'".into(),
+        query: "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'".into(),
         cursor: None,
         timeout: None,
     };
@@ -536,7 +536,7 @@ async fn test_read_query_null_values() {
     let response = source.read(request).await.unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].get("body").is_some(), "body column should be present");
+    assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
 
 async fn collect_all_paged(source: &SqliteSource) -> Vec<String> {
@@ -1196,7 +1196,7 @@ async fn test_list_tables_detailed_values_have_no_redundant_name_field() {
         assert!(value.is_object(), "value for {key} must be a JSON object: {value}");
         assert!(
             value.get("name").is_none(),
-            "FR-002 violated: value for {key} still carries 'name': {value}"
+            "value for {key} still carries 'name': {value}"
         );
     }
 }
@@ -1216,7 +1216,7 @@ async fn test_list_tables_detailed_key_order_matches_brief_order() {
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief_names, detailed_keys,
-        "detailed key order must match brief string order — FR-010"
+        "detailed key order must match brief string order"
     );
 }
 
@@ -1434,7 +1434,7 @@ async fn test_list_triggers_detailed_omits_unrelated_keys() {
         ] {
             assert!(
                 !obj.contains_key(forbidden),
-                "trigger {name:?} must not carry forbidden field {forbidden:?} (per Clarification Q1 / FR-005)"
+                "trigger {name:?} must not carry forbidden field {forbidden:?}"
             );
         }
     }
@@ -1575,7 +1575,7 @@ async fn test_list_triggers_detailed_omits_null_sql_rows_brief_lists_them() {
     let keyed = detailed.objects.as_detailed().expect("detailed");
     assert!(
         keyed.is_empty(),
-        "detailed mode silently omits NULL-sql triggers (FR-018 / Clarification Q2): {keyed:?}"
+        "detailed mode silently omits NULL-sql triggers: {keyed:?}"
     );
 
     source
