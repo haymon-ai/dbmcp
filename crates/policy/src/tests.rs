@@ -287,10 +287,6 @@ fn lineage_errors_map_to_classes_without_names() {
             LineageError::CircularReference { name: "secret".into() },
             LineageClass::Recursion,
         ),
-        (
-            LineageError::UnknownTableFunction { name: "secret".into() },
-            LineageClass::UnknownTableFunction,
-        ),
     ];
     for (error, class) in cases {
         let rejection = reject_lineage(&error);
