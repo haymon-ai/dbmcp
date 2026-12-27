@@ -23,7 +23,7 @@ use crate::hub::Hub;
 use crate::panic;
 use crate::phase::Status;
 use crate::reload::{Start, Watched};
-use crate::storage::Storage;
+use crate::storage::{Storage, Stored};
 use crate::{lifecycle, logging};
 
 /// Time limit on looking for a missing type's provider.
@@ -344,14 +344,13 @@ impl App {
         }
         let start = Start {
             drafts,
-            documents,
             live,
             reloads,
             log_level: loaded.log_level,
             sections,
             extensions: std::mem::take(&mut self.extensions),
             watched,
-            storage: self.storage.take(),
+            stored: Stored::new(self.storage.take(), documents),
         };
         Ok((start, contributions))
     }

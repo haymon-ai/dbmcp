@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{Document, Loaded, Sections};
+use dbmcp_config::{Loaded, Sections};
 use dbmcp_mcp::{RemountError, Server, Slot};
 use dbmcp_policy::Process;
 use dbmcp_ssh::{SshError, TunnelHandle};
@@ -30,7 +30,7 @@ use crate::extension::{Plugged, Reconfigure};
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built, ping_limit};
-use crate::storage::Storage;
+use crate::storage::Stored;
 
 /// How often the lifecycle loop reads the config and env files.
 pub(crate) const INTERVAL: Duration = Duration::from_secs(2);
@@ -44,8 +44,6 @@ const RECONFIGURE_LIMIT: Duration = Duration::from_secs(10);
 /// What the last load read, and how to load again.
 pub(crate) struct Start {
     pub(crate) drafts: Drafts,
-    /// The storage's, or those the options gave.
-    pub(crate) documents: Vec<Document>,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
     pub(crate) log_level: LogLevel,
@@ -54,7 +52,7 @@ pub(crate) struct Start {
     /// In plug-in order.
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
     pub(crate) watched: Watched,
-    pub(crate) storage: Option<Box<dyn Storage>>,
+    pub(crate) stored: Stored,
 }
 
 pub(crate) struct Reloader {
@@ -66,25 +64,8 @@ pub(crate) struct Reloader {
     tunnels: BTreeMap<String, Arc<TunnelHandle>>,
     /// Replaced sources closing, then dropping their tunnels.
     closing: JoinSet<()>,
-    health: Health,
-}
-
-/// What holds for the config beside the [`State`]: facts, never states.
-#[derive(Debug, Default)]
-pub(crate) struct Health {
-    /// The last storage load failed: the next reload loads it again.
-    stale: bool,
-    /// The storage's last load has not applied yet.
-    unsettled: bool,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
-}
-
-impl Health {
-    /// Whether the last storage load failed or a section is half applied.
-    pub(crate) fn degraded(&self) -> bool {
-        self.stale || !self.broken.is_empty()
-    }
 }
 
 /// Where the reload is while the sources serve.
@@ -96,8 +77,6 @@ pub(crate) enum State {
         pending: Option<Watched>,
     },
     Reloading {
-        /// Load the storage first.
-        fetch: bool,
         /// The backoff before jitter that led here; `None` after a fresh change.
         backoff: Option<Duration>,
     },
@@ -114,8 +93,8 @@ pub(crate) enum State {
 pub(crate) enum Input<T> {
     /// A check of the watched files: their new contents, or `None` when unchanged.
     Checked(Option<Watched>),
-    /// The storage may have changed: `Some(false)` once it never will again.
-    Storage(Option<bool>),
+    /// The storage may have changed.
+    Storage,
     Due(T),
 }
 
@@ -219,7 +198,7 @@ impl Reloader {
             metrics,
             tunnels,
             closing: JoinSet::new(),
-            health: Health::default(),
+            broken: BTreeSet::new(),
         }
     }
 
@@ -232,8 +211,9 @@ impl Reloader {
         &self.server
     }
 
-    pub(crate) fn health(&self) -> &Health {
-        &self.health
+    /// Whether the last storage load failed or a section is half applied.
+    pub(crate) fn degraded(&self) -> bool {
+        self.start.stored.degraded() || !self.broken.is_empty()
     }
 
     /// How the reloads ended, as the extensions see it.
@@ -258,25 +238,27 @@ impl Reloader {
                 let watched = self.watched();
                 Input::Checked(blocking(move || watched.changed()).await)
             }
-            changed = self.storage_changed(), if self.has_storage() && !pending => Input::Storage(changed),
+            () = self.start.stored.changed(), if !pending => Input::Storage,
             due = due, if !pending => Input::Due(due),
         }
     }
 
-    pub(crate) fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
+    pub(crate) fn running(&mut self, pending: Option<&Watched>, input: Input<Infallible>) -> State {
         match input {
-            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
-            Input::Storage(changed) => self.storage(changed, State::Running { pending }),
+            Input::Checked(seen) => self.checked(pending, seen, |pending| State::Running { pending }),
+            Input::Storage => State::Reloading { backoff: None },
             Input::Due(never) => match never {},
         }
     }
 
-    pub(crate) fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
+    pub(crate) fn retrying(&mut self, retry: Retry, pending: Option<&Watched>, input: Input<()>) -> State {
         // A fresh change drops the backoff.
         match input {
-            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Retrying { retry, pending }),
-            Input::Storage(changed) => self.storage(changed, State::Retrying { retry, pending }),
-            Input::Due(()) => self.begin(false, Some(retry.delay)),
+            Input::Checked(seen) => self.checked(pending, seen, |pending| State::Retrying { retry, pending }),
+            Input::Storage => State::Reloading { backoff: None },
+            Input::Due(()) => State::Reloading {
+                backoff: Some(retry.delay),
+            },
         }
     }
 
@@ -294,16 +276,7 @@ impl Reloader {
             return waiting(Some(seen));
         }
         self.see(seen);
-        self.begin(false, None)
-    }
-
-    /// Reloads after a storage change; else stops waiting for the storage and stays `waiting`.
-    fn storage(&mut self, changed: Option<bool>, waiting: State) -> State {
-        if changed == Some(true) {
-            return self.begin(true, None);
-        }
-        self.drop_storage();
-        waiting
+        State::Reloading { backoff: None }
     }
 
     /// Reports how a reload ended, then retries a transient refusal.
@@ -327,27 +300,6 @@ impl Reloader {
     /// Takes `seen` as read.
     fn see(&mut self, seen: Watched) {
         self.start.watched = seen;
-    }
-
-    /// Resolves when the storage may have changed: `Some(false)` once it never will again.
-    async fn storage_changed(&mut self) -> Option<bool> {
-        Some(self.start.storage.as_mut()?.changed().await)
-    }
-
-    /// Whether a storage may still change.
-    fn has_storage(&self) -> bool {
-        self.start.storage.is_some()
-    }
-
-    /// Stops waiting for a storage that will never change again.
-    fn drop_storage(&mut self) {
-        self.start.storage = None;
-    }
-
-    /// Starts a reload; `fetch`: from a storage change. `backoff`: the one that led here.
-    fn begin(&mut self, fetch: bool, backoff: Option<Duration>) -> State {
-        self.health.unsettled |= fetch;
-        State::Reloading { fetch, backoff }
     }
 
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
@@ -397,29 +349,17 @@ impl Reloader {
 
     /// Tells the extensions, and the storage until its last load applies.
     fn report(&mut self, outcome: ReloadOutcome) {
-        if self.health.unsettled
-            && let Some(storage) = &self.start.storage
-        {
-            storage.settled(&outcome);
-        }
-        self.health.unsettled &= !matches!(outcome, ReloadOutcome::Applied { .. });
+        self.start.stored.settled(&outcome);
         self.start.reloads.send_replace(Some(outcome));
     }
 
-    /// Loads the config again, after the storage when `fetch` or the last load
-    /// of it failed, and swaps in the changed sources, all or nothing.
+    /// Loads the config again and swaps in the changed sources, all or nothing.
     ///
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
-    pub(crate) async fn reload(&mut self, fetch: bool) -> Result<Reloaded, Refused> {
-        if (fetch || self.health.stale)
-            && let Some(storage) = &self.start.storage
-        {
-            let documents = storage.load().await;
-            self.health.stale = documents.is_err();
-            self.start.documents = documents.map_err(CheckError::Storage)?;
-        }
-        let checked = self.start.drafts.check(self.start.documents.clone()).await;
+    pub(crate) async fn reload(&mut self) -> Result<Reloaded, Refused> {
+        let documents = self.start.stored.documents().await.map_err(CheckError::Storage)?;
+        let checked = self.start.drafts.check(documents).await;
         let warnings = match &checked {
             Ok((loaded, _)) => loaded.warnings.as_slice(),
             Err(CheckError::Sections { warnings, .. }) => warnings,
@@ -561,7 +501,7 @@ impl Reloader {
     /// The extension sections that differ from the running or are broken, sorted.
     fn changed(&self, sections: &Sections) -> Vec<String> {
         let changed = sections.changed(&self.start.sections);
-        let names: BTreeSet<String> = changed.into_iter().chain(self.health.broken.iter().cloned()).collect();
+        let names: BTreeSet<String> = changed.into_iter().chain(self.broken.iter().cloned()).collect();
         names.into_iter().collect()
     }
 
@@ -570,12 +510,12 @@ impl Reloader {
         for (extension, names, commit) in prepared {
             if catch_unwind(AssertUnwindSafe(commit)).is_err() {
                 warn!("{extension} panicked taking its config live");
-                self.health.broken.extend(names);
+                self.broken.extend(names);
                 continue;
             }
             for name in &names {
                 self.start.sections.replace(name, sections);
-                self.health.broken.remove(name);
+                self.broken.remove(name);
             }
             reloaded.reconfigured.extend(names);
         }
@@ -898,14 +838,14 @@ mod tests {
     use tracing::instrument::WithSubscriber as _;
 
     use super::{
-        Health, INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched,
-        connection, fingerprint,
+        INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched, connection,
+        fingerprint,
     };
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::outcome::ReloadOutcome;
     use crate::sources;
-    use crate::storage::{BoxFuture, Storage};
+    use crate::storage::{BoxFuture, Storage, Stored};
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
         pending_restart: Vec::new(),
@@ -943,14 +883,13 @@ mod tests {
                     fragments,
                     extensions.iter().map(|extension| extension.checker()).collect(),
                 ),
-                documents: Vec::new(),
                 watched: Watched::new(&loaded.files),
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 reloads: watch::Sender::new(None),
                 log_level: loaded.log_level,
                 sections,
                 extensions,
-                storage: None,
+                stored: Stored::new(None, Vec::new()),
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
             Self { dir, server, reloader }
@@ -960,12 +899,18 @@ mod tests {
             if let Some(seen) = edit(&self.dir, &self.reloader, yaml) {
                 self.reloader.see(seen);
             }
-            self.reloader.reload(false).await
+            self.reloader.reload().await
         }
 
         async fn tools(&self) -> Vec<String> {
             tools(&self.server).await
         }
+    }
+
+    /// Adds `storage`, as after a start that applied its documents.
+    fn store(reloader: &mut Reloader, storage: impl Storage) {
+        reloader.start.stored = Stored::new(Some(Box::new(storage)), Vec::new());
+        reloader.start.stored.settled(&APPLIED);
     }
 
     /// Sleeps `period` on the paused clock, then real time: SQLite connects on its own thread.
@@ -1838,7 +1783,7 @@ mod tests {
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let documents = watch::Sender::new(Vec::new());
-        reloader.start.storage = Some(Box::new(documents.subscribe()));
+        store(&mut reloader, documents.subscribe());
         let stop = CancellationToken::new();
         tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
@@ -1876,7 +1821,7 @@ mod tests {
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
-        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        store(&mut reloader, Flaky(stored.subscribe()));
         let stop = CancellationToken::new();
         tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
         let settings = |ids: &[&str]| Some(vec![Document::new("settings", sqlite(ids))]);
@@ -1910,7 +1855,7 @@ mod tests {
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
-        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        store(&mut reloader, Flaky(stored.subscribe()));
         let stop = CancellationToken::new();
         tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
@@ -1928,6 +1873,33 @@ mod tests {
         }
 
         assert!(tools(&server).await.contains(&"crm_read".to_owned()), "retried");
+        stop.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_storage_that_ends_while_a_retry_waits_is_loaded_again() {
+        let Fixture {
+            dir: _dir,
+            server,
+            mut reloader,
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let stored = watch::Sender::new(Some(Vec::new()));
+        store(&mut reloader, Flaky(stored.subscribe()));
+        let mut reloads = reloader.reloads();
+        let stop = CancellationToken::new();
+        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
+
+        stored.send_replace(None);
+        reloads.changed().await.expect("the failed load is reported");
+        stored.send_if_modified(|stored| {
+            *stored = Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
+            false
+        });
+        drop(stored);
+        ticks_until(5, || *reloads.borrow() == Some(APPLIED)).await;
+
+        assert_eq!(*reloads.borrow(), Some(APPLIED));
+        assert!(tools(&server).await.contains(&"crm_read".to_owned()));
         stop.cancel();
     }
 
@@ -1967,15 +1939,9 @@ mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        let state = reloader.running(Some(seen.clone()), Input::Checked(Some(seen.clone())));
+        let state = reloader.running(Some(&seen), Input::Checked(Some(seen.clone())));
 
-        assert_eq!(
-            state,
-            State::Reloading {
-                fetch: false,
-                backoff: None
-            }
-        );
+        assert_eq!(state, State::Reloading { backoff: None });
         assert_eq!(reloader.watched(), seen, "taken as read");
     }
 
@@ -1985,7 +1951,7 @@ mod tests {
         let first = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let second = edit(&dir, &reloader, &sqlite(&["sales", "crm", "hr"])).expect("new contents");
 
-        let state = reloader.running(Some(first), Input::Checked(Some(second.clone())));
+        let state = reloader.running(Some(&first), Input::Checked(Some(second.clone())));
 
         assert_eq!(state, State::Running { pending: Some(second) });
     }
@@ -1995,44 +1961,22 @@ mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        let state = reloader.running(Some(seen), Input::Checked(None));
+        let state = reloader.running(Some(&seen), Input::Checked(None));
 
         assert_eq!(state, State::Running { pending: None });
     }
 
     #[tokio::test]
-    async fn a_storage_change_reloads_after_loading_the_storage() {
+    async fn a_storage_change_reloads() {
         let Fixture {
             dir: _dir,
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
 
-        let state = reloader.running(None, Input::Storage(Some(true)));
+        let state = reloader.running(None, Input::Storage);
 
-        assert_eq!(
-            state,
-            State::Reloading {
-                fetch: true,
-                backoff: None
-            }
-        );
-        assert!(reloader.health.unsettled, "reported to the storage until it applies");
-    }
-
-    #[tokio::test]
-    async fn a_storage_that_never_changes_again_is_no_longer_awaited() {
-        let Fixture {
-            dir: _dir,
-            mut reloader,
-            ..
-        } = Fixture::start(&sqlite(&["sales"])).await;
-        reloader.start.storage = Some(Box::new(Pending::default()));
-
-        let state = reloader.running(None, Input::Storage(Some(false)));
-
-        assert_eq!(state, State::Running { pending: None });
-        assert!(!reloader.has_storage());
+        assert_eq!(state, State::Reloading { backoff: None });
     }
 
     #[tokio::test(start_paused = true)]
@@ -2049,7 +1993,6 @@ mod tests {
         assert_eq!(
             state,
             State::Reloading {
-                fetch: false,
                 backoff: Some(retry.delay)
             }
         );
@@ -2061,23 +2004,11 @@ mod tests {
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let retry = Retry::after(None);
 
-        let edited = reloader.retrying(retry, Some(seen.clone()), Input::Checked(Some(seen)));
-        let stored = reloader.retrying(retry, None, Input::Storage(Some(true)));
+        let edited = reloader.retrying(retry, Some(&seen), Input::Checked(Some(seen.clone())));
+        let stored = reloader.retrying(retry, None, Input::Storage);
 
-        assert_eq!(
-            edited,
-            State::Reloading {
-                fetch: false,
-                backoff: None
-            }
-        );
-        assert_eq!(
-            stored,
-            State::Reloading {
-                fetch: true,
-                backoff: None
-            }
-        );
+        assert_eq!(edited, State::Reloading { backoff: None });
+        assert_eq!(stored, State::Reloading { backoff: None });
     }
 
     #[tokio::test(start_paused = true)]
@@ -2167,7 +2098,7 @@ mod tests {
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let documents = watch::Sender::new(Vec::new());
-        reloader.start.storage = Some(Box::new(documents.subscribe()));
+        store(&mut reloader, documents.subscribe());
         documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
         let mut ticks = ticked().await;
 
@@ -2179,7 +2110,7 @@ mod tests {
         }
         let input = reloader.wait(&mut ticks, false, std::future::pending::<()>()).await;
 
-        assert!(matches!(input, Input::Storage(Some(true))), "{input:?}");
+        assert!(matches!(input, Input::Storage), "{input:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -2191,7 +2122,7 @@ mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let storage = Pending::default();
         let calls = Arc::clone(&storage.0);
-        reloader.start.storage = Some(Box::new(storage));
+        store(&mut reloader, storage);
         let mut ticks = ticked().await;
 
         for _ in 0..2 {
@@ -2202,28 +2133,14 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 
-    #[test]
-    fn a_failed_storage_load_or_a_broken_section_degrades() {
-        let stale = Health {
-            stale: true,
-            ..Health::default()
-        };
-        let broken = Health {
-            broken: ["greeting".to_owned()].into(),
-            ..Health::default()
-        };
-        let unsettled = Health {
-            unsettled: true,
-            ..Health::default()
-        };
+    #[tokio::test]
+    async fn a_broken_section_degrades() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        assert!(!fixture.reloader.degraded());
 
-        assert!(stale.degraded());
-        assert!(broken.degraded());
-        assert!(
-            !unsettled.degraded(),
-            "an unsettled storage load is pending, not degraded"
-        );
-        assert!(!Health::default().degraded());
+        fixture.reloader.broken.insert("greeting".to_owned());
+
+        assert!(fixture.reloader.degraded());
     }
 
     #[tokio::test]
@@ -2234,14 +2151,17 @@ mod tests {
             mut reloader,
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(None);
-        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
-        let refused = reloader.reload(true).await;
+        store(&mut reloader, Flaky(stored.subscribe()));
+        stored.send_replace(None);
+        reloader.start.stored.changed().await;
+        let refused = reloader.reload().await;
         assert!(matches!(refused, Err(Refused::Check(CheckError::Storage(_)))));
+        assert!(reloader.degraded());
 
         stored.send_replace(Some(vec![Document::new("settings", sqlite(&["sales", "crm"]))]));
-        reloader.reload(false).await.expect("the storage loads");
+        reloader.reload().await.expect("the storage loads");
 
-        assert!(!reloader.health.stale);
+        assert!(!reloader.degraded());
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
     }
 
@@ -2255,10 +2175,14 @@ mod tests {
         fn plug(reloader: &mut Reloader) -> (watch::Sender<Vec<Document>>, Arc<Mutex<Vec<ReloadOutcome>>>) {
             let documents = watch::Sender::new(Vec::new());
             let settled = Arc::default();
-            reloader.start.storage = Some(Box::new(Self {
-                documents: documents.subscribe(),
-                settled: Arc::clone(&settled),
-            }));
+            store(
+                reloader,
+                Self {
+                    documents: documents.subscribe(),
+                    settled: Arc::clone(&settled),
+                },
+            );
+            settled.lock().expect("settled lock").clear();
             (documents, settled)
         }
     }
@@ -2355,28 +2279,32 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_refused_storage_load_applied_by_a_later_file_edit_is_reported_to_the_storage() {
-        let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (documents, settled) = Recording::plug(&mut reloader);
-        let stop = CancellationToken::new();
-        tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
+        for ends in [false, true] {
+            let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
+            let (documents, settled) = Recording::plug(&mut reloader);
+            let stop = CancellationToken::new();
+            tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
-        std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
-        documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
-        let refused = settle(&settled).await;
-        assert!(
-            matches!(refused.first(), Some(ReloadOutcome::Refused { kind: "load", .. })),
-            "refused while the config file is broken, got {refused:?}"
-        );
+            std::fs::write(dir.path().join("dbmcp.yaml"), "sources: [").expect("break config");
+            documents.send_replace(vec![Document::new("settings", sqlite(&["sales", "crm"]))]);
+            let refused = settle(&settled).await;
+            assert!(
+                matches!(refused.first(), Some(ReloadOutcome::Refused { kind: "load", .. })),
+                "refused while the config file is broken, got {refused:?}"
+            );
 
-        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
-        ticks_until(5, || settled.lock().expect("settled lock").last() == Some(&APPLIED)).await;
+            let documents = (!ends).then_some(documents);
+            std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales"])).expect("fix config");
+            ticks_until(5, || settled.lock().expect("settled lock").last() == Some(&APPLIED)).await;
 
-        assert_eq!(
-            settled.lock().expect("settled lock").last(),
-            Some(&APPLIED),
-            "the storage's documents went live with the file edit"
-        );
-        stop.cancel();
+            assert_eq!(
+                settled.lock().expect("settled lock").last(),
+                Some(&APPLIED),
+                "the storage's documents went live with the file edit; storage ended: {ends}"
+            );
+            drop(documents);
+            stop.cancel();
+        }
     }
 
     #[derive(Clone, Default)]
@@ -2485,7 +2413,7 @@ mod tests {
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
-        reloader.start.storage = Some(Box::new(Flaky(stored.subscribe())));
+        store(&mut reloader, Flaky(stored.subscribe()));
         let (log, stop) = Log::watch(reloader);
 
         stored.send_replace(None);

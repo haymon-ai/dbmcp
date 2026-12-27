@@ -43,7 +43,7 @@ use crate::error::{ErrorKind, SourceError};
 use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
 use crate::phase::{self, Conditions, Phase, Status};
-use crate::reload::{self, Health, Input, Refused, Reloaded, Reloader, Start, blocking};
+use crate::reload::{self, Input, Refused, Reloaded, Reloader, Start, blocking};
 use crate::{App, http, sources, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -97,7 +97,7 @@ async fn serve(app: &mut App, start: Start, contributions: Contributions) -> Res
 /// Builds the sources and the transport; `Ok` once the transport listens.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-async fn build(app: &App, start: Start, contributions: Contributions) -> Result<Serving, Box<Failed>> {
+async fn build(app: &App, mut start: Start, contributions: Contributions) -> Result<Serving, Box<Failed>> {
     let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
@@ -117,15 +117,13 @@ async fn build(app: &App, start: Start, contributions: Contributions) -> Result<
         Ok(built) => sources::split(built),
         Err(error) => return Err(Failed::built(error.into(), config, telemetry)),
     };
-    if let Some(storage) = &start.storage {
-        storage.settled(&ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-        });
-    }
+    start.stored.settled(&ReloadOutcome::Applied {
+        pending_restart: Vec::new(),
+    });
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
-    let watching = config.hotreload && (!start.watched.is_empty() || start.storage.is_some());
+    let watching = config.hotreload && (!start.watched.is_empty() || start.stored.exists());
     let server = Server::new(info, Observers::new(metrics.clone(), &contributions), mounts);
     let mut server = contributions.guards(server);
     if watching {
@@ -331,7 +329,7 @@ impl State {
             Self::Starting(_) => (Phase::Starting, Conditions::default()),
             Self::Live(live) => (
                 live.step.phase(),
-                conditions(&live.step, live.serving.reloader.health()),
+                conditions(&live.step, live.serving.reloader.degraded()),
             ),
             Self::Ended(End::Stopped) => (Phase::Stopped, Conditions::default()),
             Self::Ended(End::Failed(_)) => (Phase::Failed, Conditions::default()),
@@ -419,9 +417,8 @@ impl Failed {
     }
 }
 
-/// The conditions beside the phase: a pure function of the step and the [`Health`].
-fn conditions(step: &Step, health: &Health) -> Conditions {
-    let degraded = health.degraded();
+/// The conditions beside the phase: a pure function of the step and `degraded`.
+fn conditions(step: &Step, degraded: bool) -> Conditions {
     let (reload_pending, retry_at) = match step {
         Step::Up(reload::State::Running { .. }) | Step::Draining(_) | Step::Closing(_) => (false, None),
         Step::Up(reload::State::Reloading { .. }) => (true, None),
@@ -456,7 +453,7 @@ impl Live {
                     .await
                 {
                     Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Input(input) => Step::Up(serving.reloader.running(pending.clone(), input)),
+                    Waited::Input(input) => Step::Up(serving.reloader.running(pending.as_ref(), input)),
                 }
             }
             Step::Up(reload::State::Retrying { retry, pending }) => {
@@ -465,10 +462,10 @@ impl Live {
                     .await
                 {
                     Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Input(input) => Step::Up(serving.reloader.retrying(*retry, pending.clone(), input)),
+                    Waited::Input(input) => Step::Up(serving.reloader.retrying(*retry, pending.as_ref(), input)),
                 }
             }
-            Step::Up(reload::State::Reloading { fetch, backoff }) => match serving.race(*fetch).await {
+            Step::Up(reload::State::Reloading { backoff }) => match serving.race().await {
                 Raced::Stop(stop) => serving.stop(stop),
                 Raced::Reloaded(reloaded) => Step::Up(serving.reloader.reloaded(&reloaded, *backoff)),
             },
@@ -552,7 +549,7 @@ impl Serving {
     ///
     /// No check runs meanwhile: an edit made during the reload is seen at the
     /// next check, and a storage change after it.
-    async fn race(&mut self, fetch: bool) -> Raced {
+    async fn race(&mut self) -> Raced {
         let Self {
             transport,
             shutdown,
@@ -562,7 +559,7 @@ impl Serving {
         tokio::select! {
             biased;
             stopped = stopped(shutdown, transport) => Raced::Stop(stopped),
-            reloaded = reloader.reload(fetch) => Raced::Reloaded(reloaded),
+            reloaded = reloader.reload() => Raced::Reloaded(reloaded),
         }
     }
 
@@ -798,6 +795,7 @@ mod tests {
 
         use crate::check::Drafts;
         use crate::reload::{Start, Watched};
+        use crate::storage::Stored;
 
         let config = Config {
             transport: Transport::Http,
@@ -815,14 +813,13 @@ mod tests {
         };
         Start {
             drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
-            documents: Vec::new(),
             live: watch::Sender::new(Arc::new(config)),
             reloads: watch::Sender::new(None),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             extensions: Vec::new(),
             watched: Watched::new(&[]),
-            storage,
+            stored: Stored::new(storage, Vec::new()),
         }
     }
 
@@ -1175,7 +1172,7 @@ mod tests {
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
         use crate::phase::Phase;
-        use crate::reload::{self, Health, INTERVAL, Reloader, Retry};
+        use crate::reload::{self, INTERVAL, Reloader, Retry};
         use crate::storage::{BoxFuture, Storage};
         use crate::{Extension, ReloadOutcome};
 
@@ -1218,10 +1215,7 @@ mod tests {
         }
 
         fn reloading() -> Step {
-            Step::Up(reload::State::Reloading {
-                fetch: false,
-                backoff: None,
-            })
+            Step::Up(reload::State::Reloading { backoff: None })
         }
 
         #[tokio::test(start_paused = true)]
@@ -1649,7 +1643,6 @@ mod tests {
 
         #[tokio::test(start_paused = true)]
         async fn the_conditions_follow_the_step() {
-            let health = Health::default();
             let retry = Retry::after(None);
             let retrying = Step::Up(reload::State::Retrying { retry, pending: None });
             let cases = [
@@ -1661,7 +1654,7 @@ mod tests {
             ];
 
             for (step, reload_pending, retry_at) in cases {
-                let conditions = conditions(&step, &health);
+                let conditions = conditions(&step, false);
                 assert_eq!(conditions.reload_pending, reload_pending, "{step:?}");
                 assert_eq!(conditions.retry_at, retry_at, "{step:?}");
                 assert!(!conditions.degraded, "{step:?}");
@@ -1693,13 +1686,7 @@ mod tests {
             .expect("the retry runs once due");
 
             assert!(
-                matches!(
-                    live.step,
-                    Step::Up(reload::State::Reloading {
-                        fetch: false,
-                        backoff: Some(_)
-                    })
-                ),
+                matches!(live.step, Step::Up(reload::State::Reloading { backoff: Some(_) })),
                 "{:?}",
                 live.step
             );
