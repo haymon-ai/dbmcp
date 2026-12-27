@@ -129,7 +129,7 @@ fn build_http_router(
         ));
     }
     let (mut mcp, open) = contributions.mount(mcp, open);
-    if contributions.routed() {
+    if contributions.any() {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             Arc::new(RebindingGuard::new(http_config)),
             require_allowed_host,

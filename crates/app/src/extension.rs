@@ -178,6 +178,20 @@ pub trait Extension: Debug + Send + Sync + 'static {
     fn open(&self, router: axum::Router) -> axum::Router {
         router
     }
+
+    /// Finishes queued work, such as an observer's writes, before the process ends.
+    ///
+    /// Write it as `async fn close`. Called once when serving ends, also after
+    /// an error, but not when the start fails: no tool call was served. By then
+    /// the transport has ended and [`CallObserver::on_call`] has seen every
+    /// call, unless one still runs a second after closing began.
+    ///
+    /// All extensions close at the same time, beside the connection pools, and
+    /// share 3 seconds with that wait for the last calls: whatever is unwritten
+    /// then is lost. A panic or a timeout is logged and changes nothing else.
+    fn close(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Checks one extension's sections; fails with a value-free reason.

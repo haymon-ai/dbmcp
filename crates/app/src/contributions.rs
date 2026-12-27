@@ -5,8 +5,12 @@
 use std::sync::Arc;
 
 use dbmcp_mcp::{Call, CallGuard, CallObserver, Check, Server};
+use futures_util::future::join_all;
+use tokio::time::{Instant, timeout_at};
+use tracing::warn;
 
 use crate::extension::Extension;
+use crate::storage::BoxFuture;
 
 /// An initialised extension whose contribution is still to be read.
 pub(crate) struct Contributor(Arc<dyn Hooks>);
@@ -47,6 +51,8 @@ trait Hooks: Send + Sync {
     fn route(&self, router: axum::Router) -> axum::Router;
 
     fn open(&self, router: axum::Router) -> axum::Router;
+
+    fn close(&self) -> BoxFuture<'_, ()>;
 }
 
 impl<T: Extension> Hooks for T {
@@ -72,6 +78,10 @@ impl<T: Extension> Hooks for T {
 
     fn open(&self, router: axum::Router) -> axum::Router {
         Extension::open(self, router)
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(Extension::close(self))
     }
 }
 
@@ -120,7 +130,7 @@ impl Contributions {
     }
 
     /// Whether any extension is plugged in.
-    pub(crate) fn routed(&self) -> bool {
+    pub(crate) fn any(&self) -> bool {
         !self.0.is_empty()
     }
 
@@ -131,6 +141,24 @@ impl Contributions {
             open = contribution.hooks.open(open);
         }
         (mcp, open)
+    }
+
+    /// Closes every extension at once, each in its own task, until `deadline`.
+    pub(crate) async fn close(&self, deadline: Instant) {
+        let closing = self.0.iter().map(|contribution| {
+            let name = contribution.name;
+            let hooks = Arc::clone(&contribution.hooks);
+            let closed = tokio::spawn(async move { hooks.close().await });
+            async move {
+                match timeout_at(deadline, closed).await {
+                    Ok(Ok(())) => {}
+                    // The payload may quote values, so it is dropped unread.
+                    Ok(Err(_)) => warn!("`{name}` panicked in close"),
+                    Err(_) => warn!("`{name}` did not close in time; leaving it"),
+                }
+            }
+        });
+        join_all(closing).await;
     }
 }
 
