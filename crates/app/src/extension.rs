@@ -32,6 +32,8 @@ pub struct ExtensionInit<T> {
     pub reloads: watch::Receiver<Option<ReloadOutcome>>,
     /// The lifecycle's [`Phase`](crate::Phase) and conditions, value-free; `starting` during `init`.
     ///
+    /// Never wait for `serving` in `init`, which the start awaits; a task `init` spawns can wait.
+    ///
     /// Treat a phase you do not know as not serving, and stop background work once it stops serving.
     pub status: watch::Receiver<Status>,
     /// Checks a draft config before it is stored.
