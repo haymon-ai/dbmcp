@@ -296,7 +296,7 @@ impl Check {
                 pre_release,
             } => {
                 let tier = classify(backend, line, variant, pre_release);
-                (Some(Observed::new(backend, line, &tier)), tier.warning())
+                (Some(Observed::new(backend, line, variant, &tier)), tier.warning())
             }
             Report::Mismatch(warning) => (None, Some(warning)),
             Report::Unparsed => {
@@ -312,20 +312,23 @@ impl Check {
     }
 }
 
-/// A classified server: its line when listed, whatever the tier, and its tier.
+/// A classified server: its line when listed, whatever the tier, its tier, and its variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
     /// The server's line when [`supported`] lists it, else `None`.
     pub line: Option<String>,
     /// The tier's spelling.
     pub tier: &'static str,
+    /// The fork the server identified itself as.
+    pub variant: Option<Variant>,
 }
 
 impl Observed {
-    fn new(backend: database::Backend, line: Line, tier: &Tier) -> Self {
+    fn new(backend: database::Backend, line: Line, variant: Option<Variant>, tier: &Tier) -> Self {
         Self {
             line: supported(backend).contains(&line).then(|| line.to_string()),
             tier: tier.as_str(),
+            variant,
         }
     }
 }
@@ -520,39 +523,43 @@ mod tests {
         let listed = Line::new(3, 54);
         let tier = classify(Sqlite, listed, None, false);
         assert_eq!(
-            Observed::new(Sqlite, listed, &tier),
+            Observed::new(Sqlite, listed, None, &tier),
             Observed {
                 line: Some("3.54".to_owned()),
                 tier: "supported",
+                variant: None,
             }
         );
 
         let old = Line::new(3, 40);
         let tier = classify(Sqlite, old, None, false);
         assert_eq!(
-            Observed::new(Sqlite, old, &tier),
+            Observed::new(Sqlite, old, None, &tier),
             Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             }
         );
 
         let listed = Line::major(16);
         let tier = classify(Postgres, listed, Some(Variant::AuroraPostgres), false);
         assert_eq!(
-            Observed::new(Postgres, listed, &tier),
+            Observed::new(Postgres, listed, Some(Variant::AuroraPostgres), &tier),
             Observed {
                 line: Some("16".to_owned()),
                 tier: "unsupported",
+                variant: Some(Variant::AuroraPostgres),
             }
         );
 
         let tier = classify(Postgres, listed, None, true);
         assert_eq!(
-            Observed::new(Postgres, listed, &tier),
+            Observed::new(Postgres, listed, None, &tier),
             Observed {
                 line: Some("16".to_owned()),
                 tier: "best_effort",
+                variant: None,
             }
         );
     }
@@ -580,6 +587,7 @@ mod tests {
             Some(&Observed {
                 line: Some("17".to_owned()),
                 tier: "supported",
+                variant: None,
             })
         );
         assert_eq!(
@@ -587,6 +595,7 @@ mod tests {
             Some(&Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             })
         );
     }
@@ -603,6 +612,7 @@ mod tests {
             Some(&Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             })
         );
     }
@@ -616,6 +626,21 @@ mod tests {
             Some(&Observed {
                 line: Some("17".to_owned()),
                 tier: "supported",
+                variant: None,
+            })
+        );
+    }
+
+    #[test]
+    fn variant_is_observed() {
+        let check = Check::default();
+        check.report(Mysql, classified(Line::new(8, 0), Some(Variant::Tidb)));
+        assert_eq!(
+            check.observed(),
+            Some(&Observed {
+                line: None,
+                tier: "unsupported",
+                variant: Some(Variant::Tidb),
             })
         );
     }
