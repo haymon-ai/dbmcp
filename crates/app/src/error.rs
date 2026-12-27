@@ -64,18 +64,6 @@ pub(crate) enum SourceError {
     Privacy(dbmcp_policy::RedactorInitError),
 }
 
-#[derive(Debug)]
-pub(crate) struct Failure {
-    pub(crate) error: ErrorKind,
-    pub(crate) answered: bool,
-}
-
-impl From<ErrorKind> for Failure {
-    fn from(error: ErrorKind) -> Self {
-        Self { error, answered: false }
-    }
-}
-
 pub(crate) fn named(id: Option<&str>) -> String {
     id.map_or_default(|id| format!("source `{id}`: "))
 }
