@@ -11,7 +11,7 @@ use moka::future::Cache;
 use secrecy::ExposeSecret;
 use sqlx::ConnectOptions;
 use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlPool, MySqlQueryResult, MySqlSslMode};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::flavour::{self, BackendMismatch};
 use crate::lexical;
@@ -129,7 +129,9 @@ impl MysqlConnection {
                 if readonly {
                     queries::session::readonly(&mut *conn).await?;
                 }
-                queries::session::raise_group_concat_limit(&mut *conn).await?;
+                if let Err(error) = queries::session::raise_group_concat_limit(&mut *conn).await {
+                    warn!("could not raise group_concat_max_len ({error}); detailed listings may be cut short");
+                }
                 check_version(conn, backend, &check).await;
                 Ok(())
             })
