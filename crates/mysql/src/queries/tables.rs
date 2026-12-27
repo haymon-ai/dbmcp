@@ -37,6 +37,14 @@ pub(crate) async fn names(
 /// `MySQL` 9 rejects `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust,
 /// and key column lists, whose order matters, are text built with `GROUP_CONCAT`.
 /// `JSON_EXTRACT(text, '$')` parses text to JSON: `MariaDB` has no `CAST(... AS JSON)`.
+///
+/// `MariaDB` has no `STATISTICS.EXPRESSION` and skips the `/*!80013 ... */` comment that reads it.
+/// `MySQL` garbles that column in two ways, undone here:
+///
+/// - Each byte of the UTF-8 text is encoded as a character of its own. In UTF-16 hex such a
+///   character is `00` and the byte; text that does not decode this way is kept as it is.
+/// - `'` and `\` are escaped once more than SQL needs. The hex literals are `\'`, `'`, `\\`
+///   and `\`: quoted, they would depend on `NO_BACKSLASH_ESCAPES`.
 const DETAILS: &str = r"
 WITH table_info AS (
     SELECT
@@ -167,6 +175,12 @@ indexes_info AS (
         GROUP_CONCAT(
             CASE
                 WHEN s.SUB_PART IS NOT NULL THEN CONCAT('`', REPLACE(s.COLUMN_NAME, '`', '``'), '`', '(', s.SUB_PART, ')')
+                /*!80013 WHEN s.EXPRESSION IS NOT NULL THEN CONCAT('(', REPLACE(REPLACE(
+                    COALESCE(
+                        CONVERT(UNHEX(REGEXP_REPLACE(HEX(CONVERT(s.EXPRESSION USING utf16)), '00(..)', '$1')) USING utf8mb4),
+                        s.EXPRESSION
+                    ),
+                    _utf8mb4 X'5C27', _utf8mb4 X'27'), _utf8mb4 X'5C5C', _utf8mb4 X'5C'), ')') */
                 ELSE CONCAT('`', REPLACE(s.COLUMN_NAME, '`', '``'), '`')
             END
             ORDER BY s.SEQ_IN_INDEX SEPARATOR ', '

@@ -176,6 +176,17 @@ CREATE TABLE `app`.`escaped_names` (
     CONSTRAINT `fk_escaped_names` FOREIGN KEY (`back\slash`) REFERENCES `app`.`escaped_names`(`quo"te`)
 ) ENGINE=InnoDB;
 
+-- MariaDB has no expression indexes and skips the version comment.
+CREATE TABLE `app`.`expression_indexes` (
+    `id` INT PRIMARY KEY,
+    `name` VARCHAR(20)
+    /*!80013 ,
+    KEY `expression_only` ((LOWER(`name`))),
+    KEY `expression_mixed` (`name`(3), (`id` + 1)),
+    KEY `expression_literal` ((CONCAT(`name`, 'it''s a \\ "b"'))),
+    KEY `expression_non_ascii` ((CONCAT(`name`, _utf8mb4 X'C380E282AC'))) */
+) ENGINE=InnoDB;
+
 CREATE TABLE `app`.`multi_event` (`id` INT PRIMARY KEY) ENGINE=InnoDB;
 
 -- The most columns a key can have, each with the longest name allowed.

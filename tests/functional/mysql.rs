@@ -1881,8 +1881,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 28 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
-    assert_eq!(without_cursor.rows.len(), 38, "SHOW TABLES must not be paginated");
+    // 29 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    assert_eq!(without_cursor.rows.len(), 39, "SHOW TABLES must not be paginated");
 }
 
 #[tokio::test]
@@ -3239,6 +3239,72 @@ async fn list_tables_detailed_synthesises_index_definitions() {
     assert!(
         sec_def.starts_with("CREATE INDEX") && sec_def.contains("USING BTREE"),
         "secondary BTREE definition shape: {sec_def}",
+    );
+}
+
+async fn expression_index(name: &str) -> Value {
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_objects(&source, "expression_indexes").await;
+    let indexes = objects["expression_indexes"]["indexes"]
+        .as_array()
+        .expect("indexes array");
+    let index = indexes.iter().find(|index| index["name"] == name);
+    index
+        .unwrap_or_else(|| panic!("missing `{name}` in {indexes:?}"))
+        .clone()
+}
+
+#[tokio::test]
+async fn list_tables_detailed_defines_expression_only_index() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let index = expression_index("expression_only").await;
+    assert_eq!(index["columns"], serde_json::json!([]));
+    assert_eq!(
+        index["definition"],
+        "CREATE INDEX `expression_only` ON `app`.`expression_indexes`((lower(`name`))) USING BTREE"
+    );
+}
+
+#[tokio::test]
+async fn list_tables_detailed_defines_index_mixing_column_and_expression() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let index = expression_index("expression_mixed").await;
+    assert_eq!(index["columns"], serde_json::json!(["name"]));
+    assert_eq!(
+        index["definition"],
+        "CREATE INDEX `expression_mixed` ON `app`.`expression_indexes`(`name`(3), ((`id` + 1))) USING BTREE"
+    );
+}
+
+#[tokio::test]
+async fn list_tables_detailed_unescapes_index_expression_literals() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let index = expression_index("expression_literal").await;
+    assert_eq!(
+        index["definition"],
+        r#"CREATE INDEX `expression_literal` ON `app`.`expression_indexes`((concat(`name`,_utf8mb4'it\'s a \\ "b"'))) USING BTREE"#
+    );
+}
+
+#[tokio::test]
+async fn list_tables_detailed_keeps_non_ascii_text_of_index_expressions() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let index = expression_index("expression_non_ascii").await;
+    assert_eq!(
+        index["definition"],
+        "CREATE INDEX `expression_non_ascii` ON `app`.`expression_indexes`((concat(`name`,_utf8mb4'À€'))) USING BTREE"
     );
 }
 
