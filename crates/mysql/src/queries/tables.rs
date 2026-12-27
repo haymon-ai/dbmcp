@@ -1,6 +1,7 @@
 //! Table listing statements.
 
 use dbmcp_source::listing::Page;
+use dbmcp_sql::support::Variant;
 use dbmcp_sql::{Connection as _, SqlError};
 use serde_json::Value;
 
@@ -38,6 +39,9 @@ pub(crate) async fn names(
 /// `MySQL` 9 rejects `ORDER BY` in `JSON_ARRAYAGG`, so [`order_arrays`] sorts in Rust,
 /// and key column lists, whose order matters, are text built with `GROUP_CONCAT`.
 /// `JSON_EXTRACT(text, '$')` parses text to JSON: `MariaDB` has no `CAST(... AS JSON)`.
+///
+/// An index `definition` is `[head, key parts, tail]`, which [`define_index`] turns into text.
+/// `MariaDB` has no `STATISTICS.EXPRESSION` and skips the `/*!80013 ... */` comment.
 const DETAILS: &str = r"
 WITH table_info AS (
     SELECT
@@ -165,13 +169,11 @@ indexes_info AS (
         s.TABLE_SCHEMA,
         s.TABLE_NAME,
         s.INDEX_NAME AS index_name,
-        GROUP_CONCAT(
-            CASE
-                WHEN s.SUB_PART IS NOT NULL THEN CONCAT('`', REPLACE(s.COLUMN_NAME, '`', '``'), '`', '(', s.SUB_PART, ')')
-                ELSE CONCAT('`', REPLACE(s.COLUMN_NAME, '`', '``'), '`')
-            END
-            ORDER BY s.SEQ_IN_INDEX SEPARATOR ', '
-        ) AS definition_cols,
+        JSON_ARRAYAGG(JSON_ARRAY(
+            s.SEQ_IN_INDEX,
+            CONCAT('`', REPLACE(s.COLUMN_NAME, '`', '``'), '`', IFNULL(CONCAT('(', s.SUB_PART, ')'), ''))
+            /*!80013 , s.EXPRESSION */
+        )) AS key_parts,
         JSON_EXTRACT(CONCAT('[', IFNULL(GROUP_CONCAT(JSON_QUOTE(s.COLUMN_NAME) ORDER BY s.SEQ_IN_INDEX SEPARATOR ','), ''), ']'), '$') AS columns,
         (MIN(s.NON_UNIQUE) = 0)        AS is_unique,
         (s.INDEX_NAME = 'PRIMARY')     AS is_primary,
@@ -245,9 +247,8 @@ SELECT
                 'unique',     JSON_EXTRACT(IF(ii.is_unique = 1, 'true', 'false'), '$'),
                 'primary',    JSON_EXTRACT(IF(ii.is_primary = 1, 'true', 'false'), '$'),
                 'method',     ii.method,
-                'definition', IF(ii.is_primary = 1,
-                    CONCAT('PRIMARY KEY (', ii.definition_cols, ') USING ', ii.index_type_raw),
-                    CONCAT(
+                'definition', JSON_ARRAY(
+                    IF(ii.is_primary = 1, 'PRIMARY KEY ', CONCAT(
                         'CREATE ',
                         CASE
                             WHEN ii.is_unique = 1                THEN 'UNIQUE '
@@ -259,9 +260,10 @@ SELECT
                         ' ON ',
                         '`', REPLACE(ti.table_schema, '`', '``'), '`',
                         '.',
-                        '`', REPLACE(ti.table_name, '`', '``'), '`',
-                        '(', ii.definition_cols, ') USING ', ii.index_type_raw
-                    )
+                        '`', REPLACE(ti.table_name, '`', '``'), '`'
+                    )),
+                    JSON_EXTRACT(ii.key_parts, '$'),
+                    CONCAT(' USING ', ii.index_type_raw)
                 )
             ))
             FROM indexes_info ii
@@ -301,8 +303,13 @@ pub(crate) async fn details(
             None,
         )
         .await?;
+    // Read after the fetch: the version check runs when the first connection opens.
+    let garbled = connection.variant() != Some(Variant::Tidb);
     for (_, entry) in &mut rows {
         order_arrays(entry);
+        for index in entry["indexes"].as_array_mut().into_iter().flatten() {
+            define_index(&mut index["definition"], garbled);
+        }
     }
     let triggers = rows
         .iter_mut()
@@ -312,6 +319,37 @@ pub(crate) async fn details(
         .collect();
     triggers::add_update_columns(connection, database, triggers).await?;
     Ok(rows)
+}
+
+/// Replaces `[head, key parts, tail]` with the statement text; `garbled` expressions are repaired.
+fn define_index(definition: &mut Value, garbled: bool) {
+    let Some([Value::String(head), Value::Array(parts), Value::String(tail)]) =
+        definition.as_array_mut().map(Vec::as_mut_slice)
+    else {
+        return;
+    };
+    parts.sort_by_key(|part| part[0].as_u64());
+    let parts: Vec<String> = parts
+        .iter()
+        .filter_map(|part| match (part[1].as_str(), part[2].as_str()) {
+            // First: `TiDB` names the column of an expression part `NULL`.
+            (_, Some(text)) if garbled => Some(format!("({})", repair_expression(text))),
+            (_, Some(text)) => Some(format!("({text})")),
+            (column, None) => column.map(str::to_owned),
+        })
+        .collect();
+    *definition = Value::String(format!("{head}({}){tail}", parts.join(", ")));
+}
+
+/// Undoes how `MySQL` garbles `STATISTICS.EXPRESSION`: each UTF-8 byte is a character of its
+/// own, and `'` and `\` are escaped once more than SQL needs.
+fn repair_expression(text: &str) -> String {
+    let bytes: Option<Vec<u8>> = text.chars().map(|c| u8::try_from(c).ok()).collect();
+    bytes
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_else(|| text.to_owned())
+        .replace(r"\'", "'")
+        .replace(r"\\", r"\")
 }
 
 /// Sorts one detailed entry's arrays: `columns` by position, the rest by name.
@@ -341,7 +379,7 @@ fn order_arrays(entry: &mut Value) {
 mod tests {
     use serde_json::json;
 
-    use super::order_arrays;
+    use super::{define_index, order_arrays, repair_expression};
 
     #[test]
     fn order_arrays_sorts_columns_by_position_and_the_rest_by_name() {
@@ -361,5 +399,29 @@ mod tests {
                 "triggers": [{"name": "t1"}, {"name": "t2"}],
             })
         );
+    }
+
+    #[test]
+    fn define_index_orders_parts_and_repairs_garbled_expressions() {
+        let raw = json!([
+            "CREATE INDEX `i` ON `d`.`t`",
+            [[2, "`NULL`", r"f(\'a\')"], [1, "`id`(3)"]],
+            " USING BTREE"
+        ]);
+        for (garbled, expression) in [(true, "f('a')"), (false, r"f(\'a\')")] {
+            let mut definition = raw.clone();
+            define_index(&mut definition, garbled);
+            assert_eq!(
+                definition,
+                format!("CREATE INDEX `i` ON `d`.`t`(`id`(3), ({expression})) USING BTREE")
+            );
+        }
+    }
+
+    #[test]
+    fn repair_expression_unescapes_and_decodes() {
+        assert_eq!(repair_expression(r"\'it\\\'s \\\\\'"), r"'it\'s \\'");
+        assert_eq!(repair_expression("\u{c3}\u{80}\u{e2}\u{82}\u{ac}"), "À€");
+        assert_eq!(repair_expression("À€"), "À€");
     }
 }

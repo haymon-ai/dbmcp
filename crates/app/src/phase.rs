@@ -96,6 +96,7 @@ impl Status {
 }
 
 /// Moves `status` to `phase`, keeping its conditions.
+#[cfg(test)]
 pub(crate) fn enter(status: &watch::Sender<Status>, phase: Phase) {
     let conditions = status.borrow().conditions;
     publish(status, phase, conditions);

@@ -1191,7 +1191,7 @@ async fn test_read_query_null_values() {
     let response = source
         .read(
             ReadRequest {
-                query: "SELECT title, body FROM posts WHERE title = 'My First Post'".into(),
+                query: "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'".into(),
                 ..Default::default()
             },
             Some("app".into()),
@@ -1200,7 +1200,7 @@ async fn test_read_query_null_values() {
         .unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].get("body").is_some(), "body column should be present");
+    assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
 
 #[tokio::test]
@@ -1881,8 +1881,8 @@ async fn test_read_query_non_select_show_tables_single_page() {
         without_cursor.rows, with_cursor.rows,
         "cursor must be silently ignored for non-SELECT statements"
     );
-    // 28 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
-    assert_eq!(without_cursor.rows.len(), 38, "SHOW TABLES must not be paginated");
+    // 29 seeded tables and 10 seeded views; `SHOW TABLES` lists both.
+    assert_eq!(without_cursor.rows.len(), 39, "SHOW TABLES must not be paginated");
 }
 
 #[tokio::test]
@@ -3117,7 +3117,7 @@ async fn list_tables_brief_excludes_views() {
     for view in ["active_users", "published_posts"] {
         assert!(
             !names.contains(&view.to_string()),
-            "FR-014a violated: view `{view}` leaked into brief listTables: {names:?}",
+            "view `{view}` leaked into brief listTables: {names:?}",
         );
     }
     assert!(
@@ -3293,6 +3293,47 @@ async fn list_tables_detailed_synthesises_index_definitions() {
 }
 
 #[tokio::test]
+async fn list_tables_detailed_defines_expression_indexes() {
+    if database_backend() == database::Backend::Mariadb {
+        eprintln!("skip: MariaDB has no expression indexes");
+        return;
+    }
+    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = detailed_objects(&source, "expression_indexes").await;
+    let indexes = objects["expression_indexes"]["indexes"]
+        .as_array()
+        .expect("indexes array");
+    for (name, columns, parts) in [
+        ("expression_only", serde_json::json!([]), "(lower(`name`))"),
+        (
+            "expression_mixed",
+            serde_json::json!(["name"]),
+            "`name`(3), ((`id` + 1))",
+        ),
+        (
+            "expression_literal",
+            serde_json::json!([]),
+            r#"(concat(`name`,_utf8mb4'it\'s a \\ "b"'))"#,
+        ),
+        (
+            "expression_non_ascii",
+            serde_json::json!([]),
+            "(concat(`name`,_utf8mb4'À€'))",
+        ),
+    ] {
+        let index = indexes
+            .iter()
+            .find(|index| index["name"] == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {indexes:?}"));
+        assert_eq!(index["columns"], columns, "{name}");
+        assert_eq!(
+            index["definition"],
+            format!("CREATE INDEX `{name}` ON `app`.`expression_indexes`({parts}) USING BTREE")
+        );
+    }
+}
+
+#[tokio::test]
 async fn list_tables_detailed_escapes_key_column_names() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = detailed_objects(&source, "escaped_names").await;
@@ -3348,7 +3389,7 @@ async fn list_tables_detailed_generated_column_expression_in_default() {
     );
     assert!(
         display.get("generated").is_none(),
-        "FR/Q3: no separate `generated` field — expression rides in `default`: {display}",
+        "no separate `generated` field — expression rides in `default`: {display}",
     );
 }
 
@@ -3452,9 +3493,7 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 }
 
 #[tokio::test]
-async fn list_tables_detailed_excludes_system_schemas_passes_through_validation() {
-    // `information_schema` is an ordinary database name here: the call succeeds.
-    // It holds system views, not base tables, so the list may be empty.
+async fn list_tables_detailed_omits_system_views() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -3467,12 +3506,7 @@ async fn list_tables_detailed_excludes_system_schemas_passes_through_validation(
         .await
         .expect("information_schema is identifier-valid");
     let objects = response.objects.as_detailed().expect("detailed mode");
-    for (name, value) in objects {
-        assert_eq!(
-            value["schema"], "information_schema",
-            "every entry from information_schema must report that schema, got `{name}`: {value}",
-        );
-    }
+    assert!(objects.is_empty(), "system views must not be listed: {objects:?}");
 }
 
 #[tokio::test]
@@ -3496,7 +3530,7 @@ async fn list_tables_detailed_iteration_order_matches_brief_sort() {
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief, detailed_keys,
-        "detailed key order must match brief alphabetical order — FR-010",
+        "detailed key order must match brief alphabetical order",
     );
 }
 

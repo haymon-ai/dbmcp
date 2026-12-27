@@ -312,13 +312,15 @@ impl Check {
     }
 }
 
-/// A classified server: its line when listed, whatever the tier, and its tier.
+/// A classified server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
     /// The server's line when [`supported`] lists it, else `None`.
     pub line: Option<String>,
     /// The tier's spelling.
     pub tier: &'static str,
+    /// The fork the server identified itself as.
+    pub variant: Option<Variant>,
 }
 
 impl Observed {
@@ -326,6 +328,10 @@ impl Observed {
         Self {
             line: supported(backend).contains(&line).then(|| line.to_string()),
             tier: tier.as_str(),
+            variant: match *tier {
+                Tier::Unsupported(variant) => Some(variant),
+                Tier::Supported | Tier::BestEffort { .. } => None,
+            },
         }
     }
 }
@@ -524,6 +530,7 @@ mod tests {
             Observed {
                 line: Some("3.54".to_owned()),
                 tier: "supported",
+                variant: None,
             }
         );
 
@@ -534,6 +541,7 @@ mod tests {
             Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             }
         );
 
@@ -544,6 +552,7 @@ mod tests {
             Observed {
                 line: Some("16".to_owned()),
                 tier: "unsupported",
+                variant: Some(Variant::AuroraPostgres),
             }
         );
 
@@ -553,6 +562,7 @@ mod tests {
             Observed {
                 line: Some("16".to_owned()),
                 tier: "best_effort",
+                variant: None,
             }
         );
     }
@@ -580,6 +590,7 @@ mod tests {
             Some(&Observed {
                 line: Some("17".to_owned()),
                 tier: "supported",
+                variant: None,
             })
         );
         assert_eq!(
@@ -587,6 +598,7 @@ mod tests {
             Some(&Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             })
         );
     }
@@ -603,6 +615,7 @@ mod tests {
             Some(&Observed {
                 line: None,
                 tier: "best_effort",
+                variant: None,
             })
         );
     }
@@ -616,6 +629,7 @@ mod tests {
             Some(&Observed {
                 line: Some("17".to_owned()),
                 tier: "supported",
+                variant: None,
             })
         );
     }
