@@ -18,7 +18,7 @@
 
 use std::convert::Infallible;
 use std::io::Write as _;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,9 +32,9 @@ use futures_util::FutureExt as _;
 use rmcp::model::Implementation;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::Interval;
+use tokio::time::{Instant, Interval};
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::answer::Answer;
 use crate::app::Initialise;
@@ -52,22 +52,26 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long open HTTP connections may drain after a shutdown signal.
 pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// How long closing the connection pools may take at shutdown.
+/// How long closing the connection pools and the extensions may take at shutdown.
 ///
 /// A connection still running a statement is waited for; cancelled tool
 /// calls usually release theirs first.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How much of [`CLOSE_TIMEOUT`] the extensions may wait for the last tool calls.
+const CALLS_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Unbudgeted teardown after the last step: drops, runtime shutdown, exit.
 const HEADROOM: Duration = Duration::from_millis(500);
 
-// Drain, then pools beside telemetry, then teardown, all inside the stop timeout.
+// Drain, then pools and extensions beside telemetry, then teardown, all inside the stop timeout.
 const _: () = assert!(
     DRAIN_TIMEOUT.as_millis() + Telemetry::SHUTDOWN_BOUND.as_millis() + HEADROOM.as_millis()
         <= STOP_TIMEOUT.as_millis()
 );
 const _: () =
     assert!(DRAIN_TIMEOUT.as_millis() + CLOSE_TIMEOUT.as_millis() + HEADROOM.as_millis() <= STOP_TIMEOUT.as_millis());
+const _: () = assert!(CALLS_TIMEOUT.as_millis() < CLOSE_TIMEOUT.as_millis());
 
 /// How serving ended so far: `Err` once the transport failed or a step panicked.
 type Served = Result<(), ErrorKind>;
@@ -133,11 +137,12 @@ async fn build(app: &App, start: Start, contributions: Contributions) -> Result<
     // OS default once a client can talk to the server.
     let shutdown: Signal = Box::pin(dbmcp_shutdown::signal());
     let drain = CancellationToken::new();
+    let contributions = Arc::new(contributions);
     let (listening, listened) = oneshot::channel();
     let transport = tokio::spawn(transport(
         server,
         Arc::clone(&config),
-        contributions,
+        Arc::clone(&contributions),
         listening,
         drain.clone(),
         app.status.subscribe(),
@@ -153,6 +158,7 @@ async fn build(app: &App, start: Start, contributions: Contributions) -> Result<
         shutdown: Some(shutdown),
         telemetry: Some(telemetry),
         ticks: watching.then(reload::ticks),
+        contributions,
         reloader,
     })
 }
@@ -163,7 +169,7 @@ async fn build(app: &App, start: Start, contributions: Contributions) -> Result<
 async fn transport(
     server: Server,
     config: Arc<Config>,
-    contributions: Contributions,
+    contributions: Arc<Contributions>,
     listening: oneshot::Sender<()>,
     drain: CancellationToken,
     status: watch::Receiver<Status>,
@@ -200,18 +206,16 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
         phase::publish(&app.status, phase, conditions);
+        let from = state.name();
         // A panic payload may quote values, so it is dropped unread.
         state = match state {
-            State::Starting(starting) => {
-                let step = starting.name();
-                AssertUnwindSafe(starting.advance(app))
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|_| {
-                        error!(step, "a lifecycle step panicked");
-                        State::Ended(End::failed(ErrorKind::Panicked))
-                    })
-            }
+            State::Starting(starting) => AssertUnwindSafe(starting.advance(app))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| {
+                    error!(step = from, "a lifecycle step panicked");
+                    State::Ended(End::failed(ErrorKind::Panicked))
+                }),
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
                 // What served drops here: server before tunnels.
@@ -224,6 +228,10 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
             State::Ended(End::Stopped) => return Ok(()),
             State::Ended(End::Failed(failed)) => return Err(failed.answer().await),
         };
+        let to = state.name();
+        if from != to {
+            debug!(from, to, "lifecycle step");
+        }
     }
 }
 
@@ -269,7 +277,7 @@ enum Step {
     Up(reload::State),
     /// The transport drains its connections.
     Draining(Served),
-    /// The pools close beside the telemetry flush.
+    /// The pools and the extensions close beside the telemetry flush.
     Closing(Served),
 }
 
@@ -285,6 +293,8 @@ struct Serving {
     telemetry: Option<Telemetry>,
     /// The checks of the watched files; `None` without hotreload.
     ticks: Option<Interval>,
+    /// The extensions to close.
+    contributions: Arc<Contributions>,
     /// Holds the server, then the tunnels its pools connect through: last.
     reloader: Reloader,
 }
@@ -306,6 +316,15 @@ enum Raced {
 }
 
 impl State {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Starting(starting) => starting.name(),
+            Self::Live(live) => live.step.name(),
+            Self::Ended(End::Stopped) => "stopped",
+            Self::Ended(End::Failed(_)) => "failed",
+        }
+    }
+
     /// The phase, and the conditions beside it.
     fn status(&self) -> (Phase, Conditions) {
         match self {
@@ -567,8 +586,9 @@ impl Serving {
         }
     }
 
-    /// Closes the pools beside the telemetry flush; `error`: why serving failed.
+    /// Closes the pools and the extensions beside the telemetry flush; `error`: why serving failed.
     async fn close(&mut self, error: Option<&ErrorKind>) {
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
         let reason = exit_reason(error);
         let telemetry = self.telemetry.take();
         let flush = async move {
@@ -581,13 +601,32 @@ impl Serving {
         let close = async {
             // Sources a reload replaced may still be closing.
             let closed = async { tokio::join!(server.shutdown(), reloader.closed()) };
-            if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_ok() {
+            if tokio::time::timeout_at(deadline, closed).await.is_ok() {
                 info!("All connection pools closed.");
             } else {
                 warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
             }
         };
-        tokio::join!(flush, close);
+        let contributions = &self.contributions;
+        let extensions = async {
+            if !contributions.any() {
+                return;
+            }
+            // Not the pools: one can stay busy long after its last call ended.
+            if tokio::time::timeout(CALLS_TIMEOUT, server.finish_calls())
+                .await
+                .is_err()
+            {
+                warn!("tool calls still running {CALLS_TIMEOUT:?} after closing began; closing the extensions");
+            }
+            contributions.close(deadline).await;
+        };
+        // A panic here must not cut the extensions off, so it unwinds after them.
+        let closed = AssertUnwindSafe(async { tokio::join!(flush, close) }).catch_unwind();
+        let (closed, ()) = tokio::join!(closed, extensions);
+        if let Err(panic) = closed {
+            resume_unwind(panic);
+        }
     }
 }
 
@@ -632,6 +671,7 @@ fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &Cancel
         shutdown: Some(Box::pin(stop.clone().cancelled_owned())),
         telemetry: None,
         ticks: Some(reload::ticks()),
+        contributions: Arc::default(),
         reloader,
     }))
 }
@@ -1110,28 +1150,34 @@ mod tests {
     /// One input per test: a state, the input, the next state and its phase.
     mod transitions {
         use std::collections::BTreeMap;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex, Weak};
         use std::time::Duration;
 
+        use axum::body::Body;
+        use axum::http::Request;
         use dbmcp_config::Document;
-        use dbmcp_mcp::{CallObserver, CallRecord, Server};
+        use dbmcp_mcp::{Before, Call, CallObserver, CallRecord, Features, Mount, Refusal, Server, Slot, ToolManager};
         use dbmcp_policy::Process;
+        use dbmcp_source::Mode;
         use dbmcp_ssh::TunnelHandle;
         use dbmcp_types::{Source, database, ssh};
         use rmcp::model::Implementation;
         use tokio::sync::{Notify, oneshot};
         use tokio::task::JoinHandle;
+        use tokio::time::Instant;
         use tokio_util::sync::CancellationToken;
+        use tower::ServiceExt as _;
 
         use super::super::{End, Live, Served, State, Step, conditions, drive};
         use super::{http_start, no_credentials, sqlite};
-        use crate::ReloadOutcome;
+        use crate::contributions::{Contributions, contribution};
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
         use crate::phase::Phase;
         use crate::reload::{self, Health, INTERVAL, Reloader, Retry};
         use crate::storage::{BoxFuture, Storage};
+        use crate::{Extension, ReloadOutcome};
 
         /// A reloader over `sources` and `storage`.
         async fn reloader(sources: Vec<Source>, storage: Option<Box<dyn Storage>>) -> Reloader {
@@ -1325,6 +1371,238 @@ mod tests {
             let state = State::Ended(End::from(ended.expect("ended")));
             assert_eq!(state.status().0, Phase::Failed);
             assert_eq!(State::Ended(End::Stopped).status().0, Phase::Stopped);
+        }
+
+        /// Counts its closes after a moment, then ends them its way.
+        #[derive(Debug)]
+        struct Closer {
+            ending: Ending,
+            closed: Arc<AtomicUsize>,
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        enum Ending {
+            Returns,
+            Panics,
+            Hangs,
+        }
+
+        impl Extension for Closer {
+            type Config = ();
+
+            async fn close(&self) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                self.closed.fetch_add(1, Ordering::SeqCst);
+                match self.ending {
+                    Ending::Returns => {}
+                    Ending::Panics => panic!("the extension broke"),
+                    Ending::Hangs => std::future::pending().await,
+                }
+            }
+        }
+
+        /// One [`Closer`] per ending, and the counter they share.
+        fn closers(endings: &[Ending]) -> (Arc<Contributions>, Arc<AtomicUsize>) {
+            let closed = Arc::new(AtomicUsize::new(0));
+            let contributions = endings.iter().map(|&ending| {
+                let closed = Arc::clone(&closed);
+                contribution(Closer { ending, closed })
+            });
+            (Arc::new(contributions.collect()), closed)
+        }
+
+        async fn drive_to_end(live: Box<Live>) -> Result<(), ErrorKind> {
+            let mut app = crate::App::new("dbmcp", "0.0.0");
+            tokio::time::timeout(Duration::from_secs(20), drive(&mut app, State::Live(live)))
+                .await
+                .expect("the loop ends")
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_extension_closes_once_however_serving_ended() {
+            let ends: [(Step, Served); 3] = [
+                (Step::Draining(Ok(())), Ok(())),
+                (Step::Draining(Ok(())), Err(ErrorKind::Task)),
+                (Step::Draining(Err(ErrorKind::Panicked)), Ok(())),
+            ];
+            for (step, transport) in ends {
+                let failed = transport.is_err() || matches!(step, Step::Draining(Err(_)));
+                let (mut live, _stop) = quiet(Some(tokio::spawn(async { transport }))).await;
+                live.step = step;
+                let (contributions, closed) = closers(&[Ending::Returns]);
+                live.serving.contributions = contributions;
+
+                let ended = drive_to_end(live).await;
+
+                assert_eq!(ended.is_err(), failed, "{ended:?}");
+                assert_eq!(closed.load(Ordering::SeqCst), 1, "{ended:?}");
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_panicking_or_hanging_close_skips_no_other_and_ends_in_time() {
+            let (mut live, stop) = quiet(None).await;
+            let (contributions, closed) = closers(&[Ending::Panics, Ending::Hangs, Ending::Returns]);
+            live.serving.contributions = contributions;
+            stop.cancel();
+            let stopped = Instant::now();
+
+            let ended = drive_to_end(live).await;
+
+            assert!(ended.is_ok(), "{ended:?}");
+            assert_eq!(closed.load(Ordering::SeqCst), 3, "each closes");
+            assert_eq!(stopped.elapsed().as_secs(), 3, "the hanging one is cut off");
+        }
+
+        /// A source that panics as its pools close.
+        struct Broken;
+
+        impl dbmcp_source::Source for Broken {
+            async fn redact(&self, message: &str) -> String {
+                message.to_owned()
+            }
+
+            async fn ping(&self) -> bool {
+                true
+            }
+
+            async fn shutdown(&self) {
+                panic!("the source broke");
+            }
+        }
+
+        impl Features for Broken {
+            const BACKEND: &'static str = "Broken DB";
+            type Error = rmcp::ErrorData;
+
+            fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
+                tools
+            }
+
+            fn mode(&self) -> Mode {
+                Mode {
+                    readonly: true,
+                    pinned: true,
+                    rules: false,
+                    masking: false,
+                    timeout: None,
+                }
+            }
+
+            fn instructions(&self) -> String {
+                String::new()
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_panic_while_the_pools_close_still_closes_the_extensions() {
+            let (mut live, _stop) = quiet(None).await;
+            let _removed = live
+                .serving
+                .reloader
+                .server()
+                .remount(vec![Slot::Mount(Mount::new("default", Broken))])
+                .expect("remounts");
+            live.step = Step::Closing(Ok(()));
+            let (contributions, closed) = closers(&[Ending::Returns]);
+            live.serving.contributions = contributions;
+
+            let ended = drive_to_end(live).await;
+
+            assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
+            assert_eq!(closed.load(Ordering::SeqCst), 1);
+        }
+
+        /// What happened, in order.
+        type Events = Arc<Mutex<Vec<&'static str>>>;
+
+        /// Holds each call in `before` until released, then refuses it.
+        struct Holding {
+            held: Arc<Notify>,
+            release: Arc<Notify>,
+            events: Events,
+        }
+
+        impl CallObserver for Holding {
+            fn before<'a>(&'a self, _: &'a Call<'a>) -> Before<'a> {
+                self.held.notify_one();
+                Box::pin(async {
+                    self.release.notified().await;
+                    Err(Refusal::new("released"))
+                })
+            }
+
+            fn on_call(&self, _: &CallRecord<'_>) {
+                self.events.lock().expect("events lock").push("call");
+            }
+        }
+
+        #[derive(Debug)]
+        struct Closing(Events);
+
+        impl Extension for Closing {
+            type Config = ();
+
+            async fn close(&self) {
+                self.0.lock().expect("events lock").push("close");
+            }
+        }
+
+        /// Stops with a call running that ends after `release`; returns the events and the time taken.
+        async fn stop_during_a_call(release: Duration) -> (Vec<&'static str>, Duration) {
+            let events = Events::default();
+            let (held, released) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            let reloader = observed(vec![sqlite("default", None, None)], None, |_, _| Holding {
+                held: Arc::clone(&held),
+                release: Arc::clone(&released),
+                events: Arc::clone(&events),
+            })
+            .await;
+            let start = http_start(Vec::new(), None);
+            let http = start.live.borrow().http.clone().expect("the http transport");
+            let server = reloader.server().clone().stateless();
+            let router = crate::http::router(move || server.clone(), &http, &CancellationToken::new());
+            let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"query":"SELECT 1"}}}"#;
+            let request = Request::post("/mcp")
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .body(Body::from(call))
+                .expect("request builds");
+            let _call = tokio::spawn(router.oneshot(request));
+            tokio::time::timeout(Duration::from_secs(5), held.notified())
+                .await
+                .expect("the call is held");
+            let mut live = super::super::live(reloader, None, &CancellationToken::new());
+            live.step = Step::Closing(Ok(()));
+            live.serving.contributions = Arc::new([contribution(Closing(Arc::clone(&events)))].into_iter().collect());
+            tokio::spawn(async move {
+                tokio::time::sleep(release).await;
+                released.notify_one();
+            });
+            let stopped = Instant::now();
+
+            let ended = drive_to_end(live).await;
+
+            assert!(ended.is_ok(), "{ended:?}");
+            let events = events.lock().expect("events lock").clone();
+            (events, stopped.elapsed())
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn extensions_close_once_the_last_call_is_observed() {
+            let (events, took) = stop_during_a_call(Duration::from_millis(500)).await;
+
+            assert_eq!(events, ["call", "close"]);
+            assert!(took < Duration::from_secs(1), "{took:?}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_call_that_never_ends_leaves_the_extensions_time_to_close() {
+            let (events, took) = stop_during_a_call(Duration::from_secs(60)).await;
+
+            assert_eq!(events, ["close"]);
+            assert_eq!(took.as_secs(), 1, "the wait for the call is cut off");
         }
 
         #[tokio::test(start_paused = true)]

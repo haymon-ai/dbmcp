@@ -32,6 +32,9 @@ use tokio::sync::watch;
 /// Set for the child that runs [`build`].
 const CHILD: &str = "DOWNSTREAM_BUILD";
 
+/// Names the file the build writes its trail to when it closes.
+const TRAIL: &str = "DOWNSTREAM_TRAIL";
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the other repository's `main` returns.
@@ -306,6 +309,7 @@ impl Extension for Console {
                 "phase": running.status.borrow().phase().as_str(),
                 "settled": settled.lock().expect("settled lock").as_ref().map(spell),
                 "trail": *trail.lines.lock().expect("trail lock"),
+                "running": trail.begun.lock().expect("begun lock").len(),
             })
             .to_string()
         };
@@ -338,6 +342,14 @@ impl Extension for Console {
     fn open(&self, router: axum::Router) -> axum::Router {
         router.route("/metrics", get(|| async { "up 1" }))
     }
+
+    async fn close(&self) {
+        // Nothing but the app waits for this write.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let lines = self.trail.lines.lock().expect("trail lock").join("\n");
+        let path = std::env::var_os(TRAIL).expect("the test names the trail file");
+        std::fs::write(path, lines).expect("write the trail");
+    }
 }
 
 fn ids(config: &Config) -> Vec<&str> {
@@ -350,6 +362,17 @@ fn spell(outcome: &ReloadOutcome) -> String {
         ReloadOutcome::Refused { kind, pending_restart } => format!("refused {kind} {pending_restart:?}"),
         _ => "unknown".to_owned(),
     }
+}
+
+/// A `tools/call` request that runs `sql`.
+fn query(tool: &str, sql: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": tool, "arguments": { "query": sql } },
+    })
+    .to_string()
 }
 
 struct Server {
@@ -391,6 +414,7 @@ impl Server {
         command
             .env_clear()
             .env(CHILD, "1")
+            .env(TRAIL, dir.join("trail"))
             .env("DBMCP_CONFIG_FILE", &config)
             .env("DO_NOT_TRACK", "1")
             .env("HOME", dir)
@@ -427,8 +451,18 @@ impl Server {
 
     /// Returns the status and body; `None` without an HTTP answer.
     fn try_send(&self, line: &str, token: Option<&str>, body: &str, timeout: Duration) -> Option<(u16, String)> {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
+        let mut stream = self.begin(line, token, body)?;
         stream.set_read_timeout(Some(timeout)).ok()?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).ok()?;
+        let (head, body) = response.split_once("\r\n\r\n")?;
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        Some((status, body.to_owned()))
+    }
+
+    /// Sends a request without reading its answer.
+    fn begin(&self, line: &str, token: Option<&str>, body: &str) -> Option<TcpStream> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
         let bearer = token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n"));
         let request = format!(
             "{line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{bearer}\
@@ -437,21 +471,11 @@ impl Server {
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
-        let mut response = String::new();
-        stream.read_to_string(&mut response).ok()?;
-        let (head, body) = response.split_once("\r\n\r\n")?;
-        let status = head.split(' ').nth(1)?.parse().ok()?;
-        Some((status, body.to_owned()))
+        Some(stream)
     }
 
     fn call(&self, tool: &str, token: Option<&str>) -> (u16, String) {
-        let request = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": { "name": tool, "arguments": { "query": "SELECT 1 AS one" } },
-        });
-        self.send("POST /mcp", token, &request.to_string())
+        self.send("POST /mcp", token, &query(tool, "SELECT 1 AS one"))
     }
 
     fn assert_reads(&self, tool: &str) {
@@ -463,6 +487,21 @@ impl Server {
             json!([{ "one": 1 }]),
             "{body}"
         );
+    }
+
+    /// Asks the build to stop, then waits until it has.
+    #[cfg(unix)]
+    fn stop(&mut self) -> std::process::ExitStatus {
+        let asked = Command::new("kill").arg(self.child.id().to_string()).status();
+        assert!(asked.expect("kill runs").success());
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("child status reads") {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the build did not stop within {TIMEOUT:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn console(&self) -> Value {
@@ -503,7 +542,8 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
         return build();
     }
     let dir = tempfile::tempdir().expect("temp dir");
-    let server = Server::start(dir.path());
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only a signal stops the build"))]
+    let mut server = Server::start(dir.path());
 
     // The `auth` section's token replaces the community one, on added routes too.
     assert_eq!(server.call("read", None).0, 401);
@@ -522,6 +562,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "phase": "serving",
             "settled": "applied []",
             "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted [SELECT 1 AS one]"],
+            "running": 0,
         })
     );
 
@@ -577,6 +618,27 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "joan hr read ok granted [SELECT 1 AS one]"
         ])
     );
+
+    // A stop waits for the trail, which names the call it cut off too.
+    #[cfg(unix)]
+    {
+        let endless =
+            "SELECT count(*) FROM (WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n)";
+        let call = server
+            .begin("POST /mcp", Some("jane-token"), &query("hr_read", endless))
+            .expect("the call is sent");
+        let deadline = Instant::now() + TIMEOUT;
+        while server.console()["running"] != 1 {
+            assert!(Instant::now() < deadline, "the call did not begin within {TIMEOUT:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let status = server.stop();
+        drop(call);
+        assert!(status.success(), "{status}");
+        let trail = std::fs::read_to_string(dir.path().join("trail")).expect("the trail is written");
+        let cut_off = format!("joan hr read cancelled granted [{endless}]");
+        assert_eq!(trail.lines().last(), Some(cut_off.as_str()), "{trail}");
+    }
 
     ExitCode::SUCCESS
 }
