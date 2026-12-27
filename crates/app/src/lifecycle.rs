@@ -1,17 +1,19 @@
-//! [`run`]: loads, builds every configured source, then runs the lifecycle loop until the process ends.
+//! [`run`]: the lifecycle loop, from the first load until the process ends.
 //!
-//! One loop owns the process once its transport listens. Its [`State`] is
-//! [`Live`] or [`End`]ed, and only the loop publishes the [`Status`]. A live
-//! process is in one [`Step`]: up (running, reloading or retrying, the
+//! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
+//! [`End`]ed, and only the loop publishes the [`Status`]. A start loads,
+//! initialises the extensions, then builds the sources and the transport. A
+//! live process is in one [`Step`]: up (running, reloading or retrying, the
 //! [`reload::State`]), then draining, then closing. Each wait returns its own
 //! type: [`Waited`] while running or retrying, [`Raced`] while a reload runs,
 //! so a step sees only the inputs it asks for and no match needs an arm for an
 //! input that cannot come.
 //!
-//! The loop lends [`Live`] to each step inside `catch_unwind`. A step changes
-//! its state only once it is done, so a panic leaves the step it began in, and
-//! what serves still drains and closes in order. A reload runs inside its
-//! step, raced against the stop signal and the transport's end, so neither
+//! The loop runs each step inside `catch_unwind`. A step changes its state
+//! only once it is done. A failed or panicked start step ends the process
+//! [`Failed`], answered once. A panicked live step leaves the step it began
+//! in, and what serves still drains and closes in order. A reload runs inside
+//! its step, raced against the stop signal and the transport's end, so neither
 //! waits for it; either drops it.
 #![warn(clippy::wildcard_enum_match_arm)]
 
@@ -36,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 use crate::answer::Answer;
+use crate::app::Initialise;
 use crate::contributions::Contributions;
 use crate::error::{ErrorKind, SourceError};
 use crate::observers::Observers;
@@ -79,21 +82,19 @@ type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
 ///
 /// Why it failed, already answered once on stderr and to a waiting stdio client.
 pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), ErrorKind> {
-    let started = async {
-        let init = app.load(options).await?;
-        app.initialise(init).await
-    }
-    .await;
-    match started {
-        Ok((start, contributions)) => serve(app, start, contributions).await,
-        Err(error) => Err(fail(&app.status, None, None, error).await),
-    }
+    drive(app, State::Starting(Starting::Loading(Box::new(options)))).await
 }
 
-/// Builds the sources and the transport, then runs the lifecycle loop until it ends.
+/// Runs the lifecycle loop from the build step, as [`run`] does once initialised.
+#[cfg(test)]
+async fn serve(app: &mut App, start: Start, contributions: Contributions) -> Result<(), ErrorKind> {
+    drive(app, State::Starting(Starting::Building(Box::new(start), contributions))).await
+}
+
+/// Builds the sources and the transport; returns what serves once the transport listens.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<(), ErrorKind> {
+async fn build(app: &App, start: Start, contributions: Contributions) -> Result<Serving, Box<Failed>> {
     let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
@@ -107,19 +108,11 @@ async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<
             .await
         {
             Ok(process) => Arc::new(process),
-            Err(error) => {
-                return Err(fail(
-                    &app.status,
-                    Some(&config),
-                    Some(telemetry),
-                    SourceError::Privacy(error).into(),
-                )
-                .await);
-            }
+            Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
         };
     let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
         Ok(built) => sources::split(built),
-        Err(error) => return Err(fail(&app.status, Some(&config), Some(telemetry), error.into()).await),
+        Err(error) => return Err(Failed::built(error.into(), config, telemetry)),
     };
     if let Some(storage) = &start.storage {
         storage.settled(&ReloadOutcome::Applied {
@@ -153,21 +146,16 @@ async fn serve(app: &App, start: Start, contributions: Contributions) -> Result<
     if listened.await.is_err() {
         // It ended before it listened, as a failed bind does.
         let error = joined(transport).await.err().unwrap_or(ErrorKind::Task);
-        drop(shutdown);
-        return Err(fail(&app.status, Some(&config), Some(telemetry), error).await);
+        return Err(Failed::built(error, config, telemetry));
     }
-    let serving = Serving {
+    Ok(Serving {
         transport: Some(transport),
         drain,
         shutdown: Some(shutdown),
         telemetry: Some(telemetry),
         ticks: watching.then(reload::ticks),
         reloader,
-    };
-    match drive(&app.status, State::Live(Box::new(Live::up(serving)))).await {
-        Ok(()) => Ok(()),
-        Err(error) => Err(fail(&app.status, None, None, error).await),
-    }
+    })
 }
 
 /// Serves `server` over `config`'s transport until `drain` is cancelled or the transport ends.
@@ -208,65 +196,74 @@ async fn transport(
     }
 }
 
-/// Enters [`Phase::Failed`], then answers `error` once beside the telemetry close.
+/// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
 ///
-/// The client does not wait for the export. `config` is `Some` once loaded;
-/// `telemetry` is `None` before it starts and once the loop closed it. A
-/// panicked answer is not retried: the stderr line comes first.
-async fn fail(
-    status: &watch::Sender<Status>,
-    config: Option<&Config>,
-    telemetry: Option<Telemetry>,
-    error: ErrorKind,
-) -> ErrorKind {
-    // For a start that never reached the lifecycle loop: the loop sets its own end.
-    phase::enter(status, Phase::Failed);
-    let answer = Answer::new(&error, config);
-    let respond = async move {
-        let _ = tokio::task::spawn_blocking(move || answer.send()).await;
-    };
-    let reason = exit_reason(Some(&error));
-    let flush = async move {
-        if let Some(telemetry) = telemetry {
-            telemetry.shutdown(reason).await;
-        }
-    };
-    tokio::join!(flush, respond);
-    error
-}
-
-/// The lifecycle loop, from `state` until it ends; publishes each state on `status`.
-async fn drive(status: &watch::Sender<Status>, mut state: State) -> Served {
+/// # Errors
+///
+/// Why it failed, already answered once on stderr and to a waiting stdio client.
+async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
-        phase::publish(status, phase, conditions);
+        phase::publish(&app.status, phase, conditions);
+        // A panic payload may quote values, so it is dropped unread.
         state = match state {
+            State::Starting(starting) => {
+                let step = starting.name();
+                AssertUnwindSafe(starting.advance(app))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        error!(step, "a lifecycle step panicked");
+                        State::Ended(End::failed(ErrorKind::Panicked))
+                    })
+            }
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
                 // What served drops here: server before tunnels.
                 Ok(Some(served)) => State::Ended(End::from(served)),
-                // A panic payload may quote values, so it is dropped unread.
                 Err(_) => {
                     error!(step = live.step.name(), "a lifecycle step panicked");
                     live.recover()
                 }
             },
             State::Ended(End::Stopped) => return Ok(()),
-            State::Ended(End::Failed(error)) => return Err(error),
+            State::Ended(End::Failed(failed)) => return Err(failed.answer().await),
         };
     }
 }
 
-/// Where the process is once it serves; private, so its names may change. [`Phase`] is the public view.
+/// Where the process is; private, so its names may change. [`Phase`] is the public view.
 enum State {
+    Starting(Starting),
     Live(Box<Live>),
     Ended(End),
 }
 
-#[derive(Debug)]
+/// The start steps, each run once in order; none serves yet.
+///
+/// No signal handler exists before [`Building`](Self::Building) installs the
+/// stop signal, so until then a signal takes the OS default.
+enum Starting {
+    /// Loads the storage and the config, starts logging, checks the extensions' sections.
+    Loading(Box<LoadOptions>),
+    /// Runs each extension's `init`.
+    Initialising(Box<Initialise>),
+    /// Starts telemetry and privacy, builds every source, then starts the transport.
+    Building(Box<Start>, Contributions),
+}
+
 enum End {
     Stopped,
-    Failed(ErrorKind),
+    Failed(Box<Failed>),
+}
+
+/// A failed start or serve, answered once the loop ends.
+struct Failed {
+    error: ErrorKind,
+    /// `Some` once a build failed, for the answer's report; else `None`.
+    config: Option<Arc<Config>>,
+    /// Closed beside the answer; `None` unless a build failed.
+    telemetry: Option<Telemetry>,
 }
 
 /// What serves, and the step it is in.
@@ -321,6 +318,7 @@ impl State {
     /// The phase, and the conditions beside it.
     fn status(&self) -> (Phase, Conditions) {
         match self {
+            Self::Starting(_) => (Phase::Starting, Conditions::default()),
             Self::Live(live) => (
                 live.step.phase(),
                 conditions(&live.step, live.serving.reloader.health()),
@@ -331,12 +329,86 @@ impl State {
     }
 }
 
+impl Starting {
+    /// The step as logged; private names, never a contract.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Loading(_) => "loading",
+            Self::Initialising(_) => "initialising",
+            Self::Building(..) => "building",
+        }
+    }
+
+    async fn advance(self, app: &mut App) -> State {
+        match self {
+            Self::Loading(options) => match app.load(*options).await {
+                Ok(init) => State::Starting(Self::Initialising(Box::new(init))),
+                Err(error) => State::Ended(End::failed(error)),
+            },
+            Self::Initialising(init) => match app.initialise(*init).await {
+                Ok((start, contributions)) => State::Starting(Self::Building(Box::new(start), contributions)),
+                Err(error) => State::Ended(End::failed(error)),
+            },
+            Self::Building(start, contributions) => match build(app, *start, contributions).await {
+                Ok(serving) => State::Live(Box::new(Live::up(serving))),
+                Err(failed) => State::Ended(End::Failed(failed)),
+            },
+        }
+    }
+}
+
+impl End {
+    /// Failed with `error`, with no config to report and no telemetry to close.
+    fn failed(error: ErrorKind) -> Self {
+        Self::Failed(Box::new(Failed {
+            error,
+            config: None,
+            telemetry: None,
+        }))
+    }
+}
+
 impl From<Served> for End {
     fn from(served: Served) -> Self {
         match served {
             Ok(()) => Self::Stopped,
-            Err(error) => Self::Failed(error),
+            Err(error) => Self::failed(error),
         }
+    }
+}
+
+impl Failed {
+    /// A build that failed with `error` after it loaded `config` and started `telemetry`.
+    fn built(error: ErrorKind, config: Arc<Config>, telemetry: Telemetry) -> Box<Self> {
+        Box::new(Self {
+            error,
+            config: Some(config),
+            telemetry: Some(telemetry),
+        })
+    }
+
+    /// Answers the error once beside the telemetry close, then returns it.
+    ///
+    /// The client does not wait for the export. A panicked answer is not
+    /// retried: the stderr line comes first.
+    async fn answer(self) -> ErrorKind {
+        let Self {
+            error,
+            config,
+            telemetry,
+        } = self;
+        let answer = Answer::new(&error, config.as_deref());
+        let respond = async move {
+            let _ = tokio::task::spawn_blocking(move || answer.send()).await;
+        };
+        let reason = exit_reason(Some(&error));
+        let flush = async move {
+            if let Some(telemetry) = telemetry {
+                telemetry.shutdown(reason).await;
+            }
+        };
+        tokio::join!(flush, respond);
+        error
     }
 }
 
@@ -579,8 +651,8 @@ fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &Cancel
 /// Runs the lifecycle loop over `reloader` with no transport until `stop`.
 #[cfg(test)]
 pub(crate) async fn watch(reloader: Reloader, stop: CancellationToken) {
-    let status = watch::Sender::new(Status::STARTING);
-    drive(&status, State::Live(live(reloader, None, &stop)))
+    let mut app = App::new("dbmcp", "0.0.0");
+    drive(&mut app, State::Live(live(reloader, None, &stop)))
         .await
         .expect("a stop ends cleanly");
 }
@@ -668,14 +740,14 @@ mod tests {
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::error::ErrorKind {
-        let app = crate::App::new("dbmcp", "0.0.0")
+        let mut app = crate::App::new("dbmcp", "0.0.0")
             .description("test")
             .homepage("https://example.invalid");
-        failed_start(&app, sources, storage).await
+        failed_start(&mut app, sources, storage).await
     }
 
     async fn failed_start(
-        app: &crate::App,
+        app: &mut crate::App,
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::error::ErrorKind {
@@ -743,11 +815,11 @@ mod tests {
     async fn a_panic_in_a_step_drains_closes_and_fails() {
         use crate::error::ErrorKind;
 
-        let app = crate::App::new("dbmcp", "0.0.0");
+        let mut app = crate::App::new("dbmcp", "0.0.0");
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(Panicking)));
         let ended = tokio::time::timeout(
             Duration::from_secs(10),
-            super::serve(&app, start, Contributions::default()),
+            super::serve(&mut app, start, Contributions::default()),
         )
         .await
         .expect("serving ends once a step panicked")
@@ -759,10 +831,10 @@ mod tests {
 
     #[tokio::test]
     async fn built_sources_serve() {
-        let app = crate::App::new("dbmcp", "0.0.0");
+        let mut app = crate::App::new("dbmcp", "0.0.0");
         let mut status = app.status.subscribe();
         let start = http_start(vec![sqlite("default", None, None)], None);
-        let serving = tokio::spawn(async move { super::serve(&app, start, Contributions::default()).await });
+        let serving = tokio::spawn(async move { super::serve(&mut app, start, Contributions::default()).await });
 
         let served = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|now| now.phase().serves())).await;
         serving.abort();
@@ -772,15 +844,48 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_build_never_serves() {
-        let app = crate::App::new("dbmcp", "0.0.0");
+        let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        failed_start(&app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
+        failed_start(&mut app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
 
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
-    /// Set for the child that runs [`a_load_failure_is_answered_once_on_stderr`].
-    const LOAD_FAILURE_CHILD: &str = "DBMCP_APP_LOAD_FAILURE_CHILD";
+    /// Set for a child that runs one of the answered-once tests.
+    const ANSWER_CHILD: &str = "DBMCP_APP_ANSWER_CHILD";
+
+    /// Runs `test` again as a child, then checks it wrote `line` once to stderr.
+    ///
+    /// The answer goes to the process's stderr, hence the child. The child
+    /// selects HTTP, so no stdio client waits for an early answer.
+    fn answered_once(test: &str, line: &str) {
+        use std::process::{Command, Stdio};
+
+        let output = Command::new(std::env::current_exe().expect("test binary path"))
+            .args(["--exact", &format!("lifecycle::tests::{test}"), "--nocapture"])
+            .env(ANSWER_CHILD, "1")
+            .env("DBMCP_TRANSPORT", "http")
+            .stdin(Stdio::null())
+            .output()
+            .expect("child runs");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A filter that matches no test also exits successfully.
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child failed: {stdout}{stderr}"
+        );
+        assert_eq!(stderr.matches(line).count(), 1, "{stderr}");
+        assert!(!stdout.contains("jsonrpc"), "{stdout}");
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime builds")
+            .block_on(future)
+    }
 
     /// A bad port under the HTTP transport: no stdio client waits for the answer.
     fn bad_port() -> dbmcp_config::LoadOptions {
@@ -792,44 +897,71 @@ mod tests {
         options
     }
 
-    /// The answer goes to the process's stderr, so the test runs again as a child.
     #[test]
     fn a_load_failure_is_answered_once_on_stderr() {
-        use std::process::{Command, Stdio};
-
         use crate::error::ErrorKind;
 
-        if std::env::var_os(LOAD_FAILURE_CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().expect("test binary path"))
-                .args([
-                    "--exact",
-                    "lifecycle::tests::a_load_failure_is_answered_once_on_stderr",
-                    "--nocapture",
-                ])
-                .env(LOAD_FAILURE_CHILD, "1")
-                .stdin(Stdio::null())
-                .output()
-                .expect("child runs");
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            // A filter that matches no test also exits successfully.
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "child failed: {stdout}{stderr}"
-            );
+        if std::env::var_os(ANSWER_CHILD).is_none() {
             let line = ErrorKind::Config(dbmcp_config::load(&bad_port()).expect_err("bad port")).to_string();
-            assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
-            assert!(!stdout.contains("jsonrpc"), "{stdout}");
+            answered_once("a_load_failure_is_answered_once_on_stderr", &line);
             return;
         }
         let mut app = crate::App::new("dbmcp", "0.0.0");
-        let ended = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime builds")
-            .block_on(super::run(&mut app, bad_port()));
+        let ended = block_on(super::run(&mut app, bad_port()));
 
         assert!(matches!(ended, Err(ErrorKind::Config(_))), "{ended:?}");
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+    }
+
+    #[derive(Debug)]
+    struct PanickingLoad;
+
+    impl Storage for PanickingLoad {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { panic!("the storage broke") })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[test]
+    fn a_panic_while_loading_fails_and_is_answered_once() {
+        use crate::error::ErrorKind;
+
+        if std::env::var_os(ANSWER_CHILD).is_none() {
+            answered_once(
+                "a_panic_while_loading_fails_and_is_answered_once",
+                &ErrorKind::Panicked.to_string(),
+            );
+            return;
+        }
+        let mut app = crate::App::new("dbmcp", "0.0.0").storage(PanickingLoad);
+        let ended = block_on(super::run(&mut app, dbmcp_config::LoadOptions::default()));
+
+        assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
+        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+    }
+
+    #[test]
+    fn a_failed_build_is_answered_once_on_stderr() {
+        if std::env::var_os(ANSWER_CHILD).is_none() {
+            let line = format!(
+                "server initialisation failed: {}",
+                dbmcp_ssh::SshError::MissingCredentials
+            );
+            answered_once("a_failed_build_is_answered_once_on_stderr", &line);
+            return;
+        }
+        let mut app = crate::App::new("dbmcp", "0.0.0");
+
+        block_on(failed_start(
+            &mut app,
+            vec![sqlite("default", None, Some(no_credentials()))],
+            None,
+        ));
+
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
@@ -856,7 +988,7 @@ mod tests {
         let settled = Arc::clone(&storage.0);
         let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
         let serving = tokio::spawn(async move {
-            super::serve(&crate::App::new("dbmcp", "0.0.0"), start, Contributions::default()).await
+            super::serve(&mut crate::App::new("dbmcp", "0.0.0"), start, Contributions::default()).await
         });
 
         for _ in 0..50 {
@@ -1003,7 +1135,7 @@ mod tests {
         use dbmcp_ssh::TunnelHandle;
         use dbmcp_types::{Source, database, ssh};
         use rmcp::model::Implementation;
-        use tokio::sync::{Notify, oneshot, watch};
+        use tokio::sync::{Notify, oneshot};
         use tokio::task::JoinHandle;
         use tokio_util::sync::CancellationToken;
 
@@ -1012,7 +1144,7 @@ mod tests {
         use crate::ReloadOutcome;
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
-        use crate::phase::{Phase, Status};
+        use crate::phase::Phase;
         use crate::reload::{self, Health, INTERVAL, Reloader, Retry};
         use crate::storage::{BoxFuture, Storage};
 
@@ -1249,7 +1381,7 @@ mod tests {
 
             let state = live.recover();
 
-            assert!(matches!(state, State::Ended(End::Failed(ErrorKind::Panicked))));
+            assert!(matches!(state, State::Ended(End::Failed(failed)) if matches!(failed.error, ErrorKind::Panicked)));
         }
 
         #[tokio::test(start_paused = true)]
@@ -1394,10 +1526,10 @@ mod tests {
             let loading = Arc::clone(&storage.loading);
             let reloader = reloader(vec![sqlite("default", None, None)], Some(Box::new(storage))).await;
             let stop = CancellationToken::new();
-            let status = watch::Sender::new(Status::STARTING);
-            let seen = status.subscribe();
+            let mut app = crate::App::new("dbmcp", "0.0.0");
+            let seen = app.status.subscribe();
             let state = State::Live(super::super::live(reloader, None, &stop));
-            let running = tokio::spawn(async move { drive(&status, state).await });
+            let running = tokio::spawn(async move { drive(&mut app, state).await });
 
             tokio::time::timeout(Duration::from_secs(5), loading.notified())
                 .await
@@ -1470,11 +1602,11 @@ mod tests {
                 draining.cancelled().await;
                 Ok(())
             }));
-            let status = watch::Sender::new(Status::STARTING);
-            let seen = status.subscribe();
+            let mut app = crate::App::new("dbmcp", "0.0.0");
+            let seen = app.status.subscribe();
             assert!(before.await, "the replaced source's pool is open");
 
-            let ended = tokio::time::timeout(Duration::from_secs(10), drive(&status, State::Live(live)))
+            let ended = tokio::time::timeout(Duration::from_secs(10), drive(&mut app, State::Live(live)))
                 .await
                 .expect("the loop ends once the reload panicked");
 
@@ -1496,9 +1628,9 @@ mod tests {
                 let (end, ended) = oneshot::channel::<Served>();
                 let transport = tokio::spawn(async move { ended.await.unwrap_or(Ok(())) });
                 let (live, _stop) = live(Some(transport)).await;
-                let status = watch::Sender::new(Status::STARTING);
-                let mut seen = status.subscribe();
-                let running = tokio::spawn(async move { drive(&status, State::Live(live)).await });
+                let mut app = crate::App::new("dbmcp", "0.0.0");
+                let mut seen = app.status.subscribe();
+                let running = tokio::spawn(async move { drive(&mut app, State::Live(live)).await });
 
                 seen.wait_for(|status| status.phase().serves()).await.expect("serves");
                 end.send(result).expect("the transport waits");
