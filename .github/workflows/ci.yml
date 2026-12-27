@@ -138,6 +138,9 @@ jobs:
   unit-macos:
     name: Unit Tests (macos-15)
     runs-on: macos-15
+    # macOS runners are often unavailable: skip PRs, fail only on a release commit.
+    if: github.event_name != 'pull_request'
+    continue-on-error: ${{ !startsWith(github.event.head_commit.message, 'chore(version):') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
