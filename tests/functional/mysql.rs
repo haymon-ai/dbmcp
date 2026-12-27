@@ -3383,8 +3383,6 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 
 #[tokio::test]
 async fn list_tables_detailed_omits_system_views() {
-    // `information_schema` is an ordinary database name here: the call succeeds.
-    // It holds only system views, no base tables.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
