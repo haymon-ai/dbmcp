@@ -20,6 +20,9 @@ use crate::{Connection, SqlError};
 /// Also caps the kill of a timed-out or cancelled statement.
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
+const WRONG_NAME: &str = "database.host must be a name in the certificate; \
+                          database.ssl_verify_identity: false turns off only this check";
+
 /// Prefix of sqlx-mysql's protocol error for a column type it cannot decode.
 ///
 /// Raised from `sqlx_mysql::protocol::text::column` while reading a result's
@@ -78,6 +81,10 @@ where
         }
         sqlx::Error::Protocol(ref message) if message.starts_with(UNKNOWN_COLUMN_TYPE) => {
             SqlError::Query(e.to_string())
+        }
+        // rustls's text for a trusted certificate that does not name the host.
+        sqlx::Error::Io(ref io) if io.to_string().contains("certificate not valid for name") => {
+            SqlError::Connection(format!("{e} ({WRONG_NAME})"))
         }
         sqlx::Error::Io(_)
         | sqlx::Error::Tls(_)
@@ -483,6 +490,28 @@ mod tests {
             assert_matches!(err, SqlError::Connection(ref m) if *m == message);
             assert_eq!(err.to_string(), format!("Database error: {message}"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_certificate_for_another_name_points_at_the_narrow_opt_out() {
+        let pool = pool().await;
+        let error = std::io::Error::other(
+            "invalid peer certificate: certificate not valid for name \"db.test\"; certificate is not valid for any names",
+        );
+        let result: Result<i32, SqlError> = execute_with_timeout(
+            &Stub::new(&pool, Mode::Server, 0),
+            None,
+            0,
+            false,
+            "SELECT 1",
+            async |_, _| Err(sqlx::Error::Io(error)),
+        )
+        .await;
+        let err = result.expect_err("should fail");
+        assert_matches!(err, SqlError::Connection(ref m) if m.ends_with(
+            "certificate is not valid for any names (database.host must be a name in the certificate; \
+             database.ssl_verify_identity: false turns off only this check)"
+        ));
     }
 
     #[tokio::test]

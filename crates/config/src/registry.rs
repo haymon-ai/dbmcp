@@ -395,6 +395,11 @@ pub const DB_SSL_CA: Setting = setting("database.ssl_ca", "DBMCP_DB_SSL_CA", FIL
 pub const DB_SSL_CERT: Setting = setting("database.ssl_cert", "DBMCP_DB_SSL_CERT", FILE_PATH);
 pub const DB_SSL_KEY: Setting = setting("database.ssl_key", "DBMCP_DB_SSL_KEY", FILE_PATH);
 pub const DB_SSL_VERIFY_CERT: Setting = setting("database.ssl_verify_cert", "DBMCP_DB_SSL_VERIFY_CERT", Kind::Bool);
+pub const DB_SSL_VERIFY_IDENTITY: Setting = setting(
+    "database.ssl_verify_identity",
+    "DBMCP_DB_SSL_VERIFY_IDENTITY",
+    Kind::Bool,
+);
 pub const DB_READONLY: Setting = setting("database.readonly", "DBMCP_DB_READONLY", Kind::Bool);
 pub const DB_MAX_POOL_SIZE: Setting = setting(
     "database.max_pool_size",
@@ -498,6 +503,7 @@ pub const SETTINGS: &[Setting] = &[
     DB_SSL_CERT,
     DB_SSL_KEY,
     DB_SSL_VERIFY_CERT,
+    DB_SSL_VERIFY_IDENTITY,
     DB_READONLY,
     DB_MAX_POOL_SIZE,
     DB_CONNECTION_TIMEOUT,
@@ -718,7 +724,7 @@ mod tests {
     #[test]
     fn every_config_field_has_a_setting() {
         // One row per leaf field of `Config` plus the top-level log level.
-        assert_eq!(SETTINGS.len(), 50);
+        assert_eq!(SETTINGS.len(), 51);
     }
 
     #[test]

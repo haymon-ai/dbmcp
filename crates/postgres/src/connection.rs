@@ -162,16 +162,23 @@ fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>
     if let Ok(address) = config.host.trim_matches(['[', ']']).parse::<IpAddr>() {
         conn_ops = conn_ops.hostaddr(address);
     }
+    if let Some(tunnel) = config.tunnel {
+        conn_ops = conn_ops.hostaddr(tunnel.ip()).port(tunnel.port());
+        // sqlx would open a local socket for a directory and bypass the tunnel.
+        if config.host.starts_with('/') {
+            conn_ops = conn_ops.host(&tunnel.ip().to_string());
+        }
+    }
     if !database.is_empty() {
         conn_ops = conn_ops.database(database);
     }
 
     if config.ssl {
-        conn_ops = if config.ssl_verify_cert {
-            conn_ops.ssl_mode(PgSslMode::VerifyCa)
-        } else {
-            conn_ops.ssl_mode(PgSslMode::Require)
-        };
+        conn_ops = conn_ops.ssl_mode(match (config.ssl_verify_cert, config.ssl_verify_identity) {
+            (true, true) => PgSslMode::VerifyFull,
+            (true, false) => PgSslMode::VerifyCa,
+            (false, _) => PgSslMode::Require,
+        });
         if let Some(ref ca) = config.ssl_ca {
             conn_ops = conn_ops.ssl_root_cert(ca);
         }
@@ -307,6 +314,11 @@ impl ResetFailure {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+    use std::io::{Read as _, Write as _};
+
+    use dbmcp_backend::testing::tls_server;
+
     use super::*;
 
     /// A database error that quotes a value, as a constraint error can.
@@ -535,5 +547,58 @@ mod tests {
             "cached pools exceeded cap: {} > {POOL_CACHE_CAPACITY}",
             connection.pools.entry_count()
         );
+    }
+
+    fn agree(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+        let mut request = [0; 8];
+        stream.read_exact(&mut request)?;
+        stream.write_all(b"S")
+    }
+
+    /// The first TLS record a source on `host` sends through a tunnel.
+    async fn client_hello(host: &str) -> Vec<u8> {
+        let (address, hello) = tls_server(agree);
+        let config = database::Config {
+            host: host.into(),
+            tunnel: Some(address),
+            ssl: true,
+            ..base_config()
+        };
+        let pool = create_lazy_pool(&config, "mydb", Arc::default());
+        let connect = tokio::spawn(async move { pool.acquire().await.map(drop) });
+        let record = tokio::task::spawn_blocking(move || hello.recv_timeout(Duration::from_secs(5)))
+            .await
+            .expect("receiver task");
+        connect.abort();
+        record.expect("the driver connects to the tunnel address and starts TLS")
+    }
+
+    #[tokio::test]
+    async fn verified_certificate_must_name_the_host_unless_turned_off() {
+        let mode = async |ssl_verify_cert, ssl_verify_identity| {
+            let config = database::Config {
+                ssl: true,
+                ssl_verify_cert,
+                ssl_verify_identity,
+                ..base_config()
+            };
+            create_lazy_pool(&config, "mydb", Arc::default())
+                .connect_options()
+                .get_ssl_mode()
+        };
+        assert_matches!(mode(true, true).await, PgSslMode::VerifyFull);
+        assert_matches!(mode(true, false).await, PgSslMode::VerifyCa);
+        assert_matches!(mode(false, true).await, PgSslMode::Require);
+    }
+
+    #[tokio::test]
+    async fn tls_through_a_tunnel_names_the_configured_host() {
+        let hello = client_hello("pg.example.com").await;
+        assert!(hello.windows(14).any(|name| name == b"pg.example.com"), "{hello:?}");
+    }
+
+    #[tokio::test]
+    async fn a_socket_directory_does_not_bypass_the_tunnel() {
+        client_hello("/run/postgresql").await;
     }
 }

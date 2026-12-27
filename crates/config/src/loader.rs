@@ -348,6 +348,7 @@ impl Resolver<'_> {
                 .string(registry::DB_HOST)
                 .unwrap_or_else(|| database::Config::DEFAULT_HOST.into()),
             port: self.int(registry::DB_PORT).unwrap_or_else(|| backend.default_port()),
+            tunnel: None,
             user: self
                 .string(registry::DB_USER)
                 .unwrap_or_else(|| backend.default_user().into()),
@@ -361,6 +362,9 @@ impl Resolver<'_> {
             ssl_verify_cert: self
                 .bool(registry::DB_SSL_VERIFY_CERT)
                 .unwrap_or(database::Config::DEFAULT_SSL_VERIFY_CERT),
+            ssl_verify_identity: self
+                .bool(registry::DB_SSL_VERIFY_IDENTITY)
+                .unwrap_or(database::Config::DEFAULT_SSL_VERIFY_IDENTITY),
             readonly: self
                 .bool(registry::DB_READONLY)
                 .unwrap_or(database::Config::DEFAULT_READONLY),
@@ -634,6 +638,13 @@ mod tests {
             Some(privacy::Mode::Full)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn ssl_verify_identity_is_on_unless_turned_off() {
+        let verified = |fixture: Fixture| fixture.ok().config.sources[0].database.ssl_verify_identity;
+        assert!(verified(Fixture::new()));
+        assert!(!verified(Fixture::new().env("DBMCP_DB_SSL_VERIFY_IDENTITY", "false")));
     }
 
     fn hostaddr(address: &str, backend: &str, host: &str) -> Fixture {
@@ -1106,6 +1117,7 @@ mod tests {
                 "database.host" => db.host.clone().into(),
                 "database.ssl" => db.ssl.into(),
                 "database.ssl_verify_cert" => db.ssl_verify_cert.into(),
+                "database.ssl_verify_identity" => db.ssl_verify_identity.into(),
                 "database.readonly" => db.readonly.into(),
                 "database.max_pool_size" => db.max_pool_size.into(),
                 "database.query_timeout" => db.query_timeout.into(),
@@ -1143,7 +1155,7 @@ mod tests {
             assert_eq!(default, &resolved, "{}", setting.path);
             compared += 1;
         }
-        assert_eq!(compared, 25);
+        assert_eq!(compared, 26);
     }
 
     #[test]

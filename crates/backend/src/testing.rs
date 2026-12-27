@@ -1,5 +1,10 @@
 //! Checks the source crates' tests share.
 
+use std::io::{self, Read as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
 use dbmcp_mcp::{ExplainTool, Features, ObjectsTool, ReadTool, ToolDescription, ToolManager, WriteTool};
 use dbmcp_source::{Mode, Timeout};
 
@@ -82,4 +87,26 @@ where
         let name = format!("`sales_{tool}`");
         assert!(texts.iter().any(|text| text.contains(&name)), "{mode:?}: {name}");
     }
+}
+
+/// Accepts one connection, lets `upgrade` agree to TLS, and sends the client's first TLS record.
+///
+/// # Panics
+///
+/// Panics if no local port can be bound.
+#[must_use]
+pub fn tls_server(upgrade: fn(&mut TcpStream) -> io::Result<()>) -> (SocketAddr, Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("local address");
+    let (sender, hello) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        upgrade(&mut stream).expect("agree to TLS");
+        let mut header = [0; 5];
+        stream.read_exact(&mut header).expect("TLS record header");
+        let mut record = vec![0; u16::from_be_bytes([header[3], header[4]]).into()];
+        stream.read_exact(&mut record).expect("TLS record");
+        sender.send(record).ok();
+    });
+    (address, hello)
 }

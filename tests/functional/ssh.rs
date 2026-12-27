@@ -380,11 +380,20 @@ fn tls_test_ca() -> Option<String> {
     ca
 }
 
-/// `DBMCP_DB_SSL_VERIFY_CERT` ignores the hostname, so `127.0.0.1` verifies.
 #[tokio::test]
 async fn tls_database_verifies_through_ssh_tunnel() {
     let Some(ca) = tls_test_ca() else { return };
-    assert_query_succeeds(tls_command(&ca)).await;
+    let mut command = tls_command(&ca);
+    // The certificate MySQL generates names no host.
+    command.env("DBMCP_DB_SSL_VERIFY_IDENTITY", "false");
+    assert_query_succeeds(command).await;
+}
+
+#[tokio::test]
+async fn tls_database_with_another_name_fails_through_ssh_tunnel() {
+    let Some(ca) = tls_test_ca() else { return };
+    let text = query_error_text(tls_command(&ca)).await;
+    assert!(text.contains("database.ssl_verify_identity"), "{text}");
 }
 
 #[tokio::test]

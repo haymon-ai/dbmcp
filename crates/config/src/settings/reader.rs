@@ -431,8 +431,8 @@ mod tests {
                 format!("{yaml}:2:9: ssh.port: must be at least 1"),
                 format!(
                     "{yaml}:4:3: database.pasword: unknown field; expected one of backend, host, port, user, \
-                     password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, readonly, \
-                     max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, \
+                     password, name, charset, ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, ssl_verify_identity, \
+                     readonly, max_pool_size, connection_timeout, query_timeout, max_query_timeout, page_size, \
                      max_cell_chars, max_response_chars"
                 ),
                 format!("{yaml}:5:12: database.backend: expected one of mysql, mariadb, postgres, sqlite"),

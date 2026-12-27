@@ -142,6 +142,12 @@
       "default": "true"
     },
     {
+      "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
+      "description": "Check that a verified server certificate names the database host",
+      "format": "boolean",
+      "default": "true"
+    },
+    {
       "name": "DBMCP_SSH_HOST",
       "description": "SSH server host; enables the tunnel when set"
     },

@@ -34,6 +34,7 @@ database:
   ssl: true
   ssl_ca: certs/ca.pem   # relative to this file's directory
   ssl_verify_cert: true
+  ssl_verify_identity: true # the certificate must name `host`
   readonly: true        # default; write tools stay hidden
   max_pool_size: 5
   connection_timeout: 10 # seconds
