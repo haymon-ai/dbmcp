@@ -2144,6 +2144,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_failed_load_degrades_and_only_a_good_one_ends_it() {
+        let sender = watch::Sender::new(Some(Vec::new()));
+        let mut stored = Stored::new(Some(Box::new(Flaky(sender.subscribe()))), Vec::new());
+
+        sender.send_replace(None);
+        stored.changed().await;
+        assert!(!stored.degraded(), "a change is due, not failed");
+        assert!(stored.documents().await.is_err());
+        assert!(stored.degraded());
+
+        sender.send_replace(Some(vec![Document::new("settings", "")]));
+        stored.changed().await;
+        assert!(stored.degraded(), "until the load succeeds");
+        assert_eq!(stored.documents().await.map(|documents| documents.len()), Ok(1));
+        assert!(!stored.degraded());
+    }
+
+    #[tokio::test]
     async fn a_reload_after_a_failed_storage_load_loads_it_again() {
         let Fixture {
             dir: _dir,

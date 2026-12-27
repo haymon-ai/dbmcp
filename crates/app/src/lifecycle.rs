@@ -417,7 +417,7 @@ impl Failed {
     }
 }
 
-/// The conditions beside the phase: a pure function of the step and `degraded`.
+/// The conditions beside the phase.
 fn conditions(step: &Step, degraded: bool) -> Conditions {
     let (reload_pending, retry_at) = match step {
         Step::Up(reload::State::Running { .. }) | Step::Draining(_) | Step::Closing(_) => (false, None),
