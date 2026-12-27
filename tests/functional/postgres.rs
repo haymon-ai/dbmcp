@@ -1489,11 +1489,11 @@ async fn test_read_query_returns_non_null_temporal_columns() {
     assert_eq!(arr[0]["time"], "14:30:00", "TIME → HH:MM:SS");
     assert_eq!(
         arr[0]["timestamp"], "2026-04-20T14:30:00",
-        "TIMESTAMP (naive) → no Z, no offset (FR-004)"
+        "TIMESTAMP (naive) → no Z, no offset"
     );
     assert_eq!(
         arr[0]["timestamptz"], "2026-04-20T12:30:00Z",
-        "TIMESTAMPTZ → UTC-normalized from +02:00, with Z suffix (FR-004 / Q2)"
+        "TIMESTAMPTZ → UTC-normalized from +02:00, with Z suffix"
     );
 }
 
@@ -3683,7 +3683,7 @@ async fn test_list_tables_detailed_values_have_no_redundant_name_field() {
         assert!(value.is_object(), "value for {key} must be a JSON object: {value}");
         assert!(
             value.get("name").is_none(),
-            "FR-002 violated: value for {key} still carries 'name': {value}"
+            "value for {key} still carries 'name': {value}"
         );
     }
 }
@@ -3739,7 +3739,7 @@ async fn test_list_tables_detailed_key_order_matches_brief_order() {
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief_names, detailed_keys,
-        "detailed key order must match brief string order — FR-003"
+        "detailed key order must match brief string order"
     );
 }
 

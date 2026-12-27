@@ -1191,7 +1191,7 @@ async fn test_read_query_null_values() {
     let response = source
         .read(
             ReadRequest {
-                query: "SELECT title, body FROM posts WHERE title = 'My First Post'".into(),
+                query: "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'".into(),
                 ..Default::default()
             },
             Some("app".into()),
@@ -1200,7 +1200,7 @@ async fn test_read_query_null_values() {
         .unwrap();
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].get("body").is_some(), "body column should be present");
+    assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
 
 #[tokio::test]
@@ -3067,7 +3067,7 @@ async fn list_tables_brief_excludes_views() {
     for view in ["active_users", "published_posts"] {
         assert!(
             !names.contains(&view.to_string()),
-            "FR-014a violated: view `{view}` leaked into brief listTables: {names:?}",
+            "view `{view}` leaked into brief listTables: {names:?}",
         );
     }
     assert!(
@@ -3278,7 +3278,7 @@ async fn list_tables_detailed_generated_column_expression_in_default() {
     );
     assert!(
         display.get("generated").is_none(),
-        "FR/Q3: no separate `generated` field — expression rides in `default`: {display}",
+        "no separate `generated` field — expression rides in `default`: {display}",
     );
 }
 
@@ -3382,9 +3382,9 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 }
 
 #[tokio::test]
-async fn list_tables_detailed_excludes_system_schemas_passes_through_validation() {
+async fn list_tables_detailed_omits_system_views() {
     // `information_schema` is an ordinary database name here: the call succeeds.
-    // It holds system views, not base tables, so the list may be empty.
+    // It holds only system views, no base tables.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let response = source
         .objects(
@@ -3397,12 +3397,7 @@ async fn list_tables_detailed_excludes_system_schemas_passes_through_validation(
         .await
         .expect("information_schema is identifier-valid");
     let objects = response.objects.as_detailed().expect("detailed mode");
-    for (name, value) in objects {
-        assert_eq!(
-            value["schema"], "information_schema",
-            "every entry from information_schema must report that schema, got `{name}`: {value}",
-        );
-    }
+    assert!(objects.is_empty(), "system views must not be listed: {objects:?}");
 }
 
 #[tokio::test]
@@ -3426,7 +3421,7 @@ async fn list_tables_detailed_iteration_order_matches_brief_sort() {
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief, detailed_keys,
-        "detailed key order must match brief alphabetical order — FR-010",
+        "detailed key order must match brief alphabetical order",
     );
 }
 
