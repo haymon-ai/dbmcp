@@ -412,6 +412,10 @@ impl ServerHandler for Server {
             (route.clone(), route.in_flight.subscribe())
         };
         let arguments = request.arguments.unwrap_or_default();
+        let statement = route
+            .source
+            .get(&request.name)
+            .and_then(|tool| statement(tool, &arguments));
         let Some((tool, running)) = route.source.run(&request.name, arguments) else {
             return Err(ErrorData::invalid_params("tool not found", None));
         };
@@ -423,7 +427,7 @@ impl ServerHandler for Server {
             context: route.error_context.as_ref(),
         };
         let caller = Caller::take(&mut context);
-        pipe::run(routed, tool, running, caller, context.ct.clone())
+        pipe::run(routed, tool, running, caller, statement, context.ct.clone())
             .await
             .map(Into::into)
     }
@@ -498,6 +502,12 @@ impl ServerHandler for Server {
                 }));
         }
     }
+}
+
+/// The `query` string in `arguments`; `None` when `tool` takes no such argument.
+fn statement(tool: &Tool, arguments: &JsonObject) -> Option<String> {
+    tool.input_schema.get("properties")?.get("query")?;
+    arguments.get("query")?.as_str().map(str::to_owned)
 }
 
 /// How long one `notifications/tools/list_changed` may take to send.
@@ -736,6 +746,8 @@ mod tests {
         panics: bool,
         /// Whether it offers `hush` too.
         hushes: bool,
+        /// Whether it offers `read` too.
+        reads: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
@@ -771,6 +783,7 @@ mod tests {
                 gate: None,
                 panics: false,
                 hushes: false,
+                reads: false,
                 dropped: Probe::default(),
             }
         }
@@ -802,8 +815,13 @@ mod tests {
 
         fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
             let tools = tools.register::<Echo, Request>(self.mode);
-            if self.hushes {
+            let tools = if self.hushes {
                 tools.register::<Hush, Request>(self.mode)
+            } else {
+                tools
+            };
+            if self.reads {
+                tools.register::<Read, Query>(self.mode)
             } else {
                 tools
             }
@@ -887,6 +905,40 @@ mod tests {
     impl ToolExecution<Fixture, Request> for Hush {
         async fn invoke(_: &Fixture, _: Request) -> Result<Response, ErrorData> {
             Ok(Response { echoed: String::new() })
+        }
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Query {
+        query: String,
+    }
+
+    struct Read;
+
+    impl ToolDefinition<Fixture> for Read {
+        type Output = Response;
+        type Error = ErrorData;
+
+        fn name() -> &'static str {
+            "read"
+        }
+
+        fn title() -> &'static str {
+            "Read"
+        }
+
+        fn description(_: Mode, _: &str) -> String {
+            "Returns its query.".to_owned()
+        }
+
+        fn annotations() -> ToolAnnotations {
+            ToolAnnotations::new().read_only(true)
+        }
+    }
+
+    impl ToolExecution<Fixture, Query> for Read {
+        async fn invoke(_: &Fixture, request: Query) -> Result<Response, ErrorData> {
+            Ok(Response { echoed: request.query })
         }
     }
 
@@ -1426,6 +1478,103 @@ mod tests {
         initialized(&server, request()).await;
 
         assert_eq!(*ids.0.lock().expect("ids lock"), [None, None]);
+    }
+
+    type Hooked = (&'static str, Option<String>);
+
+    /// Guard and observer keeping the statement each hook sees.
+    #[derive(Clone, Default)]
+    struct Statements(Arc<Mutex<Vec<Hooked>>>);
+
+    impl Statements {
+        fn push(&self, hook: &'static str, statement: Option<crate::Statement<'_>>) {
+            let text = statement.map(|statement| statement.as_str().to_owned());
+            self.0.lock().expect("statements lock").push((hook, text));
+        }
+
+        fn take(&self) -> Vec<Hooked> {
+            std::mem::take(&mut *self.0.lock().expect("statements lock"))
+        }
+
+        /// A server offering `echo` and `read`, hooked by `self` alone.
+        fn server(&self) -> Server {
+            let reading = Fixture {
+                reads: true,
+                ..Fixture::default()
+            };
+            Server::new(info(), self.clone(), vec![Mount::new("default", reading)]).guard("statements", self.clone())
+        }
+    }
+
+    impl CallGuard for Statements {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.push("check", call.statement);
+            Box::pin(std::future::ready(Verdict::allow()))
+        }
+    }
+
+    impl CallObserver for Statements {
+        fn before<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Before<'a> {
+            self.push("before", call.statement);
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            self.push("on_call", record.statement);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_hook_sees_the_statement_the_tool_gets_even_for_a_repeated_key() {
+        let statements = Statements::default();
+        let (mut wire, _session) = Wire::serve(statements.server());
+        wire.initialize().await;
+        statements.take();
+
+        for (arguments, got) in [
+            (r#"{"query":" SELECT\n1; "}"#, " SELECT\n1; "),
+            (r#"{"query":"SELECT 1","query":"SELECT 2"}"#, "SELECT 2"),
+        ] {
+            let call = format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"read","arguments":{arguments}}}}}"#
+            );
+            wire.writer
+                .write_all(format!("{call}\n").as_bytes())
+                .await
+                .expect("message sent");
+            let answer = wire.next().await;
+
+            assert_eq!(answer["result"]["structuredContent"]["echoed"], got, "{answer}");
+            assert_eq!(
+                statements.take(),
+                ["check", "before", "on_call"].map(|hook| (hook, Some(got.to_owned())))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_hook_sees_a_statement_without_a_query_string_the_tool_takes() {
+        let statements = Statements::default();
+        let server = statements.server();
+
+        for (tool, arguments) in [
+            ("echo", serde_json::json!({ "text": "hi", "query": "SELECT 1" })),
+            ("read", serde_json::json!({})),
+            ("read", serde_json::json!({ "query": 1 })),
+        ] {
+            let (context, _running) = request();
+            let arguments = arguments.as_object().expect("object").clone();
+            let call = CallToolRequestParams::new(tool).with_arguments(arguments);
+            server.call_tool(call, context).await.expect("routes");
+
+            assert_eq!(
+                statements.take(),
+                ["check", "before", "on_call"].map(|hook| (hook, None))
+            );
+        }
+
+        listed(&server, request()).await;
+        assert_eq!(statements.take(), [("check", None), ("check", None)]);
     }
 
     struct Waiting(Arc<tokio::sync::Notify>);

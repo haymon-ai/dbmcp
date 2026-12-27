@@ -29,7 +29,7 @@ pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
 pub use dbmcp_mcp::{
-    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Outcome, Refusal, Verdict,
+    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Outcome, Refusal, Statement, Verdict,
 };
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit, Reconfigure};

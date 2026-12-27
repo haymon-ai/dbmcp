@@ -6,7 +6,7 @@
 //! `App::run` serves until a signal, so the test runs its own binary again as
 //! that build. The child runs every test in this file: keep it to one.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -21,8 +21,8 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use dbmcp_app::{
     App, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Config, Configuration, Decision,
-    Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Storage, Transport, Verdict,
-    probe_source,
+    Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Statement, Storage, Transport,
+    Verdict, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -209,12 +209,12 @@ impl CallGuard for Grants {
     }
 }
 
-/// One line per call (caller, source, tool, outcome, reason) or refused request.
+/// One line per call (caller, source, tool, outcome, reason, statement) or refused request.
 #[derive(Debug, Default)]
 struct Trail {
     lines: Mutex<Vec<String>>,
-    /// The calls let through that have not ended.
-    begun: Mutex<HashSet<CallId>>,
+    /// The statements of the calls let through that have not ended.
+    begun: Mutex<HashMap<CallId, Option<String>>>,
 }
 
 impl Trail {
@@ -226,7 +226,7 @@ impl Trail {
 impl CallObserver for Trail {
     fn before<'a>(&'a self, call: &'a Call<'a>) -> Before<'a> {
         let id = call.id.expect("a call has an id");
-        self.begun.lock().expect("begun lock").insert(id);
+        self.begun.lock().expect("begun lock").insert(id, text(call.statement));
         Box::pin(std::future::ready(Ok(())))
     }
 
@@ -238,14 +238,24 @@ impl CallObserver for Trail {
             _ => None,
         };
         let begun = self.begun.lock().expect("begun lock").remove(&record.id);
-        let suffix = if begun { "" } else { " (never begun)" };
+        let statement = text(record.statement);
+        let suffix = match begun {
+            None => " (never begun)",
+            Some(begun) if begun == statement => "",
+            Some(_) => " (another statement)",
+        };
         self.push(format!(
-            "{caller} {} {} {outcome} {}{suffix}",
+            "{caller} {} {} {outcome} {} [{}]{suffix}",
             record.source,
             record.tool,
-            reason.unwrap_or("-")
+            reason.unwrap_or("-"),
+            statement.as_deref().unwrap_or("-")
         ));
     }
+}
+
+fn text(statement: Option<Statement<'_>>) -> Option<String> {
+    statement.map(|statement| statement.as_str().to_owned())
 }
 
 #[derive(Debug)]
@@ -511,7 +521,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "reload": null,
             "phase": "serving",
             "settled": "applied []",
-            "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted"],
+            "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted [SELECT 1 AS one]"],
         })
     );
 
@@ -540,6 +550,9 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert!(body.contains("no grant for this source"), "{body}");
     assert!(!body.contains("grant:none"), "the reason is for the trail only: {body}");
 
+    // `objects` takes no statement, so the hooks see none though the client sent `query`.
+    assert_eq!(server.call("sales_objects", Some("jane-token")).0, 200);
+
     // A bad one is refused, and the last good one keeps serving.
     let console = server.edit("sources: 1\n", "refused load []");
     assert_eq!(console["settled"], "refused load []");
@@ -556,11 +569,12 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "- refused",
             "- refused",
             "- refused",
-            "jane sales read ok granted",
-            "jane hr read ok granted",
-            "jane crm read refused grant:none (never begun)",
-            "jane hr read ok granted",
-            "joan hr read ok granted"
+            "jane sales read ok granted [SELECT 1 AS one]",
+            "jane hr read ok granted [SELECT 1 AS one]",
+            "jane crm read refused grant:none [SELECT 1 AS one] (never begun)",
+            "jane sales objects ok granted [-]",
+            "jane hr read ok granted [SELECT 1 AS one]",
+            "joan hr read ok granted [SELECT 1 AS one]"
         ])
     );
 

@@ -13,7 +13,7 @@ pub mod tool;
 pub mod validate;
 
 pub use guard::{CallGuard, Check, Decision, Verdict};
-pub use observer::{Before, Call, CallId, CallObserver, CallRecord, Refusal};
+pub use observer::{Before, Call, CallId, CallObserver, CallRecord, Refusal, Statement};
 pub use outcome::Outcome;
 pub use server::{Mount, RemountError, Removed, Server, Slot};
 pub use tool::{
