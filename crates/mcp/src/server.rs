@@ -779,16 +779,20 @@ mod tests {
         }
     }
 
+    const fn mode(readonly: bool, pinned: bool, masking: bool) -> Mode {
+        Mode {
+            readonly,
+            pinned,
+            rules: false,
+            masking,
+            timeout: None,
+        }
+    }
+
     impl Fixture {
         fn new(readonly: bool, pinned: bool, masking: bool) -> Self {
             Self {
-                mode: Mode {
-                    readonly,
-                    pinned,
-                    rules: false,
-                    masking,
-                    timeout: None,
-                },
+                mode: mode(readonly, pinned, masking),
                 down: false,
                 closed: Arc::default(),
                 meet: None,
@@ -863,7 +867,7 @@ mod tests {
         }
 
         fn mode(&self) -> Mode {
-            Fixture::default().mode
+            mode(true, true, false)
         }
 
         fn instructions(_: Mode) -> String {
@@ -1611,7 +1615,7 @@ mod tests {
         }
 
         listed(&server, request()).await;
-        assert_eq!(statements.take(), ["echo", "hush", "read"].map(|_| ("check", None)));
+        assert_eq!(statements.take(), vec![("check", None); 3]);
     }
 
     struct Waiting(Arc<tokio::sync::Notify>);
