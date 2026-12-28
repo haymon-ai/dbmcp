@@ -12,6 +12,8 @@ mod error;
 mod extension;
 mod http;
 mod hub;
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing in the app opens a source late yet"))]
+mod late;
 mod lifecycle;
 mod logging;
 mod metrics;

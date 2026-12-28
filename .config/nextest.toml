@@ -8,7 +8,7 @@ db = { max-threads = 1 }
 default-filter = 'not (binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*))'
 
 [[profile.default.overrides]]
-filter = 'binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*) | ((package(dbmcp-mysql) | package(dbmcp-postgres)) & kind(lib) & test(/^policy::tests::db::/))'
+filter = 'binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
 
 [profile.ci]

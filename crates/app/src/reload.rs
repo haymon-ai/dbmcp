@@ -817,7 +817,7 @@ fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a S
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1669,7 +1669,7 @@ mod tests {
         format!("sources:\n{sales}{rest}")
     }
 
-    fn free_port() -> u16 {
+    pub(crate) fn free_port() -> u16 {
         std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("free port")

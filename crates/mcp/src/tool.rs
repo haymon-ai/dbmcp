@@ -106,7 +106,7 @@ pub(crate) enum Ran {
     },
 }
 
-type Runner<S> = for<'a> fn(&'a S, JsonObject) -> BoxFuture<'a, Ran>;
+pub(crate) type Runner<S> = for<'a> fn(&'a S, JsonObject) -> BoxFuture<'a, Ran>;
 
 fn run<S, T, P>(source: &S, arguments: JsonObject) -> BoxFuture<'_, Ran>
 where
@@ -239,16 +239,9 @@ impl<S: Source> ToolManager<S> {
         self.entry(name).map(|(_, entry)| &entry.tool)
     }
 
-    /// Starts tool `name` on `source`, with its unprefixed name; `None` when
-    /// no tool has that name. Nothing runs until the future is polled.
-    pub(crate) fn run<'a>(
-        &self,
-        source: &'a S,
-        name: &str,
-        arguments: JsonObject,
-    ) -> Option<(&'static str, BoxFuture<'a, Ran>)> {
-        let (bare, entry) = self.entry(name)?;
-        Some((bare, (entry.run)(source, arguments)))
+    /// The runner of tool `name`, after its unprefixed name.
+    pub(crate) fn runner(&self, name: &str) -> Option<(&'static str, Runner<S>)> {
+        self.entry(name).map(|(bare, entry)| (bare, entry.run))
     }
 
     fn entry(&self, name: &str) -> Option<(&'static str, &Entry<S>)> {
@@ -687,22 +680,17 @@ mod tests {
             tools.offered().iter().map(|(name, _)| *name).collect::<Vec<_>>(),
             ["failing", "scoped"]
         );
-        assert_eq!(
-            tools
-                .run(&TestSource, "crm_scoped", JsonObject::new())
-                .map(|(name, _)| name),
-            Some("scoped")
-        );
+        assert_eq!(tools.runner("crm_scoped").map(|(name, _)| name), Some("scoped"));
         for name in ["scoped", "crm_", "crm_nope", "sales_scoped"] {
             assert!(tools.get(name).is_none(), "{name}");
-            assert!(tools.run(&TestSource, name, JsonObject::new()).is_none(), "{name}");
+            assert!(tools.runner(name).is_none(), "{name}");
         }
     }
 
     async fn ran(tools: &ToolManager<TestSource>, name: &str, arguments: serde_json::Value) -> Ran {
         let arguments = arguments.as_object().cloned().expect("object arguments");
-        let (_, running) = tools.run(&TestSource, name, arguments).expect("registered");
-        running.await
+        let (_, run) = tools.runner(name).expect("registered");
+        run(&TestSource, arguments).await
     }
 
     #[tokio::test]

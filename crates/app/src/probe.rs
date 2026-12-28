@@ -176,7 +176,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -357,7 +357,7 @@ mod tests {
         })
     }
 
-    fn bastion(password: Option<&str>, local_port: Option<u16>) -> ssh::Config {
+    pub(crate) fn bastion(password: Option<&str>, local_port: Option<u16>) -> ssh::Config {
         ssh::Config {
             host: "bastion.invalid".to_owned(),
             port: ssh::Config::DEFAULT_PORT,
