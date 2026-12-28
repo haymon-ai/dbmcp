@@ -247,27 +247,8 @@ impl App {
         })
     }
 
-    /// Checks the extensions' sections of the loaded config.
-    ///
-    /// A step of its own, so a panic in it is answered over the loaded transport.
-    pub(crate) fn check_sections(&mut self, init: Initialise) -> Result<Initialise, ErrorKind> {
-        let findings: Vec<String> = self
-            .extensions
-            .iter_mut()
-            .filter_map(|extension| extension.check(&init.sections).err())
-            .collect();
-        if !findings.is_empty() {
-            return Err(ErrorKind::Extension {
-                class: "invalid settings",
-                problems: findings,
-                transport: init.loaded.config.transport,
-                warnings: init.loaded.warnings,
-            });
-        }
-        Ok(init)
-    }
-
-    /// Initialises the extensions in plug-in order, then reads what they contribute.
+    /// Checks the extensions' sections, then initialises the extensions in
+    /// plug-in order and reads what they contribute.
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
         let Initialise {
             mut options,
@@ -276,14 +257,20 @@ impl App {
             sections,
             watched,
         } = init;
-        let transport = loaded.config.transport;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Extension {
             class,
             problems,
-            transport,
             warnings: warnings.clone(),
         };
+        let findings: Vec<String> = self
+            .extensions
+            .iter_mut()
+            .filter_map(|extension| extension.check(&sections).err())
+            .collect();
+        if !findings.is_empty() {
+            return Err(refused("invalid settings", findings));
+        }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
         let documents = std::mem::take(&mut options.documents);
@@ -545,7 +532,6 @@ mod tests {
 
     async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
         let init = app.load(options).await?;
-        let init = app.check_sections(init)?;
         app.initialise(init).await
     }
 

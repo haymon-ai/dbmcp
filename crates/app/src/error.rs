@@ -30,13 +30,12 @@ pub(crate) enum ErrorKind {
     Source(SourceError),
 
     /// An extension refused its sections (`invalid settings`) or its `init`
-    /// (`extension`); `problems` are value-free, and `transport` and the load
-    /// `warnings` feed the failed-start answer.
+    /// (`extension`); `problems` are value-free, and the load `warnings` feed
+    /// the failed-start answer.
     #[error("{class}: {}", problems.join("; "))]
     Extension {
         class: &'static str,
         problems: Vec<String>,
-        transport: dbmcp_types::Transport,
         warnings: Vec<String>,
     },
 

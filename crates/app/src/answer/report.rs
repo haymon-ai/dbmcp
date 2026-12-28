@@ -44,7 +44,6 @@ impl Report {
                 class,
                 problems,
                 warnings,
-                ..
             } => Some(Self {
                 class: (*class).to_owned(),
                 problems: problems.clone(),
@@ -332,7 +331,6 @@ mod tests {
         let kind = ErrorKind::Extension {
             class: "extension",
             problems: vec!["auth: needs the http transport".into()],
-            transport: dbmcp_types::Transport::Stdio,
             warnings: vec!["f.yaml:2:13: auth.audience: the \"AUDIENCE\" variable is not set".into()],
         };
         let message = Report::new(&kind, None).expect("a start failure").render(None);
