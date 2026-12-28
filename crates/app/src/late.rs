@@ -13,7 +13,7 @@ use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Source, database};
 use tokio::sync::OnceCell;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::error::SourceError;
 use crate::reload::blocking;
@@ -21,8 +21,8 @@ use crate::sources::{mode, ping_limit};
 use crate::storage::BoxFuture;
 
 pub(crate) trait Opener: Send + Sync {
-    /// Connects to nothing; a failure is logged and returned.
-    fn set_up(&self) -> BoxFuture<'_, Result<(), String>>;
+    /// Connects to nothing and logs no failure.
+    fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>>;
 
     /// Pings once; a failure is logged unless the source was closed meanwhile.
     fn probe(&self) -> BoxFuture<'_, ()>;
@@ -44,6 +44,13 @@ pub(crate) fn mount(
         database::Backend::Mysql | database::Backend::Mariadb => {
             Late::new(configured, process, check, tunnel, MysqlSource::new).mount()
         }
+    }
+}
+
+/// Logs why a source could not be opened, unless it was closed meanwhile.
+pub(crate) fn unopened(id: &str, error: &SourceError) {
+    if !matches!(error, SourceError::Closed) {
+        warn!(source = %id, "a source could not be opened: {error}");
     }
 }
 
@@ -105,29 +112,30 @@ impl<S: Features> Late<S> {
                 .tunnel
                 .get_or_try_init(start)
                 .await
-                .map_err(|error| SourceError::Ssh {
-                    id: None,
-                    error: Box::new(error),
-                })?;
+                .map_err(|error| SourceError::Ssh(Box::new(error)))?;
             database.tunnel = Some(tunnel.local_addr());
+        }
+        if database.readonly {
+            info!(source = %self.configured.id, "Server running in READ-ONLY mode. Write operations are disabled.");
         }
         let source = (self.build)(&database, privacy, self.mode(), Arc::clone(&self.check));
         Ok(Arc::new(source))
     }
 
     /// Nothing opens once closed.
-    async fn open_logged(&self) -> Result<Arc<S>, String> {
+    async fn try_open(&self) -> Result<Arc<S>, SourceError> {
         let open = async || {
             if self.is_closed() {
-                return Err("it was closed".to_owned());
+                return Err(SourceError::Closed);
             }
-            self.start().await.map_err(|error| {
-                warn!(source = %self.configured.id, "a source could not be opened: {error}");
-                error.to_string()
-            })
+            self.start().await
         };
-        let opened = self.opened.get_or_try_init(open).await?;
-        Ok(Arc::clone(opened))
+        self.opened.get_or_try_init(open).await.cloned()
+    }
+
+    async fn open_logged(&self) -> Option<Arc<S>> {
+        let opened = self.try_open().await;
+        opened.inspect_err(|error| unopened(&self.configured.id, error)).ok()
     }
 
     fn is_closed(&self) -> bool {
@@ -136,13 +144,13 @@ impl<S: Features> Late<S> {
 }
 
 impl<S: Features> Opener for Late<S> {
-    fn set_up(&self) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async { self.open_logged().await.map(drop) })
+    fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>> {
+        Box::pin(async { self.try_open().await.map(drop) })
     }
 
     fn probe(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
-            let Ok(source) = self.open_logged().await else {
+            let Some(source) = self.open_logged().await else {
                 return;
             };
             let limit = ping_limit(&self.configured);
@@ -167,7 +175,7 @@ impl<S: Features> Provider for Late<S> {
     }
 
     async fn open(&self) -> Result<Arc<S>, Unopened> {
-        self.open_logged().await.map_err(|_| Unopened)
+        self.open_logged().await.ok_or(Unopened)
     }
 
     fn opened(&self) -> Option<Arc<S>> {
@@ -211,7 +219,7 @@ pub(crate) mod tests {
     }
 
     fn serve(mounts: Vec<Mount>) -> (Server, axum::Router) {
-        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
+        let server = Server::new(Implementation::new("test", "0"), Metrics::default(), mounts);
         let mounted = server.clone();
         let router = crate::http::router(move || mounted.clone(), &http_config(), &CancellationToken::new());
         (server, router)

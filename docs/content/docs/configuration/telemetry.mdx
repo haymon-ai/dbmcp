@@ -89,7 +89,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 **Exits.** `dbmcp.process.exits` counts once per process that started telemetry, just before the exit export, so it rides that export. A start that never becomes ready shows up here with the reason it ended. A configuration that fails to load is not counted: telemetry starts only after the configuration is valid. A process killed outright, one that exits at once on a repeated signal, or one that panics on its way out sends no exit export and so no exit.
 
-**Reloads.** `dbmcp.config.reloads` counts each [hot reload](/configuration/hotreload) attempt once it ends: without `error.type` when it applied, else with the reason it was refused. A refusal that is tried again counts once per attempt. The first load at startup is not a reload, and a reload cut off by shutdown is not counted. The names of settings that wait for a restart are never sent.
+**Reloads.** `dbmcp.config.reloads` counts each [hot reload](/configuration/hotreload) attempt once it ends: without `error.type` when it applied (even with a broken source), else with the reason it was refused. A refusal that is tried again counts once per attempt. The first load at startup is not a reload, and a reload cut off by shutdown is not counted. The names of settings that wait for a restart are never sent.
 
 | `error.type` | The reload was refused because |
 |---|---|
@@ -97,11 +97,6 @@ Every instrument has delta temporality: each export carries what changed since t
 | `load` | the config did not load or check (a parse error, an invalid value, or a section an extension refused) |
 | `restart` | a setting changed that only a restart applies |
 | `extension` | an extension refused to take its changed section live |
-| `ssh` | an SSH tunnel failed to start |
-| `port` | an SSH tunnel's `ssh.local_port` is still held by the running tunnel |
-| `privacy` | redaction or its NER model failed to load |
-| `remount` | the new sources could not be mounted |
-| `unreachable` | an added or reconnected source's database did not answer |
 
 **Tool calls.** Every call to one of the four tools counts, whatever its outcome. Calls to unknown tool names are not counted.
 

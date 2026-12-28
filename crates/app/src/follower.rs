@@ -1,33 +1,25 @@
 //! [`Follower`]: keeps the server's sources in step with a [`Catalog`].
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_config::Entries;
-use dbmcp_mcp::{Facts, Mount, Server, Slot, valid_id};
+use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
-use dbmcp_sql::support::Check;
-use dbmcp_types::Source;
-use futures_util::{FutureExt as _, StreamExt as _, stream};
+use futures_util::FutureExt as _;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{info, warn};
 
 use crate::catalog::{Applied, Catalog, Changes, Listed, Setup, Snapshot};
-use crate::error::{ErrorKind, named};
-use crate::late::{self, Opener, SharedTunnel};
+use crate::error::ErrorKind;
 use crate::metrics::Metrics;
-use crate::reload::{digest, tunnel};
+use crate::sources::{Fresh, Sources};
 
 /// How often the catalog is asked for changes nothing announced.
 const INTERVAL: Duration = Duration::from_secs(1);
-
-/// How many sources are set up at once at the start; each compiles its privacy patterns.
-const SET_UPS: usize = 16;
 
 pub(crate) struct Feed {
     pub(crate) catalog: Arc<dyn Catalog>,
@@ -61,48 +53,13 @@ impl Followed {
 
 pub(crate) struct Follower {
     catalog: Arc<dyn Catalog>,
-    setup: Setup,
     /// Replaced by each applied reload, which asks for the snapshot again.
     entries: watch::Receiver<Arc<Entries>>,
     reloaded: watch::Sender<Arc<Entries>>,
-    process: Arc<Process>,
-    server: Server,
-    metrics: Metrics,
-    /// In catalog order, with fingerprints.
-    listed: Vec<(Listed, [u8; 32])>,
-    /// By key.
-    mounted: HashMap<String, Mounted>,
-    applied: Applied,
+    sources: Sources,
+    /// The change last read.
+    upto: i64,
     followed: watch::Sender<Followed>,
-    closing: TaskTracker,
-    /// Cancelled once every source replaced so far has closed.
-    closed: CancellationToken,
-}
-
-#[derive(Clone)]
-struct Mounted {
-    id: String,
-    fingerprint: [u8; 32],
-    broken: bool,
-    /// `ssh.local_port`.
-    port: Option<u16>,
-    /// With the digest of its settings.
-    tunnel: Option<([u8; 32], SharedTunnel)>,
-}
-
-struct Fresh {
-    id: String,
-    /// It binds a fixed port, which a replaced source may still hold.
-    binds: bool,
-    opener: Arc<dyn Opener>,
-}
-
-enum Fate<'a> {
-    Serves(&'a Source),
-    /// Its tools are not listed; a call is refused.
-    Broken(String),
-    /// Its id cannot be mounted.
-    Left(String),
 }
 
 impl Follower {
@@ -113,45 +70,18 @@ impl Follower {
         server: Server,
         metrics: Metrics,
     ) -> Result<Self, ErrorKind> {
-        let closed = CancellationToken::new();
-        closed.cancel();
         let (reloaded, entries) = watch::channel(Arc::new(feed.entries));
         let mut follower = Self {
             catalog: feed.catalog,
-            setup: feed.setup,
             entries,
             reloaded,
-            process,
-            server,
-            metrics,
-            listed: Vec::new(),
-            mounted: HashMap::new(),
-            applied: Applied::default(),
+            sources: Sources::new(feed.setup, process, server, metrics),
+            upto: 0,
             followed: watch::Sender::default(),
-            closing: TaskTracker::new(),
-            closed,
         };
         let fresh = follower.read(None).await.map_err(ErrorKind::Catalog)?;
-        if follower.setup == Setup::Start && !follower.listed.is_empty() {
-            let broken = follower.listed.iter().filter_map(|(listed, _)| {
-                let reason = follower.applied.broken.get(&listed.key)?;
-                Some(format!("{}{reason}", named(Some(&listed.id))))
-            });
-            let mut reasons: Vec<String> = broken.collect();
-            let mut any = false;
-            let mut ended = stream::iter(fresh.unwrap_or_default())
-                .map(|Fresh { id, opener, .. }| async move { (id, opener.set_up().await) })
-                .buffered(SET_UPS);
-            while let Some((id, set_up)) = ended.next().await {
-                match set_up {
-                    Ok(()) => any = true,
-                    Err(reason) => reasons.push(format!("{}{reason}", named(Some(&id)))),
-                }
-            }
-            if !any {
-                return Err(ErrorKind::Unserved(reasons));
-            }
-        }
+        let started = follower.sources.start(fresh.unwrap_or_default()).await;
+        started.map_err(|reasons| ErrorKind::Unserved { catalog: true, reasons })?;
         follower.settle();
         Ok(follower)
     }
@@ -164,7 +94,7 @@ impl Follower {
     }
 
     pub(crate) fn closing(&self) -> TaskTracker {
-        self.closing.clone()
+        self.sources.closing()
     }
 
     /// Applies each change until `stop`, which never leaves one half applied.
@@ -189,7 +119,7 @@ impl Follower {
     /// Returns whether anything changed.
     pub(crate) async fn step(&mut self) -> bool {
         let renewed = self.entries.has_changed().unwrap_or(false);
-        let read = self.read((!renewed).then_some(self.applied.upto)).await;
+        let read = self.read((!renewed).then_some(self.upto)).await;
         if renewed && read.is_err() {
             self.entries.mark_changed();
         }
@@ -205,17 +135,7 @@ impl Follower {
         let Ok(Some(fresh)) = read else {
             return false;
         };
-        if self.setup == Setup::Start {
-            for Fresh { binds, opener, .. } in fresh {
-                let closed = self.closed.clone();
-                tokio::spawn(async move {
-                    if binds {
-                        closed.cancelled().await;
-                    }
-                    opener.probe().await;
-                });
-            }
-        }
+        self.sources.follow_up(fresh);
         self.settle();
         true
     }
@@ -243,238 +163,48 @@ impl Follower {
         let Some((changed, gone, upto)) = read.unwrap_or_else(|_| Err("it panicked".to_owned()))? else {
             return Ok(None);
         };
-        match gone {
-            Some(gone) => {
-                let gone: HashSet<String> = gone.into_iter().collect();
-                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
-            }
-            None => self.listed.clear(),
-        }
-        let listed = self.listed.iter().enumerate();
-        let mut places: HashMap<String, usize> =
-            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
-        for listed in changed {
-            let listed = self.taken(listed);
-            if let Some(place) = places.get(&listed.0.key) {
-                self.listed[*place] = listed;
-            } else {
-                places.insert(listed.0.key.clone(), self.listed.len());
-                self.listed.push(listed);
-            }
-        }
-        self.applied.upto = upto;
-        Ok(Some(self.apply()))
+        self.upto = upto;
+        Ok(Some(self.apply(changed, gone)))
     }
 
-    /// Broken if it needs a model this process did not load.
-    fn taken(&self, mut listed: Listed) -> (Listed, [u8; 32]) {
-        if let Ok(source) = &mut listed.source {
-            source.id.clone_from(&listed.id);
-            if source
-                .privacy
-                .as_ref()
-                .is_some_and(|privacy| !self.process.loaded(privacy))
-            {
-                listed.source = Err("privacy.model: not the one loaded at the start".to_owned());
-            }
-        }
-        let secrets = listed.source.iter().flat_map(Source::secrets);
-        let fingerprint = digest(&listed, secrets);
-        (listed, fingerprint)
-    }
-
-    fn apply(&mut self) -> Vec<Fresh> {
-        let mut slots = Vec::with_capacity(self.listed.len());
-        let mut mounted = HashMap::with_capacity(self.listed.len());
-        let (mut fresh, mut metered) = (Vec::new(), Vec::new());
-        let (mut broken, mut new) = (BTreeMap::new(), Vec::new());
-        let mut kept = 0;
-        for ((listed, fingerprint), fate) in self.listed.iter().zip(self.fates()) {
-            let Listed { key, id, labels, .. } = listed;
-            let serving = match fate {
-                Fate::Serves(source) => Some(source),
-                Fate::Broken(reason) => {
-                    broken.insert(key.clone(), reason);
-                    None
-                }
-                Fate::Left(reason) => {
-                    broken.insert(key.clone(), reason);
-                    continue;
-                }
-            };
-            let old = self.mounted.get(key);
-            if let Some(old) = old
-                && old.fingerprint == *fingerprint
-                && old.broken == serving.is_none()
-            {
-                kept += 1;
-                slots.push(Slot::Keep(id.clone()));
-                mounted.insert(key.clone(), old.clone());
-                continue;
-            }
-            let settings = serving.and_then(tunnel);
-            // The same tunnel goes on, so a running call on the old source cannot hold its port against the new one.
-            let running = old
-                .and_then(|old| old.tunnel.clone())
-                .filter(|(running, _)| Some(*running) == settings);
-            let binds = running.is_none() && serving.and_then(port).is_some();
-            let next = Mounted {
-                id: id.clone(),
-                fingerprint: *fingerprint,
-                broken: serving.is_none(),
-                port: serving.and_then(port),
-                tunnel: running.or_else(|| Some((settings?, SharedTunnel::default()))),
-            };
-            new.push(key.clone());
-            let mount = match serving {
-                None => Mount::broken(id),
-                Some(source) => {
-                    let check = Arc::new(Check::new(Some(id.as_str().into())));
-                    let tunnel = next.tunnel.as_ref().map_or_default(|(_, tunnel)| Arc::clone(tunnel));
-                    let process = Arc::clone(&self.process);
-                    let (mount, opener) = late::mount(source.clone(), process, Arc::clone(&check), tunnel);
-                    metered.push((id.clone(), source.database.backend, check));
-                    fresh.push(Fresh {
-                        id: id.clone(),
-                        binds,
-                        opener,
-                    });
-                    mount
-                }
-            };
-            slots.push(Slot::Mount(mount.with_facts(Facts {
-                key: key.clone(),
-                backend: serving.map(|source| source.database.backend.as_str()),
-                labels: labels.clone(),
-            })));
-            mounted.insert(key.clone(), next);
-        }
-        match self.server.remount(slots) {
-            Ok(removed) => {
-                let serving: HashSet<&str> = mounted.values().filter(|now| !now.broken).map(|now| &*now.id).collect();
-                for old in self.mounted.values().filter(|old| !serving.contains(&*old.id)) {
-                    self.metrics.remove(&old.id);
-                }
-                for (id, backend, check) in metered {
-                    self.metrics.insert(id, backend, check);
-                }
-                if kept < std::mem::replace(&mut self.mounted, mounted).len() {
-                    let closed = CancellationToken::new();
-                    let earlier = std::mem::replace(&mut self.closed, closed.clone());
-                    self.closing.spawn(async move {
-                        let _closed = closed.drop_guard();
-                        removed.close().await;
-                        earlier.cancelled().await;
-                    });
-                }
-            }
-            Err(error) => {
-                fresh.clear();
-                broken.extend(new.into_iter().map(|key| (key, error.to_string())));
-            }
-        }
-        self.report(broken);
-        fresh
-    }
-
-    fn fates(&self) -> Vec<Fate<'_>> {
-        let held = |at: usize| self.mounted.get(&self.listed[at].0.key);
-        let id = |at: usize| Some(&*self.listed[at].0.id).filter(|id| valid_id(id));
-        let all = 0..self.listed.len();
-        let ids = claim(all.clone(), id, |at, id| held(at).is_some_and(|old| old.id == id));
-        let port = |at: usize| self.listed[at].0.source.as_ref().ok().and_then(port);
-        let ports = claim(
-            all.clone().filter(|at| id(*at).is_some_and(|id| ids[id] == *at)),
-            port,
-            |at, port| held(at).is_some_and(|old| old.port == Some(port)),
-        );
-        all.map(|at| {
-            let Some(id) = id(at) else {
-                return Fate::Left("id: must be 1 to 32 letters, digits or dashes".to_owned());
-            };
-            if ids[id] != at {
-                return Fate::Left("id: also used by another source".to_owned());
-            }
-            let source = match &self.listed[at].0.source {
-                Ok(source) => source,
-                Err(reason) => return Fate::Broken(reason.clone()),
-            };
-            match port(at).map(|port| ports[&port]) {
-                Some(holder) if holder != at => Fate::Broken(format!(
-                    "ssh.local_port: also used by source `{}`",
-                    self.listed[holder].0.id
-                )),
-                _ => Fate::Serves(source),
-            }
-        })
-        .collect()
-    }
-
-    /// Logs each new reason once.
-    fn report(&mut self, broken: BTreeMap<String, String>) {
-        let before = std::mem::replace(&mut self.applied.broken, broken);
-        let mut ids = Vec::new();
-        for (listed, _) in &self.listed {
-            let Some(reason) = self.applied.broken.get(&listed.key) else {
-                continue;
-            };
-            if before.get(&listed.key) != Some(reason) {
-                warn!(source = %listed.id, "a source does not serve: {reason}");
-            }
-            ids.push(listed.id.clone());
-        }
-        ids.sort_unstable();
-        info!(sources = self.listed.len(), broken = ids.len(), "Catalog applied.");
+    fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
+        let fresh = self.sources.update(changed, gone);
+        let ids = self.sources.broken_ids();
+        info!(sources = self.sources.count(), broken = ids.len(), "Catalog applied.");
         self.followed.send_if_modified(|followed| {
             let changed = followed.broken != ids;
             followed.broken = ids;
             changed
         });
+        fresh
     }
 
     fn settle(&self) {
-        if catch_unwind(AssertUnwindSafe(|| self.catalog.settled(&self.applied))).is_err() {
+        let applied = Applied {
+            upto: self.upto,
+            broken: self.sources.broken().clone(),
+        };
+        if catch_unwind(AssertUnwindSafe(|| self.catalog.settled(&applied))).is_err() {
             warn!("the catalog panicked in settled");
         }
     }
 }
 
-fn port(source: &Source) -> Option<u16> {
-    source.ssh.as_ref()?.local_port
-}
-
-/// The source that `has` it already wins, else the first.
-fn claim<T: Copy + Eq + Hash>(
-    sources: impl Iterator<Item = usize>,
-    wants: impl Fn(usize) -> Option<T>,
-    has: impl Fn(usize, T) -> bool,
-) -> HashMap<T, usize> {
-    let mut claims = HashMap::new();
-    for (at, wanted) in sources.filter_map(|at| Some((at, wants(at)?))) {
-        if has(at, wanted) {
-            claims.insert(wanted, at);
-        } else {
-            claims.entry(wanted).or_insert(at);
-        }
-    }
-    claims
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
     use std::path::PathBuf;
     use std::sync::Mutex;
 
     use dbmcp_config::{LoadOptions, load};
     use dbmcp_mcp::{Call, CallGuard, Check as Checked, Refusal, Verdict};
-    use dbmcp_types::privacy;
+    use dbmcp_types::{Source, privacy};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::late::tests::{fixture_key, free};
+    use crate::late::tests::{fixture_key, free, tunnelled as configured_tunnel};
     use crate::reload::tests::{Log, free_port};
     use crate::sources::tests::{call, configured, http_config, sqlite_memory};
     use crate::storage::BoxFuture;
@@ -585,7 +315,7 @@ pub(crate) mod tests {
     }
 
     fn tunnelled(key: &str, id: &str, file: PathBuf, port: u16) -> Listed {
-        listed(key, id, late::tests::tunnelled(file, port))
+        listed(key, id, configured_tunnel(file, port))
     }
 
     pub(crate) fn delta(changed: Vec<Listed>, gone: &[&str], upto: i64) -> Changes {
@@ -616,7 +346,7 @@ pub(crate) mod tests {
             guard: impl FnOnce(Server) -> Server,
         ) -> Result<Self, ErrorKind> {
             let fake = Fake::new(sources);
-            let metrics = Metrics::new([]);
+            let metrics = Metrics::default();
             let server = guard(Server::new(
                 Implementation::new("test", "0"),
                 metrics.clone(),
@@ -916,7 +646,7 @@ pub(crate) mod tests {
         let process = Arc::new(Process::new([]).expect("process builds"));
         let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
 
-        let started = Follower::start(feed(fake.clone(), Setup::Start), process, server, Metrics::new([])).await;
+        let started = Follower::start(feed(fake.clone(), Setup::Start), process, server, Metrics::default()).await;
 
         let error = started.err().expect("the start fails");
         assert!(

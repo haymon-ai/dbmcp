@@ -220,6 +220,55 @@ async fn privacy_stays_with_its_source() {
 }
 
 #[tokio::test]
+async fn a_broken_source_leaves_the_others_serving() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let local = database(dir.path(), "local.db");
+    let config = config(
+        dir.path(),
+        &format!(
+            "sources:\n  local:\n    database:\n      backend: sqlite\n      name: {local}\n  hr:\n    database:\n      port: abc\n"
+        ),
+    );
+
+    probe::assert_ready(command(&config)).await;
+
+    let client = connect(&config).await;
+    let tools = client.list_all_tools().await.expect("tools/list");
+    assert!(tools.iter().all(|tool| tool.name.starts_with("local_")), "{tools:?}");
+    assert_eq!(
+        rows(&client, "local_read", "SELECT 1 AS one").await,
+        [json!({ "one": 1 })]
+    );
+    client.cancel().await.expect("shutdown");
+
+    let mut check = command(&config);
+    let output = check.arg("--check").output().await.expect("run dbmcp");
+    assert_eq!(output.status.code(), Some(1), "a check is strict");
+}
+
+#[tokio::test]
+async fn a_model_only_a_broken_source_may_need_does_not_stop_the_others() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let local = database(dir.path(), "local.db");
+    let model = database(dir.path(), "no-model");
+    let yaml = |mode| {
+        format!(
+            "privacy:\n  mode: {mode}\n  model: {model}\nsources:\n  local:\n    database:\n      backend: sqlite\n      name: {local}\n  hr:\n    database:\n      port: abc\n"
+        )
+    };
+
+    probe::assert_ready(command(&config(dir.path(), &yaml("rules")))).await;
+
+    let mut needed = command(&config(dir.path(), &yaml("full")));
+    let output = needed
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .expect("run dbmcp");
+    assert_eq!(output.status.code(), Some(1), "a served source needs it");
+}
+
+#[tokio::test]
 async fn one_source_down_keeps_readiness() {
     let dir = tempfile::tempdir().expect("tempdir");
     let local = database(dir.path(), "local.db");

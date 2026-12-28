@@ -57,17 +57,7 @@ const OTHER: &str = "other";
 /// The `error.type` values of a refused reload on `dbmcp.config.reloads`.
 ///
 /// Adding one is a schema change; a kind not listed records nothing.
-pub const RELOAD_ERRORS: [&str; 9] = [
-    "storage",
-    "load",
-    "restart",
-    "extension",
-    "ssh",
-    "port",
-    "privacy",
-    "remount",
-    "unreachable",
-];
+pub const RELOAD_ERRORS: [&str; 4] = ["storage", "load", "restart", "extension"];
 
 /// The instruments of the running pipeline; unset while telemetry is off.
 static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();

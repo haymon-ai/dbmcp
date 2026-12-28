@@ -1,36 +1,33 @@
-//! [`Reloader`]: reloads the config and swaps in the sources that changed.
+//! [`Reloader`]: loads the config again and applies it; a broken source fails alone.
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt::Debug;
 use std::hash::{BuildHasher as _, RandomState};
-use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{Loaded, Sections};
-use dbmcp_mcp::{RemountError, Server, Slot};
+use dbmcp_config::{Broken, Loaded, Sections};
+use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
-use dbmcp_ssh::{SshError, TunnelHandle};
 use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
 use futures_util::FutureExt as _;
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
-use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::{info, warn};
 
+use crate::catalog::Listed;
 use crate::check::{CheckError, Drafts};
-use crate::error::{SourceError, named};
 use crate::extension::{Plugged, Reconfigure};
 use crate::follower::{Feed, View};
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
-use crate::sources::{self, Built, ping_limit};
+use crate::sources::{Sources, listed};
 use crate::storage::Stored;
 
 /// How often the lifecycle loop reads the config and env files.
@@ -57,21 +54,43 @@ pub(crate) struct Start {
     pub(crate) watched: Watched,
     pub(crate) stored: Stored,
     pub(crate) feed: Option<Feed>,
+    pub(crate) broken: Vec<Broken>,
+    /// An extra model to load, which a broken or later source may need.
+    pub(crate) model: Option<PathBuf>,
+}
+
+/// What a reload applies the sources to.
+pub(crate) enum Origin {
+    /// The sources of the config.
+    Config(Sources),
+    /// A reload leaves its sources alone.
+    Catalog(View),
+}
+
+impl Origin {
+    /// Ids of the broken sources, sorted.
+    fn broken(&self) -> Vec<String> {
+        match self {
+            Self::Config(sources) => sources.broken_ids(),
+            Self::Catalog(view) => view.broken(),
+        }
+    }
+
+    fn degraded(&self) -> bool {
+        match self {
+            Self::Config(sources) => !sources.broken().is_empty(),
+            Self::Catalog(view) => view.followed.borrow().degraded(),
+        }
+    }
 }
 
 pub(crate) struct Reloader {
     start: Start,
     process: Arc<Process>,
     server: Server,
-    metrics: Metrics,
-    /// Held until their pools close; a rebuilt source may share one.
-    tunnels: BTreeMap<String, Arc<TunnelHandle>>,
-    /// Replaced sources closing, then dropping their tunnels.
-    closing: JoinSet<()>,
+    origin: Origin,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
-    /// A reload leaves its sources alone.
-    catalog: Option<View>,
 }
 
 /// Where the reload is while the sources serve.
@@ -123,17 +142,9 @@ pub(crate) enum Refused {
     Check(#[from] CheckError),
     #[error("{} changed; only a restart applies it", .0.join(", "))]
     Restart(Vec<String>),
-    #[error("{}ssh.local_port {port} is held by a running SSH tunnel; only a restart frees it", named(id.as_deref()))]
-    Port { id: Option<Box<str>>, port: u16 },
     /// The reason is value-free.
     #[error("extension: {0}")]
     Extension(String),
-    #[error(transparent)]
-    Source(#[from] SourceError),
-    #[error(transparent)]
-    Remount(RemountError),
-    #[error("{}the database did not answer within {}s", named(id.as_deref()), .after.as_secs())]
-    Unreachable { id: Option<Box<str>>, after: Duration },
 }
 
 impl Refused {
@@ -143,23 +154,13 @@ impl Refused {
             Self::Check(_) => "load",
             Self::Restart(_) => "restart",
             Self::Extension(_) => "extension",
-            Self::Source(SourceError::Ssh { .. }) => "ssh",
-            Self::Port { .. } => "port",
-            Self::Source(SourceError::Privacy(_)) => "privacy",
-            Self::Remount(_) => "remount",
-            Self::Unreachable { .. } => "unreachable",
         }
     }
 
     fn pending_restart(&self) -> Option<&[String]> {
         match self {
             Self::Restart(keys) => Some(keys),
-            Self::Check(_)
-            | Self::Port { .. }
-            | Self::Extension(_)
-            | Self::Source(_)
-            | Self::Remount(_)
-            | Self::Unreachable { .. } => None,
+            Self::Check(_) | Self::Extension(_) => None,
         }
     }
 
@@ -172,51 +173,28 @@ impl Refused {
 
     /// Whether the same inputs may apply later: retried with backoff.
     fn transient(&self) -> bool {
-        match self {
-            Self::Check(CheckError::Storage(_)) => true,
-            // Held by a replaced source's tunnel until it closes, or by another program.
-            Self::Source(SourceError::Ssh { error, .. }) => {
-                matches!(&**error, SshError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse)
-            }
-            Self::Check(_)
-            | Self::Restart(_)
-            | Self::Extension(_)
-            | Self::Port { .. }
-            | Self::Unreachable { .. }
-            | Self::Source(SourceError::Privacy(_))
-            | Self::Remount(_) => false,
-        }
+        matches!(self, Self::Check(CheckError::Storage(_)))
     }
 }
 
 impl Reloader {
-    pub(crate) fn new(
-        start: Start,
-        process: Arc<Process>,
-        server: Server,
-        metrics: Metrics,
-        tunnels: BTreeMap<String, Arc<TunnelHandle>>,
-    ) -> Self {
+    pub(crate) fn new(start: Start, process: Arc<Process>, server: Server, origin: Origin) -> Self {
         Self {
             start,
             process,
             server,
-            metrics,
-            tunnels,
-            closing: JoinSet::new(),
+            origin,
             broken: BTreeSet::new(),
-            catalog: None,
         }
     }
 
-    pub(crate) fn beside(mut self, catalog: Option<View>) -> Self {
-        self.catalog = catalog;
-        self
-    }
-
     /// Unbounded: the caller times it out.
-    pub(crate) async fn closed(&mut self) {
-        while self.closing.join_next().await.is_some() {}
+    pub(crate) async fn closed(&self) {
+        if let Origin::Config(sources) = &self.origin {
+            let closing = sources.closing();
+            closing.close();
+            closing.wait().await;
+        }
     }
 
     pub(crate) fn server(&self) -> &Server {
@@ -224,12 +202,23 @@ impl Reloader {
     }
 
     pub(crate) fn degraded(&self) -> bool {
-        self.start.stored.degraded()
-            || !self.broken.is_empty()
-            || self
-                .catalog
-                .as_ref()
-                .is_some_and(|catalog| catalog.followed.borrow().degraded())
+        self.start.stored.degraded() || !self.broken.is_empty() || self.origin.degraded()
+    }
+
+    /// Tells the storage that its first load serves.
+    pub(crate) fn started(&mut self) {
+        self.start.stored.settled(&ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+            broken: self.origin.broken(),
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sources(&self) -> &Sources {
+        match &self.origin {
+            Origin::Config(sources) => sources,
+            Origin::Catalog(_) => panic!("a catalog's sources are the follower's"),
+        }
     }
 
     /// How the reloads ended, as the extensions see it.
@@ -321,12 +310,13 @@ impl Reloader {
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
     fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
         Metrics::reload(reloaded.as_ref().err().map(Refused::kind));
+        let broken = self.origin.broken();
         self.report(
             reloaded
                 .as_ref()
                 .map_or_else(Refused::outcome, |reloaded| ReloadOutcome::Applied {
                     pending_restart: reloaded.pending_restart.clone(),
-                    broken: self.catalog.as_ref().map_or_default(View::broken),
+                    broken: broken.clone(),
                 }),
         );
         match (reloaded, retry_in) {
@@ -336,6 +326,7 @@ impl Reloader {
                     added = ?reloaded.added,
                     changed = ?reloaded.changed,
                     removed = ?reloaded.removed,
+                    broken = (!broken.is_empty()).then(|| tracing::field::debug(&broken)),
                     reconfigured = (!reloaded.reconfigured.is_empty())
                         .then(|| tracing::field::debug(&reloaded.reconfigured)),
                     "Config reloaded."
@@ -370,13 +361,13 @@ impl Reloader {
         self.start.reloads.send_replace(Some(outcome));
     }
 
-    /// Loads the config again and swaps in the changed sources, all or nothing.
+    /// Loads the config again and applies it; a source that cannot serve fails alone.
     ///
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
     pub(crate) async fn reload(&mut self) -> Result<Reloaded, Refused> {
         let documents = self.start.stored.documents().await.map_err(CheckError::Storage)?;
-        let checked = self.start.drafts.check(documents).await;
+        let checked = self.start.drafts.load(documents).await;
         let warnings = match &checked {
             Ok((loaded, _)) => loaded.warnings.as_slice(),
             Err(CheckError::Sections { warnings, .. }) => warnings,
@@ -393,131 +384,24 @@ impl Reloader {
             return Err(Refused::Restart(restart));
         }
         let config = Arc::new(loaded.config);
-        // Before the sources, so a refusal opens no connection.
         let prepared = prepare(&self.start.extensions, &sections, &changed, &config).await?;
-
-        let old = self.start.live.borrow().clone();
-        let old = &old.sources;
-        let new = &config.sources;
-        // Errors and log lines name a source only beside others.
-        let named = new.len() > 1;
-        let regrouped = named != (old.len() > 1);
-        let kept = |running: &Source, source: &Source| {
-            !regrouped && running.id == source.id && fingerprint(running) == fingerprint(source)
-        };
-        // Tunnels of replaced or removed sources.
-        let mut reusable: Vec<([u8; 32], Arc<TunnelHandle>)> = old
-            .iter()
-            .filter(|running| !new.iter().any(|source| kept(running, source)))
-            .filter_map(|running| Some((tunnel(running)?, Arc::clone(self.tunnels.get(&running.id)?))))
-            .collect();
-        let mut steps = Vec::with_capacity(new.len());
-        for source in new {
-            if old.iter().any(|running| kept(running, source)) {
-                steps.push((source, Step::Keep));
-                continue;
-            }
-            let reused = tunnel(source)
-                .and_then(|settings| reusable.iter().position(|(running, _)| *running == settings))
-                .map(|at| reusable.swap_remove(at).1);
-            if reused.is_none()
-                && let Some(port) = source.ssh.as_ref().and_then(|ssh| ssh.local_port)
-                && self.tunnels.values().any(|running| running.local_addr().port() == port)
-            {
-                let id = named.then(|| source.id.as_str().into());
-                return Err(Refused::Port { id, port });
-            }
-            steps.push((source, Step::Build(reused)));
-        }
-
-        let mut reloaded = Reloaded::default();
-        let mut plan = Vec::with_capacity(new.len());
-        for (source, step) in steps {
-            let Step::Build(reused) = step else {
-                plan.push(Planned::Keep(source.id.clone()));
-                reloaded.kept.push(source.id.clone());
-                continue;
-            };
-            let running = old.iter().find(|running| running.id == source.id);
-            let ping = running.is_none_or(|running| connection(running) != connection(source));
-            let settled = self
-                .metrics
-                .source(&source.id)
-                .map(|(_, check)| check)
-                .filter(|check| !ping && check.settled());
-            let built = sources::source(&self.process, source, named, reused, settled).await?;
-            plan.push(Planned::Build(source, built, ping));
-            if running.is_some() {
-                reloaded.changed.push(source.id.clone());
-            } else {
-                reloaded.added.push(source.id.clone());
-            }
-        }
-        reloaded.removed = old
-            .iter()
-            .filter(|running| new.iter().all(|source| source.id != running.id))
-            .map(|running| running.id.clone())
-            .collect();
-        warm(&plan, named, &mut self.closing).await?;
 
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
-        match &self.catalog {
-            None => self.swap(plan, &reloaded)?,
-            Some(catalog) => {
+        let mut reloaded = match &mut self.origin {
+            Origin::Config(sources) => replace(sources, listed(&config.sources, loaded.broken)),
+            Origin::Catalog(catalog) => {
                 catalog.entries.send_replace(Arc::new(loaded.entries));
+                Reloaded::default()
             }
-        }
+        };
         self.reconfigure(prepared, &sections, &mut reloaded);
 
         self.start.watched = watched;
         self.start.live.send_replace(config);
         self.start.log_level = loaded.log_level;
         Ok(reloaded)
-    }
-
-    /// Swaps in `plan`; replaced and removed sources close in the background.
-    fn swap(&mut self, plan: Vec<Planned<'_>>, reloaded: &Reloaded) -> Result<(), Refused> {
-        let mut slots = Vec::with_capacity(plan.len());
-        let mut built = Vec::new();
-        for planned in plan {
-            match planned {
-                Planned::Keep(id) => slots.push(Slot::Keep(id)),
-                Planned::Build(_, source, _) => {
-                    // Meter added sources before they serve; undo that if the remount fails.
-                    if reloaded.added.contains(&source.id) {
-                        self.metrics
-                            .insert(source.id.clone(), source.backend, Arc::clone(&source.check));
-                    }
-                    slots.push(Slot::Mount(source.mount));
-                    built.push((source.id, source.backend, source.tunnel, source.check));
-                }
-            }
-        }
-        let removed = self.server.remount(slots).map_err(|error| {
-            for id in &reloaded.added {
-                self.metrics.remove(id);
-            }
-            Refused::Remount(error)
-        })?;
-        let mut tunnels = Vec::new();
-        for id in reloaded.changed.iter().chain(&reloaded.removed) {
-            tunnels.extend(self.tunnels.remove(id));
-        }
-        for id in &reloaded.removed {
-            self.metrics.remove(id);
-        }
-        for (id, backend, tunnel, check) in built {
-            self.tunnels.extend(tunnel.map(|tunnel| (id.clone(), tunnel)));
-            self.metrics.insert(id, backend, check);
-        }
-        while self.closing.try_join_next().is_some() {}
-        self.closing.spawn(async move {
-            removed.close().await;
-            drop(tunnels);
-        });
-        Ok(())
     }
 
     /// The extension sections that differ from the running or are broken, sorted.
@@ -570,10 +454,7 @@ impl Reloader {
                     .iter()
                     .filter_map(|source| source.privacy.as_ref())
                     .any(|privacy| !self.process.loaded(privacy))
-                    || self
-                        .catalog
-                        .as_ref()
-                        .is_some_and(|catalog| catalog.entries.borrow().model() != loaded.entries.model()),
+                    || matches!(&self.origin, Origin::Catalog(view) if view.entries.borrow().model() != loaded.entries.model()),
             ),
         ];
         changes
@@ -624,51 +505,24 @@ async fn prepare(
     Ok(prepared)
 }
 
-/// Refuses the reload unless every added source, and every rebuilt one whose
-/// [`connection`] changed, answers a ping within its connection timeout; on
-/// refusal the built sources close on `closing` once their pings end.
-/// Same-connection rebuilds are not pinged, so an outage does not hold back a policy edit.
-async fn warm(plan: &[Planned<'_>], named: bool, closing: &mut JoinSet<()>) -> Result<(), Refused> {
-    // Own tasks, so a timeout detaches a ping instead of cutting its connect.
-    let mut pings: Vec<_> = plan
-        .iter()
-        .filter_map(|planned| match planned {
-            Planned::Build(source, built, ping) => {
-                Some((*source, built, ping.then(|| tokio::spawn(built.mount.ping()))))
-            }
-            Planned::Keep(_) => None,
-        })
-        .collect();
-    let start = Instant::now();
-    let mut silent = None;
-    for (source, _, pinging) in &mut pings {
-        let Some(ping) = pinging else { continue };
-        let answered = tokio::time::timeout_at(start + ping_limit(source), ping).await;
-        if answered.is_ok() {
-            // Finished: awaiting its handle again would panic.
-            *pinging = None;
-        }
-        if !matches!(answered, Ok(Ok(true))) {
-            silent.get_or_insert(*source);
-        }
+/// Serves `listed` in place of what `sources` holds; tells what changed.
+fn replace(sources: &mut Sources, listed: Vec<Listed>) -> Reloaded {
+    let running = sources.fingerprints();
+    let fresh = sources.update(listed, None);
+    sources.follow_up(fresh);
+    let now = sources.fingerprints();
+    let mut reloaded = Reloaded::default();
+    for (id, fingerprint) in &now {
+        let ids = match running.iter().find(|(old, _)| old == id) {
+            None => &mut reloaded.added,
+            Some((_, old)) if old == fingerprint => &mut reloaded.kept,
+            Some(_) => &mut reloaded.changed,
+        };
+        ids.push(id.clone());
     }
-    let Some(first) = silent else {
-        return Ok(());
-    };
-    for (_, built, ping) in pings {
-        let (close, tunnel) = (built.mount.shutdown(), built.tunnel.clone());
-        closing.spawn(async move {
-            if let Some(ping) = ping {
-                ping.await.ok();
-            }
-            close.await;
-            drop(tunnel);
-        });
-    }
-    Err(Refused::Unreachable {
-        id: named.then(|| first.id.as_str().into()),
-        after: ping_limit(first),
-    })
+    let removed = running.into_iter().map(|(id, _)| id);
+    reloaded.removed = removed.filter(|id| now.iter().all(|(new, _)| new != id)).collect();
+    reloaded
 }
 
 /// A transient refusal's next attempt.
@@ -708,19 +562,6 @@ fn jittered(delay: Duration) -> Duration {
     let random = RandomState::new().hash_one(());
     let fraction = f64::from(u32::try_from(random >> 32).unwrap_or(u32::MAX)) / f64::from(u32::MAX);
     delay + (delay / 4).mul_f64(fraction)
-}
-
-/// A [`Step`] after its build, in config order.
-enum Planned<'a> {
-    Keep(String),
-    /// Built; `true`: pinged before serving (added, or its [`connection`] changed).
-    Build(&'a Source, Built, bool),
-}
-
-/// What a reload does with one source: keep it, or build it, through a reused tunnel if any.
-enum Step {
-    Keep,
-    Build(Option<Arc<TunnelHandle>>),
 }
 
 /// SHA-256 of each file a load read; `None` when unreadable.
@@ -768,13 +609,9 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
 }
 
-fn fingerprint(configured: &Source) -> [u8; 32] {
-    digest(configured, configured.secrets())
-}
-
 /// SHA-256 over what `configured`'s connect depends on: its SSH tunnel and every
 /// database setting but pool, timeout, mode and result limits.
-fn connection(configured: &Source) -> [u8; 32] {
+pub(crate) fn connection(configured: &Source) -> [u8; 32] {
     let database::Config {
         backend,
         host,
@@ -846,12 +683,10 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use axum::body::{Body, to_bytes};
-    use axum::http::{Method, Request, header};
     use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
-    use dbmcp_types::{Config, Source, database, http, privacy, ssh};
+    use dbmcp_types::{Config, Source, database, privacy, ssh};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -860,17 +695,18 @@ pub(crate) mod tests {
     use tokio::sync::watch;
     use tokio::time::Interval;
     use tokio_util::sync::CancellationToken;
-    use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
     use super::{
-        INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, SourceError, Start, State, Watched, connection,
-        fingerprint,
+        INTERVAL, Input, Origin, RETRY_MAX, Refused, Reloaded, Reloader, Retry, Start, State, Watched, connection,
+        digest,
     };
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
+    use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
-    use crate::sources;
+    use crate::sources::Sources;
+    use crate::sources::tests::{call, configured, http_config, sqlite_memory};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -882,6 +718,11 @@ pub(crate) mod tests {
         dir: TempDir,
         server: Server,
         reloader: Reloader,
+        metrics: Metrics,
+    }
+
+    fn fingerprint(source: &Source) -> [u8; 32] {
+        digest(source, source.secrets())
     }
 
     impl Fixture {
@@ -896,14 +737,22 @@ pub(crate) mod tests {
             options.config_files = vec!["dbmcp.yaml".into()];
             options.working_dir = dir.path().to_path_buf();
             let fragments: Vec<_> = extensions.iter().map(|extension| extension.schema()).collect();
+            options.isolates = true;
             let (loaded, sections) = load_with(&options, &fragments).expect("config loads");
             let configured = &loaded.config.sources;
             let process = Arc::new(
                 Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
             );
-            let (mounts, tunnels, metrics) =
-                sources::split(sources::build(&process, configured).await.expect("sources build"));
-            let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
+            let metrics = Metrics::default();
+            let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
+            let sources = Sources::configured(
+                configured,
+                loaded.broken,
+                Arc::clone(&process),
+                server.clone(),
+                metrics.clone(),
+            );
+            let sources = sources.await.expect("a source is set up");
             let start = Start {
                 drafts: Drafts::new(
                     options,
@@ -919,9 +768,16 @@ pub(crate) mod tests {
                 extensions,
                 stored: Stored::new(None, Vec::new()),
                 feed: None,
+                broken: Vec::new(),
+                model: None,
             };
-            let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
-            Self { dir, server, reloader }
+            let reloader = Reloader::new(start, process, server.clone(), Origin::Config(sources));
+            Self {
+                dir,
+                server,
+                reloader,
+                metrics,
+            }
         }
 
         async fn reload(&mut self, yaml: &str) -> Result<Reloaded, Refused> {
@@ -933,6 +789,13 @@ pub(crate) mod tests {
 
         async fn tools(&self) -> Vec<String> {
             tools(&self.server).await
+        }
+
+        async fn read(&self, tool: &str) -> Value {
+            let server = self.server.clone();
+            let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+            let params = serde_json::json!({ "name": tool, "arguments": { "query": "SELECT 1" } });
+            call(&router, "tools/call", &params.to_string()).await
         }
     }
 
@@ -957,21 +820,14 @@ pub(crate) mod tests {
         start.live = watch::Sender::new(Arc::new(loaded.config));
         let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
         let process = Arc::new(Process::new([]).expect("process builds"));
-        let metrics = crate::metrics::Metrics::new([]);
+        let metrics = Metrics::default();
         let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
         let mut feed = feed(fake.clone(), Setup::FirstCall);
         feed.entries = loaded.entries;
-        let mut follower = Follower::start(feed, Arc::clone(&process), server.clone(), metrics.clone())
+        let mut follower = Follower::start(feed, Arc::clone(&process), server.clone(), metrics)
             .await
             .expect("the catalog is read");
-        let mut reloader = Reloader::new(
-            start,
-            process,
-            server.clone(),
-            metrics,
-            std::collections::BTreeMap::new(),
-        )
-        .beside(Some(follower.view()));
+        let mut reloader = Reloader::new(start, process, server.clone(), Origin::Catalog(follower.view()));
         let before = tools(&server).await;
         assert!(before.contains(&"one_read".to_owned()), "{before:?}");
 
@@ -1011,29 +867,9 @@ pub(crate) mod tests {
 
     async fn tools(server: &Server) -> Vec<String> {
         let server = server.clone();
-        let config = http::Config {
-            host: http::Config::DEFAULT_HOST.into(),
-            port: http::Config::DEFAULT_PORT,
-            allowed_origins: http::Config::default_allowed_origins(),
-            allowed_hosts: http::Config::default_allowed_hosts(),
-            auth_token: None,
-            allow_unauthenticated: true,
-        };
-        let router = crate::http::router(move || server.clone(), &config, &CancellationToken::new());
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri("/mcp/")
-            .header(header::HOST, "localhost")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .body(Body::from(
-                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
-            ))
-            .expect("build request");
-        let response = router.oneshot(request).await.expect("oneshot");
-        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.expect("body bytes");
-        let reply: Value = serde_json::from_slice(&bytes).expect("JSON-RPC reply");
-        let mut names: Vec<String> = reply["result"]["tools"]
+        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+        let reply = call(&router, "tools/list", "{}").await;
+        let mut names: Vec<String> = reply["tools"]
             .as_array()
             .expect("tools")
             .iter()
@@ -1054,23 +890,6 @@ pub(crate) mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|&id| id.to_owned()).collect()
-    }
-
-    fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
-        Source {
-            id: Source::DEFAULT_ID.to_owned(),
-            database,
-            privacy,
-            ssh,
-        }
-    }
-
-    fn sqlite_memory() -> database::Config {
-        database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
-            ..database::Config::default()
-        }
     }
 
     /// A source carrying every secret, each set to `value`.
@@ -1200,8 +1019,8 @@ pub(crate) mod tests {
 
         assert_eq!(reloaded.removed, ids(&["hr"]));
         assert!(!fixture.tools().await.contains(&"hr_read".to_owned()));
-        assert!(fixture.reloader.metrics.source("hr").is_none());
-        assert!(fixture.reloader.metrics.source("sales").is_some());
+        assert!(fixture.metrics.source("hr").is_none());
+        assert!(fixture.metrics.source("sales").is_some());
     }
 
     #[tokio::test]
@@ -1232,11 +1051,7 @@ pub(crate) mod tests {
             .await
             .expect("reload applies");
 
-        assert_eq!(
-            reloaded.changed,
-            ids(&["sales"]),
-            "rebuilt to name its id beside others"
-        );
+        assert_eq!(reloaded.kept, ids(&["sales"]), "a new name keeps its connections");
         let tools = fixture.tools().await;
         assert!(
             tools.contains(&"sales_read".to_owned()) && tools.contains(&"crm_read".to_owned()),
@@ -1481,7 +1296,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn no_section_goes_live_when_a_later_extension_or_a_source_refuses() {
+    async fn no_section_goes_live_when_a_later_extension_refuses() {
         let speaker = Speaker::default();
         let taken = Arc::clone(&speaker.0);
         let mut fixture = Fixture::extended(&greeting(1, &["sales"]), vec![plug(speaker), plug(Refuser)]).await;
@@ -1495,13 +1310,10 @@ pub(crate) mod tests {
         assert!(!refused.transient(), "the same section is refused again");
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
 
-        let unreachable = greeting(2, &["crm", "sales"]).replacen("':memory:'", "'/nonexistent-dbmcp-dir/crm.db'", 1);
-        let refused = fixture.reload(&unreachable).await.expect_err("the source refuses");
-        assert_eq!(refused.kind(), "unreachable");
         assert!(taken.lock().expect("taken lock").is_empty());
 
         let applied = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
-        assert_eq!(applied.reconfigured, ["greeting"], "still changed after the refusals");
+        assert_eq!(applied.reconfigured, ["greeting"], "still changed after the refusal");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1597,41 +1409,122 @@ pub(crate) mod tests {
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
-    #[tokio::test]
-    async fn a_rebuilt_source_that_moved_where_nothing_answers_keeps_the_running_one() {
-        let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
-        let moved = sqlite(&["sales", "crm"]).replacen("':memory:'", "'/nonexistent-dbmcp-dir/sales.db'", 1);
+    /// `yaml` with the database of its first source at `path`.
+    fn moved(yaml: &str, path: &str) -> String {
+        yaml.replacen("':memory:'", &format!("'{path}'"), 1)
+    }
 
-        let refused = fixture.reload(&moved).await.expect_err("the new file does not open");
-
-        assert!(
-            matches!(&refused, Refused::Unreachable { id: Some(id), .. } if &**id == "sales"),
-            "{refused:?}"
-        );
-        assert_eq!(refused.kind(), "unreachable");
-        assert!(!refused.transient(), "a moved source waits for the next edit");
-        assert!(fixture.server.ping().await, "the running sources still serve");
-        assert!(fixture.reloader.metrics.source("sales").is_some());
+    async fn logs(log: &Log, text: &str) {
+        let logged = async {
+            while !log.text().contains(text) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let logged = tokio::time::timeout(std::time::Duration::from_secs(10), logged).await;
+        logged.unwrap_or_else(|_| panic!("{text:?} is not in {}", log.text()));
     }
 
     #[tokio::test]
-    async fn an_added_source_where_nothing_answers_is_not_mounted() {
-        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
-        let added = format!(
-            "{}  crm:\n    database:\n      backend: sqlite\n      name: '/nonexistent-dbmcp-dir/crm.db'\n",
-            sqlite(&["sales"])
-        );
+    async fn a_source_whose_database_does_not_answer_applies_and_is_logged_once() {
+        let log = Log::default();
+        let _logging = log.install();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("sales.db");
+        let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
 
-        let refused = fixture.reload(&added).await.expect_err("the added file does not open");
+        let moved = moved(&sqlite(&["sales", "crm"]), &path.display().to_string());
+        let reloaded = fixture.reload(&moved).await.expect("applies");
 
+        assert_eq!(reloaded.changed, ids(&["sales"]));
+        assert_eq!(reloaded.kept, ids(&["crm"]));
+        logs(&log, "did not answer").await;
+        assert_eq!(log.text().matches("did not answer").count(), 1);
+        assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
+        assert!(!fixture.reloader.degraded(), "only its database is down");
+
+        std::fs::write(&path, "").expect("the database is back");
+        let answer = fixture.read("sales_read").await;
+        assert_ne!(answer["isError"], true, "a later call tries again: {answer}");
+    }
+
+    const BROKEN: &str = "  hr:\n    database:\n      port: abc\n";
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_one_entry_stops_only_that_source() {
+        let log = Log::default();
+        let _logging = log.install();
+        let mut fixture = Fixture::start(&sqlite(&["sales", "hr"])).await;
+        let (_, running) = fixture.metrics.source("sales").expect("metered");
+
+        let edited = format!("{}{BROKEN}", sqlite(&["sales", "crm"]));
+        let reloaded = fixture.reload(&edited).await;
+        fixture.reloader.reloaded(&reloaded, None);
+
+        let reloaded = reloaded.expect("the rest applies");
+        assert_eq!(reloaded.added, ids(&["crm"]));
+        assert_eq!(reloaded.changed, ids(&["hr"]));
+        let (_, kept) = fixture.metrics.source("sales").expect("metered");
+        assert!(Arc::ptr_eq(&running, &kept), "it was not touched");
+        let tools = fixture.tools().await;
+        assert!(tools.contains(&"crm_read".to_owned()), "{tools:?}");
+        assert!(!tools.iter().any(|tool| tool.starts_with("hr_")), "{tools:?}");
+        let refused = fixture.read("hr_read").await.to_string();
         assert!(
-            matches!(&refused, Refused::Unreachable { id: Some(id), .. } if &**id == "crm"),
-            "{refused:?}"
+            refused.contains("not serving") && !refused.contains("port"),
+            "{refused}"
         );
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
-        assert!(fixture.reloader.metrics.source("crm").is_none());
-        while let Some(closed) = fixture.reloader.closing.join_next().await {
-            assert!(closed.is_ok(), "a built source closes cleanly: {closed:?}");
+        assert!(fixture.reloader.degraded());
+        let applied = ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+            broken: ids(&["hr"]),
+        };
+        assert_eq!(*fixture.reloader.reloads().borrow(), Some(applied));
+        let text = log.text();
+        assert!(text.contains("sources.hr.database.port: expected"), "{text}");
+        assert!(text.contains(r#"broken=["hr"]"#), "{text}");
+
+        fixture
+            .reload(&sqlite(&["sales", "hr"]))
+            .await
+            .expect("the fix applies");
+        assert!(fixture.tools().await.contains(&"hr_read".to_owned()));
+        assert!(!fixture.reloader.degraded());
+    }
+
+    #[tokio::test]
+    async fn a_second_source_renames_the_tools_even_if_its_entry_is_broken() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+
+        fixture
+            .reload(&format!("{}{BROKEN}", sqlite(&["sales"])))
+            .await
+            .expect("applies");
+
+        assert_eq!(fixture.tools().await, ["sales_explain", "sales_objects", "sales_read"]);
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_every_entry_applies_and_serves_nothing() {
+        let mut fixture = Fixture::start(&sqlite(&["hr"])).await;
+
+        fixture
+            .reload(&format!("sources:\n{BROKEN}"))
+            .await
+            .expect("the server keeps running");
+
+        assert_eq!(fixture.tools().await, Vec::<String>::new());
+        assert!(fixture.reloader.start.live.borrow().sources.is_empty());
+        assert!(!fixture.server.ping().await);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_value_outside_the_entries_refuses_the_edit() {
+        let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
+
+        for root in ["privacy:\n  key: short\n", "database:\n  port: abc\n"] {
+            let refused = fixture.reload(&format!("{root}{}", sqlite(&["sales"]))).await;
+            assert!(matches!(refused, Err(Refused::Check(_))), "{root}: {refused:?}");
+            assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
         }
     }
 
@@ -1647,7 +1540,7 @@ pub(crate) mod tests {
         let reloaded = fixture
             .reload(&format!("{sales}      max_pool_size: 2\n"))
             .await
-            .expect("same connection: not pinged");
+            .expect("the source is rebuilt");
 
         assert_eq!(reloaded.changed, ids(&["sales"]));
         assert!(
@@ -1660,7 +1553,7 @@ pub(crate) mod tests {
     async fn a_rebuilt_source_on_its_running_connection_shares_the_settled_version_check() {
         let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
         assert!(fixture.server.ping().await);
-        let (_, running) = fixture.reloader.metrics.source("sales").expect("metered");
+        let (_, running) = fixture.metrics.source("sales").expect("metered");
         assert!(running.settled(), "settled by the ping");
 
         fixture
@@ -1668,14 +1561,14 @@ pub(crate) mod tests {
             .await
             .expect("reload applies");
 
-        let (_, check) = fixture.reloader.metrics.source("sales").expect("metered");
+        let (_, check) = fixture.metrics.source("sales").expect("metered");
         assert!(Arc::ptr_eq(&running, &check), "the same database's check is reused");
     }
 
     #[tokio::test]
     async fn a_rebuilt_source_on_its_running_connection_checks_again_while_unsettled() {
         let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
-        let (_, running) = fixture.reloader.metrics.source("sales").expect("metered");
+        let (_, running) = fixture.metrics.source("sales").expect("metered");
         assert!(!running.settled(), "nothing connected yet");
 
         fixture
@@ -1683,26 +1576,13 @@ pub(crate) mod tests {
             .await
             .expect("reload applies");
 
-        let (_, check) = fixture.reloader.metrics.source("sales").expect("metered");
+        let (_, check) = fixture.metrics.source("sales").expect("metered");
         assert!(
             !Arc::ptr_eq(&running, &check),
             "a fresh check under the source's current name"
         );
         assert!(fixture.server.ping().await);
         assert!(check.settled(), "settled by its first connection");
-    }
-
-    #[tokio::test]
-    async fn a_rebuilt_source_settles_its_version_check_before_it_serves() {
-        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
-
-        fixture
-            .reload(&sqlite(&["sales", "crm"]))
-            .await
-            .expect("reload applies");
-
-        let (_, check) = fixture.reloader.metrics.source("crm").expect("metered");
-        assert!(check.settled(), "warmed by the reload");
     }
 
     #[test]
@@ -1763,61 +1643,78 @@ pub(crate) mod tests {
             .port()
     }
 
+    fn tunnel_of(fixture: &Fixture, id: &str) -> crate::late::SharedTunnel {
+        fixture.reloader.sources().tunnel(id).expect("it has a tunnel")
+    }
+
     #[tokio::test]
     async fn a_rebuilt_source_keeps_its_tunnel_on_a_fixed_port() {
         let port = free_port();
-        let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
+        let yaml = tunnelled(port, "ops", &["crm"]);
+        let mut fixture = Fixture::start(&yaml).await;
+        let running = tunnel_of(&fixture, "sales");
+        assert!(running.initialized());
 
-        let running = Arc::clone(&fixture.reloader.tunnels["sales"]);
-
-        // Past the port check, and not pinged: it connects as before, though no bastion answers.
-        let reloaded = fixture
-            .reload(&tunnelled(port, "ops", &["crm"]))
-            .await
-            .expect("reload applies");
+        let edited = yaml.replacen("connection_timeout: 1", "connection_timeout: 2", 1);
+        let reloaded = fixture.reload(&edited).await.expect("reload applies");
 
         assert_eq!(reloaded.changed, ids(&["sales"]));
         assert!(
-            Arc::ptr_eq(&running, &fixture.reloader.tunnels["sales"]),
+            Arc::ptr_eq(&running, &tunnel_of(&fixture, "sales")),
             "the tunnel is reused, not bound again"
         );
     }
 
     #[tokio::test]
-    async fn a_new_tunnel_on_a_port_still_held_is_refused() {
+    async fn a_new_tunnel_takes_the_fixed_port_once_the_replaced_one_closed() {
+        let log = Log::default();
+        let _logging = log.install();
         let port = free_port();
-        let mut fixture = Fixture::start(&tunnelled(port, "ops", &[])).await;
+        let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
 
-        let refused = fixture
-            .reload(&tunnelled(port, "admin", &[]))
+        fixture
+            .reload(&tunnelled(port, "admin", &["crm"]))
             .await
-            .expect_err("the port is still held");
+            .expect("reload applies");
 
-        assert!(
-            matches!(refused, Refused::Port { port: held, .. } if held == port),
-            "{refused:?}"
-        );
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        logs(&log, "did not answer").await;
+        assert!(tunnel_of(&fixture, "sales").initialized(), "it bound the port");
+        assert!(!log.text().contains("could not be opened"), "{}", log.text());
     }
 
     #[tokio::test]
-    async fn a_new_tunnel_on_the_port_of_a_closing_one_waits_for_it_to_close() {
+    async fn an_edit_whose_tunnel_cannot_be_set_up_applies_and_a_later_call_tries_again() {
+        let log = Log::default();
+        let _logging = log.install();
         let port = free_port();
-        let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
-        // Stands in for a call still running on the removed source.
-        let _draining = Arc::clone(&fixture.reloader.tunnels["sales"]);
-        fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
+        let held = std::net::TcpListener::bind(("127.0.0.1", port)).expect("another program holds it");
+        let mut fixture = Fixture::start(&sqlite(&["crm"])).await;
 
-        let refused = fixture
+        fixture
             .reload(&tunnelled(port, "ops", &["crm"]))
             .await
-            .expect_err("the removed tunnel has not closed yet");
+            .expect("the edit applies");
+        logs(&log, "could not be opened").await;
+        assert_ne!(fixture.read("crm_read").await["isError"], true);
+        assert!(!tunnel_of(&fixture, "sales").initialized());
 
-        assert!(
-            matches!(refused, Refused::Source(SourceError::Ssh { .. })),
-            "{refused:?}"
-        );
-        assert!(refused.transient(), "retried once the tunnel closed");
+        drop(held);
+        fixture.read("sales_read").await;
+        assert!(tunnel_of(&fixture, "sales").initialized());
+    }
+
+    #[tokio::test]
+    async fn of_two_sources_on_one_fixed_port_the_later_in_the_file_fails() {
+        let port = free_port();
+        let first = tunnelled(port, "ops", &["crm"]);
+        let mut fixture = Fixture::start(&first).await;
+        // Before the one that runs on the port.
+        let entry = tunnelled(port, "ops", &[]).replacen("sources:\n  sales:", "sources:\n  ahead:", 1);
+        let shared = first.replacen("sources:\n", &entry, 1);
+
+        fixture.reload(&shared).await.expect("applies");
+
+        assert_eq!(fixture.reloader.sources().broken_ids(), ["sales"], "as after a restart");
     }
 
     #[tokio::test]
@@ -1826,7 +1723,6 @@ pub(crate) mod tests {
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
 
         fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
-        assert!(fixture.reloader.tunnels.is_empty());
         fixture.reloader.closed().await;
 
         // The aborted accept loop lets go of its listener when next polled.
@@ -1841,7 +1737,9 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_watch_reloads_an_edit_and_stops_on_request() {
-        let Fixture { dir, server, reloader } = Fixture::start(&sqlite(&["sales"])).await;
+        let Fixture {
+            dir, server, reloader, ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
         let stop = CancellationToken::new();
         let watch = tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()));
 
@@ -1871,6 +1769,7 @@ pub(crate) mod tests {
             dir: _dir,
             server,
             mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let documents = watch::Sender::new(Vec::new());
         store(&mut reloader, documents.subscribe());
@@ -1909,6 +1808,7 @@ pub(crate) mod tests {
             dir: _dir,
             server,
             mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
         store(&mut reloader, Flaky(stored.subscribe()));
@@ -1943,6 +1843,7 @@ pub(crate) mod tests {
             dir: _dir,
             server,
             mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
         store(&mut reloader, Flaky(stored.subscribe()));
@@ -1972,6 +1873,7 @@ pub(crate) mod tests {
             dir: _dir,
             server,
             mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
         store(&mut reloader, Flaky(stored.subscribe()));
@@ -2257,6 +2159,7 @@ pub(crate) mod tests {
             dir: _dir,
             server,
             mut reloader,
+            ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(None);
         store(&mut reloader, Flaky(stored.subscribe()));
@@ -2573,19 +2476,6 @@ pub(crate) mod tests {
             }),
             Refused::Restart(vec!["transport".into()]),
             Refused::Extension("refused".into()),
-            Refused::Source(SourceError::Ssh {
-                id: None,
-                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-            }),
-            Refused::Port { id: None, port: 1 },
-            Refused::Source(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(
-                "model".into(),
-            ))),
-            Refused::Remount(dbmcp_mcp::RemountError::NotMounted("crm".into())),
-            Refused::Unreachable {
-                id: None,
-                after: std::time::Duration::from_secs(1),
-            },
         ];
         let mut kinds: Vec<_> = refusals.iter().map(Refused::kind).collect();
         kinds.sort_unstable();

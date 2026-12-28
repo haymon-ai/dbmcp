@@ -11,18 +11,12 @@ use dbmcp_types::database::Backend;
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
 
 /// A call to an unknown source id records nothing. Clones share their sources.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Metrics {
     sources: Arc<RwLock<Sources>>,
 }
 
 impl Metrics {
-    pub(crate) fn new(sources: impl IntoIterator<Item = (String, (Backend, Arc<Check>))>) -> Self {
-        Self {
-            sources: Arc::new(RwLock::new(sources.into_iter().collect())),
-        }
-    }
-
     pub(crate) fn insert(&self, id: String, backend: Backend, check: Arc<Check>) {
         self.write().insert(id, (backend, check));
     }
@@ -111,10 +105,9 @@ mod tests {
         let sales = Arc::new(Check::new(None));
         let files = Arc::new(Check::new(None));
         classified(&files, Backend::Sqlite, 3, 54);
-        let metrics = Metrics::new([
-            ("sales".to_owned(), (Backend::Mariadb, sales)),
-            ("files".to_owned(), (Backend::Sqlite, files)),
-        ]);
+        let metrics = Metrics::default();
+        metrics.insert("sales".to_owned(), Backend::Mariadb, sales);
+        metrics.insert("files".to_owned(), Backend::Sqlite, files);
 
         let (backend, check) = metrics.source("sales").expect("sales is known");
         assert_eq!(backend, Backend::Mariadb);
@@ -128,7 +121,8 @@ mod tests {
 
     #[test]
     fn an_unknown_source_id_maps_to_nothing() {
-        let metrics = Metrics::new([("default".to_owned(), (Backend::Postgres, Arc::new(Check::new(None))))]);
+        let metrics = Metrics::default();
+        metrics.insert("default".to_owned(), Backend::Postgres, Arc::new(Check::new(None)));
 
         assert!(metrics.source("other").is_none());
     }

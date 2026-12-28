@@ -11,16 +11,21 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
+use dbmcp_mcp::Mount;
+use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::Privacy;
+use dbmcp_postgres::PostgresSource;
 use dbmcp_sql::support::Check;
-use dbmcp_ssh::Tunnel;
+use dbmcp_sqlite::SqliteSource;
+use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::Source;
+use dbmcp_types::database::Backend;
 use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::Instant;
 use tracing::warn;
 
 use crate::phase::Status;
-use crate::sources;
+use crate::sources::{mode, ping_limit};
 
 /// Boxed future resolving to whether the database is reachable.
 pub(crate) type PingFuture = Pin<Box<dyn Future<Output = bool> + Send>>;
@@ -102,7 +107,7 @@ pub enum ProbeError {
 }
 
 impl ProbeError {
-    /// The kind, spelled as in [`ReloadOutcome::Refused`](crate::ReloadOutcome::Refused).
+    /// The kind, for a log or an API.
     #[must_use]
     pub const fn kind(self) -> &'static str {
         match self {
@@ -112,7 +117,7 @@ impl ProbeError {
     }
 }
 
-/// Connects to `source` as a hotreload would, without serving it.
+/// Connects to `source` as its first call would, without serving it.
 ///
 /// Opens its own SSH tunnel and connection, runs `SELECT 1` within
 /// `database.connection_timeout` (10 seconds when unset), and closes both in
@@ -139,7 +144,7 @@ impl ProbeError {
 ///
 /// Panics outside a Tokio runtime, or if the key-loading task panics.
 pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
-    let limit = sources::ping_limit(source);
+    let limit = ping_limit(source);
     let mut draft = source.clone();
     if let Some(ssh) = &mut draft.ssh {
         ssh.local_port = None;
@@ -148,7 +153,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     draft.database.connection_timeout = Some(limit.as_secs());
     draft.database.query_timeout = limit.as_secs();
 
-    // Outside the limit, as in a hotreload: only local work, the bastion is reached by the ping.
+    // Outside the limit: only local work; the ping reaches the bastion.
     let tunnel = match &draft.ssh {
         None => None,
         Some(ssh) => match Tunnel::start(ssh, &draft.database.host, draft.database.port).await {
@@ -163,7 +168,8 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     // Own task, so a timeout or a dropped caller neither cuts the connect nor skips the close.
     tokio::spawn(async move {
         let check = Arc::new(Check::new(Some(draft.id.as_str().into())));
-        let mount = sources::mount(&draft, Privacy::default(), check, tunnel.as_ref());
+        draft.database.tunnel = tunnel.as_ref().map(TunnelHandle::local_addr);
+        let mount = mount(&draft, check);
         sender.send(mount.ping().await).ok();
         // Pool before tunnel: it connects through it.
         mount.shutdown().await;
@@ -172,6 +178,16 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     match tokio::time::timeout(limit, answer).await {
         Ok(Ok(true)) => Ok(()),
         _ => Err(ProbeError::Unreachable),
+    }
+}
+
+fn mount(draft: &Source, check: Arc<Check>) -> Mount {
+    let (id, database, mode) = (draft.id.as_str(), &draft.database, mode(draft));
+    let privacy = Privacy::default();
+    match database.backend {
+        Backend::Sqlite => Mount::new(id, SqliteSource::new(database, privacy, mode, check)),
+        Backend::Postgres => Mount::new(id, PostgresSource::new(database, privacy, mode, check)),
+        Backend::Mysql | Backend::Mariadb => Mount::new(id, MysqlSource::new(database, privacy, mode, check)),
     }
 }
 

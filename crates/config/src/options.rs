@@ -32,6 +32,11 @@ pub struct LoadOptions {
     /// [`Config::sources`](dbmcp_types::Config::sources) is then empty. A file may set no
     /// source setting but `privacy.model`; one set by the environment is ignored with a warning.
     pub catalog: bool,
+    /// Leaves an invalid `sources:` entry out instead of failing the load.
+    ///
+    /// Each is in [`Loaded::broken`](crate::Loaded::broken). An invalid id, or an invalid
+    /// value the entry takes from the root, still fails the load.
+    pub isolates: bool,
 }
 
 /// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.

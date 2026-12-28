@@ -84,7 +84,8 @@ impl Drafts {
 
     /// Checks the config with `documents` in place of the storage's.
     ///
-    /// Reads the config and env files again, as a hotreload does. Once every
+    /// Reads the config and env files again. Unlike a start or a hotreload, it
+    /// refuses an invalid source. Once every
     /// `init` returned, a non-loopback bind no extension authenticates is
     /// refused. It does not ask [`Extension::reconfigure`](crate::Extension::reconfigure),
     /// nor tell which changes need a restart.
@@ -103,14 +104,21 @@ impl Drafts {
     /// [`Configuration::validate`](crate::Configuration::validate) does.
     pub async fn check(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
         let inputs = Arc::clone(&self.0);
-        blocking(move || inputs.load(documents)).await
+        blocking(move || inputs.load(documents, false)).await
+    }
+
+    /// As [`Self::check`], but leaves invalid sources out, in [`Loaded::broken`].
+    pub(crate) async fn load(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
+        let inputs = Arc::clone(&self.0);
+        blocking(move || inputs.load(documents, true)).await
     }
 }
 
 impl Inputs {
-    fn load(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
+    fn load(&self, documents: Vec<Document>, isolates: bool) -> Result<(Loaded, Sections), CheckError> {
         let mut options = self.options.clone();
         options.documents = documents;
+        options.isolates = isolates;
         let authenticated = self.authenticated.get().copied();
         options.authenticates = authenticated.unwrap_or(!self.checkers.is_empty());
         let (mut loaded, sections) = load_with(&options, &self.fragments)?;

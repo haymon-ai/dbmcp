@@ -46,6 +46,16 @@ pub struct Loaded {
     pub unauthenticated: Option<LoadError>,
     /// Checks one `sources:` entry on its own.
     pub entries: Entries,
+    /// The invalid entries left out under [`LoadOptions::isolates`].
+    pub broken: Vec<Broken>,
+}
+
+/// An invalid `sources:` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Broken {
+    pub id: String,
+    /// Each problem as [`LoadError::problems`] would show it.
+    pub problems: Vec<String>,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -99,7 +109,12 @@ pub(crate) fn load_inner(
         }
     };
     match resolver.build(options) {
-        Ok((config, log_level, unauthenticated)) => {
+        Ok(Built {
+            config,
+            log_level,
+            unauthenticated,
+            broken,
+        }) => {
             warnings.extend(resolver.telemetry_warning());
             let unauthenticated = unauthenticated.map(|diagnostic| invalid(warnings.clone(), vec![diagnostic]));
             Ok((
@@ -110,12 +125,20 @@ pub(crate) fn load_inner(
                     files,
                     unauthenticated,
                     entries: Entries::new(options, &settings, variables),
+                    broken,
                 },
                 sections,
             ))
         }
         Err(diagnostics) => Err(invalid(warnings, diagnostics)),
     }
+}
+
+struct Built {
+    config: Config,
+    log_level: LogLevel,
+    unauthenticated: Option<Diagnostic>,
+    broken: Vec<Broken>,
 }
 
 /// Builds the configuration from each setting's checked winner and defaults.
@@ -198,7 +221,7 @@ impl Resolver<'_> {
     ///
     /// Under [`LoadOptions::authenticates`] the refusal of an unauthenticated bind is
     /// returned beside the config instead of failing it.
-    fn build(&self, options: &LoadOptions) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
+    fn build(&self, options: &LoadOptions) -> Result<Built, Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
             .unwrap_or(Transport::Stdio);
@@ -211,7 +234,7 @@ impl Resolver<'_> {
         let mut diagnostics = Vec::new();
         let sources = if options.catalog {
             Vec::new()
-        } else if entries.is_empty() {
+        } else if entries.is_empty() && self.settings.broken().is_empty() {
             vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)]
         } else {
             entries
@@ -220,7 +243,7 @@ impl Resolver<'_> {
                 .collect()
         };
 
-        let config = Config {
+        let mut config = Config {
             transport,
             sources,
             http,
@@ -242,10 +265,69 @@ impl Resolver<'_> {
                 options.authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
             })
             .next();
-        if !validated.is_empty() {
+        let isolates = options.isolates && validated.iter().all(|diagnostic| self.isolated(diagnostic, &validated));
+        if !isolates && !validated.is_empty() {
             return Err(validated);
         }
-        Ok((config, log_level, unauthenticated))
+        Ok(Built {
+            broken: self.isolate(&mut config, validated),
+            config,
+            log_level,
+            unauthenticated,
+        })
+    }
+
+    /// Whether the problem, one of `all`, is the entry's own, not one it takes from the root.
+    fn isolated(&self, diagnostic: &Diagnostic, all: &[Diagnostic]) -> bool {
+        if diagnostic.entry.is_none() {
+            return false;
+        }
+        let involved = &diagnostic.involved;
+        let kind = std::mem::discriminant(&diagnostic.error);
+        let shares = |id: &str| {
+            all.iter()
+                .any(|other| other.entry.as_deref() == Some(id) && std::mem::discriminant(&other.error) == kind)
+        };
+        // The same root values that serve another entry are not at fault on their own.
+        let serves_another = self.settings.entries().iter().any(|(id, settings)| {
+            let taken = |(setting, source): &(Setting, Option<_>)| settings.source(*setting) == source.as_ref();
+            involved.iter().all(taken) && !shares(id)
+        });
+        serves_another
+            || matches!(diagnostic.error, ConfigError::SharedSshLocalPort(_))
+            || !diagnostic.missing.is_empty()
+            || involved.iter().all(|(_, source)| source.is_none())
+            || involved
+                .iter()
+                .any(|(setting, source)| source.is_some() && self.settings.source(*setting) != source.as_ref())
+    }
+
+    /// Takes the sources with `problems` out of `config`; returns every broken entry.
+    fn isolate(&self, config: &mut Config, problems: Vec<Diagnostic>) -> Vec<Broken> {
+        let mut broken = self.settings.broken().clone();
+        for problem in problems {
+            // Checked again below: a source left out holds no port.
+            if !matches!(problem.error, ConfigError::SharedSshLocalPort(_)) {
+                let id = problem.entry.clone().expect("only an entry's problem is isolated");
+                broken.entry(id).or_default().push(problem.to_string());
+            }
+        }
+        for source in std::mem::take(&mut config.sources) {
+            if broken.contains_key(&source.id) {
+                continue;
+            }
+            let Some(shared) = validate::shared_port(&config.sources, &source) else {
+                config.sources.push(source);
+                continue;
+            };
+            let mut shared = shared.entry(&source.id);
+            if let Some((_, settings)) = self.settings.entries().iter().find(|(id, _)| *id == source.id) {
+                shared.attach_sources(settings.sources());
+            }
+            broken.insert(source.id, vec![shared.to_string()]);
+        }
+        let broken = broken.into_iter();
+        broken.map(|(id, problems)| Broken { id, problems }).collect()
     }
 
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
@@ -968,6 +1050,203 @@ pub(crate) mod tests {
                 "{id}"
             );
         }
+    }
+
+    fn isolating(yaml: &str) -> Fixture {
+        let mut fixture = Fixture::new().config("dbmcp.yaml", yaml);
+        fixture.options.isolates = true;
+        fixture
+    }
+
+    /// The served ids, and the broken ones with their problems.
+    #[track_caller]
+    fn isolated(fixture: &Fixture) -> (Vec<String>, Vec<(String, String)>) {
+        let loaded = fixture.ok();
+        let broken = loaded.broken.into_iter();
+        (
+            loaded.config.sources.into_iter().map(|source| source.id).collect(),
+            broken.map(|entry| (entry.id, entry.problems.join("\n"))).collect(),
+        )
+    }
+
+    #[test]
+    fn an_invalid_entry_is_left_out_at_every_stage() {
+        let cases = [
+            ("database:\n      port: abc", "sources.hr.database.port: expected"),
+            ("database:\n      hots: a", "sources.hr.database.hots: unknown field"),
+            (
+                "privacy:\n      model: ner",
+                "sources.hr.privacy.model: allowed at the root only",
+            ),
+            ("database: []", "sources.hr.database: expected mapping"),
+            (
+                "database:\n      port: ${GONE:?unset}",
+                "required variable GONE is missing",
+            ),
+            ("database:\n      host: ${", "sources.hr.database.host: "),
+            (
+                "database:\n      backend: sqlite",
+                "sources.hr.database.name (file path) is required",
+            ),
+            (
+                "privacy:\n      key: short",
+                "sources.hr.privacy.key must be at least 32 bytes",
+            ),
+        ];
+        for (entry, reason) in cases {
+            let fixture = isolating(&format!("sources:\n  sales: {{}}\n  hr:\n    {entry}\n  ops: {{}}\n"));
+
+            let (served, broken) = isolated(&fixture);
+
+            assert_eq!(served, ["sales", "ops"], "{entry}");
+            let [(id, problems)] = broken.as_slice() else {
+                panic!("one broken entry: {broken:?}");
+            };
+            assert_eq!(id, "hr");
+            assert!(problems.contains(reason), "{problems}");
+            assert_eq!(problems.lines().count(), 1, "{problems}");
+            assert!(problems.contains("dbmcp.yaml:"), "it names the place: {problems}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_no_mapping_is_left_out() {
+        for entry in ["3", "[a]", "['${GONE:?unset}']"] {
+            let (served, broken) = isolated(&isolating(&format!("sources:\n  sales: {{}}\n  hr: {entry}\n")));
+            assert_eq!((served.len(), broken.len()), (1, 1), "{entry}: {broken:?}");
+        }
+    }
+
+    #[test]
+    fn the_files_after_a_broken_entry_are_still_read() {
+        let fixture = isolating("sources:\n  sales: {}\n  hr:\n    databse: {}\n")
+            .config("later.yaml", "sources:\n  sales:\n    database:\n      host: later\n");
+
+        let loaded = fixture.ok();
+
+        assert_eq!(loaded.config.sources[0].database.host, "later");
+        assert_eq!(loaded.files.len(), 2);
+        assert_eq!(loaded.broken.len(), 1);
+    }
+
+    #[test]
+    fn a_config_whose_every_entry_is_invalid_serves_no_source_from_the_root() {
+        let (served, broken) = isolated(&isolating(
+            "database:\n  host: root\nsources:\n  hr:\n    database:\n      port: abc\n",
+        ));
+        assert!(served.is_empty(), "{served:?}");
+        assert_eq!(broken.len(), 1);
+    }
+
+    #[test]
+    fn a_problem_outside_the_entries_fails_an_isolating_load() {
+        let entries = "sources:\n  sales: {}\n  hr:\n    database:\n      port: abc\n";
+        let valid = "sources:\n  sales: {}\n  hr:\n    database:\n      backend: postgres\n";
+        for (yaml, reason) in [
+            (format!("log_level: loud\n{entries}"), "log_level"),
+            (format!("extra: 1\n{entries}"), "extra: unknown field"),
+            (format!("database:\n  host: ${{GONE:?unset}}\n{entries}"), "GONE"),
+            (format!("{entries}  Bad: {{}}\n"), "source id must be"),
+            (format!("{entries}  a.b: {{}}\n"), "source id must be"),
+            ("sources: {}\n".to_owned(), "must list at least one source"),
+            ("sources: [\n".to_owned(), "failed to parse"),
+            (
+                format!("privacy:\n  key: short\n{valid}"),
+                "privacy.key must be at least 32",
+            ),
+            (format!("privacy:\n  categories: []\n{valid}"), "must not be empty"),
+            (
+                format!("ssh:\n  host: b\n  user: u\n  key: gone\n{valid}"),
+                "file not found",
+            ),
+            (
+                format!("transport: http\nhttp:\n  auth_token: ''\n{valid}"),
+                "http.auth_token",
+            ),
+            ("database:\n  backend: sqlite\n".to_owned(), "database.name (file path)"),
+        ] {
+            let error = isolating(&yaml).err();
+            assert!(error.contains(reason), "{yaml}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_dotted_root_key_is_no_entry() {
+        for sources in ["", "sources:\n  sales: {}\n  hr: {}\n"] {
+            let error = isolating(&format!("{sources}sources.hr: {{}}\n")).err();
+            assert!(error.contains("sources.hr: unknown field"), "{error}");
+        }
+    }
+
+    #[test]
+    fn root_rules_that_repeat_a_column_only_for_one_entry_fail_it_alone() {
+        let yaml = |second: &str| {
+            format!(
+                "privacy:\n  rules:\n    a: {{columns: [users.ssn], entity: US_SSN}}\n    b: {{columns: [{second}], entity: US_SSN}}\n\
+                 sources:\n  crm: {{database: {{name: crm}}}}\n  shop: {{database: {{name: shop}}}}\n"
+            )
+        };
+
+        let (served, broken) = isolated(&isolating(&yaml("def.shop.users.ssn")));
+        assert_eq!(served, ["crm"]);
+        assert_eq!(broken[0].0, "shop");
+
+        let error = isolating(&yaml("users.ssn")).err();
+        assert!(
+            error.contains("privacy.rules"),
+            "a repeat for every entry is the root's: {error}"
+        );
+    }
+
+    #[test]
+    fn a_missing_root_file_only_one_entry_uses_fails_it_alone() {
+        let (served, broken) = isolated(&isolating(
+            "database:\n  ssl_ca: gone.pem\nsources:\n  sales: {}\n  hr:\n    database:\n      ssl: true\n",
+        ));
+        assert_eq!(served, ["sales"]);
+        assert!(broken[0].1.contains("file not found"), "{broken:?}");
+    }
+
+    #[test]
+    fn an_entry_that_does_not_complete_the_root_fails_alone() {
+        let (served, broken) = isolated(&isolating(
+            "ssh:\n  host: bastion\n  password: secret\nsources:\n  sales:\n    ssh:\n      user: ops\n  hr: {}\n",
+        ));
+        assert_eq!(served, ["sales"]);
+        assert_eq!(broken[0].0, "hr");
+        assert!(broken[0].1.starts_with("sources.hr.ssh.user is required"), "{broken:?}");
+    }
+
+    #[test]
+    fn of_two_entries_on_one_local_port_the_later_valid_one_fails() {
+        let entry = |id: &str, rest: &str| {
+            format!("  {id}:\n    ssh:\n      host: b\n      password: s\n      local_port: 4000\n{rest}")
+        };
+        let user = "      user: ops\n";
+        let yaml = |first| {
+            format!(
+                "sources:\n{}{}{}",
+                entry("a", first),
+                entry("b", user),
+                entry("c", user)
+            )
+        };
+
+        let (served, broken) = isolated(&isolating(&yaml(user)));
+        assert_eq!(served, ["a"]);
+        assert_eq!(broken.len(), 2);
+        assert!(
+            broken[0]
+                .1
+                .starts_with("sources.b.ssh.local_port repeats the port of source a (from ")
+        );
+
+        let (served, broken) = isolated(&isolating(&yaml("")));
+        assert_eq!(served, ["b"], "a holds no port, as it does not serve");
+        assert!(broken[1].1.contains("repeats the port of source b"), "{broken:?}");
+
+        let shared = "ssh:\n  host: b\n  user: u\n  password: s\n  local_port: 4000\nsources:\n  a: {}\n  b: {}\n";
+        assert_eq!(isolated(&isolating(shared)).0, ["a"], "also when the root sets it");
     }
 
     #[test]

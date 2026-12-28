@@ -163,7 +163,7 @@ mod tests {
             .iter()
             .map(|&(name, act)| contribution(Gate(name, act, Arc::clone(&seen))))
             .collect();
-        let observers = Observers::new(Metrics::new([]), &contributions);
+        let observers = Observers::new(Metrics::default(), &contributions);
         let caller = axum::http::Extensions::new();
 
         let passed = observers.before(&Call::new("default", "read", &caller)).await;
@@ -196,7 +196,7 @@ mod tests {
     fn extensions_observe_in_plug_in_order_past_a_panicking_one() {
         let seen = Seen::default();
         let observers = Observers::new(
-            Metrics::new([]),
+            Metrics::default(),
             &[
                 contribution(Observing(Some("first"), Arc::clone(&seen))),
                 contribution(Silent),

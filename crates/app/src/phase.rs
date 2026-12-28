@@ -82,8 +82,8 @@ impl Status {
         self.conditions.reload_pending
     }
 
-    /// Whether the last read of the storage or [`Catalog`](crate::Catalog) failed, a source of
-    /// the catalog is broken, or an extension section is half applied.
+    /// Whether the last read of the storage or [`Catalog`](crate::Catalog) failed, a source
+    /// is broken, or an extension section is half applied.
     #[must_use]
     pub const fn degraded(self) -> bool {
         self.conditions.degraded

@@ -131,7 +131,7 @@ mod tests {
     }
 
     fn extension() -> ErrorKind {
-        ErrorKind::Extension {
+        ErrorKind::Refused {
             class: "extension",
             problems: vec!["auth: needs the http transport".to_owned()],
             warnings: Vec::new(),
@@ -139,10 +139,7 @@ mod tests {
     }
 
     fn ssh() -> ErrorKind {
-        ErrorKind::from(SourceError::Ssh {
-            id: None,
-            error: Box::new(SshError::MissingCredentials),
-        })
+        ErrorKind::from(SourceError::Ssh(Box::new(SshError::MissingCredentials)))
     }
 
     fn privacy() -> ErrorKind {

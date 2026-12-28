@@ -26,7 +26,7 @@ An unset plain reference produces a warning on stderr, for example:
 WARN dbmcp_app::app: /srv/dbmcp/dbmcp.yaml:5:13: database.password: the "DB_PASSWORD" variable is not set; defaulting to a blank string
 ```
 
-The resulting empty string is a real value for string settings; at integer, boolean, and list settings it means unset. For required values, prefer `${VAR:?}` (or `${VAR:?message}`) so a missing variable stops startup instead.
+The resulting empty string is a real value for string settings; at integer, boolean, and list settings it means unset. For required values, prefer `${VAR:?}` (or `${VAR:?message}`) so a missing variable stops startup instead (inside a `sources:` entry, only that source).
 
 ## Secrets
 
