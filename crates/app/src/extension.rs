@@ -8,6 +8,7 @@ use dbmcp_mcp::{CallGuard, CallObserver};
 use dbmcp_types::Config;
 use tokio::sync::watch;
 
+use crate::announcer::Announcer;
 use crate::check::Drafts;
 use crate::contributions::Contributor;
 use crate::hub::Hub;
@@ -38,6 +39,8 @@ pub struct ExtensionInit<T> {
     pub status: watch::Receiver<Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
+    /// Announces a changed [`guard`](Extension::guard).
+    pub announcer: Announcer,
 }
 
 /// How an extension takes its changed sections; see [`Extension::reconfigure`].
@@ -137,6 +140,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Read once, after `init`. Once any extension returns a guard, a call runs
     /// only if at least one allows it and none denies it. `None` from all leaves
     /// calls unguarded; see [`App::require_guard`](crate::App::require_guard).
+    /// Announce a changed guard through [`ExtensionInit::announcer`].
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
         None
     }
@@ -213,6 +217,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         reloads: watch::Receiver<Option<ReloadOutcome>>,
         status: watch::Receiver<Status>,
         drafts: Drafts,
+        announcer: Announcer,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<Contributor, String>>;
 
@@ -258,6 +263,7 @@ impl<T: Extension> Plugged for Plug<T> {
         reloads: watch::Receiver<Option<ReloadOutcome>>,
         status: watch::Receiver<Status>,
         drafts: Drafts,
+        announcer: Announcer,
         hub: &'a mut Hub,
     ) -> BoxFuture<'a, Result<Contributor, String>> {
         let config = self.config.take().expect("check runs before init");
@@ -269,6 +275,7 @@ impl<T: Extension> Plugged for Plug<T> {
             reloads,
             status,
             drafts,
+            announcer,
         };
         hub.enter(std::any::type_name::<T>());
         Box::pin(async move {

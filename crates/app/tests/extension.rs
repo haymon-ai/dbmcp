@@ -7,7 +7,7 @@
 //! that build. The child runs every test in this file: keep it to one.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -18,11 +18,11 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use dbmcp_app::{
-    App, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Config, Configuration, Decision,
-    Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Statement, Storage, Transport,
-    Verdict, probe_source,
+    Announcer, App, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Config, Configuration,
+    Decision, Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Statement, Storage,
+    Transport, Verdict, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -180,14 +180,35 @@ impl Configuration for AccessConfig {}
 struct Access(Option<Arc<Grants>>);
 
 #[derive(Debug)]
-struct Grants(BTreeMap<String, Vec<String>>);
+struct Grants {
+    users: RwLock<BTreeMap<String, Vec<String>>>,
+    announcer: Announcer,
+}
 
 impl Extension for Access {
     type Config = AccessConfig;
 
     async fn init(&mut self, init: ExtensionInit<AccessConfig>, _: &mut Hub) -> Result<(), String> {
-        self.0 = init.config.access.map(|grants| Arc::new(Grants(grants)));
+        self.0 = init.config.access.map(|users| {
+            Arc::new(Grants {
+                users: RwLock::new(users),
+                announcer: init.announcer,
+            })
+        });
         Ok(())
+    }
+
+    fn route(&self, router: axum::Router) -> axum::Router {
+        let Some(grants) = self.0.clone() else {
+            return router;
+        };
+        let grant = move |users: String| async move {
+            let users = serde_json::from_str(&users).expect("the test sends grants");
+            *grants.users.write().expect("grants lock") = users;
+            grants.announcer.tools_changed();
+            StatusCode::NO_CONTENT
+        };
+        router.route("/grants", put(grant))
     }
 
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
@@ -198,10 +219,11 @@ impl Extension for Access {
 impl CallGuard for Grants {
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
         Box::pin(async move {
+            let users = self.users.read().expect("grants lock");
             let entry = call
                 .caller
                 .get::<Identity>()
-                .and_then(|identity| self.0.get_key_value(&identity.0));
+                .and_then(|identity| users.get_key_value(&identity.0));
             let denied = Verdict::deny(Refusal::new("no grant for this source")).because("grant:none");
             let Some((user, sources)) = entry else {
                 return denied;
@@ -467,12 +489,48 @@ impl Server {
         Some((status, body.to_owned()))
     }
 
+    /// Opens a `subscriptions/listen` stream as the user the token names now.
+    fn subscribe(&self) -> Listening {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "subscriptions/listen",
+            "params": {
+                "notifications": { "toolsListChanged": true },
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo": { "name": "downstream", "version": "0" },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        });
+        let line = "POST /mcp HTTP/1.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: subscriptions/listen";
+        let stream = self.begin_with(line, Some("jane-token"), &body.to_string());
+        let mut listening = Listening(BufReader::new(stream.expect("the request is sent")));
+        assert!(
+            listening.hears("notifications/subscriptions/acknowledged", TIMEOUT),
+            "the stream is acknowledged"
+        );
+        listening
+    }
+
+    /// Replaces who may call what, then announces it.
+    fn grant(&self, users: &Value) {
+        let (status, body) = self.send("PUT /grants", Some("jane-token"), &users.to_string());
+        assert_eq!(status, 204, "{body}");
+    }
+
     /// Sends a request without reading its answer.
     fn begin(&self, line: &str, token: Option<&str>, body: &str) -> Option<TcpStream> {
+        self.begin_with(&format!("{line} HTTP/1.1"), token, body)
+    }
+
+    /// As [`Self::begin`], `head` holding the request line and more headers.
+    fn begin_with(&self, head: &str, token: Option<&str>, body: &str) -> Option<TcpStream> {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
         let bearer = token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n"));
         let request = format!(
-            "{line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{bearer}\
+            "{head}\r\nHost: localhost\r\nConnection: close\r\n{bearer}\
              Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
              Content-Length: {}\r\n\r\n{body}",
             body.len()
@@ -543,6 +601,33 @@ impl Server {
     }
 }
 
+struct Listening(BufReader<TcpStream>);
+
+impl Listening {
+    const CHANGED: &str = "notifications/tools/list_changed";
+
+    /// Whether a `method` message comes within `limit`.
+    fn hears(&mut self, method: &str, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut line = String::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            self.0.get_ref().set_read_timeout(Some(left)).expect("set the timeout");
+            match self.0.read_line(&mut line) {
+                Ok(0) => panic!("the stream ended"),
+                Ok(_) if line.contains(method) => return true,
+                Ok(_) => line.clear(),
+                // Unix reports a timeout as `WouldBlock`, Windows as `TimedOut`.
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return false,
+                Err(error) => panic!("the stream broke: {error}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     if std::env::var_os(CHILD).is_some() {
@@ -608,6 +693,8 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(console["serving"], json!(["sales", "hr", "crm"]));
     server.assert_reads("hr_read");
 
+    let mut jane = server.subscribe();
+
     // An edited section goes live too: its extension takes it.
     let edit = "auth:\n  user: joan\nsources:\n  sales: {}\n  hr: {}\n";
     server.edit(edit, "applied []");
@@ -626,6 +713,18 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
             "joan hr read ok granted access.joan [SELECT 1 AS one]"
         ])
     );
+
+    // Changed grants notify only the clients whose tools change, without a reload.
+    let mut joan = server.subscribe();
+    server.grant(&json!({ "jane": ["sales"], "joan": ["hr"] }));
+    assert!(jane.hears(Listening::CHANGED, TIMEOUT), "jane lost a source");
+    assert!(
+        !joan.hears(Listening::CHANGED, Duration::from_millis(500)),
+        "joan's tools stayed the same"
+    );
+    server.grant(&json!({ "jane": ["sales"], "joan": ["sales", "hr"] }));
+    assert!(joan.hears(Listening::CHANGED, TIMEOUT), "joan gained a source");
+    drop((jane, joan));
 
     // A stop waits for the trail, which names the call it cut off too.
     #[cfg(unix)]

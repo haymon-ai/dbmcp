@@ -3,6 +3,7 @@
 //! A build with its own arguments extends [`command`] and calls [`App::run_with`].
 //! The types an [`Extension`] or [`Storage`] names are re-exported here.
 
+mod announcer;
 mod answer;
 mod app;
 mod check;
@@ -24,6 +25,7 @@ mod sources;
 mod stdio;
 mod storage;
 
+pub use announcer::Announcer;
 pub use app::App;
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};

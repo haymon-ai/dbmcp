@@ -46,6 +46,8 @@ pub(crate) struct Start {
     pub(crate) drafts: Drafts,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
+    /// Closed once no extension holds an [`Announcer`](crate::Announcer).
+    pub(crate) tool_changes: watch::Receiver<()>,
     pub(crate) log_level: LogLevel,
     /// The ones the extensions run on: the start's, until an extension takes its own live.
     pub(crate) sections: Sections,
@@ -886,6 +888,7 @@ mod tests {
                 watched: Watched::new(&loaded.files),
                 live: watch::Sender::new(Arc::new(loaded.config)),
                 reloads: watch::Sender::new(None),
+                tool_changes: watch::Sender::new(()).subscribe(),
                 log_level: loaded.log_level,
                 sections,
                 extensions,
