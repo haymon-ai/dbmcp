@@ -40,6 +40,19 @@ fn var_reads_process_env_then_the_last_env_file() {
 }
 
 #[test]
+fn variables_hold_the_value_var_returns() {
+    let process = process(&[("P", "process"), ("E", "")]);
+    let mut layers = Layers::new(&process);
+    push(&mut layers, "a.env", "P=a\nE=a\nA=a\nB=a\n");
+    push(&mut layers, "b.env", "B=b\nC=\n");
+    let variables = layers.variables();
+    assert_eq!(variables.len(), 5, "{:?}", variables.keys());
+    for (name, value) in &variables {
+        assert_eq!(layers.var(name).as_ref(), Some(value), "{name}");
+    }
+}
+
+#[test]
 fn later_env_files_see_earlier_ones_after_process_env() {
     let process = process(&[("P", "process")]);
     let mut layers = Layers::new(&process);

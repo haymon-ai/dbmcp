@@ -4,10 +4,13 @@
 //! setting's type happens afterwards, in `settings::check`.
 
 use dbmcp_env::Lookup;
+use serde_saphyr::Location;
 
 use crate::node::{Node, SpannedNode};
 
 /// Messages from one interpolation pass, each `line:column: path: text`.
+///
+/// A value no file holds has no `line:column: `.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     /// Unset variables read without a default.
@@ -34,17 +37,20 @@ fn walk(
     errors: &mut Vec<(String, String)>,
     warnings: &mut Vec<String>,
 ) {
-    let at = format!("{}:{}", node.referenced.line(), node.referenced.column());
+    let at = match node.referenced {
+        Location::UNKNOWN => String::new(),
+        location => format!("{}:{}: ", location.line(), location.column()),
+    };
     match &mut node.value {
         Node::Str(text) => {
             let mut unset = Vec::new();
             match dbmcp_env::substitute(text, lookup, &mut unset) {
                 Ok(value) => *text = value,
-                Err(error) => errors.push((path.to_owned(), format!("{at}: {path}: {error}"))),
+                Err(error) => errors.push((path.to_owned(), format!("{at}{path}: {error}"))),
             }
             warnings.extend(
                 unset.into_iter().map(|name| {
-                    format!("{at}: {path}: the \"{name}\" variable is not set; defaulting to a blank string")
+                    format!("{at}{path}: the \"{name}\" variable is not set; defaulting to a blank string")
                 }),
             );
         }

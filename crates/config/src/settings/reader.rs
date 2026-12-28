@@ -22,8 +22,9 @@ use super::{layers, pick};
 use crate::choices;
 use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
+use crate::node::SpannedNode;
 use crate::options::LoadOptions;
-use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, Raw, SETTINGS, Setting, TRANSPORT, Value};
+use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, PRIVACY_MODEL, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::schema::Compiled;
 use crate::source::Source;
 
@@ -135,6 +136,8 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
 pub(crate) struct Read {
     pub(crate) settings: Settings,
     pub(crate) files: Vec<PathBuf>,
+    /// Every variable of the process env and the env files.
+    pub(crate) variables: HashMap<String, String>,
     /// The caller sections merged over every config file.
     pub(crate) sections: serde_json::Map<String, serde_json::Value>,
 }
@@ -195,8 +198,39 @@ pub(crate) fn read(
             .chain(files.paths().take(read))
             .map(Path::to_path_buf)
             .collect(),
+        variables: layers.variables(),
         sections: files.merged(&schema.sections),
     })
+}
+
+/// Checks the one `sources:` entry `id`, its relative paths against `dir`.
+///
+/// It inherits only `model`. Errors are `path: reason`, the path inside the entry.
+pub(crate) fn entry(
+    id: &str,
+    entry: SpannedNode,
+    dir: &Path,
+    home: Option<&Path>,
+    model: Option<Value>,
+) -> Result<Settings, Vec<String>> {
+    let files = ConfigFiles::entry(id, entry, dir.join("entry"));
+    let environment = HashMap::new();
+    let mut settings = check(&files, &Layers::new(&environment), home).map_err(|(errors, _)| {
+        let prefix = format!("sources.{id}");
+        errors
+            .into_iter()
+            .map(|InputError { path, reason, .. }| {
+                match path.strip_prefix(&prefix).and_then(|path| path.strip_prefix('.')) {
+                    Some(path) => format!("{path}: {reason}"),
+                    // The id or the entry as a whole.
+                    None => reason,
+                }
+            })
+            .collect::<Vec<_>>()
+    })?;
+    let (_, mut entry) = settings.entries.pop().expect("a valid id gives its entry");
+    entry.values.extend(model.map(|model| (PRIVACY_MODEL.path, model)));
+    Ok(entry)
 }
 
 /// Checks every source's values and returns each setting's winner.

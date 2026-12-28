@@ -2,7 +2,7 @@
 
 use crate::error::{ConfigError, Diagnostic, into_result};
 use crate::registry;
-use dbmcp_types::{Config, database};
+use dbmcp_types::{Config, Source, database};
 
 /// Validates every section and the rules spanning sections.
 ///
@@ -10,16 +10,7 @@ use dbmcp_types::{Config, database};
 pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     for (index, entry) in config.sources.iter().enumerate() {
-        let mut own = super::database(&entry.database).err().unwrap_or_default();
-        if let Some(section) = &entry.ssh {
-            if entry.database.backend == database::Backend::Sqlite {
-                own.push(
-                    Diagnostic::new(ConfigError::SshSqliteUnsupported)
-                        .involving(&[registry::SSH_HOST, registry::DB_BACKEND]),
-                );
-            }
-            own.extend(super::ssh(section).err().into_iter().flatten());
-        }
+        let mut own = source(entry);
         if let Some(port) = entry.ssh.as_ref().and_then(|ssh| ssh.local_port)
             && let Some(first) = config.sources[..index]
                 .iter()
@@ -38,6 +29,21 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     into_result(errors)
 }
 
+/// Returns the problems of one source, apart from the others.
+pub(crate) fn source(source: &Source) -> Vec<Diagnostic> {
+    let mut errors = super::database(&source.database).err().unwrap_or_default();
+    if let Some(section) = &source.ssh {
+        if source.database.backend == database::Backend::Sqlite {
+            errors.push(
+                Diagnostic::new(ConfigError::SshSqliteUnsupported)
+                    .involving(&[registry::SSH_HOST, registry::DB_BACKEND]),
+            );
+        }
+        errors.extend(super::ssh(section).err().into_iter().flatten());
+    }
+    errors
+}
+
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -47,7 +53,7 @@ mod tests {
     use crate::validate::database::tests::database_config;
     use crate::validate::http::tests::config_with_host;
     use crate::validate::ssh::tests::ssh_config;
-    use dbmcp_types::{Source, Transport, http, ssh, telemetry};
+    use dbmcp_types::{Transport, http, ssh, telemetry};
 
     fn mysql() -> database::Config {
         database::Config {

@@ -46,6 +46,19 @@ impl Node {
 
 pub(crate) type SpannedNode = Spanned<Node>;
 
+/// Wraps a value that no file holds.
+pub(crate) fn unlocated(value: Node) -> SpannedNode {
+    Spanned::new(value, Location::UNKNOWN, Location::UNKNOWN)
+}
+
+/// Returns the node at the dotted `path` below `root`.
+pub(crate) fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
+    path.split('.').try_fold(root, |node, key| match &node.value {
+        Node::Map(entries) => entries.get(key).map(|(_, value)| value),
+        _ => None,
+    })
+}
+
 /// Parses YAML `text` into a tree; an empty document yields [`Node::Null`].
 ///
 /// YAML 1.1 booleans (`yes`, `no`, `on`, `off`) stay strings, so an
@@ -59,7 +72,7 @@ pub(crate) type SpannedNode = Spanned<Node>;
 /// Returns the `serde-saphyr` error, rendered without a source snippet.
 pub(crate) fn parse(text: &str) -> Result<SpannedNode, serde_saphyr::Error> {
     if text.trim().is_empty() {
-        return Ok(Spanned::new(Node::Null, Location::UNKNOWN, Location::UNKNOWN));
+        return Ok(unlocated(Node::Null));
     }
     let options = serde_saphyr::options! {
         strict_booleans: true,

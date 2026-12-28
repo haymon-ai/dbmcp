@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::choices;
+use crate::entry::Entries;
 use crate::error::{ConfigError, Diagnostic, LoadError, LoadErrorKind, duplicates};
 use crate::options::LoadOptions;
 use crate::registry::{self, Kind, SETTINGS, Setting, Value};
@@ -43,6 +44,8 @@ pub struct Loaded {
     ///
     /// Only set under [`LoadOptions::authenticates`].
     pub unauthenticated: Option<LoadError>,
+    /// Checks one `sources:` entry on its own.
+    pub entries: Entries,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -67,6 +70,7 @@ pub(crate) fn load_inner(
     let Read {
         settings,
         files,
+        variables,
         sections,
     } = match settings::read(options, schema, &mut warnings, &mut transport) {
         Ok(read) => read,
@@ -105,6 +109,7 @@ pub(crate) fn load_inner(
                     warnings,
                     files,
                     unauthenticated,
+                    entries: Entries::new(options, &settings, variables),
                 },
                 sections,
             ))
@@ -114,12 +119,12 @@ pub(crate) fn load_inner(
 }
 
 /// Builds the configuration from each setting's checked winner and defaults.
-struct Resolver<'a> {
-    settings: &'a Settings,
+pub(crate) struct Resolver<'a> {
+    pub(crate) settings: &'a Settings,
     /// The home directory, for `~` and the `known_hosts` default.
-    home: Option<&'a Path>,
+    pub(crate) home: Option<&'a Path>,
     /// The process environment, for the install channel, `DO_NOT_TRACK` and `PGHOSTADDR`.
-    environment: &'a HashMap<String, String>,
+    pub(crate) environment: &'a HashMap<String, String>,
 }
 
 impl Resolver<'_> {
@@ -242,7 +247,7 @@ impl Resolver<'_> {
     }
 
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
-    fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
+    pub(crate) fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
         let start = diagnostics.len();
         let database = self.database();
         let operator = self

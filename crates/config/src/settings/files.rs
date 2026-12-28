@@ -8,12 +8,13 @@
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::Lookup;
+use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use serde_saphyr::{MessageFormatter, UserMessageFormatter};
+use serde_saphyr::{Location, MessageFormatter, UserMessageFormatter};
 
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
-use crate::node::{self, Node, SpannedNode};
+use crate::node::{self, Node, SpannedNode, leaf};
 use crate::registry::Raw;
 use crate::schema::{self, Compiled};
 use crate::source::Source;
@@ -73,6 +74,19 @@ impl ConfigFiles {
             files: parsed,
             structure,
         })
+    }
+
+    /// The interpolated `entry` as the only one of a config file at `path`.
+    pub(super) fn entry(id: &str, entry: SpannedNode, path: PathBuf) -> Self {
+        let mapping = |key: &str, value| {
+            let entries = IndexMap::from([(key.to_owned(), (Location::UNKNOWN, value))]);
+            node::unlocated(Node::Map(entries))
+        };
+        let tree = mapping("sources", mapping(id, entry));
+        Self {
+            structure: schema::validate(&tree, &path, &schema::CORE),
+            files: vec![(path, tree)],
+        }
     }
 
     pub(super) fn structure(&self) -> &[InputError] {
@@ -164,13 +178,6 @@ fn merge_into(map: &mut Map<String, Value>, key: &str, node: &Node) {
             map.insert(key.to_owned(), schema::to_json(node));
         }
     }
-}
-
-fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
-    path.split('.').try_fold(root, |node, key| match &node.value {
-        Node::Map(entries) => entries.get(key).map(|(_, value)| value),
-        _ => None,
-    })
 }
 
 #[cfg(test)]
