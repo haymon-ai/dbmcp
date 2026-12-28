@@ -76,7 +76,7 @@ impl ConfigFiles {
         })
     }
 
-    /// The interpolated `entry` as the only one of a config file at `path`.
+    /// Relative paths in the interpolated `entry` resolve against the parent of `path`.
     pub(super) fn entry(id: &str, entry: SpannedNode, path: PathBuf) -> Self {
         let mapping = |key: &str, value| {
             let entries = IndexMap::from([(key.to_owned(), (Location::UNKNOWN, value))]);

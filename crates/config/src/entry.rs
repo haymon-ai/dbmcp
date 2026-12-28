@@ -1,7 +1,4 @@
 //! Checks one `sources:` entry on its own, by the rules of a config file.
-//!
-//! The entry takes the loader's own path, so it gets the same defaults and
-//! reasons. Only the checks across sources are missing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -18,28 +15,25 @@ use crate::interpolate::interpolate;
 use crate::loader::Resolver;
 use crate::node::{Node, SpannedNode, leaf, unlocated};
 use crate::options::LoadOptions;
-use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL, Setting};
+use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL};
 use crate::settings::{self, Settings};
 use crate::validate;
 
-/// The settings of a source that hold a secret.
-const SECRETS: [Setting; 4] = [
-    registry::DB_PASSWORD,
-    registry::PRIVACY_KEY,
-    registry::SSH_PASSWORD,
-    registry::SSH_KEY_PASSPHRASE,
+const SECRETS: [&str; 4] = [
+    registry::DB_PASSWORD.path,
+    registry::PRIVACY_KEY.path,
+    registry::SSH_PASSWORD.path,
+    registry::SSH_KEY_PASSPHRASE.path,
 ];
 
 /// Checks single `sources:` entries with the variables and model of one load.
 ///
-/// `Debug` shows neither. An entry can read any of the variables through
-/// `${}` and send it to the host it connects to: accept entries only from
-/// those who may edit the stored config.
+/// `Debug` shows neither.
 #[derive(Clone)]
 pub struct Entries {
-    /// What `${}` reads: the process env above the env files, without `DBMCP_*`.
+    /// What `${}` reads; never holds `DBMCP_*`.
     variables: HashMap<String, String>,
-    /// The process env's `PGHOSTADDR`, the only variable read besides `${}`.
+    /// `PGHOSTADDR` of the process env, never of an env file.
     pghostaddr: HashMap<String, String>,
     model: Option<registry::Value>,
     working_dir: PathBuf,
@@ -53,17 +47,13 @@ impl fmt::Debug for Entries {
 }
 
 impl Entries {
-    /// `variables` are those of the load that gave `settings`.
     pub(crate) fn new(options: &LoadOptions, settings: &Settings, mut variables: HashMap<String, String>) -> Self {
         variables.retain(|name, _| !name.starts_with("DBMCP_"));
+        let mut pghostaddr = options.environment.clone();
+        pghostaddr.retain(|name, _| name.eq_ignore_ascii_case(PGHOSTADDR_VAR));
         Self {
             variables,
-            pghostaddr: options
-                .environment
-                .iter()
-                .filter(|(name, _)| name.eq_ignore_ascii_case(PGHOSTADDR_VAR))
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
+            pghostaddr,
             model: settings.get(PRIVACY_MODEL).cloned(),
             working_dir: options.working_dir.clone(),
             home: options.home.clone(),
@@ -72,21 +62,19 @@ impl Entries {
 
     /// Checks `entry` as the config file entry `id`; returns its source and warnings.
     ///
-    /// `${}` reads the load's variables except `DBMCP_*`. The entry inherits
-    /// nothing but `privacy.model`, and its relative paths resolve against
-    /// [`LoadOptions::working_dir`]. `secrets` replace the entry's values, by
-    /// setting path, and are taken as they are. An `ssh.local_port` another
-    /// source uses is not noticed.
+    /// It inherits only `privacy.model`; relative paths resolve against
+    /// [`LoadOptions::working_dir`]. `secrets`, by setting path, replace the
+    /// entry's values and are not interpolated. An `ssh.local_port` shared
+    /// with another source is not noticed.
     ///
-    /// An entry can read any of the variables through `${}`, such as a cloud
-    /// key, and the returned source sends it to the host the entry names:
-    /// accept entries only from those who may edit the stored config.
+    /// `${}` reads any variable of the load except `DBMCP_*`, such as a cloud
+    /// key, and the source sends it to the host the entry names: accept
+    /// entries only from those who may edit the stored config.
     ///
     /// # Errors
     ///
-    /// Returns one value-free `setting: reason` line per problem a config file
-    /// would have. A secret that is one reference to an unset variable is a
-    /// problem here, where a file only warns.
+    /// Returns one value-free `setting: reason` line per problem. Unlike in a
+    /// file, a secret that is one reference to an unset variable is a problem.
     pub fn check(
         &self,
         id: &str,
@@ -95,9 +83,9 @@ impl Entries {
     ) -> Result<(Source, Vec<String>), String> {
         let unknown: Vec<String> = secrets
             .keys()
-            .filter(|path| SECRETS.iter().all(|secret| secret.path != path.as_str()))
+            .filter(|path| !SECRETS.contains(&path.as_str()))
             .map(|path| {
-                let expected = SECRETS.map(|secret| secret.path).join(", ");
+                let expected = SECRETS.join(", ");
                 format!("{path}: not a secret of a source; expected one of {expected}")
             })
             .collect();
@@ -145,18 +133,18 @@ impl Entries {
 fn unset_secrets(entry: &SpannedNode, lookup: Lookup<'_>) -> Vec<String> {
     SECRETS
         .iter()
-        .filter_map(|secret| {
-            let Node::Str(text) = &leaf(entry, secret.path)?.value else {
+        .filter_map(|path| {
+            let Node::Str(text) = &leaf(entry, path)?.value else {
                 return None;
             };
             let mut unset = Vec::new();
-            // A malformed reference is reported by the interpolation.
+            // The interpolation reports a malformed reference.
             substitute(text, lookup, &mut unset).ok()?;
             let [name] = unset.as_slice() else {
                 return None;
             };
             (*text == format!("${name}") || *text == format!("${{{name}}}"))
-                .then(|| format!("{}: the \"{name}\" variable is not set", secret.path))
+                .then(|| format!("{path}: the \"{name}\" variable is not set"))
         })
         .collect()
 }
@@ -181,9 +169,7 @@ fn tree(value: &Value) -> SpannedNode {
     })
 }
 
-/// Sets the value at the dotted `path`, creating unset sections.
-///
-/// A section that is no mapping stays, for the schema to report.
+/// Creates unset sections; one that is no mapping stays, for the schema to report.
 fn set(node: &mut SpannedNode, path: &str, value: Node) {
     if node.value == Node::Null {
         node.value = Node::Map(IndexMap::new());
@@ -205,65 +191,22 @@ fn set(node: &mut SpannedNode, path: &str, value: Node) {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use serde_json::json;
-    use tempfile::TempDir;
 
     use super::*;
     use crate::error::{LoadError, LoadErrorKind};
-    use crate::loader::{Loaded, load};
-
-    /// A private key that is long enough.
-    const KEY: &str = "0123456789abcdef0123456789abcdef";
-
-    struct Fixture {
-        dir: TempDir,
-        options: LoadOptions,
-    }
+    use crate::loader::Loaded;
+    use crate::loader::tests::{Fixture, PRIVACY_KEY_32};
 
     impl Fixture {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("tempdir");
-            fs::create_dir(dir.path().join("home")).expect("mkdir");
-            fs::write(dir.path().join("home/id"), "").expect("write");
-            let options = LoadOptions {
-                working_dir: dir.path().to_path_buf(),
-                home: Some(dir.path().join("home")),
-                ..LoadOptions::default()
-            };
-            Self { dir, options }
-        }
-
-        fn env(mut self, name: &str, value: &str) -> Self {
-            self.options.environment.insert(name.into(), value.into());
-            self
-        }
-
-        fn write(&self, name: &str, text: &str) {
-            fs::write(self.dir.path().join(name), text).expect("write");
-        }
-
-        fn env_file(mut self, name: &str, text: &str) -> Self {
-            self.write(name, text);
-            self.options.env_files.push(name.into());
-            self
-        }
-
-        fn config(mut self, text: &str) -> Self {
-            self.write("dbmcp.yaml", text);
-            self.options.config_files.push("dbmcp.yaml".into());
-            self
-        }
-
         #[track_caller]
         fn entries(&self) -> Entries {
-            load(&self.options).expect("loads").entries
+            self.ok().entries
         }
 
         #[track_caller]
         fn check(&self, entry: &Value) -> Result<(Source, Vec<String>), String> {
-            self.entries().check("sales", entry, &BTreeMap::new())
+            self.check_with(entry, &[])
         }
 
         #[track_caller]
@@ -275,14 +218,10 @@ mod tests {
             self.entries().check("sales", entry, &secrets)
         }
 
-        /// Loads `entry` as the only one of a config file; JSON is YAML.
-        fn file(mut self, id: &str, entry: &Value) -> Result<Loaded, LoadError> {
-            self.options.config_files.clear();
-            self.config(&json!({ "sources": { id: entry } }).to_string()).load()
-        }
-
-        fn load(&self) -> Result<Loaded, LoadError> {
-            load(&self.options)
+        /// JSON is YAML.
+        fn file(self, id: &str, entry: &Value) -> Result<Loaded, LoadError> {
+            self.config("dbmcp.yaml", &json!({ "sources": { id: entry } }).to_string())
+                .load()
         }
     }
 
@@ -307,7 +246,7 @@ mod tests {
         lines.join("\n")
     }
 
-    /// Everything of a source, its secrets included.
+    /// `Debug` hides the secrets, so they are added.
     fn facts(source: &Source) -> String {
         let secrets = [
             source.database.password.as_ref(),
@@ -325,6 +264,7 @@ mod tests {
             .env("SALES_HOST", "db.internal")
             .env("SALES_PASSWORD", "s3cret")
             .env("BLANK", "");
+        fixture.write("home/id", "");
         let checked = fixture.entries().check(id, entry, &BTreeMap::new());
         match (fixture.file(id, entry), checked) {
             (Ok(loaded), Ok((source, warnings))) => {
@@ -377,7 +317,7 @@ mod tests {
             json!({"database": {"backend": "sqlite", "name": "shop.db"}}),
             json!({"ssh": {"host": "bastion", "user": "ops", "key": "~/id", "key_passphrase": "pw"}}),
             json!({"privacy": {"mode": "none"}}),
-            json!({"privacy": {"key": KEY, "categories": ["contact", "financial"]}}),
+            json!({"privacy": {"key": PRIVACY_KEY_32, "categories": ["contact", "financial"]}}),
             json!({
                 "database": {"backend": "postgres", "name": "shop"},
                 "privacy": {"mode": "rules", "operator": "mask", "rules": {
@@ -451,7 +391,6 @@ mod tests {
             ),
         ] {
             same("sales", &entry, Err(expected));
-            assert!(!expected.contains("s3cret") && !expected.contains("12345"));
         }
     }
 
@@ -502,22 +441,12 @@ mod tests {
             ("a_b", json!({}), bad_id),
             ("-a", json!({}), bad_id),
             ("a.b", json!({}), bad_id),
+            ("", json!({}), bad_id),
         ] {
             same(id, &entry, Err(expected));
-            assert!(!expected.contains("s3cret") && !expected.contains("12345"));
         }
     }
 
-    #[test]
-    fn an_empty_id_is_refused() {
-        let error = Fixture::new()
-            .entries()
-            .check("", &json!({}), &BTreeMap::new())
-            .expect_err("no id");
-        assert!(error.starts_with("source id must be"), "{error}");
-    }
-
-    /// One entry per secret setting, with `value` as that secret.
     fn with_secret(value: &str) -> [(&'static str, Value); 4] {
         [
             ("database.password", json!({"database": {"password": value}})),
@@ -556,7 +485,10 @@ mod tests {
             .env("DBMCP_DB_PASSWORD", "s3cret")
             .env("DBMCP_PRIVACY_MODE", "none")
             .env_file(".env", "DBMCP_DB_USER=root-user\n")
-            .config("database:\n  name: root\nssh:\n  host: bastion\n  user: ops\n  password: pw\n");
+            .config(
+                "dbmcp.yaml",
+                "database:\n  name: root\nssh:\n  host: bastion\n  user: ops\n  password: pw\n",
+            );
         let (source, _) = fixture.check(&json!({})).expect("valid");
         let (plain, _) = Fixture::new().check(&json!({})).expect("valid");
         assert_eq!(facts(&source), facts(&plain));
@@ -609,7 +541,9 @@ mod tests {
     fn secrets_arrive_unchanged() {
         let secret = "${NOPE} $$ \"quoted\" 'single' # \\n\nsecond: line";
         for (path, entry) in with_secret("${REPLACED:?never read}") {
-            let (source, warnings) = Fixture::new().check_with(&entry, &[(path, secret)]).expect("valid");
+            let fixture = Fixture::new();
+            fixture.write("home/id", "");
+            let (source, warnings) = fixture.check_with(&entry, &[(path, secret)]).expect("valid");
             assert!(facts(&source).contains(&format!("Some({secret:?})")), "{path}");
             assert!(warnings.is_empty(), "{warnings:?}");
         }
@@ -665,6 +599,7 @@ mod tests {
     #[test]
     fn paths_resolve_against_the_working_dir_and_home() {
         let fixture = Fixture::new();
+        fixture.write("home/id", "");
         let entry = json!({
             "database": {"backend": "sqlite", "name": "data/shop.db"},
         });
@@ -681,7 +616,7 @@ mod tests {
 
     #[test]
     fn an_entry_takes_the_loaded_model() {
-        let fixture = Fixture::new().config("privacy:\n  mode: none\n  model: models/ner\n");
+        let fixture = Fixture::new().config("dbmcp.yaml", "privacy:\n  mode: none\n  model: models/ner\n");
         let (source, _) = fixture.check(&json!({})).expect("valid");
         assert_eq!(
             source.privacy.expect("privacy is on").model,

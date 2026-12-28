@@ -29,7 +29,7 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     into_result(errors)
 }
 
-/// Returns the problems of one source, apart from the others.
+/// Leaves out the rules spanning sources.
 pub(crate) fn source(source: &Source) -> Vec<Diagnostic> {
     let mut errors = super::database(&source.database).err().unwrap_or_default();
     if let Some(section) = &source.ssh {

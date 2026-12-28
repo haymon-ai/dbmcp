@@ -556,7 +556,7 @@ pub(crate) fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::assert_matches;
     use std::fs;
 
@@ -573,13 +573,13 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        dir: TempDir,
-        options: LoadOptions,
+    pub(crate) struct Fixture {
+        pub(crate) dir: TempDir,
+        pub(crate) options: LoadOptions,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             // A home inside the tempdir is absolute on every platform.
             let options = LoadOptions {
@@ -590,36 +590,36 @@ mod tests {
             Self { dir, options }
         }
 
-        fn write(&self, name: &str, text: &str) -> PathBuf {
+        pub(crate) fn write(&self, name: &str, text: &str) -> PathBuf {
             let path = self.dir.path().join(name);
             fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
             fs::write(&path, text).expect("write");
             path
         }
 
-        fn env(mut self, name: &str, value: &str) -> Self {
+        pub(crate) fn env(mut self, name: &str, value: &str) -> Self {
             self.options.environment.insert(name.into(), value.into());
             self
         }
 
-        fn config(mut self, name: &str, text: &str) -> Self {
+        pub(crate) fn config(mut self, name: &str, text: &str) -> Self {
             self.write(name, text);
             self.options.config_files.push(name.into());
             self
         }
 
-        fn env_file(mut self, name: &str, text: &str) -> Self {
+        pub(crate) fn env_file(mut self, name: &str, text: &str) -> Self {
             self.write(name, text);
             self.options.env_files.push(name.into());
             self
         }
 
-        fn load(&self) -> Result<Loaded, LoadError> {
+        pub(crate) fn load(&self) -> Result<Loaded, LoadError> {
             load(&self.options)
         }
 
         #[track_caller]
-        fn ok(&self) -> Loaded {
+        pub(crate) fn ok(&self) -> Loaded {
             self.load().unwrap_or_else(|e| panic!("load failed: {e}"))
         }
 
@@ -1807,7 +1807,7 @@ mod tests {
         assert!(loaded.config.http.is_none());
     }
 
-    const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
+    pub(crate) const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
 
     fn privacy_fixture(operator: &str) -> Fixture {
         Fixture::new()

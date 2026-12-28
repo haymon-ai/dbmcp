@@ -136,7 +136,7 @@ fn env_values<'a>(layers: &'a Layers<'_>, env: &'static str) -> impl Iterator<It
 pub(crate) struct Read {
     pub(crate) settings: Settings,
     pub(crate) files: Vec<PathBuf>,
-    /// Every variable of the process env and the env files.
+    /// The process env above the env files.
     pub(crate) variables: HashMap<String, String>,
     /// The caller sections merged over every config file.
     pub(crate) sections: serde_json::Map<String, serde_json::Value>,
@@ -203,9 +203,9 @@ pub(crate) fn read(
     })
 }
 
-/// Checks the one `sources:` entry `id`, its relative paths against `dir`.
+/// Checks one `sources:` entry, which inherits only `model`.
 ///
-/// It inherits only `model`. Errors are `path: reason`, the path inside the entry.
+/// Errors are `path: reason`, the path inside the entry.
 pub(crate) fn entry(
     id: &str,
     entry: SpannedNode,
@@ -214,17 +214,14 @@ pub(crate) fn entry(
     model: Option<Value>,
 ) -> Result<Settings, Vec<String>> {
     let files = ConfigFiles::entry(id, entry, dir.join("entry"));
-    let environment = HashMap::new();
-    let mut settings = check(&files, &Layers::new(&environment), home).map_err(|(errors, _)| {
-        let prefix = format!("sources.{id}");
+    let mut settings = check(&files, &Layers::new(&HashMap::new()), home).map_err(|(errors, _)| {
+        let prefix = format!("sources.{id}.");
         errors
             .into_iter()
-            .map(|InputError { path, reason, .. }| {
-                match path.strip_prefix(&prefix).and_then(|path| path.strip_prefix('.')) {
-                    Some(path) => format!("{path}: {reason}"),
-                    // The id or the entry as a whole.
-                    None => reason,
-                }
+            .map(|InputError { path, reason, .. }| match path.strip_prefix(&prefix) {
+                Some(path) => format!("{path}: {reason}"),
+                // The id or the entry as a whole.
+                None => reason,
             })
             .collect::<Vec<_>>()
     })?;

@@ -10,7 +10,7 @@ use crate::node::{Node, SpannedNode};
 
 /// Messages from one interpolation pass, each `line:column: path: text`.
 ///
-/// A value no file holds has no `line:column: `.
+/// The location is left out when no file holds the value.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     /// Unset variables read without a default.

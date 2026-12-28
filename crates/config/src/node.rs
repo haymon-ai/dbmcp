@@ -51,7 +51,6 @@ pub(crate) fn unlocated(value: Node) -> SpannedNode {
     Spanned::new(value, Location::UNKNOWN, Location::UNKNOWN)
 }
 
-/// Returns the node at the dotted `path` below `root`.
 pub(crate) fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedNode> {
     path.split('.').try_fold(root, |node, key| match &node.value {
         Node::Map(entries) => entries.get(key).map(|(_, value)| value),
