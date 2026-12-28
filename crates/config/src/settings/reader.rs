@@ -324,7 +324,7 @@ fn check(
         settings.entries.push((id.to_owned(), entry));
     }
     errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
-    if isolates && ids_valid && errors.iter().all(|error| entry_of(&error.path).is_some()) {
+    if isolates && ids_valid && !files.ambiguous() && errors.iter().all(|error| entry_of(&error.path).is_some()) {
         settings.broken.clone_from(files.broken());
         for error in errors.drain(..) {
             let id = entry_of(&error.path).expect("checked above");

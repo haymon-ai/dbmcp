@@ -35,9 +35,11 @@ A source that cannot serve does not hold back the rest of the edit:
 | makes one `sources:` entry invalid | That source stops. The others and the edit's other changes apply. |
 | makes every `sources:` entry invalid | The server keeps running and serves no source. A restart with this file fails. |
 | gives two sources the same `ssh.local_port` | Only the later one in the file stops. |
-| leads to an SSH tunnel that cannot be set up (its key cannot be read, another program holds its `ssh.local_port`) | Only that source's calls fail; each call tries again. |
+| leads to an SSH tunnel that cannot be set up (its key does not parse, its `ssh.local_port` is in use) | Only that source's calls fail; each call tries again. |
 
-A stopped source lists no tools, and a client that calls one learns only that the source is not available; the log names each broken source and why. The next valid edit brings it back.
+A stopped source lists no tools, and a client that calls one learns only that the source is not available; the log names each broken source and why. The next valid edit brings it back. A missing `ssh.key` or `database.ssl_*` file makes the entry invalid too: once the file is there, edit a watched file or restart.
+
+A changed SSH tunnel on the same `ssh.local_port` can bind it only once the calls running on the old one have finished; until then, new calls to that source fail. Leave `ssh.local_port` unset to avoid this.
 
 Run [`dbmcp --check`](/configuration/errors#check-without-starting) before you save: it fails on any invalid entry. Check a copy of the file with the same environment, then rename it over the original.
 

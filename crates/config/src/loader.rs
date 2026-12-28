@@ -267,7 +267,7 @@ impl Resolver<'_> {
                 options.authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
             })
             .next();
-        let isolates = options.isolates && validated.iter().all(|diagnostic| self.isolated(diagnostic));
+        let isolates = options.isolates && validated.iter().all(|diagnostic| self.isolated(diagnostic, &validated));
         if !isolates && !validated.is_empty() {
             return Err(validated);
         }
@@ -279,10 +279,35 @@ impl Resolver<'_> {
         })
     }
 
-    /// Whether the problem is an entry's own, not a value it takes from the root.
-    fn isolated(&self, diagnostic: &Diagnostic) -> bool {
+    /// Whether the problem, one of `all`, is an entry's own, not a value it takes from the root.
+    fn isolated(&self, diagnostic: &Diagnostic, all: &[Diagnostic]) -> bool {
         if diagnostic.entry.is_none() {
             return false;
+        }
+        let involved = &diagnostic.involved;
+        let taken = |settings: &Settings| {
+            involved
+                .iter()
+                .all(|(setting, source)| settings.source(*setting) == source.as_ref())
+        };
+        // These depend on the entry's database too: the root is at fault if every entry has the problem.
+        let depends = matches!(
+            diagnostic.error,
+            ConfigError::HostOverridden | ConfigError::PrivacyRuleRepeat { .. } | ConfigError::PrivacyRuleShared { .. }
+        );
+        let kind = std::mem::discriminant(&diagnostic.error);
+        let has = |id: &str| {
+            all.iter()
+                .any(|other| other.entry.as_deref() == Some(id) && std::mem::discriminant(&other.error) == kind)
+        };
+        if depends
+            && self
+                .settings
+                .entries()
+                .iter()
+                .any(|(id, settings)| taken(settings) && !has(id))
+        {
+            return true;
         }
         let mut set = (diagnostic.involved.iter())
             .filter_map(|(setting, source)| Some((setting, source.as_ref()?)))
@@ -1159,6 +1184,34 @@ pub(crate) mod tests {
             let error = isolating(&yaml).err();
             assert!(error.contains(reason), "{yaml}: {error}");
         }
+    }
+
+    #[test]
+    fn a_dotted_root_key_is_no_entry() {
+        for sources in ["", "sources:\n  sales: {}\n  hr: {}\n"] {
+            let error = isolating(&format!("{sources}sources.hr: {{}}\n")).err();
+            assert!(error.contains("sources.hr: unknown field"), "{error}");
+        }
+    }
+
+    #[test]
+    fn root_rules_that_repeat_a_column_only_for_one_entry_fail_it_alone() {
+        let yaml = |second: &str| {
+            format!(
+                "privacy:\n  rules:\n    a: {{columns: [users.ssn], entity: US_SSN}}\n    b: {{columns: [{second}], entity: US_SSN}}\n\
+                 sources:\n  crm: {{database: {{name: crm}}}}\n  shop: {{database: {{name: shop}}}}\n"
+            )
+        };
+
+        let (served, broken) = isolated(&isolating(&yaml("def.shop.users.ssn")));
+        assert_eq!(served, ["crm"]);
+        assert_eq!(broken[0].0, "shop");
+
+        let error = isolating(&yaml("users.ssn")).err();
+        assert!(
+            error.contains("privacy.rules"),
+            "a repeat for every entry is the root's: {error}"
+        );
     }
 
     #[test]

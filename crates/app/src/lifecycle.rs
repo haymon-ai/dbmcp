@@ -112,14 +112,22 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
 
     let feed = start.feed.take();
     let model = start.model.take();
+    let cataloged = feed.is_some();
     let configured = Arc::clone(&config);
     let load = move || {
         let spare = privacy::Config {
             model,
             ..privacy::Config::default()
         };
-        let sources = configured.sources.iter().filter_map(|source| source.privacy.as_ref());
-        Process::new(sources.chain([&spare]))
+        let sources = || configured.sources.iter().filter_map(|source| source.privacy.as_ref());
+        Process::new(sources().chain([&spare])).or_else(|error| {
+            if cataloged {
+                return Err(error);
+            }
+            let process = Process::new(sources())?;
+            warn!("a broken source may need a restart once fixed: {error}");
+            Ok(process)
+        })
     };
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),

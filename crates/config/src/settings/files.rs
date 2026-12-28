@@ -108,6 +108,14 @@ impl ConfigFiles {
         &self.broken
     }
 
+    /// Whether a root key like `sources.hr` reads as the path of an entry.
+    pub(super) fn ambiguous(&self) -> bool {
+        self.files.iter().any(|(_, root)| match &root.value {
+            Node::Map(keys) => keys.keys().any(|key| key.starts_with("sources.")),
+            _ => false,
+        })
+    }
+
     pub(super) fn structure(&self) -> &[InputError] {
         &self.structure
     }
