@@ -32,7 +32,9 @@ const SECRETS: [Setting; 4] = [
 
 /// Checks single `sources:` entries with the variables and model of one load.
 ///
-/// `Debug` shows neither.
+/// `Debug` shows neither. An entry can read any of the variables through
+/// `${}` and send it to the host it connects to: accept entries only from
+/// those who may edit the stored config.
 #[derive(Clone)]
 pub struct Entries {
     /// What `${}` reads: the process env above the env files, without `DBMCP_*`.
@@ -75,6 +77,10 @@ impl Entries {
     /// [`LoadOptions::working_dir`]. `secrets` replace the entry's values, by
     /// setting path, and are taken as they are. An `ssh.local_port` another
     /// source uses is not noticed.
+    ///
+    /// An entry can read any of the variables through `${}`, such as a cloud
+    /// key, and the returned source sends it to the host the entry names:
+    /// accept entries only from those who may edit the stored config.
     ///
     /// # Errors
     ///
