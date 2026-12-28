@@ -217,7 +217,7 @@ impl App {
         lifecycle::run(&mut self, options).await
     }
 
-    /// Loads the storage and the config, starts tracing, then checks the extensions' sections.
+    /// Loads the storage and the config, then starts tracing.
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
@@ -238,19 +238,6 @@ impl App {
         let (loaded, sections) = loaded?;
         // Read now, so an edit made after the load is seen.
         let watched = Watched::new(&loaded.files);
-        let findings: Vec<String> = self
-            .extensions
-            .iter_mut()
-            .filter_map(|extension| extension.check(&sections).err())
-            .collect();
-        if !findings.is_empty() {
-            return Err(ErrorKind::Extension {
-                class: "invalid settings",
-                problems: findings,
-                transport: loaded.config.transport,
-                warnings: loaded.warnings,
-            });
-        }
         Ok(Initialise {
             options,
             schemas,
@@ -258,6 +245,26 @@ impl App {
             sections,
             watched,
         })
+    }
+
+    /// Checks the extensions' sections of the loaded config.
+    ///
+    /// A step of its own, so a panic in it is answered over the loaded transport.
+    pub(crate) fn check_sections(&mut self, init: Initialise) -> Result<Initialise, ErrorKind> {
+        let findings: Vec<String> = self
+            .extensions
+            .iter_mut()
+            .filter_map(|extension| extension.check(&init.sections).err())
+            .collect();
+        if !findings.is_empty() {
+            return Err(ErrorKind::Extension {
+                class: "invalid settings",
+                problems: findings,
+                transport: init.loaded.config.transport,
+                warnings: init.loaded.warnings,
+            });
+        }
+        Ok(init)
     }
 
     /// Initialises the extensions in plug-in order, then reads what they contribute.
@@ -538,6 +545,7 @@ mod tests {
 
     async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
         let init = app.load(options).await?;
+        let init = app.check_sections(init)?;
         app.initialise(init).await
     }
 

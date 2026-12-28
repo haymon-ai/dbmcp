@@ -1,5 +1,6 @@
 //! What a failed start writes to stderr and answers on stdio.
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -12,11 +13,25 @@ use crate::error::ErrorKind;
 /// How far the process got before it failed.
 #[derive(Debug)]
 pub(crate) enum Stage {
-    Loading,
-    Initialising(Transport),
+    /// Before the config loads; `http` when the load's environment selects it.
+    Loading {
+        http: bool,
+    },
+    /// The config loaded, with its transport.
+    Loaded(Transport),
     Building(Arc<Config>),
     /// A client may be connected, so nothing is written to stdout.
     Serving,
+}
+
+impl Stage {
+    /// Loading with `environment`, the load's process env: until the config
+    /// loads, only its transport variable is known.
+    pub(crate) fn loading(environment: &HashMap<String, String>) -> Self {
+        Self::Loading {
+            http: environment.get(TRANSPORT_VAR).is_some_and(|value| names_http(value)),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -30,8 +45,8 @@ pub(crate) struct Answer {
 impl Answer {
     pub(crate) fn new(kind: &ErrorKind, stage: &Stage) -> Self {
         let (waits, config) = match stage {
-            Stage::Loading => (!http_selected(kind), None),
-            Stage::Initialising(transport) => (*transport == Transport::Stdio, None),
+            Stage::Loading { http } => (!http_selected(kind, *http), None),
+            Stage::Loaded(transport) => (*transport == Transport::Stdio, None),
             Stage::Building(config) => (config.transport == Transport::Stdio, Some(&**config)),
             Stage::Serving => (false, None),
         };
@@ -71,24 +86,27 @@ fn stdin_is_terminal() -> bool {
     std::io::stdin().is_terminal()
 }
 
-/// A failed load or refused sections name the transport selected so far; for
-/// any other failure while loading only the raw process env is known.
-fn http_selected(kind: &ErrorKind) -> bool {
+const TRANSPORT_VAR: &str = "DBMCP_TRANSPORT";
+
+/// A failed load names the transport selected so far; for any other failure
+/// while loading only the load's environment is known, `http_in_env`.
+fn http_selected(kind: &ErrorKind, http_in_env: bool) -> bool {
     match kind {
         ErrorKind::Config(error) => error.transport == Some(Transport::Http),
-        ErrorKind::Extension { transport, .. } => *transport == Transport::Http,
-        _ => http_in_env(),
+        _ => http_in_env,
     }
 }
 
 fn http_in_env() -> bool {
-    std::env::var("DBMCP_TRANSPORT").is_ok_and(|value| value == Transport::Http.as_str())
+    std::env::var(TRANSPORT_VAR).is_ok_and(|value| names_http(&value))
+}
+
+fn names_http(value: &str) -> bool {
+    value == Transport::Http.as_str()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use dbmcp_config::LoadOptions;
     use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
@@ -148,19 +166,26 @@ mod tests {
 
     #[test]
     fn answers_by_phase_and_transport() {
-        use Stage::{Initialising, Loading, Serving};
+        use Stage::{Loaded, Serving};
         use Transport::{Http, Stdio};
+
+        const LOADING: Stage = Stage::Loading { http: false };
+        const LOADING_HTTP: Stage = Stage::Loading { http: true };
 
         // (case, error, stage, answers the client)
         let cases = [
-            ("load, stdio", load_error(Stdio), Loading, true),
-            ("load, http", load_error(Http), Loading, false),
-            ("sections, stdio", extension(Stdio), Loading, true),
-            ("sections, http", extension(Http), Loading, false),
-            ("extension, stdio", extension(Stdio), Initialising(Stdio), true),
-            ("extension, http", extension(Http), Initialising(Http), false),
-            ("init panic, stdio", ErrorKind::Panicked, Initialising(Stdio), true),
-            ("init panic, http", ErrorKind::Panicked, Initialising(Http), false),
+            ("load, stdio", load_error(Stdio), LOADING, true),
+            ("load, http", load_error(Http), LOADING, false),
+            ("load, http beats the env", load_error(Http), LOADING_HTTP, false),
+            ("load, stdio beats the env", load_error(Stdio), LOADING_HTTP, true),
+            ("load panic, stdio env", ErrorKind::Panicked, LOADING, true),
+            ("load panic, http env", ErrorKind::Panicked, LOADING_HTTP, false),
+            ("check panic, stdio", ErrorKind::Panicked, Loaded(Stdio), true),
+            ("check panic, http", ErrorKind::Panicked, Loaded(Http), false),
+            ("extension, stdio", extension(Stdio), Loaded(Stdio), true),
+            ("extension, http", extension(Http), Loaded(Http), false),
+            ("init panic, stdio", ErrorKind::Panicked, Loaded(Stdio), true),
+            ("init panic, http", ErrorKind::Panicked, Loaded(Http), false),
             ("ssh, stdio", ssh(), building(Stdio), true),
             ("privacy, stdio", privacy(), building(Stdio), true),
             ("ssh, http", ssh(), building(Http), false),
@@ -177,9 +202,25 @@ mod tests {
     }
 
     #[test]
+    fn loading_reads_the_transport_from_the_loads_environment() {
+        let loading = |value: &str| {
+            let environment = HashMap::from([(TRANSPORT_VAR.to_owned(), value.to_owned())]);
+            matches!(Stage::loading(&environment), Stage::Loading { http: true })
+        };
+        assert!(loading("http"));
+        assert!(!loading("stdio"));
+        assert!(!loading(""));
+        assert!(!loading("HTTP"), "a transport is matched exactly");
+        assert!(matches!(
+            Stage::loading(&HashMap::new()),
+            Stage::Loading { http: false }
+        ));
+    }
+
+    #[test]
     fn line_is_the_errors_full_text() {
         let kind = load_error(Transport::Stdio);
-        let answer = Answer::new(&kind, &Stage::Loading);
+        let answer = Answer::new(&kind, &Stage::Loading { http: false });
         assert_eq!(answer.line, kind.to_string());
     }
 }

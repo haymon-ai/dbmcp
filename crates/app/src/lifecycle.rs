@@ -249,6 +249,7 @@ enum State {
 /// stop signal, so until then a signal takes the OS default.
 enum Starting {
     Loading(Box<LoadOptions>),
+    Checking(Box<Initialise>),
     Initialising(Box<Initialise>),
     Building(Box<Start>, Contributions),
 }
@@ -344,6 +345,7 @@ impl Starting {
     const fn name(&self) -> &'static str {
         match self {
             Self::Loading(_) => "loading",
+            Self::Checking(_) => "checking",
             Self::Initialising(_) => "initialising",
             Self::Building(..) => "building",
         }
@@ -351,8 +353,8 @@ impl Starting {
 
     fn stage(&self) -> Stage {
         match self {
-            Self::Loading(_) => Stage::Loading,
-            Self::Initialising(init) => Stage::Initialising(init.transport()),
+            Self::Loading(options) => Stage::loading(&options.environment),
+            Self::Checking(init) | Self::Initialising(init) => Stage::Loaded(init.transport()),
             Self::Building(start, _) => Stage::Building(start.live.borrow().clone()),
         }
     }
@@ -361,6 +363,10 @@ impl Starting {
         let stage = self.stage();
         match self {
             Self::Loading(options) => match app.load(*options).await {
+                Ok(init) => State::Starting(Self::Checking(Box::new(init))),
+                Err(error) => State::Ended(End::failed(error, stage)),
+            },
+            Self::Checking(init) => match app.check_sections(*init) {
                 Ok(init) => State::Starting(Self::Initialising(Box::new(init))),
                 Err(error) => State::Ended(End::failed(error, stage)),
             },
@@ -996,6 +1002,27 @@ mod tests {
         }
     }
 
+    /// Sections whose check panics.
+    #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+    struct PanickingSections {
+        #[expect(dead_code, reason = "only its presence gives the check a section to take")]
+        broken: Option<bool>,
+    }
+
+    impl dbmcp_config::Configuration for PanickingSections {
+        fn validate(&self, _: &mut Vec<String>) {
+            panic!("the check broke");
+        }
+    }
+
+    /// Panics as its sections are checked.
+    #[derive(Debug)]
+    struct PanickingCheck;
+
+    impl crate::Extension for PanickingCheck {
+        type Config = PanickingSections;
+    }
+
     /// Panics where nothing but the step catches it.
     #[derive(Debug)]
     struct PanickingGuard;
@@ -1020,6 +1047,7 @@ mod tests {
             let app = crate::App::new("dbmcp", "0.0.0");
             let mut app = match step {
                 "loading" => app.storage(PanickingLoad),
+                "checking" => app.extension(PanickingCheck),
                 "initialising" => app.extension(PanickingGuard),
                 _ => app.storage(PanickingSettle),
             };
@@ -1036,11 +1064,14 @@ mod tests {
             return;
         }
         let panicked = ErrorKind::Panicked.to_string();
-        // The child's process env names no transport: only the loaded config does.
+        // The child's process env names no transport: only the load's environment does.
         for (case, answers) in [
             ("loading stdio", 1),
+            ("checking stdio", 1),
             ("initialising stdio", 1),
             ("building stdio", 1),
+            ("loading http", 0),
+            ("checking http", 0),
             ("initialising http", 0),
             ("building http", 0),
         ] {
