@@ -116,8 +116,8 @@ pub struct Call<'a> {
     pub protocol: Option<&'static str>,
     /// The call's `query` argument, exactly as the tool gets it; unchecked.
     ///
-    /// `None` for a tool without one, when it is missing or no string, and
-    /// when a guard is asked for a listing.
+    /// `None` for a tool without one, when it is missing or no string, when a
+    /// guard is asked for a listing, and for a [broken](crate::Mount::broken) source.
     ///
     /// Deciding on it is no security boundary: SQL can spell one effect in many
     /// ways, and reach a table through a view or function it does not name.
