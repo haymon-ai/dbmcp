@@ -679,7 +679,7 @@ impl<S: Features> Erased<S> {
             Some(id) => ToolManager::named(id, S::BACKEND),
         };
         Arc::new(Self {
-            tools: source.tools(tools),
+            tools: S::tools(source.mode(), tools),
             source,
         })
     }
@@ -695,7 +695,7 @@ impl<S: Features> Mounted for Erased<S> {
     }
 
     fn instructions(&self) -> String {
-        self.source.instructions()
+        S::instructions(self.source.mode())
     }
 
     fn list(&self) -> Vec<(&'static str, &Tool)> {
@@ -760,10 +760,6 @@ mod tests {
         gate: Option<Arc<tokio::sync::Notify>>,
         /// Whether `echo` panics with its text.
         panics: bool,
-        /// Whether it offers `hush` too.
-        hushes: bool,
-        /// Whether it offers `read` too.
-        reads: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
@@ -783,23 +779,25 @@ mod tests {
         }
     }
 
+    const fn mode(readonly: bool, pinned: bool, masking: bool) -> Mode {
+        Mode {
+            readonly,
+            pinned,
+            rules: false,
+            masking,
+            timeout: None,
+        }
+    }
+
     impl Fixture {
         fn new(readonly: bool, pinned: bool, masking: bool) -> Self {
             Self {
-                mode: Mode {
-                    readonly,
-                    pinned,
-                    rules: false,
-                    masking,
-                    timeout: None,
-                },
+                mode: mode(readonly, pinned, masking),
                 down: false,
                 closed: Arc::default(),
                 meet: None,
                 gate: None,
                 panics: false,
-                hushes: false,
-                reads: false,
                 dropped: Probe::default(),
             }
         }
@@ -829,25 +827,50 @@ mod tests {
         const BACKEND: &'static str = "Echo DB";
         type Error = ErrorData;
 
-        fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
-            let tools = tools.register::<Echo, Request>(self.mode);
-            let tools = if self.hushes {
-                tools.register::<Hush, Request>(self.mode)
-            } else {
-                tools
-            };
-            if self.reads {
-                tools.register::<Read, Query>(self.mode)
-            } else {
-                tools
-            }
+        fn tools(mode: Mode, tools: ToolManager<Self>) -> ToolManager<Self> {
+            tools.register::<Echo, Request>(mode)
         }
 
         fn mode(&self) -> Mode {
             self.mode
         }
 
-        fn instructions(&self) -> String {
+        fn instructions(_: Mode) -> String {
+            INSTRUCTIONS.into()
+        }
+    }
+
+    /// Read-only source offering `echo`, `hush` and `read`.
+    struct Trio;
+
+    impl Source for Trio {
+        async fn redact(&self, message: &str) -> String {
+            message.to_owned()
+        }
+
+        async fn ping(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&self) {}
+    }
+
+    impl Features for Trio {
+        const BACKEND: &'static str = "Echo DB";
+        type Error = ErrorData;
+
+        fn tools(mode: Mode, tools: ToolManager<Self>) -> ToolManager<Self> {
+            tools
+                .register::<Echo, Request>(mode)
+                .register::<Hush, Request>(mode)
+                .register::<Read, Query>(mode)
+        }
+
+        fn mode(&self) -> Mode {
+            mode(true, true, false)
+        }
+
+        fn instructions(_: Mode) -> String {
             INSTRUCTIONS.into()
         }
     }
@@ -864,7 +887,7 @@ mod tests {
 
     struct Echo;
 
-    impl ToolDefinition<Fixture> for Echo {
+    impl<S: Source> ToolDefinition<S> for Echo {
         type Output = Response;
         type Error = ErrorData;
 
@@ -895,9 +918,15 @@ mod tests {
         }
     }
 
+    impl ToolExecution<Trio, Request> for Echo {
+        async fn invoke(_: &Trio, request: Request) -> Result<Response, ErrorData> {
+            Ok(Response { echoed: request.text })
+        }
+    }
+
     struct Hush;
 
-    impl ToolDefinition<Fixture> for Hush {
+    impl ToolDefinition<Trio> for Hush {
         type Output = Response;
         type Error = ErrorData;
 
@@ -918,8 +947,8 @@ mod tests {
         }
     }
 
-    impl ToolExecution<Fixture, Request> for Hush {
-        async fn invoke(_: &Fixture, _: Request) -> Result<Response, ErrorData> {
+    impl ToolExecution<Trio, Request> for Hush {
+        async fn invoke(_: &Trio, _: Request) -> Result<Response, ErrorData> {
             Ok(Response { echoed: String::new() })
         }
     }
@@ -931,7 +960,7 @@ mod tests {
 
     struct Read;
 
-    impl ToolDefinition<Fixture> for Read {
+    impl ToolDefinition<Trio> for Read {
         type Output = Response;
         type Error = ErrorData;
 
@@ -952,8 +981,8 @@ mod tests {
         }
     }
 
-    impl ToolExecution<Fixture, Query> for Read {
-        async fn invoke(_: &Fixture, request: Query) -> Result<Response, ErrorData> {
+    impl ToolExecution<Trio, Query> for Read {
+        async fn invoke(_: &Trio, request: Query) -> Result<Response, ErrorData> {
             Ok(Response { echoed: request.query })
         }
     }
@@ -1512,13 +1541,9 @@ mod tests {
             std::mem::take(&mut *self.0.lock().expect("statements lock"))
         }
 
-        /// A server offering `echo` and `read`, hooked by `self` alone.
+        /// A server with one [`Trio`], hooked by `self` alone.
         fn server(&self) -> Server {
-            let reading = Fixture {
-                reads: true,
-                ..Fixture::default()
-            };
-            Server::new(info(), self.clone(), vec![Mount::new("default", reading)]).guard("statements", self.clone())
+            Server::new(info(), self.clone(), vec![Mount::new("default", Trio)]).guard("statements", self.clone())
         }
     }
 
@@ -1590,7 +1615,7 @@ mod tests {
         }
 
         listed(&server, request()).await;
-        assert_eq!(statements.take(), [("check", None), ("check", None)]);
+        assert_eq!(statements.take(), vec![("check", None); 3]);
     }
 
     struct Waiting(Arc<tokio::sync::Notify>);
@@ -1640,11 +1665,7 @@ mod tests {
 
     fn granting(grants: &'static [(&'static str, &'static str, &'static str)]) -> (Server, Recorder) {
         let recorder = Recorder::default();
-        let both = || Fixture {
-            hushes: true,
-            ..Fixture::default()
-        };
-        let mounts = ["sales", "crm", "broken"].map(|id| Mount::new(id, both()));
+        let mounts = ["sales", "crm", "broken"].map(|id| Mount::new(id, Trio));
         let server = Server::new(info(), recorder.clone(), mounts.into()).guard("grants", Grants(grants));
         (server, recorder)
     }
@@ -1718,11 +1739,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_single_source_keeps_its_own_instructions_while_any_tool_is_allowed() {
-        let both = Fixture {
-            hushes: true,
-            ..Fixture::default()
-        };
-        let server = Server::new(info(), (), vec![Mount::new("default", both)])
+        let server = Server::new(info(), (), vec![Mount::new("default", Trio)])
             .guard("grants", Grants(&[("jane", "default", "hush")]));
 
         assert_eq!(names_for(&server, "jane").await, ["hush"]);
