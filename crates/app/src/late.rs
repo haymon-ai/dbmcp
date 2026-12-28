@@ -364,7 +364,7 @@ mod tests {
         let listed = call(&router, "tools/list", "{}").await;
         assert_eq!(listed["tools"].as_array().map(Vec::len), Some(3), "{listed}");
         assert!(free(local_port), "a listing starts no tunnel");
-        assert!(check.observed().is_none(), "a listing connects to nothing");
+        assert!(!check.settled(), "a listing connects to nothing");
 
         // A second open would fail on the tunnel's fixed port.
         let query = "SELECT id FROM users WHERE id = 1";
@@ -373,7 +373,7 @@ mod tests {
             assert_eq!(answer["structuredContent"]["rows"][0]["id"], 1, "{answer}");
         }
         assert_eq!(free(local_port), !tunnels);
-        assert!(check.observed().is_some(), "it connected");
+        assert!(check.settled(), "it connected");
         server.shutdown().await;
     }
 }

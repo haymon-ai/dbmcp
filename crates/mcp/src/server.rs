@@ -761,7 +761,7 @@ pub trait Provider: Send + Sync + 'static {
     /// The mode the source has once open; it must never change.
     fn mode(&self) -> Mode;
 
-    /// The source, opened if it is not; callers at the same time must share one open.
+    /// The source, opened if it is not; concurrent callers must share one open.
     ///
     /// # Errors
     ///
@@ -775,7 +775,7 @@ pub trait Provider: Send + Sync + 'static {
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
 }
 
-/// A [`Provider`] could not open its source; the provider logs why, as clients never learn it.
+/// A [`Provider`] could not open its source; it logs why, as clients never learn.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("the source could not be opened")]
 pub struct Unopened;
