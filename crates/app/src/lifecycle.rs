@@ -19,7 +19,6 @@
 use std::convert::Infallible;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,13 +42,14 @@ use crate::answer::{Answer, Stage};
 use crate::app::Initialise;
 use crate::catalog::Readiness;
 use crate::contributions::Contributions;
-use crate::error::{ErrorKind, SourceError};
-use crate::follower::{Followed, Follower, View};
+use crate::error::{Cause, ErrorKind, SourceError};
+use crate::follower::{Followed, Follower};
+use crate::metrics::Metrics;
 use crate::observers::Observers;
-use crate::outcome::ReloadOutcome;
 use crate::phase::{self, Conditions, Phase, Status};
-use crate::reload::{self, Input, Refused, Reloaded, Reloader, Start, blocking};
-use crate::{App, announcer, http, sources, stdio};
+use crate::reload::{self, Input, Origin, Refused, Reloaded, Reloader, Start, blocking};
+use crate::sources::Sources;
+use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -111,55 +111,54 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     }
 
     let feed = start.feed.take();
-    let model = feed
-        .as_ref()
-        .and_then(|feed| feed.entries.model())
-        .map(Path::to_path_buf);
+    let model = start.model.take();
     let configured = Arc::clone(&config);
     let load = move || {
-        let catalog = privacy::Config {
+        let spare = privacy::Config {
             model,
             ..privacy::Config::default()
         };
         let sources = configured.sources.iter().filter_map(|source| source.privacy.as_ref());
-        Process::new(sources.chain([&catalog]))
+        Process::new(sources.chain([&spare]))
     };
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),
         Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
     };
-    let (mounts, tunnels, metrics) = match sources::build(&process, &config.sources).await {
-        Ok(built) => sources::split(built),
-        Err(error) => return Err(Failed::built(error.into(), config, telemetry)),
-    };
+    let metrics = Metrics::new([]);
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
     let watching = config.hotreload && (!start.watched.is_empty() || start.stored.exists());
-    let server = Server::new(info, Observers::new(metrics.clone(), &contributions), mounts);
+    let server = Server::new(info, Observers::new(metrics.clone(), &contributions), Vec::new());
     let mut server = contributions.guards(server);
     let tool_changes = start.tool_changes.clone();
     let announcing = contributions.guarded() && tool_changes.has_changed().is_ok();
     if watching || announcing || feed.is_some() {
         server = server.enable_tool_list_changed();
     }
-    let follower = match feed {
-        None => None,
-        Some(feed) => match Follower::start(feed, Arc::clone(&process), server.clone(), metrics.clone()).await {
-            Ok(follower) => Some(follower),
-            Err(error) => return Err(Failed::built(error, config, telemetry)),
-        },
+    let (running, mounted) = (Arc::clone(&process), server.clone());
+    let built = match feed {
+        None => {
+            let broken = std::mem::take(&mut start.broken);
+            let sources = Sources::configured(&config.sources, broken, running, mounted, metrics).await;
+            sources.map(|sources| (Origin::Config(sources), None))
+        }
+        Some(feed) => {
+            let follower = Follower::start(feed, running, mounted, metrics).await;
+            follower.map(|follower| (Origin::Catalog(follower.view()), Some(follower)))
+        }
     };
-    let view = follower.as_ref().map(Follower::view);
-    start.stored.settled(&ReloadOutcome::Applied {
-        pending_restart: Vec::new(),
-        broken: view.as_ref().map_or_default(View::broken),
-    });
+    let (origin, follower) = match built {
+        Ok(built) => built,
+        Err(error) => return Err(Failed::built(error, config, telemetry)),
+    };
     let readable = match app.readiness {
         Readiness::AnySource => None,
-        Readiness::Catalog => view.as_ref().map(|view| view.followed.clone()),
+        Readiness::Catalog => follower.as_ref().map(|follower| follower.view().followed),
     };
-    let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels).beside(view);
+    let mut reloader = Reloader::new(start, process, server.clone(), origin);
+    reloader.started();
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -199,7 +198,7 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     })
 }
 
-/// Serves `server` over `config`'s transport until `drain` is cancelled or the transport ends.
+/// Origin `server` over `config`'s transport until `drain` is cancelled or the transport ends.
 ///
 /// Sends on `listening` once a client can connect: for HTTP once the port is bound.
 async fn transport(
@@ -339,7 +338,7 @@ struct Serving {
     ticks: Option<Interval>,
     /// The extensions to close.
     contributions: Arc<Contributions>,
-    /// Holds the server, then the tunnels its pools connect through: last.
+    /// Holds the server, then the sources with the tunnels its pools connect through: last.
     reloader: Reloader,
 }
 
@@ -508,7 +507,7 @@ fn conditions(step: &Step, degraded: bool) -> Conditions {
 }
 
 impl Live {
-    /// Serves with no reload pending.
+    /// Origin with no reload pending.
     fn up(serving: Serving) -> Self {
         Self {
             serving,
@@ -675,7 +674,7 @@ impl Serving {
             }
         };
         let server = self.reloader.server().clone();
-        let reloader = &mut self.reloader;
+        let reloader = &self.reloader;
         let following = self.following.take();
         let close = async {
             let serving = async {
@@ -771,10 +770,17 @@ pub(crate) async fn watch(reloader: Reloader, stop: CancellationToken) {
         .expect("a stop ends cleanly");
 }
 
-const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
+fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
     match error {
         None => ExitReason::Stopped,
-        Some(ErrorKind::Source(SourceError::Ssh { .. })) => ExitReason::Ssh,
+        Some(ErrorKind::Source(SourceError::Ssh(_))) => ExitReason::Ssh,
+        Some(ErrorKind::Unserved { reasons, .. })
+            if reasons
+                .iter()
+                .any(|reason| matches!(reason.cause, Cause::SetUp(SourceError::Ssh(_)))) =>
+        {
+            ExitReason::Ssh
+        }
         Some(ErrorKind::Source(SourceError::Privacy(_))) => ExitReason::Privacy,
         Some(ErrorKind::Bind(_)) => ExitReason::Bind,
         Some(ErrorKind::Transport(_)) => ExitReason::Transport,
@@ -786,7 +792,8 @@ const fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
             | ErrorKind::Extension { .. }
             | ErrorKind::Storage(_)
             | ErrorKind::Catalog(_)
-            | ErrorKind::Unserved(_),
+            | ErrorKind::Source(SourceError::Closed)
+            | ErrorKind::Unserved { .. },
         ) => ExitReason::Other,
     }
 }
@@ -831,10 +838,9 @@ mod tests {
             (Err(ErrorKind::Task), ExitReason::Other),
             (Err(ErrorKind::Panicked), ExitReason::Other),
             (
-                Err(ErrorKind::from(SourceError::Ssh {
-                    id: None,
-                    error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-                })),
+                Err(ErrorKind::from(SourceError::Ssh(Box::new(
+                    dbmcp_ssh::SshError::MissingCredentials,
+                )))),
                 ExitReason::Ssh,
             ),
             (
@@ -913,6 +919,8 @@ mod tests {
             watched: Watched::new(&[]),
             stored: Stored::new(storage, Vec::new()),
             feed: None,
+            broken: Vec::new(),
+            model: None,
         }
     }
 
@@ -1374,7 +1382,10 @@ mod tests {
     #[tokio::test]
     async fn a_failing_source_is_named_only_beside_others() {
         let two = start_failure(
-            vec![sqlite("sales", None, None), sqlite("crm", None, Some(no_credentials()))],
+            vec![
+                sqlite("sales", None, Some(no_credentials())),
+                sqlite("crm", None, Some(no_credentials())),
+            ],
             None,
         )
         .await;
@@ -1383,7 +1394,7 @@ mod tests {
         assert_eq!(
             two.to_string(),
             format!(
-                "server initialisation failed: source `crm`: {}",
+                "no source can be set up:\n  - source `sales`: {0}\n  - source `crm`: {0}",
                 dbmcp_ssh::SshError::MissingCredentials
             )
         );
@@ -1410,9 +1421,8 @@ mod tests {
 
     /// One input per test: a state, the input, the next state and its phase.
     mod transitions {
-        use std::collections::BTreeMap;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        use std::sync::{Arc, Mutex, Weak};
+        use std::sync::{Arc, Mutex, OnceLock, Weak};
         use std::time::Duration;
 
         use axum::body::Body;
@@ -1424,7 +1434,7 @@ mod tests {
         use dbmcp_ssh::TunnelHandle;
         use dbmcp_types::{Source, database, ssh};
         use rmcp::model::Implementation;
-        use tokio::sync::{Notify, oneshot};
+        use tokio::sync::{Notify, OnceCell, oneshot};
         use tokio::task::JoinHandle;
         use tokio::time::Instant;
         use tokio_util::sync::CancellationToken;
@@ -1437,32 +1447,36 @@ mod tests {
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
         use crate::phase::Phase;
-        use crate::reload::{self, INTERVAL, Reloader, Retry};
+        use crate::reload::{self, INTERVAL, Origin, Reloader, Retry};
+        use crate::sources::Sources;
         use crate::storage::{BoxFuture, Storage};
         use crate::{Extension, ReloadOutcome};
 
         /// A reloader over `sources` and `storage`.
         async fn reloader(sources: Vec<Source>, storage: Option<Box<dyn Storage>>) -> Reloader {
-            observed(sources, storage, |_, metrics| metrics.clone()).await
+            observed(sources, storage, |metrics| metrics).await
         }
 
-        /// As [`reloader`], its server observed by what `observer` makes of the tunnels and the metrics.
+        /// As [`reloader`], its server observed by what `observer` makes of the metrics.
         async fn observed<O: CallObserver>(
             sources: Vec<Source>,
             storage: Option<Box<dyn Storage>>,
-            observer: impl FnOnce(&BTreeMap<String, Arc<TunnelHandle>>, &Metrics) -> O,
+            observer: impl FnOnce(Metrics) -> O,
         ) -> Reloader {
             let start = http_start(sources, storage);
             let config = start.live.borrow().clone();
             let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
-            let (mounts, tunnels, metrics) = crate::sources::split(
-                crate::sources::build(&process, &config.sources)
-                    .await
-                    .expect("sources build"),
+            let metrics = Metrics::new([]);
+            let server = Server::new(Implementation::new("test", "0"), observer(metrics.clone()), Vec::new());
+            let sources = Sources::configured(
+                &config.sources,
+                Vec::new(),
+                Arc::clone(&process),
+                server.clone(),
+                metrics,
             );
-            let observer = observer(&tunnels, &metrics);
-            let server = Server::new(Implementation::new("test", "0"), observer, mounts);
-            Reloader::new(start, process, server, metrics, tunnels)
+            let sources = sources.await.expect("sources are set up");
+            Reloader::new(start, process, server, Origin::Config(sources))
         }
 
         /// A live process over one in-memory SQLite source with `transport`, and the token that stops it.
@@ -1486,12 +1500,13 @@ mod tests {
             use crate::follower::tests::{Fake, delta, feed, sqlite as listed};
 
             let fake = Fake::new(vec![listed("1", "one")]);
-            let reloader = reloader(Vec::new(), None).await;
             let process = Arc::new(Process::new([]).expect("process builds"));
+            let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
             let feed = feed(fake.clone(), Setup::Start);
-            let follower = Follower::start(feed, process, reloader.server().clone(), Metrics::new([])).await;
+            let follower = Follower::start(feed, Arc::clone(&process), server.clone(), Metrics::new([])).await;
             let follower = follower.expect("the catalog is read");
-            let reloader = reloader.beside(Some(follower.view()));
+            let origin = Origin::Catalog(follower.view());
+            let reloader = Reloader::new(http_start(Vec::new(), None), process, server, origin);
             let stop = CancellationToken::new();
             let mut live = super::super::live(reloader, None, &stop);
             let following = super::super::Following::spawn(follower, live.serving.drain.clone());
@@ -1851,7 +1866,7 @@ mod tests {
         async fn stop_during_a_call(release: Duration) -> (Vec<&'static str>, Duration) {
             let events = Events::default();
             let (held, released) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-            let reloader = observed(vec![sqlite("default", None, None)], None, |_, _| Holding {
+            let reloader = observed(vec![sqlite("default", None, None)], None, |_| Holding {
                 held: Arc::clone(&held),
                 release: Arc::clone(&released),
                 events: Arc::clone(&events),
@@ -2003,7 +2018,7 @@ mod tests {
 
         /// Records, as the server drops, whether the tunnel still lives.
         struct Dropped {
-            tunnel: Weak<TunnelHandle>,
+            tunnel: Arc<OnceLock<Weak<OnceCell<TunnelHandle>>>>,
             alive: Arc<Mutex<Option<bool>>>,
         }
 
@@ -2013,7 +2028,13 @@ mod tests {
 
         impl Drop for Dropped {
             fn drop(&mut self) {
-                *self.alive.lock().expect("alive lock") = Some(self.tunnel.upgrade().is_some());
+                *self.alive.lock().expect("alive lock") = Some(
+                    self.tunnel
+                        .get()
+                        .expect("the source is set up")
+                        .upgrade()
+                        .is_some_and(|tunnel| tunnel.initialized()),
+                );
             }
         }
 
@@ -2034,15 +2055,15 @@ mod tests {
                 }),
             };
             let alive = Arc::new(Mutex::new(None));
-            let mut tunnel = Weak::new();
-            let reloader = observed(vec![source], None, |tunnels, _| {
-                tunnel = Arc::downgrade(&tunnels["sales"]);
-                Dropped {
-                    tunnel: Weak::clone(&tunnel),
-                    alive: Arc::clone(&alive),
-                }
+            let tunnel = Arc::new(OnceLock::new());
+            let reloader = observed(vec![source], None, |_| Dropped {
+                tunnel: Arc::clone(&tunnel),
+                alive: Arc::clone(&alive),
             })
             .await;
+            let running = reloader.sources().tunnel("sales").expect("it has a tunnel");
+            tunnel.set(Arc::downgrade(&running)).expect("set once");
+            drop(running);
             let live = super::super::live(reloader, None, &CancellationToken::new());
 
             drop(live);
@@ -2052,6 +2073,7 @@ mod tests {
                 Some(true),
                 "the tunnel outlives the server"
             );
+            let tunnel = tunnel.get().expect("set above");
             assert!(tunnel.upgrade().is_none(), "the tunnel drops too");
         }
 
@@ -2142,18 +2164,10 @@ mod tests {
         async fn a_panic_after_a_reload_swapped_drains_closes_the_old_and_new_pools_and_fails() {
             let storage = Settling::default();
             let applied = Arc::clone(&storage.applied);
-            let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
-            let config = start.live.borrow().clone();
-            let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
-            let (mounts, tunnels, metrics) = crate::sources::split(
-                crate::sources::build(&process, &config.sources)
-                    .await
-                    .expect("sources build"),
-            );
-            // Each owns the replaced source, so its pool outlives the swap.
-            let (before, after) = (mounts[0].ping(), mounts[0].ping());
-            let server = Server::new(Implementation::new("test", "0"), metrics.clone(), mounts);
-            let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
+            let reloader = reloader(vec![sqlite("default", None, None)], Some(Box::new(storage))).await;
+            let server = reloader.server().clone();
+            assert!(server.ping().await, "the pool to replace is open");
+            let closing = reloader.sources().closing();
             let mut live = super::super::live(reloader, None, &CancellationToken::new());
             let drain = live.serving.drain.clone();
             let draining = drain.clone();
@@ -2163,7 +2177,6 @@ mod tests {
             }));
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
-            assert!(before.await, "the replaced source's pool is open");
 
             let ended = tokio::time::timeout(Duration::from_secs(10), drive(&mut app, State::Live(live)))
                 .await
@@ -2176,7 +2189,7 @@ mod tests {
             assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
             assert_eq!(seen.borrow().phase(), Phase::Failed);
             assert!(drain.is_cancelled(), "the transport is told to drain");
-            assert!(!after.await, "the replaced source's pool is closed");
+            assert!(closing.is_closed() && closing.is_empty(), "the replaced source closed");
             assert!(!server.ping().await, "the new sources' pools are closed");
         }
 

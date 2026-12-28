@@ -1,5 +1,7 @@
 //! Why [`crate::App`] failed to start or serve, and why the sources failed to build.
 
+use std::fmt;
+
 use dbmcp_config::LoadError;
 
 #[derive(Debug, thiserror::Error)]
@@ -47,9 +49,40 @@ pub(crate) enum ErrorKind {
     #[error("the source catalog cannot be read: {0}")]
     Catalog(String),
 
-    /// One reason per source.
-    #[error("no source of the catalog can be set up: {}", .0.join("; "))]
-    Unserved(Vec<String>),
+    /// No source serves.
+    #[error("no source can be set up:{}", bullets(.reasons))]
+    Unserved {
+        /// The reasons of a catalog's sources are never shown to a client.
+        catalog: bool,
+        reasons: Vec<Unserved>,
+    },
+}
+
+fn bullets(reasons: &[Unserved]) -> String {
+    let bullets: Vec<String> = reasons.iter().map(|reason| format!("\n  - {reason}")).collect();
+    bullets.concat()
+}
+
+/// Why one source does not serve.
+#[derive(Debug)]
+pub(crate) struct Unserved {
+    /// `None` if the cause names it.
+    pub(crate) id: Option<Box<str>>,
+    pub(crate) cause: Cause,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Cause {
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    SetUp(SourceError),
+}
+
+impl fmt::Display for Unserved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", named(self.id.as_deref()), self.cause)
+    }
 }
 
 impl From<SourceError> for ErrorKind {
@@ -60,15 +93,14 @@ impl From<SourceError> for ErrorKind {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SourceError {
-    /// `id` is set beside other sources.
-    #[error("{}{error}", named(id.as_deref()))]
-    Ssh {
-        id: Option<Box<str>>,
-        error: Box<dbmcp_ssh::SshError>,
-    },
+    #[error("{0}")]
+    Ssh(Box<dbmcp_ssh::SshError>),
 
     #[error(transparent)]
     Privacy(dbmcp_policy::RedactorInitError),
+
+    #[error("it was closed")]
+    Closed,
 }
 
 pub(crate) fn named(id: Option<&str>) -> String {
@@ -111,11 +143,14 @@ mod tests {
             ErrorKind::Task,
             ErrorKind::Panicked,
             ErrorKind::Catalog("store unreachable".into()),
-            ErrorKind::Unserved(vec!["source `crm`: bad key".into()]),
-            ErrorKind::from(SourceError::Ssh {
-                id: Some("sales".into()),
-                error: Box::new(dbmcp_ssh::SshError::MissingCredentials),
-            }),
+            ErrorKind::Unserved {
+                catalog: false,
+                reasons: vec![Unserved {
+                    id: Some("crm".into()),
+                    cause: Cause::SetUp(SourceError::Closed),
+                }],
+            },
+            ErrorKind::from(SourceError::Ssh(Box::new(dbmcp_ssh::SshError::MissingCredentials))),
             ErrorKind::from(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(
                 "model".into(),
             ))),

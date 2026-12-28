@@ -15,8 +15,14 @@ use crate::node::{Node, SpannedNode};
 pub(crate) struct Outcome {
     /// Unset variables read without a default.
     pub(crate) warnings: Vec<String>,
-    /// Malformed templates and failed `?` / `:?` references.
-    pub(crate) errors: Vec<String>,
+    /// Malformed templates and failed `?` / `:?` references, each after its key path.
+    pub(crate) errors: Vec<(String, String)>,
+}
+
+impl Outcome {
+    pub(crate) fn messages(&self) -> Vec<String> {
+        self.errors.iter().map(|(_, message)| message.clone()).collect()
+    }
 }
 
 pub(crate) fn interpolate(root: &mut SpannedNode, lookup: Lookup<'_>) -> Outcome {
@@ -24,10 +30,7 @@ pub(crate) fn interpolate(root: &mut SpannedNode, lookup: Lookup<'_>) -> Outcome
     let mut warnings = Vec::new();
     walk(root, "", lookup, &mut errors, &mut warnings);
     errors.sort_by(|a: &(String, String), b| a.0.cmp(&b.0));
-    Outcome {
-        warnings,
-        errors: errors.into_iter().map(|(_, message)| message).collect(),
-    }
+    Outcome { warnings, errors }
 }
 
 fn walk(
@@ -121,13 +124,13 @@ mod tests {
             node::parse("ssh:\n  host: ${A:?need A}\ndatabase:\n  password: \"s3cret${\"\n").expect("valid yaml");
         let outcome = interpolate(&mut root, &env);
         assert_eq!(
-            outcome.errors,
+            outcome.messages(),
             [
                 "4:13: database.password: invalid interpolation format; escape a literal $ as $$",
                 "2:9: ssh.host: required variable A is missing a value: need A",
             ]
         );
-        assert!(!outcome.errors.concat().contains("s3cret"));
+        assert!(!outcome.messages().concat().contains("s3cret"));
     }
 
     #[test]

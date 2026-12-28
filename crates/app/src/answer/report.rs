@@ -9,7 +9,7 @@ use dbmcp_policy::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
-use crate::error::{ErrorKind, SourceError, named};
+use crate::error::{Cause, ErrorKind, SourceError, Unserved, named};
 
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;
@@ -51,15 +51,32 @@ impl Report {
             }),
             ErrorKind::Storage(reason) => Some(Self::stated("storage", reason.clone())),
             ErrorKind::Catalog(_) => Some(Self::stated("catalog", format!("it cannot be read; {SEE_LOG}"))),
-            ErrorKind::Unserved(_) => Some(Self::stated(
+            ErrorKind::Unserved { catalog: true, .. } => Some(Self::stated(
                 "catalog",
                 format!("none of its sources can be set up; {SEE_LOG}"),
             )),
-            ErrorKind::Source(SourceError::Ssh { id, error }) => Some(Self::stated(
-                "SSH tunnel",
-                format!("{}{}", named(id.as_deref()), ssh(error)),
-            )),
-            ErrorKind::Source(SourceError::Privacy(error)) => Some(Self::stated("privacy", privacy(error, config))),
+            ErrorKind::Unserved { reasons, .. } => Some(Self {
+                class: "no source can be set up".to_owned(),
+                problems: reasons
+                    .iter()
+                    .map(|Unserved { id, cause }| {
+                        let cause = match cause {
+                            Cause::Invalid(reason) => reason.clone(),
+                            Cause::SetUp(error) => source(error, config),
+                        };
+                        format!("{}{cause}", named(id.as_deref()))
+                    })
+                    .collect(),
+                warnings: Vec::new(),
+            }),
+            ErrorKind::Source(error) => {
+                let class = match error {
+                    SourceError::Ssh(_) => "SSH tunnel",
+                    SourceError::Privacy(_) => "privacy",
+                    SourceError::Closed => "source",
+                };
+                Some(Self::stated(class, source(error, config)))
+            }
             ErrorKind::Panicked => Some(Self::stated(
                 "internal error",
                 format!("a start step panicked; {SEE_LOG}"),
@@ -119,6 +136,14 @@ fn first_line(class: &str, problems: &[String]) -> String {
         first.to_owned()
     };
     format!("{head}{first}{more}")
+}
+
+fn source(error: &SourceError, config: Option<&Config>) -> String {
+    match error {
+        SourceError::Ssh(error) => ssh(error),
+        SourceError::Privacy(error) => privacy(error, config),
+        SourceError::Closed => error.to_string(),
+    }
 }
 
 /// Replaces russh's text with a fixed reason.
@@ -304,14 +329,30 @@ mod tests {
 
     #[test]
     fn a_named_source_leads_its_problem() {
-        let ssh = ErrorKind::from(SourceError::Ssh {
-            id: Some("crm".into()),
-            error: Box::new(SshError::MissingCredentials),
-        });
-        let report = Report::new(&ssh, None).expect("an init failure");
+        let unserved = |catalog| ErrorKind::Unserved {
+            catalog,
+            reasons: vec![
+                Unserved {
+                    id: None,
+                    cause: Cause::Invalid("sources.hr.database.port: bad".into()),
+                },
+                Unserved {
+                    id: Some("crm".into()),
+                    cause: Cause::SetUp(SourceError::Ssh(Box::new(SshError::MissingCredentials))),
+                },
+            ],
+        };
+        let problems = |catalog| Report::new(&unserved(catalog), None).expect("a start failure").problems;
         assert_eq!(
-            report.problems,
-            [format!("source `crm`: {}", SshError::MissingCredentials)]
+            problems(false),
+            [
+                "sources.hr.database.port: bad".to_owned(),
+                format!("source `crm`: {}", SshError::MissingCredentials)
+            ]
+        );
+        assert!(
+            !problems(true).concat().contains("crm"),
+            "a catalog's reasons stay in the log"
         );
     }
 

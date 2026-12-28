@@ -11,22 +11,21 @@ pub(crate) fn config(config: &Config) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     for (index, entry) in config.sources.iter().enumerate() {
         let mut own = source(entry);
-        if let Some(port) = entry.ssh.as_ref().and_then(|ssh| ssh.local_port)
-            && let Some(first) = config.sources[..index]
-                .iter()
-                .find(|other| other.ssh.as_ref().and_then(|ssh| ssh.local_port) == Some(port))
-        {
-            own.push(
-                Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.clone()))
-                    .involving(&[registry::SSH_LOCAL_PORT]),
-            );
-        }
+        own.extend(shared_port(&config.sources[..index], entry));
         errors.extend(own.into_iter().map(|diagnostic| diagnostic.entry(&entry.id)));
     }
     if let Some(section) = &config.http {
         errors.extend(super::http(section).err().into_iter().flatten());
     }
     into_result(errors)
+}
+
+/// Refuses a fixed `ssh.local_port` that one of the `earlier` sources has.
+pub(crate) fn shared_port(earlier: &[Source], source: &Source) -> Option<Diagnostic> {
+    let port_of = |source: &Source| source.ssh.as_ref()?.local_port;
+    let port = port_of(source)?;
+    let first = earlier.iter().find(|other| port_of(other) == Some(port))?;
+    Some(Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.clone())).involving(&[registry::SSH_LOCAL_PORT]))
 }
 
 /// Leaves out the rules spanning sources.

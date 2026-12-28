@@ -110,7 +110,7 @@ impl Entries {
         let lookup = |name: &str| self.variables.get(name).cloned();
         let mut errors = unset_secrets(&entry, &lookup);
         let outcome = interpolate(&mut entry, &lookup);
-        errors.extend(outcome.errors);
+        errors.extend(outcome.messages());
         if !errors.is_empty() {
             return Err(errors.join("\n"));
         }

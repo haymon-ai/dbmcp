@@ -139,10 +139,7 @@ mod tests {
     }
 
     fn ssh() -> ErrorKind {
-        ErrorKind::from(SourceError::Ssh {
-            id: None,
-            error: Box::new(SshError::MissingCredentials),
-        })
+        ErrorKind::from(SourceError::Ssh(Box::new(SshError::MissingCredentials)))
     }
 
     fn privacy() -> ErrorKind {

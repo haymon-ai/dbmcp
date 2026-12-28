@@ -9,12 +9,14 @@
 //! The [crate docs](crate) give the precedence.
 //!
 //! `sources:` entries are checked from config files alone, then filled from the root's winners.
+//! When isolating, an invalid entry is left out, with its reasons in [`Settings::broken`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::{EnvFile, Layers};
 use dbmcp_types::Transport;
+use indexmap::IndexMap;
 
 use super::files::ConfigFiles;
 use super::pick::FileKind;
@@ -46,6 +48,8 @@ pub(crate) struct Settings {
     sources: HashMap<&'static str, Source>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(String, Settings)>,
+    /// Why each entry left out of `entries` is invalid, by id; empty unless isolating.
+    broken: IndexMap<String, Vec<String>>,
 }
 
 impl Settings {
@@ -63,6 +67,10 @@ impl Settings {
 
     pub(crate) fn entries(&self) -> &[(String, Self)] {
         &self.entries
+    }
+
+    pub(crate) fn broken(&self) -> &IndexMap<String, Vec<String>> {
+        &self.broken
     }
 
     /// Checks each `(raw, source, eligible)` candidate of `path`; the first eligible value wins.
@@ -192,9 +200,10 @@ pub(crate) fn read(
         config_files.chain(documents),
         &|name| layers.var(name),
         schema,
+        options.isolates,
         warnings,
     )?;
-    let mut settings = check(&files, &layers, home).map_err(|(errors, partial_transport)| {
+    let mut settings = check(&files, &layers, home, options.isolates).map_err(|(errors, partial_transport)| {
         // A structure error stops reading at its file; later files are unknown.
         if files.structure().is_empty() {
             *transport = partial_transport;
@@ -256,7 +265,7 @@ pub(crate) fn entry(
     model: Option<Value>,
 ) -> Result<Settings, Vec<String>> {
     let files = ConfigFiles::entry(id, entry, dir.join("entry"));
-    let mut settings = check(&files, &Layers::new(&HashMap::new()), home).map_err(|(errors, _)| {
+    let mut settings = check(&files, &Layers::new(&HashMap::new()), home, false).map_err(|(errors, _)| {
         let prefix = format!("sources.{id}.");
         errors
             .into_iter()
@@ -280,9 +289,11 @@ fn check(
     files: &ConfigFiles,
     layers: &Layers<'_>,
     home: Option<&Path>,
+    isolates: bool,
 ) -> Result<Settings, (Vec<InputError>, Option<Transport>)> {
     let mut errors = files.structure().to_vec();
     let mut settings = Settings::default();
+    let mut ids_valid = true;
     for &Setting { path, env, kind } in SETTINGS {
         // A YAML-only setting has no env candidates.
         let candidates = env
@@ -294,6 +305,7 @@ fn check(
     }
     for (id, key) in files.entries() {
         if !valid_id(id) {
+            ids_valid = false;
             errors.push(InputError {
                 from: key,
                 path: format!("sources.{id}"),
@@ -311,11 +323,30 @@ fn check(
         }
         settings.entries.push((id.to_owned(), entry));
     }
+    errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
+    if isolates && ids_valid && errors.iter().all(|error| entry_of(&error.path).is_some()) {
+        settings.broken.clone_from(files.broken());
+        for error in errors.drain(..) {
+            let id = entry_of(&error.path).expect("checked above");
+            // An entry left uninterpolated has errors that its author did not make.
+            if !files.broken().contains_key(id) {
+                let reasons = settings.broken.entry(id.to_owned()).or_default();
+                reasons.push(error.to_string());
+            }
+        }
+        let Settings { entries, broken, .. } = &mut settings;
+        entries.retain(|(id, _)| !broken.contains_key(id));
+    }
     if errors.is_empty() {
         return Ok(settings);
     }
-    errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
     Err((errors, settings.transport()))
+}
+
+/// The valid id of the `sources:` entry that the key `path` is in.
+pub(super) fn entry_of(path: &str) -> Option<&str> {
+    let id = path.strip_prefix("sources.")?.split(['.', '[']).next()?;
+    valid_id(id).then_some(id)
 }
 
 /// Returns whether `id` matches `^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`.

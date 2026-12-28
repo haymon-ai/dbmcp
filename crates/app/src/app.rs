@@ -3,6 +3,7 @@
 use std::fmt;
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use crate::answer;
 use crate::catalog::{Catalog, Readiness, Setup};
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
-use crate::error::ErrorKind;
+use crate::error::{Cause, ErrorKind, Unserved};
 use crate::extension::{self, Checker, Extension, ExtensionInit, Plugged};
 use crate::follower::Feed;
 use crate::hub::Hub;
@@ -264,6 +265,7 @@ impl App {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
         options.catalog = self.catalog.is_some();
+        options.isolates = true;
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
@@ -300,6 +302,7 @@ impl App {
             sections,
             watched,
         } = init;
+        some_valid(&loaded)?;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Extension {
             class,
@@ -375,7 +378,10 @@ impl App {
             let problem = "this build requires a call guard, which no extension provides with this config";
             return Err(refused("extension", vec![problem.to_owned()]));
         }
+        let spare = self.catalog.is_some() || !loaded.broken.is_empty();
         let start = Start {
+            model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
+            broken: loaded.broken,
             drafts,
             live,
             reloads,
@@ -424,6 +430,22 @@ fn runtime() -> Runtime {
         .enable_all()
         .build()
         .expect("failed to build the Tokio runtime")
+}
+
+/// Refuses a config whose every `sources:` entry is invalid.
+fn some_valid(loaded: &Loaded) -> Result<(), ErrorKind> {
+    if !loaded.config.sources.is_empty() || loaded.broken.is_empty() {
+        return Ok(());
+    }
+    let problems = loaded.broken.iter().flat_map(|entry| &entry.problems);
+    let reasons = problems.map(|problem| Unserved {
+        id: None,
+        cause: Cause::Invalid(problem.clone()),
+    });
+    Err(ErrorKind::Unserved {
+        catalog: false,
+        reasons: reasons.collect(),
+    })
 }
 
 #[cfg(test)]

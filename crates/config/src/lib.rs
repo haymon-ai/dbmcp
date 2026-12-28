@@ -30,7 +30,7 @@ mod validate;
 
 pub use entry::Entries;
 pub use error::LoadError;
-pub use loader::{Loaded, load};
+pub use loader::{Broken, Loaded, load};
 pub use options::{Document, LoadOptions, home_dir};
 pub use schema::schema;
 pub use sections::{Configuration, Sections, fragment, load_with};

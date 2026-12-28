@@ -3,7 +3,7 @@
 //! A read, parse, or interpolation failure aborts the load. The first file
 //! with structure errors is the last file read: its errors are kept for
 //! `check` to report beside every value error, so one load reports every
-//! problem at once.
+//! problem at once. When isolating, errors inside a `sources:` entry stop no read.
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +17,7 @@ use crate::interpolate;
 use crate::node::{self, Node, SpannedNode, leaf};
 use crate::registry::Raw;
 use crate::schema::{self, Compiled};
+use crate::settings::reader::entry_of;
 use crate::source::Source;
 
 /// The interpolated config files in list order, plus the stopping file's structure errors.
@@ -24,6 +25,8 @@ use crate::source::Source;
 pub(super) struct ConfigFiles {
     files: Vec<(PathBuf, SpannedNode)>,
     structure: Vec<InputError>,
+    /// Why entries could not be interpolated, by id; empty unless isolating.
+    broken: IndexMap<String, Vec<String>>,
 }
 
 impl ConfigFiles {
@@ -35,10 +38,13 @@ impl ConfigFiles {
         files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
         lookup: Lookup<'_>,
         schema: &Compiled,
+        isolates: bool,
         warnings: &mut Vec<String>,
     ) -> Result<Self, LoadErrorKind> {
+        let own = |path: &str| isolates && entry_of(path).is_some();
         let mut parsed = Vec::new();
         let mut structure = Vec::new();
+        let mut broken: IndexMap<String, Vec<String>> = IndexMap::new();
         for file in files {
             let (path, text) = file?;
             let mut tree = node::parse(&text).map_err(|error| {
@@ -58,21 +64,29 @@ impl ConfigFiles {
             };
             let outcome = interpolate::interpolate(&mut tree, lookup);
             warnings.extend(in_file(&outcome.warnings));
-            if !outcome.errors.is_empty() {
+            if outcome.errors.iter().any(|(key, _)| !own(key)) {
                 return Err(LoadErrorKind::Interpolate {
-                    errors: in_file(&outcome.errors),
+                    errors: in_file(&outcome.messages()),
                     path,
                 });
             }
-            structure = schema::validate(&tree, &path, schema);
+            for (key, message) in &outcome.errors {
+                let id = entry_of(key).expect("checked above");
+                let reasons = broken.entry(id.to_owned()).or_default();
+                reasons.extend(in_file(std::slice::from_ref(message)));
+            }
+            let errors = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));
-            if !structure.is_empty() {
+            let stops = errors.iter().any(|error| !own(&error.path));
+            structure.extend(errors);
+            if stops {
                 break;
             }
         }
         Ok(Self {
             files: parsed,
             structure,
+            broken,
         })
     }
 
@@ -86,7 +100,12 @@ impl ConfigFiles {
         Self {
             structure: schema::validate(&tree, &path, &schema::CORE),
             files: vec![(path, tree)],
+            broken: IndexMap::new(),
         }
+    }
+
+    pub(super) fn broken(&self) -> &IndexMap<String, Vec<String>> {
+        &self.broken
     }
 
     pub(super) fn structure(&self) -> &[InputError] {
@@ -206,7 +225,7 @@ mod tests {
 
         fn read(&self) -> ConfigFiles {
             let picked = self.files.clone().into_iter().map(Ok);
-            ConfigFiles::read(picked, &|_| None, &CORE, &mut Vec::new()).expect("readable config files")
+            ConfigFiles::read(picked, &|_| None, &CORE, false, &mut Vec::new()).expect("readable config files")
         }
     }
 

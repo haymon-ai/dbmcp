@@ -13,7 +13,7 @@ use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
 use dbmcp_types::{Source, database};
 use tokio::sync::OnceCell;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::error::SourceError;
 use crate::reload::blocking;
@@ -22,7 +22,7 @@ use crate::storage::BoxFuture;
 
 pub(crate) trait Opener: Send + Sync {
     /// Connects to nothing; a failure is logged and returned.
-    fn set_up(&self) -> BoxFuture<'_, Result<(), String>>;
+    fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>>;
 
     /// Pings once; a failure is logged unless the source was closed meanwhile.
     fn probe(&self) -> BoxFuture<'_, ()>;
@@ -105,25 +105,24 @@ impl<S: Features> Late<S> {
                 .tunnel
                 .get_or_try_init(start)
                 .await
-                .map_err(|error| SourceError::Ssh {
-                    id: None,
-                    error: Box::new(error),
-                })?;
+                .map_err(|error| SourceError::Ssh(Box::new(error)))?;
             database.tunnel = Some(tunnel.local_addr());
+        }
+        if database.readonly {
+            info!(source = %self.configured.id, "Server running in READ-ONLY mode. Write operations are disabled.");
         }
         let source = (self.build)(&database, privacy, self.mode(), Arc::clone(&self.check));
         Ok(Arc::new(source))
     }
 
     /// Nothing opens once closed.
-    async fn open_logged(&self) -> Result<Arc<S>, String> {
+    async fn open_logged(&self) -> Result<Arc<S>, SourceError> {
         let open = async || {
             if self.is_closed() {
-                return Err("it was closed".to_owned());
+                return Err(SourceError::Closed);
             }
-            self.start().await.map_err(|error| {
+            self.start().await.inspect_err(|error| {
                 warn!(source = %self.configured.id, "a source could not be opened: {error}");
-                error.to_string()
             })
         };
         let opened = self.opened.get_or_try_init(open).await?;
@@ -136,7 +135,7 @@ impl<S: Features> Late<S> {
 }
 
 impl<S: Features> Opener for Late<S> {
-    fn set_up(&self) -> BoxFuture<'_, Result<(), String>> {
+    fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>> {
         Box::pin(async { self.open_logged().await.map(drop) })
     }
 

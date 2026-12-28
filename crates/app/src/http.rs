@@ -315,6 +315,7 @@ mod tests {
     use crate::contributions::{Contribution, contribution};
     use crate::metrics::Metrics;
     use crate::phase::{self, Phase};
+    use crate::sources::Sources;
 
     fn sqlite_memory_db_config() -> database::Config {
         database::Config {
@@ -378,10 +379,12 @@ mod tests {
             privacy: None,
             ssh: None,
         };
-        let process = Process::new([]).expect("process builds");
-        let (mounts, _, _) =
-            crate::sources::split(crate::sources::build(&process, &[source]).await.expect("source builds"));
-        Server::new(Implementation::new("test", "0"), observer, mounts)
+        let process = Arc::new(Process::new([]).expect("process builds"));
+        let server = Server::new(Implementation::new("test", "0"), observer, Vec::new());
+        Sources::configured(&[source], Vec::new(), process, server.clone(), Metrics::new([]))
+            .await
+            .expect("the source is set up");
+        server
     }
 
     #[tokio::test]
