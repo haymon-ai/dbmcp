@@ -1578,7 +1578,7 @@ mod tests {
             const BACKEND: &'static str = "Broken DB";
             type Error = rmcp::ErrorData;
 
-            fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
+            fn tools(_: Mode, tools: ToolManager<Self>) -> ToolManager<Self> {
                 tools
             }
 
@@ -1592,7 +1592,7 @@ mod tests {
                 }
             }
 
-            fn instructions(&self) -> String {
+            fn instructions(_: Mode) -> String {
                 String::new()
             }
         }

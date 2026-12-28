@@ -286,11 +286,11 @@ pub trait Features: Source + Sized {
     /// Error this source's tools return, reported in-band.
     type Error: Into<ErrorData> + 'static;
 
-    /// Registers the tools this source offers in its mode onto `tools`.
-    fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self>;
+    /// Registers the tools a source of this kind offers in `mode` onto `tools`.
+    fn tools(mode: Mode, tools: ToolManager<Self>) -> ToolManager<Self>;
 
-    /// Server instructions for this source's mode, sent when it is the only source.
-    fn instructions(&self) -> String;
+    /// Server instructions for `mode`, sent when the source is the only one.
+    fn instructions(mode: Mode) -> String;
 
     /// The mode this source's tools and instructions are built for.
     fn mode(&self) -> Mode;

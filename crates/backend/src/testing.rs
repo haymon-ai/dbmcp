@@ -20,14 +20,13 @@ pub fn modes() -> impl Iterator<Item = Mode> {
     })
 }
 
-/// Asserts that `source`'s texts name only the tools and parameters its mode offers.
+/// Asserts that `S`'s texts for `mode` name only the tools and parameters it offers.
 ///
 /// # Panics
 ///
 /// On any mismatch.
-pub fn assert_texts_match_mode<S: Features>(source: &S) {
-    let mode = source.mode();
-    let instructions = source.instructions();
+pub fn assert_texts_match_mode<S: Features>(mode: Mode) {
+    let instructions = S::instructions(mode);
     assert_eq!(
         instructions.contains("This server is read-only."),
         mode.readonly,
@@ -38,7 +37,7 @@ pub fn assert_texts_match_mode<S: Features>(source: &S) {
         mode.masking,
         "{mode:?}"
     );
-    let tools = source.tools(ToolManager::new()).list_all();
+    let tools = S::tools(mode, ToolManager::new()).list_all();
     let mut registered: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
     registered.sort_unstable();
     let expected: &[&str] = if mode.readonly {

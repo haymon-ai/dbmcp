@@ -20,8 +20,7 @@ impl Features for PostgresSource {
     const BACKEND: &'static str = "PostgreSQL";
     type Error = ToolError;
 
-    fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
-        let mode = self.mode;
+    fn tools(mode: Mode, tools: ToolManager<Self>) -> ToolManager<Self> {
         let mut tools = if mode.pinned {
             tools
                 .register::<ObjectsTool, ObjectsRequest>(mode)
@@ -43,8 +42,8 @@ impl Features for PostgresSource {
         tools
     }
 
-    fn instructions(&self) -> String {
-        Instructions { mode: self.mode }
+    fn instructions(mode: Mode) -> String {
+        Instructions { mode }
             .render_once()
             .expect("instructions template renders")
     }
@@ -56,26 +55,14 @@ impl Features for PostgresSource {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use dbmcp_backend::testing;
-    use dbmcp_policy::Privacy;
-    use dbmcp_types::database;
 
     use super::*;
 
-    #[tokio::test]
-    async fn texts_name_only_present_tools_and_parameters() {
+    #[test]
+    fn texts_name_only_present_tools_and_parameters() {
         for mode in testing::modes() {
-            testing::assert_texts_match_mode(&PostgresSource::new(
-                &database::Config {
-                    backend: database::Backend::Postgres,
-                    ..database::Config::default()
-                },
-                Privacy::default(),
-                mode,
-                Arc::default(),
-            ));
+            testing::assert_texts_match_mode::<PostgresSource>(mode);
         }
     }
 

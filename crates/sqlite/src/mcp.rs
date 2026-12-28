@@ -18,8 +18,7 @@ impl Features for SqliteSource {
     const BACKEND: &'static str = "SQLite";
     type Error = ToolError;
 
-    fn tools(&self, tools: ToolManager<Self>) -> ToolManager<Self> {
-        let mode = self.mode;
+    fn tools(mode: Mode, tools: ToolManager<Self>) -> ToolManager<Self> {
         let tools = tools
             .register::<ObjectsTool, ObjectsRequest>(mode)
             .register::<ReadTool, ReadRequest>(mode)
@@ -31,8 +30,8 @@ impl Features for SqliteSource {
         }
     }
 
-    fn instructions(&self) -> String {
-        Instructions { mode: self.mode }
+    fn instructions(mode: Mode) -> String {
+        Instructions { mode }
             .render_once()
             .expect("instructions template renders")
     }
@@ -44,27 +43,14 @@ impl Features for SqliteSource {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use dbmcp_backend::testing;
-    use dbmcp_policy::Privacy;
-    use dbmcp_types::database;
 
     use super::*;
 
-    #[tokio::test]
-    async fn texts_name_only_present_tools_and_parameters() {
+    #[test]
+    fn texts_name_only_present_tools_and_parameters() {
         for mode in testing::modes().filter(|mode| mode.pinned) {
-            testing::assert_texts_match_mode(&SqliteSource::new(
-                &database::Config {
-                    backend: database::Backend::Sqlite,
-                    name: Some(":memory:".into()),
-                    ..database::Config::default()
-                },
-                Privacy::default(),
-                mode,
-                Arc::default(),
-            ));
+            testing::assert_texts_match_mode::<SqliteSource>(mode);
         }
     }
 
