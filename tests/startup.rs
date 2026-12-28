@@ -516,14 +516,14 @@ async fn ner_model_failure_answers_with_a_fixed_reason() {
 }
 
 #[tokio::test]
-async fn second_source_tunnel_failure_names_the_source() {
+async fn a_start_no_source_survives_names_each_source() {
     let home = temp_home();
     let key = write(home.path(), "id_test", "not a key\n");
     let config = write(
         home.path(),
         "dbmcp.yaml",
         &format!(
-            "database:\n  backend: postgres\nsources:\n  sales: {{}}\n  hr:\n    ssh:\n      host: 127.0.0.1\n      user: tester\n      key: {}\n      strict_host_key_checking: \"no\"\n",
+            "database:\n  backend: postgres\nssh:\n  host: 127.0.0.1\n  user: tester\n  key: {}\n  strict_host_key_checking: \"no\"\nsources:\n  sales: {{}}\n  hr:\n    database:\n      port: s3cret\n",
             key.display()
         ),
     );
@@ -533,20 +533,23 @@ async fn second_source_tunnel_failure_names_the_source() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let message = last_message(&output);
     assert!(
-        message.starts_with(
-            "dbmcp could not start: SSH tunnel: source `hr`: failed to parse SSH key ~/id_test; details in the server log"
-        ),
+        message.starts_with("dbmcp could not start: no source can be set up: source `hr`: ~/dbmcp.yaml:12:13: "),
         "{message}"
     );
+    assert!(
+        message.contains("- source `sales`: failed to parse SSH key ~/id_test; details in the server log"),
+        "{message}"
+    );
+    assert!(!message.contains("s3cret") && !stderr(&output).contains("s3cret"));
 }
 
 #[tokio::test]
-async fn bad_entry_setting_names_the_entry_without_its_value() {
+async fn bad_settings_in_every_entry_name_each_without_its_value() {
     let home = temp_home();
     let config = write(
         home.path(),
         "dbmcp.yaml",
-        "sources:\n  sales: {}\n  hr:\n    database:\n      port: s3cret\n",
+        "sources:\n  hr:\n    database:\n      port: s3cret\n",
     );
     let mut command = dbmcp(home.path());
     command.arg("--config-file").arg(&config);
@@ -554,7 +557,7 @@ async fn bad_entry_setting_names_the_entry_without_its_value() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let message = last_message(&output);
     assert!(
-        message.starts_with("dbmcp could not start: invalid settings: ~/dbmcp.yaml:5:13: sources.hr.database.port:"),
+        message.starts_with("dbmcp could not start: invalid settings: ~/dbmcp.yaml:4:13: sources.hr.database.port:"),
         "{message}"
     );
     assert!(!message.contains("s3cret") && !stderr(&output).contains("s3cret"));

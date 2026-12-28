@@ -134,25 +134,32 @@ impl Sources {
         }
         let broken = self.listed.iter().filter_map(|(listed, _)| {
             Some(Unserved {
-                id: Some(listed.id.as_str().into()),
+                id: listed.id.as_str().into(),
                 cause: Cause::Invalid(self.broken.get(&listed.key)?.clone()),
             })
         });
         let mut reasons: Vec<Unserved> = broken.collect();
-        let mut any = false;
+        let (mut any, mut failed) = (false, Vec::new());
         let mut ended = stream::iter(fresh)
             .map(|Fresh { id, opener, .. }| async move { (id, opener.set_up().await) })
             .buffered(SET_UPS);
         while let Some((id, set_up)) = ended.next().await {
             match set_up {
                 Ok(()) => any = true,
-                Err(error) => reasons.push(Unserved {
-                    id: Some(id.into()),
-                    cause: Cause::SetUp(error),
-                }),
+                Err(error) => failed.push((id, error)),
             }
         }
-        if any { Ok(()) } else { Err(reasons) }
+        if any {
+            for (id, error) in &failed {
+                late::unopened(id, error);
+            }
+            return Ok(());
+        }
+        reasons.extend(failed.into_iter().map(|(id, error)| Unserved {
+            id: id.into(),
+            cause: Cause::SetUp(error),
+        }));
+        Err(reasons)
     }
 
     /// Sets up each `fresh` source in the background; a failure is only logged.
@@ -161,7 +168,10 @@ impl Sources {
             return;
         }
         for Fresh {
-            binds, probes, opener, ..
+            id,
+            binds,
+            probes,
+            opener,
         } in fresh
         {
             let closed = self.closed.clone();
@@ -171,8 +181,8 @@ impl Sources {
                 }
                 if probes {
                     opener.probe().await;
-                } else {
-                    let _ = opener.set_up().await;
+                } else if let Err(error) = opener.set_up().await {
+                    late::unopened(&id, &error);
                 }
             });
         }

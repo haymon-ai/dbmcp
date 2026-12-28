@@ -50,14 +50,14 @@ description: Reach MySQL, MariaDB, or PostgreSQL through an SSH bastion
 - After a failed connect, database connections fail at once for **1 second**, doubling per failure up to **30 seconds**; a successful connect resets it.
 - Keepalives are sent every `ssh.keepalive_interval` seconds; when keepalives go unanswered for about four intervals (~2 minutes at the default 30 s) the session is treated as dead. `0` disables keepalives (a silently dropped connection is then only noticed when the operating system gives up on it).
 - Key exchange prefers post-quantum and Curve25519 algorithms and falls back to NIST-curve ECDH and `diffie-hellman-group16-sha512`. SHA-1 key exchanges are not offered.
-- With [multiple sources](/features/multiple-sources), each source with `ssh.host` gets its own tunnel and SSH session; root `ssh` settings fill every source that leaves them unset. A set `ssh.local_port` must differ between sources.
+- With [multiple sources](/features/multiple-sources), each source with `ssh.host` gets its own tunnel and SSH session; root `ssh` settings fill every source that leaves them unset. A set `ssh.local_port` must differ between sources; the later one in the file does not serve.
 
 ## Authentication
 
 - **Password** (`DBMCP_SSH_PASSWORD`) and **private key** (`DBMCP_SSH_KEY`). When both are set, the key is tried first, then the password.
 - Key formats: OpenSSH (plain or passphrase-encrypted), PKCS#1 RSA (including legacy AES-128-CBC encryption), SEC1 EC (unencrypted), PKCS#8 (plain or PBES2-encrypted).
 - Key types: Ed25519, ECDSA (P-256, P-384, P-521), and RSA. RSA keys sign with `rsa-sha2-256`/`rsa-sha2-512`, as required by OpenSSH 8.8+.
-- The key is read and decrypted once at startup; a wrong passphrase or unsupported format aborts startup.
+- The key is read and decrypted once at startup; a wrong passphrase or unsupported format aborts startup; with [multiple sources](/features/multiple-sources#startup-and-readiness), only that source fails.
 - On Unix, a key accessible by group or others (any of the `0o077` mode bits set) logs a warning suggesting `chmod 600`; startup continues. No permission check is done on Windows.
 
 ## Host-Key Policies

@@ -131,7 +131,7 @@ mod tests {
     }
 
     fn extension() -> ErrorKind {
-        ErrorKind::Extension {
+        ErrorKind::Refused {
             class: "extension",
             problems: vec!["auth: needs the http transport".to_owned()],
             warnings: Vec::new(),

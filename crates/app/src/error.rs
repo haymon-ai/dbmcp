@@ -1,7 +1,5 @@
 //! Why [`crate::App`] failed to start or serve, and why the sources failed to build.
 
-use std::fmt;
-
 use dbmcp_config::LoadError;
 
 #[derive(Debug, thiserror::Error)]
@@ -31,11 +29,11 @@ pub(crate) enum ErrorKind {
     #[error("server initialisation failed: {0}")]
     Source(SourceError),
 
-    /// An extension refused its sections (`invalid settings`) or its `init`
-    /// (`extension`); `problems` are value-free, and the load `warnings` feed
-    /// the failed-start answer.
+    /// Every source is invalid, or an extension refused its sections (`invalid settings`)
+    /// or its `init` (`extension`); `problems` are value-free, and the load `warnings`
+    /// feed the failed-start answer.
     #[error("{class}: {}", problems.join("; "))]
-    Extension {
+    Refused {
         class: &'static str,
         problems: Vec<String>,
         warnings: Vec<String>,
@@ -64,10 +62,10 @@ fn bullets(reasons: &[Unserved]) -> String {
 }
 
 /// Why one source does not serve.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("source `{id}`: {cause}")]
 pub(crate) struct Unserved {
-    /// `None` if the cause names it.
-    pub(crate) id: Option<Box<str>>,
+    pub(crate) id: Box<str>,
     pub(crate) cause: Cause,
 }
 
@@ -77,12 +75,6 @@ pub(crate) enum Cause {
     Invalid(String),
     #[error(transparent)]
     SetUp(SourceError),
-}
-
-impl fmt::Display for Unserved {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", named(self.id.as_deref()), self.cause)
-    }
 }
 
 impl From<SourceError> for ErrorKind {
@@ -101,10 +93,6 @@ pub(crate) enum SourceError {
 
     #[error("it was closed")]
     Closed,
-}
-
-pub(crate) fn named(id: Option<&str>) -> String {
-    id.map_or_default(|id| format!("source `{id}`: "))
 }
 
 #[cfg(test)]
@@ -146,7 +134,7 @@ mod tests {
             ErrorKind::Unserved {
                 catalog: false,
                 reasons: vec![Unserved {
-                    id: Some("crm".into()),
+                    id: "crm".into(),
                     cause: Cause::SetUp(SourceError::Closed),
                 }],
             },

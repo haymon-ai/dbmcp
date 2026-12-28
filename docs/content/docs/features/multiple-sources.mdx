@@ -68,7 +68,7 @@ sources:
 - **Lists replace**: an entry's `privacy.categories` replaces the root's list.
 - **`privacy.rules` is one setting**: an entry that sets rules replaces the root's rules whole. Copy a root rule into the entry to keep it. See [column rules](/privacy/rules).
 - **`privacy.model` is root-only**: one NER model serves every source that runs privacy mode `full`; inside an entry it is an error.
-- **`ssh.local_port`**, when set, must differ between sources; unset, each tunnel takes a free port.
+- **`ssh.local_port`**, when set, must differ between sources, else the later one in the file does not serve; unset, each tunnel takes a free port.
 
 Problems name the entry, never the value; see [Errors](/configuration/errors).
 
@@ -101,6 +101,8 @@ Each source adds four or five tools and about 1,000 tokens of tool descriptions.
 
 ## Startup and readiness
 
-- **Any source failing to start stops <Dbmcp />.** Its privacy setup and its SSH tunnel start in config order; the first failure stops the start and names the source (`` source `crm`: ``).
+- **A broken source does not stop the others.** An invalid entry, or an SSH tunnel that cannot be set up, takes down only that source; the log names it and the reason. <Dbmcp /> fails to start only when no source can be set up. Problems outside `sources:`, values an entry takes from the root included, still stop the start.
+- **A broken source still counts for [tool names](#tool-names).** With one of two entries broken, the other's tools keep their prefix.
+- **Check before you deploy.** [`dbmcp --check`](/configuration/errors#check-without-starting) fails on any invalid entry. With stdio, look for a broken source in the server log: the client sees the reason only when the whole start fails.
 - **A database that is down does not stop the start.** Connections open on first use, so only that source's tool calls fail.
-- **[`/readyz`](/features/health-probes) answers `200` once any source answers.** One database that is down keeps replicas in service.
+- **[`/readyz`](/features/health-probes) answers `200` once any source answers.** One broken source or database that is down keeps replicas in service, so do not rely on it to find one.

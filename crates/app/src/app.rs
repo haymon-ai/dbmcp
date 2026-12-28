@@ -21,7 +21,7 @@ use crate::answer;
 use crate::catalog::{Catalog, Readiness, Setup};
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
-use crate::error::{Cause, ErrorKind, Unserved};
+use crate::error::ErrorKind;
 use crate::extension::{self, Checker, Extension, ExtensionInit, Plugged};
 use crate::follower::Feed;
 use crate::hub::Hub;
@@ -292,6 +292,16 @@ impl App {
         })
     }
 
+    /// Each problem of the extensions' sections, and of the sources if none is valid.
+    fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> Vec<String> {
+        let broken = (loaded.broken.iter()).filter(|_| loaded.config.sources.is_empty());
+        let extensions = self.extensions.iter_mut();
+        broken
+            .flat_map(|entry| entry.problems.clone())
+            .chain(extensions.filter_map(|extension| extension.check(sections).err()))
+            .collect()
+    }
+
     /// Checks the extensions' sections, then initialises the extensions in
     /// plug-in order and reads what they contribute.
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
@@ -302,18 +312,13 @@ impl App {
             sections,
             watched,
         } = init;
-        some_valid(&loaded)?;
+        let findings = self.findings(&loaded, &sections);
         let warnings = loaded.warnings;
-        let refused = |class, problems| ErrorKind::Extension {
+        let refused = |class, problems| ErrorKind::Refused {
             class,
             problems,
             warnings: warnings.clone(),
         };
-        let findings: Vec<String> = self
-            .extensions
-            .iter_mut()
-            .filter_map(|extension| extension.check(&sections).err())
-            .collect();
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
         }
@@ -430,22 +435,6 @@ fn runtime() -> Runtime {
         .enable_all()
         .build()
         .expect("failed to build the Tokio runtime")
-}
-
-/// Refuses a config whose every `sources:` entry is invalid.
-fn some_valid(loaded: &Loaded) -> Result<(), ErrorKind> {
-    if !loaded.config.sources.is_empty() || loaded.broken.is_empty() {
-        return Ok(());
-    }
-    let problems = loaded.broken.iter().flat_map(|entry| &entry.problems);
-    let reasons = problems.map(|problem| Unserved {
-        id: None,
-        cause: Cause::Invalid(problem.clone()),
-    });
-    Err(ErrorKind::Unserved {
-        catalog: false,
-        reasons: reasons.collect(),
-    })
 }
 
 #[cfg(test)]
@@ -629,6 +618,50 @@ mod tests {
 
         let ids: Vec<_> = live.borrow().sources.iter().map(|source| source.id.clone()).collect();
         assert_eq!(ids, ["crm"]);
+    }
+
+    const BROKEN: &str = "    database:\n      port: abc\n";
+
+    #[test]
+    fn a_start_serves_beside_a_broken_source_that_a_check_refuses() {
+        let yaml = format!(
+            "sources:\n  sales:\n    database:\n      backend: sqlite\n      name: ':memory:'\n  hr:\n{BROKEN}"
+        );
+        let mut options = LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+
+        let error = runtime()
+            .block_on(app().check(options.clone()))
+            .expect_err("a check is strict");
+        assert!(error.to_string().contains("sources.hr.database.port"), "{error}");
+
+        let (start, _) = runtime()
+            .block_on(load_and_initialise(&mut app(), options))
+            .expect("the start goes on");
+        assert_eq!(start.live.borrow().sources.len(), 1);
+        assert_eq!(start.broken[0].id, "hr");
+    }
+
+    #[test]
+    fn a_config_whose_every_source_is_broken_fails_the_start_with_its_warnings() {
+        let yaml =
+            format!("database:\n  user: ${{DBMCP_TEST_UNSET_VARIABLE}}\nsources:\n  hr:\n{BROKEN}  crm:\n{BROKEN}");
+        let mut options = LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+
+        let started = runtime().block_on(load_and_initialise(&mut app(), options));
+
+        let Err(ErrorKind::Refused {
+            class,
+            problems,
+            warnings,
+        }) = started
+        else {
+            panic!("no source is valid");
+        };
+        assert_eq!(class, "invalid settings");
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(warnings[0].contains("DBMCP_TEST_UNSET_VARIABLE"), "{warnings:?}");
     }
 
     #[tokio::test]
@@ -820,7 +853,7 @@ mod tests {
 
         let error = prepare(&mut app, "  user: ${DBMCP_TEST_UNSET_VARIABLE}\n");
 
-        let Err(ErrorKind::Extension { warnings, .. }) = error else {
+        let Err(ErrorKind::Refused { warnings, .. }) = error else {
             panic!("an extension refusal: {error:?}");
         };
         assert!(

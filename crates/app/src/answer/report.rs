@@ -9,7 +9,7 @@ use dbmcp_policy::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
 
-use crate::error::{Cause, ErrorKind, SourceError, Unserved, named};
+use crate::error::{Cause, ErrorKind, SourceError, Unserved};
 
 /// The longest first line, in characters, kept within Claude Code's 200.
 const FIRST_LINE: usize = 190;
@@ -40,7 +40,7 @@ impl Report {
                 problems: error.problems(),
                 warnings: error.warnings.clone(),
             }),
-            ErrorKind::Extension {
+            ErrorKind::Refused {
                 class,
                 problems,
                 warnings,
@@ -64,7 +64,7 @@ impl Report {
                             Cause::Invalid(reason) => reason.clone(),
                             Cause::SetUp(error) => source(error, config),
                         };
-                        format!("{}{cause}", named(id.as_deref()))
+                        format!("source `{id}`: {cause}")
                     })
                     .collect(),
                 warnings: Vec::new(),
@@ -333,11 +333,11 @@ mod tests {
             catalog,
             reasons: vec![
                 Unserved {
-                    id: None,
+                    id: "hr".into(),
                     cause: Cause::Invalid("sources.hr.database.port: bad".into()),
                 },
                 Unserved {
-                    id: Some("crm".into()),
+                    id: "crm".into(),
                     cause: Cause::SetUp(SourceError::Ssh(Box::new(SshError::MissingCredentials))),
                 },
             ],
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(
             problems(false),
             [
-                "sources.hr.database.port: bad".to_owned(),
+                "source `hr`: sources.hr.database.port: bad".to_owned(),
                 format!("source `crm`: {}", SshError::MissingCredentials)
             ]
         );
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn an_extension_refusal_keeps_its_class_and_the_warnings() {
-        let kind = ErrorKind::Extension {
+        let kind = ErrorKind::Refused {
             class: "extension",
             problems: vec!["auth: needs the http transport".into()],
             warnings: vec!["f.yaml:2:13: auth.audience: the \"AUDIENCE\" variable is not set".into()],

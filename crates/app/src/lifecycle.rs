@@ -789,7 +789,7 @@ fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
             | ErrorKind::Task
             | ErrorKind::Panicked
             | ErrorKind::Config(_)
-            | ErrorKind::Extension { .. }
+            | ErrorKind::Refused { .. }
             | ErrorKind::Storage(_)
             | ErrorKind::Catalog(_)
             | ErrorKind::Source(SourceError::Closed)

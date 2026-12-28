@@ -21,7 +21,7 @@ use crate::sources::{mode, ping_limit};
 use crate::storage::BoxFuture;
 
 pub(crate) trait Opener: Send + Sync {
-    /// Connects to nothing; a failure is logged and returned.
+    /// Connects to nothing; a failure is only returned.
     fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>>;
 
     /// Pings once; a failure is logged unless the source was closed meanwhile.
@@ -44,6 +44,13 @@ pub(crate) fn mount(
         database::Backend::Mysql | database::Backend::Mariadb => {
             Late::new(configured, process, check, tunnel, MysqlSource::new).mount()
         }
+    }
+}
+
+/// Logs why a source could not be opened, unless it was closed meanwhile.
+pub(crate) fn unopened(id: &str, error: &SourceError) {
+    if !matches!(error, SourceError::Closed) {
+        warn!(source = %id, "a source could not be opened: {error}");
     }
 }
 
@@ -116,17 +123,19 @@ impl<S: Features> Late<S> {
     }
 
     /// Nothing opens once closed.
-    async fn open_logged(&self) -> Result<Arc<S>, SourceError> {
+    async fn try_open(&self) -> Result<Arc<S>, SourceError> {
         let open = async || {
             if self.is_closed() {
                 return Err(SourceError::Closed);
             }
-            self.start().await.inspect_err(|error| {
-                warn!(source = %self.configured.id, "a source could not be opened: {error}");
-            })
+            self.start().await
         };
-        let opened = self.opened.get_or_try_init(open).await?;
-        Ok(Arc::clone(opened))
+        self.opened.get_or_try_init(open).await.cloned()
+    }
+
+    async fn open_logged(&self) -> Option<Arc<S>> {
+        let opened = self.try_open().await;
+        opened.inspect_err(|error| unopened(&self.configured.id, error)).ok()
     }
 
     fn is_closed(&self) -> bool {
@@ -136,12 +145,12 @@ impl<S: Features> Late<S> {
 
 impl<S: Features> Opener for Late<S> {
     fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>> {
-        Box::pin(async { self.open_logged().await.map(drop) })
+        Box::pin(async { self.try_open().await.map(drop) })
     }
 
     fn probe(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
-            let Ok(source) = self.open_logged().await else {
+            let Some(source) = self.open_logged().await else {
                 return;
             };
             let limit = ping_limit(&self.configured);
@@ -166,7 +175,7 @@ impl<S: Features> Provider for Late<S> {
     }
 
     async fn open(&self) -> Result<Arc<S>, Unopened> {
-        self.open_logged().await.map_err(|_| Unopened)
+        self.open_logged().await.ok_or(Unopened)
     }
 
     fn opened(&self) -> Option<Arc<S>> {
