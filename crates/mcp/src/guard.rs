@@ -79,17 +79,12 @@ impl Verdict {
         }
     }
 
-    /// Refuses the call as if the tool did not exist.
+    /// Refuses the call with an unknown tool's answer; observers still see the refusal.
     ///
-    /// The client reads the answer for an unknown tool, so it cannot probe for
-    /// source ids; observers still see the refusal. Gaps remain:
-    ///
-    /// - An unknown tool is answered without asking the guards, so the time
-    ///   taken can differ.
-    /// - The first guard to [deny](Self::deny) decides, so add the one that
-    ///   hides first; a guard that panics or runs out of time hides nothing.
-    /// - A call no guard allows or denies is denied, not hidden: return `hide()`,
-    ///   never [`NoOpinion`](Self::NoOpinion), for each tool to hide.
+    /// Return it, not [`NoOpinion`](Self::NoOpinion), for each tool to hide, and
+    /// add the guard first: the first denial decides. A panic, a timeout or a call
+    /// no guard allows is refused openly. An unknown tool is answered without
+    /// asking the guards, so the time taken can still differ.
     pub const fn hide() -> Self {
         Self::Deny {
             refusal: Refusal::new(NOT_FOUND),
@@ -152,7 +147,7 @@ pub enum Decision {
         refusal: Refusal,
         reason: Option<&'static str>,
         rule: Option<Arc<str>>,
-        /// Whether the client read that the tool does not exist; see [`Verdict::hide`].
+        /// Set by [`Verdict::hide`]: the client read that the tool does not exist.
         hidden: bool,
     },
     /// `guard` panicked, which refuses the call.
@@ -252,7 +247,7 @@ impl Guards {
 /// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What the client reads for a tool that does not exist or is [hidden](Verdict::hide).
+/// Shared with [`Verdict::hide`], so a hidden tool reads as an unknown one.
 pub(crate) const NOT_FOUND: &str = "tool not found";
 
 const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");

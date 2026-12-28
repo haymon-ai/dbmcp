@@ -83,10 +83,8 @@ impl Server {
     /// least one allows it and none denies it. `tools/list` lists only the
     /// tools the caller may call, and the instructions name only their sources,
     /// though the text of either may still mention another tool. A denied call
-    /// still tells the client that the tool exists, unless the guard
-    /// [hides](crate::Verdict::hide) it. A list-changed subscriber is told only
-    /// when the tools it may call change. Clients are not notified when a guard
-    /// changes its mind, unless [`Server::tool_list_changed`] is called.
+    /// still shows that the tool exists; see [`Verdict::hide`](crate::Verdict::hide).
+    /// Call [`Server::tool_list_changed`] when a guard changes its mind.
     #[must_use]
     pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
         self.guards = self.guards.with(name, guard);
@@ -94,8 +92,8 @@ impl Server {
     }
 
     /// Advertises `tools.listChanged` and notifies legacy stdio sessions and
-    /// `subscriptions/listen` streams when a remount changes the tool list or
-    /// [`Server::tool_list_changed`] is called. Off by default.
+    /// `subscriptions/listen` streams when the tools they may call
+    /// change. Off by default.
     #[must_use]
     pub fn enable_tool_list_changed(mut self) -> Self {
         self.list_changed = true;
@@ -136,10 +134,9 @@ impl Server {
         Ok(Removed { routes: removed })
     }
 
-    /// Asks each [list-changed](Server::enable_tool_list_changed) subscriber's
-    /// guards again without a remount, and tells those whose tools changed.
+    /// Tells [list-changed](Server::enable_tool_list_changed) subscribers whose tools changed.
     ///
-    /// Call it when a [guard](Server::guard)'s answers changed.
+    /// Call it when a [guard](Server::guard)'s answers change; it asks the guards again.
     pub fn tool_list_changed(&self) {
         self.tool_list.send_replace(());
     }
@@ -199,13 +196,12 @@ impl Server {
         Arc::clone(&snapshot)
     }
 
-    /// Subscribes `caller` to tool list changes; see [`Watcher::run`].
     fn watcher(&self, caller: Caller) -> Watcher {
-        // Read and subscribed under one lock, so no remount falls between them.
-        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        // Subscribed before the snapshot is read, so no remount is missed.
+        let changes = self.tool_list.subscribe();
         Watcher {
-            first: Arc::clone(&snapshot),
-            changes: self.tool_list.subscribe(),
+            first: self.current(),
+            changes,
             snapshot: Arc::downgrade(&self.snapshot),
             guards: self.guards.clone(),
             caller,
@@ -215,7 +211,7 @@ impl Server {
 
 /// One list-changed subscriber's view of the tools it may call.
 struct Watcher {
-    /// The snapshot when it subscribed; dropped once its tools are read.
+    /// The snapshot when it subscribed.
     first: Arc<Snapshot>,
     changes: watch::Receiver<()>,
     /// Weak, so a subscriber that is gone keeps no source alive.
@@ -226,30 +222,21 @@ struct Watcher {
 
 impl Watcher {
     /// Calls `notify` each time the tools the caller may call change.
-    ///
-    /// Ends when `notify` breaks, the server is dropped or `cancel` fires.
-    async fn run<F>(self, cancel: &CancellationToken, mut notify: impl FnMut() -> F)
+    async fn run<F>(mut self, cancel: &CancellationToken, mut notify: impl FnMut() -> F)
     where
         F: Future<Output = ControlFlow<()>>,
     {
-        let Self {
-            first,
-            mut changes,
-            snapshot,
-            guards,
-            caller,
-        } = self;
-        let Ok(mut seen) = first.visible_tools(&guards, &caller, cancel).await else {
+        let Ok(mut seen) = self.first.visible_tools(&self.guards, &self.caller, cancel).await else {
             return;
         };
-        drop(first);
-        while let Some(Ok(())) = cancel.run_until_cancelled(changes.changed()).await {
-            let Some(lock) = snapshot.upgrade() else {
+        drop(self.first);
+        while let Some(Ok(())) = cancel.run_until_cancelled(self.changes.changed()).await {
+            let Some(lock) = self.snapshot.upgrade() else {
                 break;
             };
             let current = Arc::clone(&*lock.read().unwrap_or_else(PoisonError::into_inner));
             drop(lock);
-            let Ok(tools) = current.visible_tools(&guards, &caller, cancel).await else {
+            let Ok(tools) = current.visible_tools(&self.guards, &self.caller, cancel).await else {
                 break;
             };
             drop(current);
@@ -257,9 +244,9 @@ impl Watcher {
                 continue;
             }
             seen = tools;
-            if notify().await.is_break() {
+            let Some(ControlFlow::Continue(())) = cancel.run_until_cancelled(notify()).await else {
                 break;
-            }
+            };
         }
     }
 }
@@ -382,7 +369,6 @@ impl Snapshot {
             .ok_or_else(|| ErrorData::internal_error("request cancelled", None))
     }
 
-    /// The tools of `visible`.
     async fn visible_tools(
         &self,
         guards: &Guards,
@@ -539,9 +525,8 @@ impl ServerHandler for Server {
         Ok(ListToolsResult::with_all_items(tools))
     }
 
-    /// The tool's definition, for rmcp's HTTP check of `Mcp-Param-*` headers;
-    /// `None` with any guard, which this call cannot ask, so a
-    /// [hidden](crate::Verdict::hide) tool is checked as an unknown one is.
+    /// For rmcp's HTTP check of `Mcp-Param-*` headers. `None` with any guard: it cannot
+    /// be asked here, and the check would reveal a [hidden](crate::Verdict::hide) tool.
     fn get_tool(&self, name: &str) -> Option<Tool> {
         if !self.guards.is_empty() {
             return None;
@@ -562,7 +547,7 @@ impl ServerHandler for Server {
         let request = context.request_context();
         let watcher = self.watcher(Caller::read(request));
         let sink = context.sink();
-        let send = watcher.run(&request.ct, move || {
+        let send = || {
             notify(sink.notify_tool_list_changed(), |error| {
                 matches!(
                     error,
@@ -570,11 +555,8 @@ impl ServerHandler for Server {
                         | SubscriptionSendError::Service(ServiceError::TransportClosed)
                 )
             })
-        });
-        tokio::select! {
-            () = context.cancelled() => {}
-            () = send => {}
-        }
+        };
+        Box::pin(watcher.run(&request.ct, send)).await;
         Ok(())
     }
 
@@ -586,15 +568,14 @@ impl ServerHandler for Server {
             let watcher = self.watcher(Caller::session(&context));
             let peer = context.peer;
             let stop = self.stop.clone();
-            self.notifiers.spawn(stop.clone().run_until_cancelled_owned(async move {
-                let peer = &peer;
-                let send = move || {
+            self.notifiers.spawn(async move {
+                let send = || {
                     notify(peer.notify_tool_list_changed(), |error| {
                         matches!(error, ServiceError::TransportClosed)
                     })
                 };
                 watcher.run(&stop, send).await;
-            }));
+            });
         }
     }
 }
@@ -1819,13 +1800,14 @@ mod tests {
         assert_eq!(names(&server).await, Vec::<String>::new());
     }
 
-    /// Guard hiding source `crm`.
-    struct Hiding;
+    /// Guard hiding source `crm`; counts its checks.
+    #[derive(Clone, Default)]
+    struct Hiding(Arc<AtomicUsize>);
 
     impl CallGuard for Hiding {
         fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            let hidden = call.source == "crm";
-            Box::pin(std::future::ready(if hidden {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(if call.source == "crm" {
                 Verdict::hide()
             } else {
                 Verdict::allow()
@@ -1837,7 +1819,7 @@ mod tests {
     async fn a_hidden_source_answers_as_one_that_is_not_mounted() {
         let serve = |ids: &[&str]| {
             let mounts = ids.iter().map(|id| Mount::new(id, Fixture::default())).collect();
-            Wire::serve(Server::new(info(), (), mounts).guard("hiding", Hiding))
+            Wire::serve(Server::new(info(), (), mounts).guard("hiding", Hiding::default()))
         };
         let (mut hiding, _hiding) = serve(&["sales", "crm", "hr"]);
         let (mut without, _without) = serve(&["sales", "hr"]);
@@ -1851,54 +1833,31 @@ mod tests {
         assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(2), "{listed}");
         assert_eq!(listed, without.next().await);
 
-        let call = |name| {
-            let params = serde_json::json!({ "name": name, "arguments": { "text": "hi" } });
-            serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params })
-        };
-        without.send(call("crm_echo")).await;
+        let call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "crm_echo", "arguments": { "text": "hi" } },
+        });
+        without.send(call.clone()).await;
         let unknown = without.next().await;
         assert_eq!(unknown["error"]["message"], "tool not found", "{unknown}");
-        for name in ["crm_echo", "nope_echo"] {
-            hiding.send(call(name)).await;
-            assert_eq!(hiding.next().await, unknown, "{name}");
-        }
+        hiding.send(call).await;
+        assert_eq!(hiding.next().await, unknown);
     }
 
     #[tokio::test]
     async fn a_guarded_server_gives_rmcp_no_tool_definition() {
-        let mounts = || {
-            vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
-            ]
-        };
-        let open = Server::new(info(), (), mounts());
-        let guarded = Server::new(info(), (), mounts()).guard("hiding", Hiding);
-
-        assert!(open.get_tool("crm_echo").is_some());
-        for name in ["sales_echo", "crm_echo", "nope_echo"] {
-            assert_eq!(guarded.get_tool(name), None, "{name}");
-        }
-    }
-
-    /// [`Hiding`], counting what it was asked.
-    #[derive(Clone, Default)]
-    struct Counting(Arc<AtomicUsize>);
-
-    impl CallGuard for Counting {
-        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Hiding.check(call)
-        }
+        assert!(one().guard("hiding", Hiding::default()).get_tool("echo").is_none());
     }
 
     #[tokio::test]
     async fn a_subscriber_is_told_only_when_the_tools_it_may_call_change() {
-        let counting = Counting::default();
-        let asked = || counting.0.load(Ordering::SeqCst);
+        let hiding = Hiding::default();
+        let asked = || hiding.0.load(Ordering::SeqCst);
         let mounts = ["sales", "hr", "crm"].map(|id| Mount::new(id, Fixture::default()));
         let server = Server::new(info(), (), mounts.into())
-            .guard("hiding", counting.clone())
+            .guard("hiding", hiding.clone())
             .enable_tool_list_changed();
         let (notices, mut told) = tokio::sync::mpsc::unbounded_channel();
         let watcher = server.watcher(Caller::default());

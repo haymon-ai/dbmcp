@@ -11,8 +11,7 @@
 //! refusal (`kind: "refused"`) holds no database text, so it is returned as
 //! written unless context was appended. So are arguments that do not parse:
 //! their message quotes only the caller's own arguments. A call a guard
-//! [hides](crate::Verdict::hide) is the exception: it answers [`not_found`], as
-//! an unknown tool does.
+//! [hides](crate::Verdict::hide) answers [`not_found`] instead.
 //!
 //! Tool output can carry database content (rows, schema metadata, error
 //! messages quoting values), so the text content of every tool result is
@@ -21,12 +20,11 @@
 //! is unchanged.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::FutureExt as _;
 use futures_util::future::BoxFuture;
-use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion};
+use rmcp::model::{CallToolResult, ContentBlock, Extensions, ProtocolVersion};
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use rmcp::{ErrorData, RoleServer};
@@ -66,10 +64,9 @@ pub(crate) struct Routed<'a> {
 /// A refusal, a tool error, rejected arguments, a cancel (client
 /// cancellation or the session ending, as at shutdown) and a panicking tool
 /// ([`PANICKED`]; its payload may quote values and is dropped unread) each
-/// become an `isError` result, but a hidden call answers [`not_found`]. A
-/// cancel drops the tool's future at once, releasing its connection. A panic
-/// outside the tool, as in the observer, becomes a value-free internal error
-/// (or [`not_found`] for a hidden call), and the call is not observed.
+/// become an `isError` result. A cancel drops the tool's future at once,
+/// releasing its connection. A panic outside the tool, as in the observer,
+/// becomes a value-free internal error, and the call is not observed.
 pub(crate) fn run<'a>(
     routed: Routed<'a>,
     tool: &'static str,
@@ -90,9 +87,9 @@ pub(crate) fn run<'a>(
         verdict: None,
     };
     Box::pin(async move {
-        // Outside the unwind guard, so a panic after a hiding verdict still hides.
-        let hidden = AtomicBool::new(false);
-        let hiding = &hidden;
+        // Outlives the unwind guard: a panicking observer must not reveal a hidden tool.
+        let mut hidden = false;
+        let hiding = &mut hidden;
         let call = async move {
             let (outcome, gate, mut result) = match admit(&mut report, &cancel).await {
                 Err((outcome, message)) => (outcome, None, error(message)),
@@ -101,21 +98,21 @@ pub(crate) fn run<'a>(
                     .await
                     .unwrap_or_else(|_| (Outcome::ToolError, None, error(PANICKED))),
             };
-            hiding.store(report.verdict.as_ref().is_some_and(Decision::hidden), Ordering::Relaxed);
+            *hiding = report.verdict.as_ref().is_some_and(Decision::hidden);
             let output = (outcome == Outcome::Ok).then(|| measure(&result));
             mark_untrusted(&mut result);
             report.send(outcome, gate.as_deref(), output);
             result
         };
-        match AssertUnwindSafe(call).catch_unwind().await {
-            _ if hidden.load(Ordering::Relaxed) => Err(not_found()),
+        let ended = AssertUnwindSafe(call).catch_unwind().await;
+        match ended {
+            _ if hidden => Err(not_found()),
             Ok(result) => Ok(result),
             Err(_) => Err(ErrorData::internal_error(PANICKED, None)),
         }
     })
 }
 
-/// The answer for a tool that does not exist or is hidden from the caller.
 pub(crate) fn not_found() -> ErrorData {
     ErrorData::invalid_params(NOT_FOUND, None)
 }
@@ -302,43 +299,30 @@ pub(crate) struct Caller {
 impl Caller {
     /// Reads the caller, moving the HTTP request's extensions out of `context`.
     pub(crate) fn take(context: &mut RequestContext<RoleServer>) -> Self {
-        let caller = Self::identify(context);
         // Nothing after routing reads them.
         let extensions = context
             .extensions
             .get_mut::<http::request::Parts>()
             .map_or_default(|parts| std::mem::take(&mut parts.extensions));
-        Self { extensions, ..caller }
+        Self::new(extensions, context)
     }
 
-    /// Reads the caller, copying the HTTP request's extensions out of `context`.
+    /// As [`Caller::take`], but leaves the extensions in `context`.
     pub(crate) fn read(context: &RequestContext<RoleServer>) -> Self {
-        let extensions = context
-            .extensions
-            .get::<http::request::Parts>()
-            .map_or_default(|parts| parts.extensions.clone());
-        Self {
-            extensions,
-            ..Self::identify(context)
-        }
+        Self::new(copied(&context.extensions), context)
     }
 
     /// Reads a legacy session's caller from its `initialized` notification.
     pub(crate) fn session(context: &NotificationContext<RoleServer>) -> Self {
         let peer = context.peer.peer_info();
-        let extensions = context
-            .extensions
-            .get::<http::request::Parts>()
-            .map_or_default(|parts| parts.extensions.clone());
         Self {
-            extensions,
+            extensions: copied(&context.extensions),
             client: peer.as_ref().map(|info| info.client_info.name.clone()),
             protocol: peer.and_then(|info| known(&info.protocol_version)),
         }
     }
 
-    /// The caller's client and protocol, without its extensions.
-    fn identify(context: &RequestContext<RoleServer>) -> Self {
+    fn new(extensions: http::Extensions, context: &RequestContext<RoleServer>) -> Self {
         let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
@@ -356,7 +340,7 @@ impl Caller {
             .filter(|_| !synthesized)
             .and_then(|version| known(&version));
         Self {
-            extensions: http::Extensions::new(),
+            extensions,
             client,
             protocol,
         }
@@ -373,6 +357,13 @@ impl Caller {
             statement: None,
         }
     }
+}
+
+/// A copy of the HTTP request's extensions; empty over stdio.
+fn copied(extensions: &Extensions) -> http::Extensions {
+    extensions
+        .get::<http::request::Parts>()
+        .map_or_default(|parts| parts.extensions.clone())
 }
 
 /// The name of `version`, when rmcp knows it.
@@ -1012,18 +1003,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_hidden_call_answers_not_found_and_only_the_observer_learns_why() {
-        let refusing = refusing();
+        let recorder = Recorder::default();
         let hiding = Verdict::hide().because("role:denies").by_rule("role:intern");
-        let hooks = Hooks::new(refusing.clone())
-            .guard("first", Judge::new(Verdict::allow()))
-            .guard("second", Judge::new(hiding));
+        let hooks = judged(&recorder, &[Verdict::allow(), hiding]);
 
         let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
 
         assert_eq!(error, ErrorData::invalid_params("tool not found", None));
-        assert_eq!(refusing.0.records(), [(Outcome::Refused, None, None, false)]);
+        assert_eq!(recorder.records(), [(Outcome::Refused, None, None, false)]);
         assert_eq!(
-            refusing.0.verdicts(),
+            recorder.verdicts(),
             [Some(Decision::Denied {
                 guard: Some("second"),
                 refusal: Refusal::new("tool not found"),
@@ -1041,15 +1030,6 @@ mod tests {
         let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
 
         assert_eq!(error, ErrorData::invalid_params("tool not found", None));
-    }
-
-    #[tokio::test]
-    async fn a_denial_before_a_hiding_guard_is_what_the_client_reads() {
-        let output = judged(&Recorder::default(), &[DENIED, Verdict::hide()])
-            .call(&Masking, panics)
-            .await;
-
-        assert_eq!(error_text(&output), NO_ROLE.message());
     }
 
     #[tokio::test]
@@ -1080,7 +1060,7 @@ mod tests {
             rule: None,
             hidden: false,
         });
-        let cases: [(&[Verdict], Outcome, Option<Decision>); 9] = [
+        let cases: [(&[Verdict], Outcome, Option<Decision>); 10] = [
             (&[], Outcome::Ok, Some(Decision::Unguarded)),
             (&[ALLOW], Outcome::Ok, allowed("first")),
             (&[NO_OPINION, ALLOW], Outcome::Ok, allowed("second")),
@@ -1090,6 +1070,7 @@ mod tests {
             (&[NO_OPINION, NO_OPINION], Outcome::Refused, unanswered),
             (&[ALLOW, DENIED], Outcome::Refused, denied("second")),
             (&[DENIED, ALLOW], Outcome::Refused, denied("first")),
+            (&[DENIED, Verdict::hide()], Outcome::Refused, denied("first")),
         ];
 
         for (verdicts, outcome, decision) in cases {
