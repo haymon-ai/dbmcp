@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::choices;
+use crate::entry::Entries;
 use crate::error::{ConfigError, Diagnostic, LoadError, LoadErrorKind, duplicates};
 use crate::options::LoadOptions;
 use crate::registry::{self, Kind, SETTINGS, Setting, Value};
@@ -43,6 +44,8 @@ pub struct Loaded {
     ///
     /// Only set under [`LoadOptions::authenticates`].
     pub unauthenticated: Option<LoadError>,
+    /// Checks one `sources:` entry on its own.
+    pub entries: Entries,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -67,6 +70,7 @@ pub(crate) fn load_inner(
     let Read {
         settings,
         files,
+        variables,
         sections,
     } = match settings::read(options, schema, &mut warnings, &mut transport) {
         Ok(read) => read,
@@ -105,6 +109,7 @@ pub(crate) fn load_inner(
                     warnings,
                     files,
                     unauthenticated,
+                    entries: Entries::new(options, &settings, variables),
                 },
                 sections,
             ))
@@ -114,12 +119,12 @@ pub(crate) fn load_inner(
 }
 
 /// Builds the configuration from each setting's checked winner and defaults.
-struct Resolver<'a> {
-    settings: &'a Settings,
+pub(crate) struct Resolver<'a> {
+    pub(crate) settings: &'a Settings,
     /// The home directory, for `~` and the `known_hosts` default.
-    home: Option<&'a Path>,
+    pub(crate) home: Option<&'a Path>,
     /// The process environment, for the install channel, `DO_NOT_TRACK` and `PGHOSTADDR`.
-    environment: &'a HashMap<String, String>,
+    pub(crate) environment: &'a HashMap<String, String>,
 }
 
 impl Resolver<'_> {
@@ -242,7 +247,7 @@ impl Resolver<'_> {
     }
 
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
-    fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
+    pub(crate) fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
         let start = diagnostics.len();
         let database = self.database();
         let operator = self
@@ -551,7 +556,7 @@ pub(crate) fn choose<T: Copy>(choices: &[(&str, T)], name: &str) -> T {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::assert_matches;
     use std::fs;
 
@@ -568,13 +573,13 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        dir: TempDir,
-        options: LoadOptions,
+    pub(crate) struct Fixture {
+        pub(crate) dir: TempDir,
+        pub(crate) options: LoadOptions,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             // A home inside the tempdir is absolute on every platform.
             let options = LoadOptions {
@@ -585,36 +590,36 @@ mod tests {
             Self { dir, options }
         }
 
-        fn write(&self, name: &str, text: &str) -> PathBuf {
+        pub(crate) fn write(&self, name: &str, text: &str) -> PathBuf {
             let path = self.dir.path().join(name);
             fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
             fs::write(&path, text).expect("write");
             path
         }
 
-        fn env(mut self, name: &str, value: &str) -> Self {
+        pub(crate) fn env(mut self, name: &str, value: &str) -> Self {
             self.options.environment.insert(name.into(), value.into());
             self
         }
 
-        fn config(mut self, name: &str, text: &str) -> Self {
+        pub(crate) fn config(mut self, name: &str, text: &str) -> Self {
             self.write(name, text);
             self.options.config_files.push(name.into());
             self
         }
 
-        fn env_file(mut self, name: &str, text: &str) -> Self {
+        pub(crate) fn env_file(mut self, name: &str, text: &str) -> Self {
             self.write(name, text);
             self.options.env_files.push(name.into());
             self
         }
 
-        fn load(&self) -> Result<Loaded, LoadError> {
+        pub(crate) fn load(&self) -> Result<Loaded, LoadError> {
             load(&self.options)
         }
 
         #[track_caller]
-        fn ok(&self) -> Loaded {
+        pub(crate) fn ok(&self) -> Loaded {
             self.load().unwrap_or_else(|e| panic!("load failed: {e}"))
         }
 
@@ -1802,7 +1807,7 @@ mod tests {
         assert!(loaded.config.http.is_none());
     }
 
-    const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
+    pub(crate) const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
 
     fn privacy_fixture(operator: &str) -> Fixture {
         Fixture::new()

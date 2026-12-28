@@ -51,6 +51,12 @@ impl EnvFile {
         self.entries.get(name).map(|(value, _)| value.as_str())
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .iter()
+            .map(|(name, (value, _))| (name.as_str(), value.as_str()))
+    }
+
     /// Returns the value of `name` and the line it was set on.
     #[must_use]
     pub fn get_with_line(&self, name: &str) -> Option<(&str, usize)> {

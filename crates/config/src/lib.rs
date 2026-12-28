@@ -14,6 +14,7 @@
 //! Each `sources:` entry becomes one source, filled from the root.
 
 mod choices;
+mod entry;
 mod error;
 mod interpolate;
 mod loader;
@@ -27,6 +28,7 @@ mod settings;
 mod source;
 mod validate;
 
+pub use entry::Entries;
 pub use error::LoadError;
 pub use loader::{Loaded, load};
 pub use options::{Document, LoadOptions, home_dir};

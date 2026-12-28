@@ -29,7 +29,9 @@ pub use announcer::Announcer;
 pub use app::App;
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
-pub use dbmcp_config::{Configuration, Document, LoadError, LoadOptions, Loaded, Sections, fragment, load_with};
+pub use dbmcp_config::{
+    Configuration, Document, Entries, LoadError, LoadOptions, Loaded, Sections, fragment, load_with,
+};
 pub use dbmcp_mcp::{
     Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Outcome, Refusal, Statement, Verdict,
 };

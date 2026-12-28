@@ -62,6 +62,18 @@ impl<'a> Layers<'a> {
             .or_else(|| self.latest(name).map(str::to_owned))
     }
 
+    /// Returns every variable with the value [`Self::var`] gives it.
+    #[must_use]
+    pub fn variables(&self) -> HashMap<String, String> {
+        // The process env goes last, as the highest layer.
+        let files = self.files.iter().flat_map(EnvFile::iter);
+        let process = self.process.iter().map(|(name, value)| (name.as_str(), value.as_str()));
+        files
+            .chain(process)
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect()
+    }
+
     /// Returns the process env the layers were started with.
     #[must_use]
     pub fn process(&self) -> &'a HashMap<String, String> {
