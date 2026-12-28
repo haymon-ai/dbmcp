@@ -46,9 +46,7 @@ pub struct Loaded {
     pub unauthenticated: Option<LoadError>,
     /// Checks one `sources:` entry on its own.
     pub entries: Entries,
-    /// The invalid `sources:` entries, which [`Loaded::config`] leaves out.
-    ///
-    /// Only set under [`LoadOptions::isolates`].
+    /// The invalid entries left out under [`LoadOptions::isolates`].
     pub broken: Vec<Broken>,
 }
 
@@ -279,43 +277,29 @@ impl Resolver<'_> {
         })
     }
 
-    /// Whether the problem, one of `all`, is an entry's own, not a value it takes from the root.
+    /// Whether the problem, one of `all`, is the entry's own, not one it takes from the root.
     fn isolated(&self, diagnostic: &Diagnostic, all: &[Diagnostic]) -> bool {
         if diagnostic.entry.is_none() {
             return false;
         }
         let involved = &diagnostic.involved;
-        let taken = |settings: &Settings| {
-            involved
-                .iter()
-                .all(|(setting, source)| settings.source(*setting) == source.as_ref())
-        };
-        // These depend on the entry's database too: the root is at fault if every entry has the problem.
-        let depends = matches!(
-            diagnostic.error,
-            ConfigError::HostOverridden | ConfigError::PrivacyRuleRepeat { .. } | ConfigError::PrivacyRuleShared { .. }
-        );
         let kind = std::mem::discriminant(&diagnostic.error);
-        let has = |id: &str| {
+        let shares = |id: &str| {
             all.iter()
                 .any(|other| other.entry.as_deref() == Some(id) && std::mem::discriminant(&other.error) == kind)
         };
-        if depends
-            && self
-                .settings
-                .entries()
-                .iter()
-                .any(|(id, settings)| taken(settings) && !has(id))
-        {
-            return true;
-        }
-        let mut set = (diagnostic.involved.iter())
-            .filter_map(|(setting, source)| Some((setting, source.as_ref()?)))
-            .peekable();
-        matches!(diagnostic.error, ConfigError::SharedSshLocalPort(_))
+        // The same root values that serve another entry are not at fault on their own.
+        let serves_another = self.settings.entries().iter().any(|(id, settings)| {
+            let taken = |(setting, source): &(Setting, Option<_>)| settings.source(*setting) == source.as_ref();
+            involved.iter().all(taken) && !shares(id)
+        });
+        serves_another
+            || matches!(diagnostic.error, ConfigError::SharedSshLocalPort(_))
             || !diagnostic.missing.is_empty()
-            || set.peek().is_none()
-            || set.any(|(setting, source)| self.settings.source(*setting) != Some(source))
+            || involved.iter().all(|(_, source)| source.is_none())
+            || involved
+                .iter()
+                .any(|(setting, source)| source.is_some() && self.settings.source(*setting) != source.as_ref())
     }
 
     /// Takes the sources with `problems` out of `config`; returns every broken entry.
@@ -1212,6 +1196,15 @@ pub(crate) mod tests {
             error.contains("privacy.rules"),
             "a repeat for every entry is the root's: {error}"
         );
+    }
+
+    #[test]
+    fn a_missing_root_file_only_one_entry_uses_fails_it_alone() {
+        let (served, broken) = isolated(&isolating(
+            "database:\n  ssl_ca: gone.pem\nsources:\n  sales: {}\n  hr:\n    database:\n      ssl: true\n",
+        ));
+        assert_eq!(served, ["sales"]);
+        assert!(broken[0].1.contains("file not found"), "{broken:?}");
     }
 
     #[test]

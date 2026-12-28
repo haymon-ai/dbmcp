@@ -329,7 +329,7 @@ mod tests {
 
     async fn router_with_origins(origins: Vec<String>) -> axum::Router {
         let hosts = http::Config::default_allowed_hosts();
-        router_with(hosts, origins, None, Vec::new(), Metrics::new([])).await
+        router_with(hosts, origins, None, Vec::new(), Metrics::default()).await
     }
 
     async fn router_with_token(contributions: Vec<Contribution>) -> axum::Router {
@@ -338,7 +338,7 @@ mod tests {
             http::Config::default_allowed_origins(),
             Some(TEST_TOKEN.into()),
             contributions,
-            Metrics::new([]),
+            Metrics::default(),
         )
         .await
     }
@@ -381,7 +381,7 @@ mod tests {
         };
         let process = Arc::new(Process::new([]).expect("process builds"));
         let server = Server::new(Implementation::new("test", "0"), observer, Vec::new());
-        Sources::configured(&[source], Vec::new(), process, server.clone(), Metrics::new([]))
+        Sources::configured(&[source], Vec::new(), process, server.clone(), Metrics::default())
             .await
             .expect("the source is set up");
         server
@@ -398,7 +398,7 @@ mod tests {
             auth_token: None,
             allow_unauthenticated: true,
         };
-        let server = server(Metrics::new([])).await;
+        let server = server(Metrics::default()).await;
         let mut listening = false;
 
         let ended = serve(
@@ -777,13 +777,13 @@ mod tests {
     /// The status of `/mcp` as rmcp alone checks it, and of an extension's route.
     async fn both_checks(hosts: &[&str], origins: &[String], headers: &[(HeaderName, &[u8])]) -> [StatusCode; 2] {
         let hosts: Vec<String> = hosts.iter().map(ToString::to_string).collect();
-        let plain = router_with(hosts.clone(), origins.to_vec(), None, Vec::new(), Metrics::new([])).await;
+        let plain = router_with(hosts.clone(), origins.to_vec(), None, Vec::new(), Metrics::default()).await;
         let extended = router_with(
             hosts,
             origins.to_vec(),
             None,
             vec![contribution(Metadata)],
-            Metrics::new([]),
+            Metrics::default(),
         )
         .await;
 
@@ -865,7 +865,7 @@ mod tests {
             origins,
             None,
             vec![contribution(Metadata)],
-            Metrics::new([]),
+            Metrics::default(),
         )
         .await;
         for (host, origin, site, expected) in [

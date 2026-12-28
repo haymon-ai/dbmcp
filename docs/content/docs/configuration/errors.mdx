@@ -3,7 +3,7 @@ title: Startup errors
 description: How dbmcp reports invalid config files and settings at startup
 ---
 
-A configuration problem stops startup with exit code 1 and an error on stderr (one inside a single `sources:` entry [stops only that source](/features/multiple-sources#startup-and-readiness)): a header line, then one bullet per problem. Loading runs in stages — read and parse the env files in order, then read, parse, interpolate, and schema-check the config files in order (stopping at the first broken file), check every setting value from every source, check the rules — and stops at the first stage that fails, reporting every problem in that stage.
+A configuration problem stops startup with exit code 1 and an error on stderr: a header line, then one bullet per problem. A problem inside one `sources:` entry [stops only that source](/features/multiple-sources#startup-and-readiness). Loading runs in stages — read and parse the env files in order, then read, parse, interpolate, and schema-check the config files in order (stopping at the first broken file), check every setting value from every source, check the rules — and stops at the first stage that fails, reporting every problem in that stage.
 
 | Header | Cause |
 |--------|-------|
@@ -41,7 +41,7 @@ failed to interpolate config file /srv/dbmcp/dbmcp.yaml:
   - /srv/dbmcp/dbmcp.yaml:2:13: database.password: required variable DB_PASSWORD is missing a value: set DB_PASSWORD
 ```
 
-With [multiple sources](/features/multiple-sources), <Dbmcp /> starts while at least one entry is valid and logs the others' problems. A problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key:
+With [multiple sources](/features/multiple-sources), a problem in a `sources:` entry starts with `sources.<id>.`, and its hint names the entry's own key:
 
 ```text
 $ dbmcp --check --config-file /srv/dbmcp/dbmcp.yaml
@@ -49,7 +49,7 @@ configuration validation failed:
   - sources.hr.database.name (file path) is required for sqlite; set sources.hr.database.name in the config file (from /srv/dbmcp/dbmcp.yaml:9:16)
 ```
 
-When every entry is invalid, the header is `invalid settings:`, whatever is wrong with each. When no source can be set up for another reason, such as its SSH tunnel, it is `no source can be set up:`, and each bullet names its source: `` source `hr`: ``. With one source, no source is named.
+When every entry is invalid, the header is `invalid settings:`. When no source can be set up for another reason, such as its SSH tunnel, it is `no source can be set up:` and each bullet names its source (`` source `hr`: ``). A single source is not named.
 
 A removed per-setting flag is rejected by the argument parser with exit code 2 (`error: unexpected argument '--db-backend' found`). See [Migrating from CLI flags](/configuration#migrating-from-cli-flags) for the variable that replaces each flag.
 

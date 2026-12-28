@@ -294,12 +294,13 @@ impl App {
 
     /// Each problem of the extensions' sections, and of the sources if none is valid.
     fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> Vec<String> {
-        let broken = (loaded.broken.iter()).filter(|_| loaded.config.sources.is_empty());
+        let mut findings = Vec::new();
+        if loaded.config.sources.is_empty() {
+            findings.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
+        }
         let extensions = self.extensions.iter_mut();
-        broken
-            .flat_map(|entry| entry.problems.clone())
-            .chain(extensions.filter_map(|extension| extension.check(sections).err()))
-            .collect()
+        findings.extend(extensions.filter_map(|extension| extension.check(sections).err()));
+        findings
     }
 
     /// Checks the extensions' sections, then initialises the extensions in

@@ -21,7 +21,7 @@ use crate::sources::{mode, ping_limit};
 use crate::storage::BoxFuture;
 
 pub(crate) trait Opener: Send + Sync {
-    /// Connects to nothing; a failure is only returned.
+    /// Connects to nothing and logs no failure.
     fn set_up(&self) -> BoxFuture<'_, Result<(), SourceError>>;
 
     /// Pings once; a failure is logged unless the source was closed meanwhile.
@@ -219,7 +219,7 @@ pub(crate) mod tests {
     }
 
     fn serve(mounts: Vec<Mount>) -> (Server, axum::Router) {
-        let server = Server::new(Implementation::new("test", "0"), Metrics::new([]), mounts);
+        let server = Server::new(Implementation::new("test", "0"), Metrics::default(), mounts);
         let mounted = server.clone();
         let router = crate::http::router(move || mounted.clone(), &http_config(), &CancellationToken::new());
         (server, router)

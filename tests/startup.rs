@@ -544,7 +544,7 @@ async fn a_start_no_source_survives_names_each_source() {
 }
 
 #[tokio::test]
-async fn bad_settings_in_every_entry_name_each_without_its_value() {
+async fn a_bad_setting_in_the_only_entry_names_it_without_its_value() {
     let home = temp_home();
     let config = write(
         home.path(),

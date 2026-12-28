@@ -29,9 +29,9 @@ pub(crate) enum ErrorKind {
     #[error("server initialisation failed: {0}")]
     Source(SourceError),
 
-    /// Every source is invalid, or an extension refused its sections (`invalid settings`)
-    /// or its `init` (`extension`); `problems` are value-free, and the load `warnings`
-    /// feed the failed-start answer.
+    /// Every source is invalid, or an extension refused its sections or its `init`.
+    ///
+    /// `problems` are value-free; `warnings` feed the failed-start answer.
     #[error("{class}: {}", problems.join("; "))]
     Refused {
         class: &'static str,
@@ -47,7 +47,6 @@ pub(crate) enum ErrorKind {
     #[error("the source catalog cannot be read: {0}")]
     Catalog(String),
 
-    /// No source serves.
     #[error("no source can be set up:{}", bullets(.reasons))]
     Unserved {
         /// The reasons of a catalog's sources are never shown to a client.

@@ -1,4 +1,4 @@
-//! [`Reloader`]: reloads the config and applies it, whatever single sources fail.
+//! [`Reloader`]: loads the config again and applies it; a broken source fails alone.
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use std::collections::BTreeSet;
@@ -54,9 +54,8 @@ pub(crate) struct Start {
     pub(crate) watched: Watched,
     pub(crate) stored: Stored,
     pub(crate) feed: Option<Feed>,
-    /// The invalid `sources:` entries of the start.
     pub(crate) broken: Vec<Broken>,
-    /// A model to load beside those of the served sources, which a broken or later source may need.
+    /// An extra model to load, which a broken or later source may need.
     pub(crate) model: Option<PathBuf>,
 }
 
@@ -74,13 +73,6 @@ impl Origin {
         match self {
             Self::Config(sources) => sources.broken_ids(),
             Self::Catalog(view) => view.broken(),
-        }
-    }
-
-    fn catalog(&self) -> Option<&View> {
-        match self {
-            Self::Config(_) => None,
-            Self::Catalog(view) => Some(view),
         }
     }
 
@@ -221,7 +213,6 @@ impl Reloader {
         });
     }
 
-    /// The sources of a config.
     #[cfg(test)]
     pub(crate) fn sources(&self) -> &Sources {
         match &self.origin {
@@ -463,10 +454,7 @@ impl Reloader {
                     .iter()
                     .filter_map(|source| source.privacy.as_ref())
                     .any(|privacy| !self.process.loaded(privacy))
-                    || self
-                        .origin
-                        .catalog()
-                        .is_some_and(|catalog| catalog.entries.borrow().model() != loaded.entries.model()),
+                    || matches!(&self.origin, Origin::Catalog(view) if view.entries.borrow().model() != loaded.entries.model()),
             ),
         ];
         changes
@@ -517,10 +505,10 @@ async fn prepare(
     Ok(prepared)
 }
 
-/// Origin `listed` in place of what `sources` serves.
+/// Serves `listed` in place of what `sources` holds; tells what changed.
 fn replace(sources: &mut Sources, listed: Vec<Listed>) -> Reloaded {
     let running = sources.fingerprints();
-    let fresh = sources.replace(listed);
+    let fresh = sources.update(listed, None);
     sources.follow_up(fresh);
     let now = sources.fingerprints();
     let mut reloaded = Reloaded::default();
@@ -695,12 +683,10 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use axum::body::{Body, to_bytes};
-    use axum::http::{Method, Request, header};
     use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
-    use dbmcp_types::{Config, Source, database, http, privacy, ssh};
+    use dbmcp_types::{Config, Source, database, privacy, ssh};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -709,7 +695,6 @@ pub(crate) mod tests {
     use tokio::sync::watch;
     use tokio::time::Interval;
     use tokio_util::sync::CancellationToken;
-    use tower::ServiceExt as _;
     use tracing::instrument::WithSubscriber as _;
 
     use super::{
@@ -721,6 +706,7 @@ pub(crate) mod tests {
     use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
     use crate::sources::Sources;
+    use crate::sources::tests::{call, configured, http_config, sqlite_memory};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -757,7 +743,7 @@ pub(crate) mod tests {
             let process = Arc::new(
                 Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
             );
-            let metrics = Metrics::new([]);
+            let metrics = Metrics::default();
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
             let sources = Sources::configured(
                 configured,
@@ -805,13 +791,11 @@ pub(crate) mod tests {
             tools(&self.server).await
         }
 
-        /// What `SELECT 1` answers through `tool`.
         async fn read(&self, tool: &str) -> Value {
             let server = self.server.clone();
-            let config = crate::sources::tests::http_config();
-            let router = crate::http::router(move || server.clone(), &config, &CancellationToken::new());
+            let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
             let params = serde_json::json!({ "name": tool, "arguments": { "query": "SELECT 1" } });
-            crate::sources::tests::call(&router, "tools/call", &params.to_string()).await
+            call(&router, "tools/call", &params.to_string()).await
         }
     }
 
@@ -836,7 +820,7 @@ pub(crate) mod tests {
         start.live = watch::Sender::new(Arc::new(loaded.config));
         let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
         let process = Arc::new(Process::new([]).expect("process builds"));
-        let metrics = crate::metrics::Metrics::new([]);
+        let metrics = Metrics::default();
         let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
         let mut feed = feed(fake.clone(), Setup::FirstCall);
         feed.entries = loaded.entries;
@@ -883,29 +867,9 @@ pub(crate) mod tests {
 
     async fn tools(server: &Server) -> Vec<String> {
         let server = server.clone();
-        let config = http::Config {
-            host: http::Config::DEFAULT_HOST.into(),
-            port: http::Config::DEFAULT_PORT,
-            allowed_origins: http::Config::default_allowed_origins(),
-            allowed_hosts: http::Config::default_allowed_hosts(),
-            auth_token: None,
-            allow_unauthenticated: true,
-        };
-        let router = crate::http::router(move || server.clone(), &config, &CancellationToken::new());
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri("/mcp/")
-            .header(header::HOST, "localhost")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .body(Body::from(
-                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
-            ))
-            .expect("build request");
-        let response = router.oneshot(request).await.expect("oneshot");
-        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.expect("body bytes");
-        let reply: Value = serde_json::from_slice(&bytes).expect("JSON-RPC reply");
-        let mut names: Vec<String> = reply["result"]["tools"]
+        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+        let reply = call(&router, "tools/list", "{}").await;
+        let mut names: Vec<String> = reply["tools"]
             .as_array()
             .expect("tools")
             .iter()
@@ -926,23 +890,6 @@ pub(crate) mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|&id| id.to_owned()).collect()
-    }
-
-    fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
-        Source {
-            id: Source::DEFAULT_ID.to_owned(),
-            database,
-            privacy,
-            ssh,
-        }
-    }
-
-    fn sqlite_memory() -> database::Config {
-        database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
-            ..database::Config::default()
-        }
     }
 
     /// A source carrying every secret, each set to `value`.

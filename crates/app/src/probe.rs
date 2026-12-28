@@ -153,7 +153,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     draft.database.connection_timeout = Some(limit.as_secs());
     draft.database.query_timeout = limit.as_secs();
 
-    // Outside the limit, as in a hotreload: only local work, the bastion is reached by the ping.
+    // Outside the limit: only local work; the ping reaches the bastion.
     let tunnel = match &draft.ssh {
         None => None,
         Some(ssh) => match Tunnel::start(ssh, &draft.database.host, draft.database.port).await {

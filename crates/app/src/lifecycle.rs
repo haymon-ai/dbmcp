@@ -133,7 +133,7 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
         Ok(process) => Arc::new(process),
         Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
     };
-    let metrics = Metrics::new([]);
+    let metrics = Metrics::default();
     let mut info = Implementation::new(app.name, app.version);
     info.description = app.description.map(Into::into);
     info.website_url = app.homepage.map(Into::into);
@@ -206,7 +206,7 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     })
 }
 
-/// Origin `server` over `config`'s transport until `drain` is cancelled or the transport ends.
+/// Serves `server` over `config`'s transport until `drain` is cancelled or the transport ends.
 ///
 /// Sends on `listening` once a client can connect: for HTTP once the port is bound.
 async fn transport(
@@ -346,7 +346,7 @@ struct Serving {
     ticks: Option<Interval>,
     /// The extensions to close.
     contributions: Arc<Contributions>,
-    /// Holds the server, then the sources with the tunnels its pools connect through: last.
+    /// Last: holds the server, then the tunnels its pools connect through.
     reloader: Reloader,
 }
 
@@ -515,7 +515,7 @@ fn conditions(step: &Step, degraded: bool) -> Conditions {
 }
 
 impl Live {
-    /// Origin with no reload pending.
+    /// Serves with no reload pending.
     fn up(serving: Serving) -> Self {
         Self {
             serving,
@@ -1474,7 +1474,7 @@ mod tests {
             let start = http_start(sources, storage);
             let config = start.live.borrow().clone();
             let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
-            let metrics = Metrics::new([]);
+            let metrics = Metrics::default();
             let server = Server::new(Implementation::new("test", "0"), observer(metrics.clone()), Vec::new());
             let sources = Sources::configured(
                 &config.sources,
@@ -1511,7 +1511,7 @@ mod tests {
             let process = Arc::new(Process::new([]).expect("process builds"));
             let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
             let feed = feed(fake.clone(), Setup::Start);
-            let follower = Follower::start(feed, Arc::clone(&process), server.clone(), Metrics::new([])).await;
+            let follower = Follower::start(feed, Arc::clone(&process), server.clone(), Metrics::default()).await;
             let follower = follower.expect("the catalog is read");
             let origin = Origin::Catalog(follower.view());
             let reloader = Reloader::new(http_start(Vec::new(), None), process, server, origin);

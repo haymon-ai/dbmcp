@@ -84,8 +84,8 @@ impl Drafts {
 
     /// Checks the config with `documents` in place of the storage's.
     ///
-    /// Reads the config and env files again, as a hotreload does, but refuses an
-    /// invalid source, which a start and a hotreload only leave out. Once every
+    /// Reads the config and env files again. Unlike a start or a hotreload, it
+    /// refuses an invalid source. Once every
     /// `init` returned, a non-loopback bind no extension authenticates is
     /// refused. It does not ask [`Extension::reconfigure`](crate::Extension::reconfigure),
     /// nor tell which changes need a restart.

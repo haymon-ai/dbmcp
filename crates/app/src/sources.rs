@@ -34,10 +34,10 @@ pub(crate) struct Sources {
     server: Server,
     metrics: Metrics,
     /// In the order the tools are listed, with fingerprints.
-    pub(crate) listed: Vec<(Listed, [u8; 32])>,
+    listed: Vec<(Listed, [u8; 32])>,
     /// By key.
     mounted: HashMap<String, Mounted>,
-    /// Why each broken source is, by key.
+    /// Reasons, by key.
     broken: BTreeMap<String, String>,
     closing: TaskTracker,
     /// Cancelled once every source replaced so far has closed.
@@ -48,7 +48,6 @@ pub(crate) struct Sources {
 struct Mounted {
     id: String,
     fingerprint: [u8; 32],
-    broken: bool,
     /// The digest of how it connects; `None` if broken.
     connection: Option<[u8; 32]>,
     /// `ssh.local_port`.
@@ -101,7 +100,7 @@ impl Sources {
         metrics: Metrics,
     ) -> Result<Self, ErrorKind> {
         let mut configured = Self::new(Setup::Start, process, server, metrics);
-        let fresh = configured.replace(listed(sources, broken));
+        let fresh = configured.update(listed(sources, broken), None);
         let Err(mut reasons) = configured.start(fresh).await else {
             return Ok(configured);
         };
@@ -121,15 +120,53 @@ impl Sources {
         })
     }
 
-    /// Applies a whole config; returns what to set up.
-    pub(crate) fn replace(&mut self, listed: Vec<Listed>) -> Vec<Fresh> {
-        self.listed = listed.into_iter().map(|listed| self.taken(listed)).collect();
+    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`; returns what to set up.
+    pub(crate) fn update(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
+        match gone {
+            Some(gone) => {
+                let gone: HashSet<String> = gone.into_iter().collect();
+                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
+            }
+            None => self.listed.clear(),
+        }
+        let listed = self.listed.iter().enumerate();
+        let mut places: HashMap<String, usize> =
+            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
+        for listed in changed {
+            let listed = self.taken(listed);
+            if let Some(place) = places.get(&listed.0.key) {
+                self.listed[*place] = listed;
+            } else {
+                places.insert(listed.0.key.clone(), self.listed.len());
+                self.listed.push(listed);
+            }
+        }
         self.apply()
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.listed.len()
     }
 
     /// Sets up each `fresh` source; fails with every reason if there are sources and none serves.
     pub(crate) async fn start(&self, fresh: Vec<Fresh>) -> Result<(), Vec<Unserved>> {
         if self.setup == Setup::FirstCall || self.listed.is_empty() {
+            return Ok(());
+        }
+        let all = fresh.len();
+        let mut failed = Vec::new();
+        let mut ended = stream::iter(fresh)
+            .map(|Fresh { id, opener, .. }| async move { (id, opener.set_up().await) })
+            .buffered(SET_UPS);
+        while let Some((id, set_up)) = ended.next().await {
+            if let Err(error) = set_up {
+                failed.push((id, error));
+            }
+        }
+        if failed.len() < all {
+            for (id, error) in &failed {
+                late::unopened(id, error);
+            }
             return Ok(());
         }
         let broken = self.listed.iter().filter_map(|(listed, _)| {
@@ -139,22 +176,6 @@ impl Sources {
             })
         });
         let mut reasons: Vec<Unserved> = broken.collect();
-        let (mut any, mut failed) = (false, Vec::new());
-        let mut ended = stream::iter(fresh)
-            .map(|Fresh { id, opener, .. }| async move { (id, opener.set_up().await) })
-            .buffered(SET_UPS);
-        while let Some((id, set_up)) = ended.next().await {
-            match set_up {
-                Ok(()) => any = true,
-                Err(error) => failed.push((id, error)),
-            }
-        }
-        if any {
-            for (id, error) in &failed {
-                late::unopened(id, error);
-            }
-            return Ok(());
-        }
         reasons.extend(failed.into_iter().map(|(id, error)| Unserved {
             id: id.into(),
             cause: Cause::SetUp(error),
@@ -190,8 +211,8 @@ impl Sources {
 
     /// Each source's key and the fingerprint of its settings, in order.
     pub(crate) fn fingerprints(&self) -> Vec<(String, [u8; 32])> {
-        let listed = self.listed.iter();
-        listed
+        self.listed
+            .iter()
             .map(|(listed, fingerprint)| (listed.key.clone(), *fingerprint))
             .collect()
     }
@@ -225,7 +246,7 @@ impl Sources {
     }
 
     /// Broken if it needs a model this process did not load.
-    pub(crate) fn taken(&self, mut listed: Listed) -> (Listed, [u8; 32]) {
+    fn taken(&self, mut listed: Listed) -> (Listed, [u8; 32]) {
         if let Ok(source) = &mut listed.source {
             source.id.clone_from(&listed.id);
             if source
@@ -242,7 +263,7 @@ impl Sources {
     }
 
     /// Serves what is listed; a source that did not change keeps its connections.
-    pub(crate) fn apply(&mut self) -> Vec<Fresh> {
+    fn apply(&mut self) -> Vec<Fresh> {
         let mut slots = Vec::with_capacity(self.listed.len());
         let mut mounted = HashMap::with_capacity(self.listed.len());
         let (mut fresh, mut metered) = (Vec::new(), Vec::new());
@@ -264,7 +285,7 @@ impl Sources {
             let old = self.mounted.get(key);
             if let Some(old) = old
                 && old.fingerprint == *fingerprint
-                && old.broken == serving.is_none()
+                && old.connection.is_none() == serving.is_none()
             {
                 kept += 1;
                 slots.push(Slot::Keep(id.clone()));
@@ -272,30 +293,26 @@ impl Sources {
                 continue;
             }
             let settings = serving.and_then(tunnel);
-            // The same tunnel goes on, so a running call on the old source cannot hold its port against the new one.
+            // Reused, so a running call on the old source cannot hold the port against the new one.
             let running = old
                 .and_then(|old| old.tunnel.clone())
                 .filter(|(running, _)| Some(*running) == settings);
-            let binds = running.is_none() && serving.and_then(port).is_some();
             let connection = serving.map(connection);
-            let connects = old.filter(|old| connection.is_some() && old.connection == connection && old.id == *id);
+            let connected = old.is_some_and(|old| old.connection == connection && old.id == *id);
+            let port = serving.and_then(port);
+            let binds = running.is_none() && port.is_some();
             let next = Mounted {
                 id: id.clone(),
                 fingerprint: *fingerprint,
-                broken: serving.is_none(),
                 connection,
-                port: serving.and_then(port),
+                port,
                 tunnel: running.or_else(|| Some((settings?, SharedTunnel::default()))),
             };
             new.push(key.clone());
             let mount = match serving {
                 None => Mount::broken(id),
                 Some(source) => {
-                    let check = connects
-                        .and_then(|_| self.metrics.source(id))
-                        .map(|(_, check)| check)
-                        .filter(|check| check.settled())
-                        .unwrap_or_else(|| Arc::new(Check::new(Some(id.as_str().into()))));
+                    let check = self.check(id, connected);
                     let tunnel = next.tunnel.as_ref().map_or_default(|(_, tunnel)| Arc::clone(tunnel));
                     let process = Arc::clone(&self.process);
                     let (mount, opener) = late::mount(source.clone(), process, Arc::clone(&check), tunnel);
@@ -303,7 +320,7 @@ impl Sources {
                     fresh.push(Fresh {
                         id: id.clone(),
                         binds,
-                        probes: connects.is_none(),
+                        probes: !connected,
                         opener,
                     });
                     mount
@@ -318,7 +335,11 @@ impl Sources {
         }
         match self.server.remount(slots) {
             Ok(removed) => {
-                let serving: HashSet<&str> = mounted.values().filter(|now| !now.broken).map(|now| &*now.id).collect();
+                let serving: HashSet<&str> = mounted
+                    .values()
+                    .filter(|now| now.connection.is_some())
+                    .map(|now| &*now.id)
+                    .collect();
                 for old in self.mounted.values().filter(|old| !serving.contains(&*old.id)) {
                     self.metrics.remove(&old.id);
                 }
@@ -342,6 +363,14 @@ impl Sources {
         }
         self.report(broken);
         fresh
+    }
+
+    /// The settled check of the running `id` if its database is still the same, else a new one.
+    fn check(&self, id: &str, connected: bool) -> Arc<Check> {
+        let running = self.metrics.source(id).map(|(_, check)| check);
+        running
+            .filter(|check| connected && check.settled())
+            .unwrap_or_else(|| Arc::new(Check::new(Some(id.into()))))
     }
 
     fn fates(&self) -> Vec<Fate<'_>> {
@@ -536,10 +565,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Serves `sources`; the metrics know what each one's calls see.
     pub(crate) async fn served(sources: &[Source]) -> (Sources, Server, Metrics) {
         let process = Arc::new(Process::new([]).expect("process builds"));
-        let metrics = Metrics::new([]);
+        let metrics = Metrics::default();
         let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
         let configured = Sources::configured(sources, Vec::new(), process, server.clone(), metrics.clone()).await;
         (configured.expect("a source is set up"), server, metrics)

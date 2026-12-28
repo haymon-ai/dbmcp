@@ -1,6 +1,7 @@
 //! The config files: each YAML file read, interpolated, and structure-checked.
 //!
-//! A read, parse, or interpolation failure aborts the load. The first file
+//! A read or parse failure aborts the load, as does an interpolation failure
+//! outside an isolated entry. The first file
 //! with structure errors is the last file read: its errors are kept for
 //! `check` to report beside every value error, so one load reports every
 //! problem at once. When isolating, errors inside a `sources:` entry stop no read.
@@ -73,7 +74,7 @@ impl ConfigFiles {
             for (key, message) in &outcome.errors {
                 let id = entry_of(key).expect("checked above");
                 let reasons = broken.entry(id.to_owned()).or_default();
-                reasons.extend(in_file(std::slice::from_ref(message)));
+                reasons.push(format!("{}:{message}", path.display()));
             }
             let errors = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));

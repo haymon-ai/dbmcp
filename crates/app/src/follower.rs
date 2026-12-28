@@ -1,6 +1,5 @@
 //! [`Follower`]: keeps the server's sources in step with a [`Catalog`].
 
-use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{info, warn};
 
-use crate::catalog::{Applied, Catalog, Changes, Setup, Snapshot};
+use crate::catalog::{Applied, Catalog, Changes, Listed, Setup, Snapshot};
 use crate::error::ErrorKind;
 use crate::metrics::Metrics;
 use crate::sources::{Fresh, Sources};
@@ -164,38 +163,14 @@ impl Follower {
         let Some((changed, gone, upto)) = read.unwrap_or_else(|_| Err("it panicked".to_owned()))? else {
             return Ok(None);
         };
-        let sources = &mut self.sources;
-        match gone {
-            Some(gone) => {
-                let gone: HashSet<String> = gone.into_iter().collect();
-                sources.listed.retain(|(listed, _)| !gone.contains(&listed.key));
-            }
-            None => sources.listed.clear(),
-        }
-        let listed = sources.listed.iter().enumerate();
-        let mut places: HashMap<String, usize> =
-            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
-        for listed in changed {
-            let listed = sources.taken(listed);
-            if let Some(place) = places.get(&listed.0.key) {
-                sources.listed[*place] = listed;
-            } else {
-                places.insert(listed.0.key.clone(), sources.listed.len());
-                sources.listed.push(listed);
-            }
-        }
         self.upto = upto;
-        Ok(Some(self.apply()))
+        Ok(Some(self.apply(changed, gone)))
     }
 
-    fn apply(&mut self) -> Vec<Fresh> {
-        let fresh = self.sources.apply();
+    fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
+        let fresh = self.sources.update(changed, gone);
         let ids = self.sources.broken_ids();
-        info!(
-            sources = self.sources.listed.len(),
-            broken = ids.len(),
-            "Catalog applied."
-        );
+        info!(sources = self.sources.count(), broken = ids.len(), "Catalog applied.");
         self.followed.send_if_modified(|followed| {
             let changed = followed.broken != ids;
             followed.broken = ids;
@@ -229,7 +204,6 @@ pub(crate) mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::catalog::Listed;
     use crate::late::tests::{fixture_key, free, tunnelled as configured_tunnel};
     use crate::reload::tests::{Log, free_port};
     use crate::sources::tests::{call, configured, http_config, sqlite_memory};
@@ -372,7 +346,7 @@ pub(crate) mod tests {
             guard: impl FnOnce(Server) -> Server,
         ) -> Result<Self, ErrorKind> {
             let fake = Fake::new(sources);
-            let metrics = Metrics::new([]);
+            let metrics = Metrics::default();
             let server = guard(Server::new(
                 Implementation::new("test", "0"),
                 metrics.clone(),
@@ -672,7 +646,7 @@ pub(crate) mod tests {
         let process = Arc::new(Process::new([]).expect("process builds"));
         let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
 
-        let started = Follower::start(feed(fake.clone(), Setup::Start), process, server, Metrics::new([])).await;
+        let started = Follower::start(feed(fake.clone(), Setup::Start), process, server, Metrics::default()).await;
 
         let error = started.err().expect("the start fails");
         assert!(
