@@ -10,7 +10,9 @@
 //! JSON-RPC error, so the caller sees the message and can self-correct. A
 //! refusal (`kind: "refused"`) holds no database text, so it is returned as
 //! written unless context was appended. So are arguments that do not parse:
-//! their message quotes only the caller's own arguments.
+//! their message quotes only the caller's own arguments. A call a guard
+//! [hides](crate::Verdict::hide) is the exception: it answers [`not_found`], as
+//! an unknown tool does.
 //!
 //! Tool output can carry database content (rows, schema metadata, error
 //! messages quoting values), so the text content of every tool result is
@@ -30,7 +32,7 @@ use rmcp::{ErrorData, RoleServer};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::guard::{Decision, Guards};
+use crate::guard::{Decision, Guards, NOT_FOUND};
 use crate::observer::{Call, CallId, CallObserver, CallRecord, Statement};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
@@ -63,9 +65,10 @@ pub(crate) struct Routed<'a> {
 /// A refusal, a tool error, rejected arguments, a cancel (client
 /// cancellation or the session ending, as at shutdown) and a panicking tool
 /// ([`PANICKED`]; its payload may quote values and is dropped unread) each
-/// become an `isError` result. A cancel drops the tool's future at once,
-/// releasing its connection. A panic outside the tool, as in the observer,
-/// becomes a value-free internal error, and the call is not observed.
+/// become an `isError` result, but a hidden call answers [`not_found`]. A
+/// cancel drops the tool's future at once, releasing its connection. A panic
+/// outside the tool, as in the observer, becomes a value-free internal error,
+/// and the call is not observed.
 pub(crate) fn run<'a>(
     routed: Routed<'a>,
     tool: &'static str,
@@ -95,14 +98,20 @@ pub(crate) fn run<'a>(
         };
         let output = (outcome == Outcome::Ok).then(|| measure(&result));
         mark_untrusted(&mut result);
+        let hidden = report.verdict.as_ref().is_some_and(Decision::hidden);
         report.send(outcome, gate.as_deref(), output);
-        result
+        if hidden { Err(not_found()) } else { Ok(result) }
     };
     Box::pin(
         AssertUnwindSafe(call)
             .catch_unwind()
-            .map(|called| called.map_err(|_| ErrorData::internal_error(PANICKED, None))),
+            .map(|called| called.unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))),
     )
+}
+
+/// The answer for a tool that does not exist or is hidden from the caller.
+pub(crate) fn not_found() -> ErrorData {
+    ErrorData::invalid_params(NOT_FOUND, None)
 }
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
@@ -958,8 +967,42 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: None,
                 rule: None,
+                hidden: false,
             })]
         );
+    }
+
+    #[tokio::test]
+    async fn a_hidden_call_answers_not_found_and_only_the_observer_learns_why() {
+        let refusing = refusing();
+        let hiding = Verdict::hide().because("role:denies").by_rule("role:intern");
+        let hooks = Hooks::new(refusing.clone())
+            .guard("first", Judge::new(Verdict::allow()))
+            .guard("second", Judge::new(hiding));
+
+        let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
+
+        assert_eq!(error, ErrorData::invalid_params("tool not found", None));
+        assert_eq!(refusing.0.records(), [(Outcome::Refused, None, None, false)]);
+        assert_eq!(
+            refusing.0.verdicts(),
+            [Some(Decision::Denied {
+                guard: Some("second"),
+                refusal: Refusal::new("tool not found"),
+                reason: Some("role:denies"),
+                rule: Some("role:intern".into()),
+                hidden: true,
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_denial_before_a_hiding_guard_is_what_the_client_reads() {
+        let output = judged(&Recorder::default(), &[DENIED, Verdict::hide()])
+            .call(&Masking, panics)
+            .await;
+
+        assert_eq!(error_text(&output), NO_ROLE.message());
     }
 
     #[tokio::test]
@@ -980,6 +1023,7 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: None,
                 rule: None,
+                hidden: false,
             })
         };
         let unanswered = Some(Decision::Denied {
@@ -987,6 +1031,7 @@ mod tests {
             refusal: Refusal::new("not allowed to call this tool"),
             reason: None,
             rule: None,
+            hidden: false,
         });
         let cases: [(&[Verdict], Outcome, Option<Decision>); 9] = [
             (&[], Outcome::Ok, Some(Decision::Unguarded)),
@@ -1061,6 +1106,7 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: Some("role:denies"),
                 rule: Some("role:intern".into()),
+                hidden: false,
             })]
         );
     }

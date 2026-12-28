@@ -21,7 +21,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::{CallGuard, Guards};
 use crate::observer::CallObserver;
-use crate::pipe::{self, Caller, Redact, Routed, known};
+use crate::pipe::{self, Caller, Redact, Routed, known, not_found};
 use crate::tool::{ErrorContext, Features, Ran, ToolManager};
 
 /// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
@@ -82,9 +82,10 @@ impl Server {
     /// Without guards every call may run; with any, a call runs only if at
     /// least one allows it and none denies it. `tools/list` lists only the
     /// tools the caller may call, and the instructions name only their sources,
-    /// though the text of either may still mention another tool. Clients are
-    /// not notified when a guard changes its mind, unless
-    /// [`Server::tool_list_changed`] is called.
+    /// though the text of either may still mention another tool. A denied call
+    /// still tells the client that the tool exists, unless the guard
+    /// [hides](crate::Verdict::hide) it. Clients are not notified when a guard
+    /// changes its mind, unless [`Server::tool_list_changed`] is called.
     #[must_use]
     pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
         self.guards = self.guards.with(name, guard);
@@ -423,7 +424,7 @@ impl ServerHandler for Server {
         let (route, _in_flight) = {
             let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
             let Some(route) = snapshot.route(&request.name) else {
-                return Err(ErrorData::invalid_params("tool not found", None));
+                return Err(not_found());
             };
             (route.clone(), route.in_flight.subscribe())
         };
@@ -433,7 +434,7 @@ impl ServerHandler for Server {
             .get(&request.name)
             .and_then(|tool| statement(tool, &arguments));
         let Some((tool, running)) = route.source.run(&request.name, arguments) else {
-            return Err(ErrorData::invalid_params("tool not found", None));
+            return Err(not_found());
         };
         let routed = Routed {
             observer: &*self.observer,
@@ -1738,6 +1739,51 @@ mod tests {
 
         assert_eq!(initialized(&server, request()).await.instructions, None);
         assert_eq!(names(&server).await, Vec::<String>::new());
+    }
+
+    /// Guard hiding source `crm`.
+    struct Hiding;
+
+    impl CallGuard for Hiding {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            let hidden = call.source == "crm";
+            Box::pin(std::future::ready(if hidden {
+                Verdict::hide()
+            } else {
+                Verdict::allow()
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hidden_source_answers_as_one_that_is_not_mounted() {
+        let serve = |ids: &[&str]| {
+            let mounts = ids.iter().map(|id| Mount::new(id, Fixture::default())).collect();
+            Wire::serve(Server::new(info(), (), mounts).guard("hiding", Hiding))
+        };
+        let (mut hiding, _hiding) = serve(&["sales", "crm", "hr"]);
+        let (mut without, _without) = serve(&["sales", "hr"]);
+
+        assert_eq!(hiding.initialize().await, without.initialize().await);
+
+        let list = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        hiding.send(list.clone()).await;
+        without.send(list).await;
+        let listed = hiding.next().await;
+        assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(2), "{listed}");
+        assert_eq!(listed, without.next().await);
+
+        let call = |name| {
+            let params = serde_json::json!({ "name": name, "arguments": { "text": "hi" } });
+            serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params })
+        };
+        without.send(call("crm_echo")).await;
+        let unknown = without.next().await;
+        assert_eq!(unknown["error"]["message"], "tool not found", "{unknown}");
+        for name in ["crm_echo", "nope_echo"] {
+            hiding.send(call(name)).await;
+            assert_eq!(hiding.next().await, unknown, "{name}");
+        }
     }
 
     struct Versioned;

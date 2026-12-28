@@ -54,6 +54,7 @@ pub enum Verdict {
         refusal: Refusal,
         reason: Option<&'static str>,
         rule: Option<Arc<str>>,
+        hidden: bool,
     },
     /// Leaves the call to the other guards.
     NoOpinion,
@@ -74,6 +75,23 @@ impl Verdict {
             refusal,
             reason: None,
             rule: None,
+            hidden: false,
+        }
+    }
+
+    /// Refuses the call as if the tool did not exist.
+    ///
+    /// The client reads the answer for an unknown tool, so it cannot probe for
+    /// source ids; observers still see the refusal. Two gaps remain. An unknown
+    /// tool is answered without asking the guards, so the time taken can differ.
+    /// And the first guard to [deny](Self::deny) decides, so add the one that
+    /// hides first; a guard that panics or runs out of time hides nothing.
+    pub const fn hide() -> Self {
+        Self::Deny {
+            refusal: Refusal::new(NOT_FOUND),
+            reason: None,
+            rule: None,
+            hidden: true,
         }
     }
 
@@ -130,6 +148,8 @@ pub enum Decision {
         refusal: Refusal,
         reason: Option<&'static str>,
         rule: Option<Arc<str>>,
+        /// Whether the client read that the tool does not exist; see [`Verdict::hide`].
+        hidden: bool,
     },
     /// `guard` panicked, which refuses the call.
     Failed { guard: &'static str },
@@ -138,6 +158,10 @@ pub enum Decision {
 }
 
 impl Decision {
+    pub(crate) const fn hidden(&self) -> bool {
+        matches!(self, Self::Denied { hidden: true, .. })
+    }
+
     /// What the client reads when the call may not run.
     pub(crate) const fn refusal(&self) -> Option<Refusal> {
         match self {
@@ -179,12 +203,18 @@ impl Guards {
                         rule,
                     });
                 }
-                Ok(Verdict::Deny { refusal, reason, rule }) => {
+                Ok(Verdict::Deny {
+                    refusal,
+                    reason,
+                    rule,
+                    hidden,
+                }) => {
                     return Decision::Denied {
                         guard: Some(name),
                         refusal,
                         reason,
                         rule,
+                        hidden,
                     };
                 }
                 Ok(Verdict::NoOpinion) => {}
@@ -196,6 +226,7 @@ impl Guards {
             refusal: NOT_ALLOWED,
             reason: None,
             rule: None,
+            hidden: false,
         })
     }
 
@@ -212,6 +243,9 @@ impl Guards {
 ///
 /// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the client reads for a tool that does not exist or is [hidden](Verdict::hide).
+pub(crate) const NOT_FOUND: &str = "tool not found";
 
 const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");
 const TIMED_OUT: Refusal = Refusal::new("not decided in time");
