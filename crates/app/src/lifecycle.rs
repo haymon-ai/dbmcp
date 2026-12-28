@@ -44,7 +44,7 @@ use crate::observers::Observers;
 use crate::outcome::ReloadOutcome;
 use crate::phase::{self, Conditions, Phase, Status};
 use crate::reload::{self, Input, Refused, Reloaded, Reloader, Start, blocking};
-use crate::{App, http, sources, stdio};
+use crate::{App, announcer, http, sources, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -126,7 +126,10 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     let watching = config.hotreload && (!start.watched.is_empty() || start.stored.exists());
     let server = Server::new(info, Observers::new(metrics.clone(), &contributions), mounts);
     let mut server = contributions.guards(server);
-    if watching {
+    let tool_changes = start.tool_changes.clone();
+    // An announcement changes nothing without a guard, and cannot come once no extension holds an announcer.
+    let announcing = contributions.guarded() && tool_changes.has_changed().is_ok();
+    if watching || announcing {
         server = server.enable_tool_list_changed();
     }
     let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
@@ -137,14 +140,20 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     let drain = CancellationToken::new();
     let contributions = Arc::new(contributions);
     let (listening, listened) = oneshot::channel();
-    let transport = tokio::spawn(transport(
-        server,
+    let serving = transport(
+        server.clone(),
         Arc::clone(&config),
         Arc::clone(&contributions),
         listening,
         drain.clone(),
         app.status.subscribe(),
-    ));
+    );
+    let transport = tokio::spawn(async move {
+        tokio::select! {
+            ended = serving => ended,
+            never = announcer::forward(tool_changes, server) => match never {},
+        }
+    });
     if listened.await.is_err() {
         // It ended before it listened, as a failed bind does.
         let error = joined(transport).await.err().unwrap_or(ErrorKind::Task);
@@ -824,6 +833,7 @@ mod tests {
             drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
             live: watch::Sender::new(Arc::new(config)),
             reloads: watch::Sender::new(None),
+            tool_changes: watch::Sender::new(()).subscribe(),
             log_level: LogLevel::default(),
             sections: Sections::default(),
             extensions: Vec::new(),
@@ -2004,6 +2014,250 @@ mod tests {
 
                 assert_eq!(served.is_err(), failed, "{served:?}");
                 assert_eq!(seen.borrow().phase(), phase);
+            }
+        }
+    }
+
+    /// A start with hotreload off, guarded by a switch.
+    mod announcements {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use dbmcp_config::{Document, LoadOptions};
+        use dbmcp_mcp::{Call, CallGuard, Check, Refusal, Server, Verdict};
+        use rmcp::ServiceExt as _;
+        use serde_json::{Value, json};
+        use tokio::io::{
+            AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+        };
+
+        use super::super::{Serving, build};
+        use crate::announcer::{Announcer, forward};
+        use crate::{App, Extension, ExtensionInit, Hub};
+
+        /// Denies `explain` once shut.
+        #[derive(Debug, Default)]
+        struct Switch {
+            shut: AtomicBool,
+            /// How often the tools were checked.
+            checks: AtomicUsize,
+        }
+
+        impl CallGuard for Switch {
+            fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
+                let explain = call.tool == "explain";
+                self.checks.fetch_add(usize::from(explain), Ordering::SeqCst);
+                let verdict = if explain && self.shut.load(Ordering::SeqCst) {
+                    Verdict::deny(Refusal::new("not granted"))
+                } else {
+                    Verdict::allow()
+                };
+                Box::pin(std::future::ready(verdict))
+            }
+        }
+
+        #[derive(Debug, Default)]
+        struct Access {
+            guard: Option<Arc<Switch>>,
+            /// Where `init` keeps the announcer; `None` drops it.
+            kept: Option<Arc<Mutex<Option<Announcer>>>>,
+        }
+
+        impl Extension for Access {
+            type Config = ();
+
+            async fn init(&mut self, init: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
+                init.announcer.tools_changed();
+                if let Some(kept) = &self.kept {
+                    *kept.lock().expect("kept lock") = Some(init.announcer);
+                }
+                Ok(())
+            }
+
+            fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+                self.guard.clone().map(|guard| guard as Arc<dyn CallGuard>)
+            }
+        }
+
+        async fn start(mut app: App) -> Serving {
+            let yaml = "hotreload: false\ntransport: http\nhttp:\n  port: 0\n\
+                        database:\n  backend: sqlite\n  name: ':memory:'\n";
+            let mut options = LoadOptions::default();
+            options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+            let init = app.load(options).await.expect("the config loads");
+            let (start, contributions) = app.initialise(init).await.expect("the extensions initialise");
+            let Ok(serving) = build(&app, start, contributions).await else {
+                panic!("the build fails");
+            };
+            serving
+        }
+
+        fn app() -> App {
+            App::new("dbmcp", "0.0.0")
+        }
+
+        /// A start guarded by the returned switch, and the announcer its extension kept.
+        async fn guarded() -> (Serving, Arc<Switch>, Announcer) {
+            let switch = Arc::new(Switch::default());
+            let kept = Arc::default();
+            let serving = start(app().extension(Access {
+                guard: Some(Arc::clone(&switch)),
+                kept: Some(Arc::clone(&kept)),
+            }))
+            .await;
+            let announcer = kept.lock().expect("kept lock").take().expect("init ran");
+            (serving, switch, announcer)
+        }
+
+        /// A stdio client past its handshake.
+        struct Client {
+            writer: WriteHalf<DuplexStream>,
+            lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+            advertised: bool,
+        }
+
+        impl Client {
+            async fn connect(server: Server) -> Self {
+                let (io, client) = tokio::io::duplex(65536);
+                tokio::spawn(async move { server.serve(io).await.expect("the handshake ends").waiting().await });
+                let (reader, writer) = tokio::io::split(client);
+                let lines = BufReader::new(reader).lines();
+                let mut client = Self {
+                    writer,
+                    lines,
+                    advertised: false,
+                };
+                client
+                    .send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": { "name": "test", "version": "0" },
+                    } }))
+                    .await;
+                let answer = client.next().await.expect("an answer");
+                client.advertised = answer["result"]["capabilities"]["tools"]["listChanged"] == true;
+                client
+                    .send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+                    .await;
+                // Lets the subscriber read its first list.
+                assert_eq!(client.next().await, None);
+                client
+            }
+
+            async fn send(&mut self, message: Value) {
+                let line = format!("{message}\n");
+                self.writer.write_all(line.as_bytes()).await.expect("message sent");
+            }
+
+            /// The next message; `None` if none comes within 5 (paused) seconds.
+            async fn next(&mut self) -> Option<Value> {
+                let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
+                    .await
+                    .ok()?
+                    .expect("pipe readable")
+                    .expect("pipe open");
+                Some(serde_json::from_str(&line).expect("one JSON-RPC message"))
+            }
+
+            /// How many list-changed notices come until none does.
+            async fn notices(&mut self) -> usize {
+                let mut notices = 0;
+                while let Some(message) = self.next().await {
+                    assert_eq!(message["method"], "notifications/tools/list_changed", "{message}");
+                    notices += 1;
+                }
+                notices
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_client_hears_of_a_changed_guard_without_hotreload() {
+            let (serving, switch, announcer) = guarded().await;
+            let mut client = Client::connect(serving.reloader.server().clone()).await;
+
+            switch.shut.store(true, Ordering::SeqCst);
+            announcer.tools_changed();
+            assert_eq!(client.notices().await, 1);
+
+            let checks = switch.checks.load(Ordering::SeqCst);
+            announcer.tools_changed();
+            assert_eq!(client.notices().await, 0, "its tools stayed the same");
+            assert_eq!(switch.checks.load(Ordering::SeqCst), checks + 1, "the guard was asked");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn many_announcements_in_a_row_lead_to_few_checks() {
+            let (serving, switch, announcer) = guarded().await;
+            let mut client = Client::connect(serving.reloader.server().clone()).await;
+            let before = switch.checks.load(Ordering::SeqCst);
+
+            for round in 0..100 {
+                switch.shut.store(round % 2 == 0, Ordering::SeqCst);
+                announcer.tools_changed();
+                // Lets the server take each one.
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            switch.shut.store(true, Ordering::SeqCst);
+            announcer.tools_changed();
+
+            assert!(client.notices().await >= 1);
+            let checks = switch.checks.load(Ordering::SeqCst) - before;
+            assert!((1..=2).contains(&checks), "{checks} checks");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_early_announcement_is_kept_until_the_server_takes_it() {
+            let (serving, switch, _announcer) = guarded().await;
+            let server = serving.reloader.server().clone();
+            let mut client = Client::connect(server.clone()).await;
+            let (announcer, tool_changes) = Announcer::new();
+
+            switch.shut.store(true, Ordering::SeqCst);
+            announcer.tools_changed();
+            drop(announcer);
+            assert_eq!(client.notices().await, 0);
+            tokio::spawn(forward(tool_changes, server));
+
+            assert_eq!(client.notices().await, 1);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn list_changes_are_advertised_only_while_a_guard_can_announce() {
+            let switch = || Some(Arc::new(Switch::default()));
+            let kept = || Some(Arc::default());
+            let cases = [
+                ("no extension", app(), false),
+                ("neither", app().extension(Access::default()), false),
+                (
+                    "a guard that drops the announcer",
+                    app().extension(Access {
+                        guard: switch(),
+                        kept: None,
+                    }),
+                    false,
+                ),
+                (
+                    "an announcer without a guard",
+                    app().extension(Access {
+                        guard: None,
+                        kept: kept(),
+                    }),
+                    false,
+                ),
+                (
+                    "both",
+                    app().extension(Access {
+                        guard: switch(),
+                        kept: kept(),
+                    }),
+                    true,
+                ),
+            ];
+            for (case, app, advertised) in cases {
+                let serving = start(app).await;
+                let client = Client::connect(serving.reloader.server().clone()).await;
+                assert_eq!(client.advertised, advertised, "{case}");
             }
         }
     }

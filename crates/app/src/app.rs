@@ -14,6 +14,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tracing::warn;
 
+use crate::announcer::Announcer;
 use crate::answer;
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
@@ -273,6 +274,7 @@ impl App {
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
+        let (announcer, tool_changes) = Announcer::new();
         let documents = std::mem::take(&mut options.documents);
         let drafts = Drafts::new(options, schemas, self.checkers());
         let mut hub = Hub::default();
@@ -285,6 +287,7 @@ impl App {
                 reloads.subscribe(),
                 self.status.subscribe(),
                 drafts.clone(),
+                announcer.clone(),
                 &mut hub,
             );
             // The payload may quote values, so it is dropped unread; the name tells which one.
@@ -307,6 +310,7 @@ impl App {
                             reloads.subscribe(),
                             self.status.subscribe(),
                             drafts.clone(),
+                            announcer.clone(),
                             &mut hub,
                         ))
                         .catch_unwind()
@@ -340,6 +344,7 @@ impl App {
             drafts,
             live,
             reloads,
+            tool_changes,
             log_level: loaded.log_level,
             sections,
             extensions: std::mem::take(&mut self.extensions),
