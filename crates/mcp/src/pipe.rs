@@ -10,7 +10,8 @@
 //! JSON-RPC error, so the caller sees the message and can self-correct. A
 //! refusal (`kind: "refused"`) holds no database text, so it is returned as
 //! written unless context was appended. So are arguments that do not parse:
-//! their message quotes only the caller's own arguments.
+//! their message quotes only the caller's own arguments. A call a guard
+//! [hides](crate::Verdict::hide) answers [`not_found`] instead.
 //!
 //! Tool output can carry database content (rows, schema metadata, error
 //! messages quoting values), so the text content of every tool result is
@@ -23,14 +24,14 @@ use std::time::Instant;
 
 use futures_util::FutureExt as _;
 use futures_util::future::BoxFuture;
-use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion};
-use rmcp::service::RequestContext;
+use rmcp::model::{CallToolResult, ContentBlock, Extensions, ProtocolVersion};
+use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use rmcp::{ErrorData, RoleServer};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::guard::{Decision, Guards};
+use crate::guard::{Decision, Guards, NOT_FOUND};
 use crate::observer::{Call, CallId, CallObserver, CallRecord, Statement};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
@@ -85,24 +86,35 @@ pub(crate) fn run<'a>(
         started: Instant::now(),
         verdict: None,
     };
-    let call = async move {
-        let (outcome, gate, mut result) = match admit(&mut report, &cancel).await {
-            Err((outcome, message)) => (outcome, None, error(message)),
-            Ok(()) => AssertUnwindSafe(execute(running, routed.redact, routed.context, &cancel))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| (Outcome::ToolError, None, error(PANICKED))),
+    Box::pin(async move {
+        // Outlives the unwind guard: a panicking observer must not reveal a hidden tool.
+        let mut hidden = false;
+        let hiding = &mut hidden;
+        let call = async move {
+            let (outcome, gate, mut result) = match admit(&mut report, &cancel).await {
+                Err((outcome, message)) => (outcome, None, error(message)),
+                Ok(()) => AssertUnwindSafe(execute(running, routed.redact, routed.context, &cancel))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| (Outcome::ToolError, None, error(PANICKED))),
+            };
+            *hiding = report.verdict.as_ref().is_some_and(Decision::hidden);
+            let output = (outcome == Outcome::Ok).then(|| measure(&result));
+            mark_untrusted(&mut result);
+            report.send(outcome, gate.as_deref(), output);
+            result
         };
-        let output = (outcome == Outcome::Ok).then(|| measure(&result));
-        mark_untrusted(&mut result);
-        report.send(outcome, gate.as_deref(), output);
-        result
-    };
-    Box::pin(
-        AssertUnwindSafe(call)
-            .catch_unwind()
-            .map(|called| called.map_err(|_| ErrorData::internal_error(PANICKED, None))),
-    )
+        let ended = AssertUnwindSafe(call).catch_unwind().await;
+        match ended {
+            _ if hidden => Err(not_found()),
+            Ok(result) => Ok(result),
+            Err(_) => Err(ErrorData::internal_error(PANICKED, None)),
+        }
+    })
+}
+
+pub(crate) fn not_found() -> ErrorData {
+    ErrorData::invalid_params(NOT_FOUND, None)
 }
 
 /// Awaits the guards, then the observer's `before`; `Err` holds how the call
@@ -287,6 +299,30 @@ pub(crate) struct Caller {
 impl Caller {
     /// Reads the caller, moving the HTTP request's extensions out of `context`.
     pub(crate) fn take(context: &mut RequestContext<RoleServer>) -> Self {
+        // Nothing after routing reads them.
+        let extensions = context
+            .extensions
+            .get_mut::<http::request::Parts>()
+            .map_or_default(|parts| std::mem::take(&mut parts.extensions));
+        Self::new(extensions, context)
+    }
+
+    /// As [`Caller::take`], but leaves the extensions in `context`.
+    pub(crate) fn read(context: &RequestContext<RoleServer>) -> Self {
+        Self::new(copied(&context.extensions), context)
+    }
+
+    /// Reads a legacy session's caller from its `initialized` notification.
+    pub(crate) fn session(context: &NotificationContext<RoleServer>) -> Self {
+        let peer = context.peer.peer_info();
+        Self {
+            extensions: copied(&context.extensions),
+            client: peer.as_ref().map(|info| info.client_info.name.clone()),
+            protocol: peer.and_then(|info| known(&info.protocol_version)),
+        }
+    }
+
+    fn new(extensions: http::Extensions, context: &RequestContext<RoleServer>) -> Self {
         let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
@@ -303,11 +339,6 @@ impl Caller {
             .or_else(|| peer.map(|info| info.protocol_version.clone()))
             .filter(|_| !synthesized)
             .and_then(|version| known(&version));
-        // Nothing after routing reads them.
-        let extensions = context
-            .extensions
-            .get_mut::<http::request::Parts>()
-            .map_or_default(|parts| std::mem::take(&mut parts.extensions));
         Self {
             extensions,
             client,
@@ -326,6 +357,13 @@ impl Caller {
             statement: None,
         }
     }
+}
+
+/// A copy of the HTTP request's extensions; empty over stdio.
+fn copied(extensions: &Extensions) -> http::Extensions {
+    extensions
+        .get::<http::request::Parts>()
+        .map_or_default(|parts| parts.extensions.clone())
 }
 
 /// The name of `version`, when rmcp knows it.
@@ -958,8 +996,40 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: None,
                 rule: None,
+                hidden: false,
             })]
         );
+    }
+
+    #[tokio::test]
+    async fn a_hidden_call_answers_not_found_and_only_the_observer_learns_why() {
+        let recorder = Recorder::default();
+        let hiding = Verdict::hide().because("role:denies").by_rule("role:intern");
+        let hooks = judged(&recorder, &[Verdict::allow(), hiding]);
+
+        let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
+
+        assert_eq!(error, ErrorData::invalid_params("tool not found", None));
+        assert_eq!(recorder.records(), [(Outcome::Refused, None, None, false)]);
+        assert_eq!(
+            recorder.verdicts(),
+            [Some(Decision::Denied {
+                guard: Some("second"),
+                refusal: Refusal::new("tool not found"),
+                reason: Some("role:denies"),
+                rule: Some("role:intern".into()),
+                hidden: true,
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_observer_still_hides_a_hidden_call() {
+        let hooks = Hooks::new(Panicking).guard("hiding", Judge::new(Verdict::hide()));
+
+        let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
+
+        assert_eq!(error, ErrorData::invalid_params("tool not found", None));
     }
 
     #[tokio::test]
@@ -980,6 +1050,7 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: None,
                 rule: None,
+                hidden: false,
             })
         };
         let unanswered = Some(Decision::Denied {
@@ -987,8 +1058,9 @@ mod tests {
             refusal: Refusal::new("not allowed to call this tool"),
             reason: None,
             rule: None,
+            hidden: false,
         });
-        let cases: [(&[Verdict], Outcome, Option<Decision>); 9] = [
+        let cases: [(&[Verdict], Outcome, Option<Decision>); 10] = [
             (&[], Outcome::Ok, Some(Decision::Unguarded)),
             (&[ALLOW], Outcome::Ok, allowed("first")),
             (&[NO_OPINION, ALLOW], Outcome::Ok, allowed("second")),
@@ -998,6 +1070,7 @@ mod tests {
             (&[NO_OPINION, NO_OPINION], Outcome::Refused, unanswered),
             (&[ALLOW, DENIED], Outcome::Refused, denied("second")),
             (&[DENIED, ALLOW], Outcome::Refused, denied("first")),
+            (&[DENIED, Verdict::hide()], Outcome::Refused, denied("first")),
         ];
 
         for (verdicts, outcome, decision) in cases {
@@ -1061,6 +1134,7 @@ mod tests {
                 refusal: NO_ROLE,
                 reason: Some("role:denies"),
                 rule: Some("role:intern".into()),
+                hidden: false,
             })]
         );
     }

@@ -54,6 +54,7 @@ pub enum Verdict {
         refusal: Refusal,
         reason: Option<&'static str>,
         rule: Option<Arc<str>>,
+        hidden: bool,
     },
     /// Leaves the call to the other guards.
     NoOpinion,
@@ -74,6 +75,22 @@ impl Verdict {
             refusal,
             reason: None,
             rule: None,
+            hidden: false,
+        }
+    }
+
+    /// Refuses the call with an unknown tool's answer; observers still see the refusal.
+    ///
+    /// Return it, not [`NoOpinion`](Self::NoOpinion), for each tool to hide, and
+    /// add the guard first: the first denial decides. A panic, a timeout or a call
+    /// no guard allows is refused openly. An unknown tool is answered without
+    /// asking the guards, so the time taken can still differ.
+    pub const fn hide() -> Self {
+        Self::Deny {
+            refusal: Refusal::new(NOT_FOUND),
+            reason: None,
+            rule: None,
+            hidden: true,
         }
     }
 
@@ -130,6 +147,8 @@ pub enum Decision {
         refusal: Refusal,
         reason: Option<&'static str>,
         rule: Option<Arc<str>>,
+        /// Set by [`Verdict::hide`]: the client read that the tool does not exist.
+        hidden: bool,
     },
     /// `guard` panicked, which refuses the call.
     Failed { guard: &'static str },
@@ -138,6 +157,10 @@ pub enum Decision {
 }
 
 impl Decision {
+    pub(crate) const fn hidden(&self) -> bool {
+        matches!(self, Self::Denied { hidden: true, .. })
+    }
+
     /// What the client reads when the call may not run.
     pub(crate) const fn refusal(&self) -> Option<Refusal> {
         match self {
@@ -159,9 +182,13 @@ impl Guards {
         Self(self.0.iter().cloned().chain([(name, added)]).collect())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Asks the guards in order until one denies, panics or [`TIMEOUT`] runs out.
     pub(crate) async fn decide(&self, call: &Call<'_>) -> Decision {
-        if self.0.is_empty() {
+        if self.is_empty() {
             return Decision::Unguarded;
         }
         let deadline = Instant::now() + TIMEOUT;
@@ -179,12 +206,18 @@ impl Guards {
                         rule,
                     });
                 }
-                Ok(Verdict::Deny { refusal, reason, rule }) => {
+                Ok(Verdict::Deny {
+                    refusal,
+                    reason,
+                    rule,
+                    hidden,
+                }) => {
                     return Decision::Denied {
                         guard: Some(name),
                         refusal,
                         reason,
                         rule,
+                        hidden,
                     };
                 }
                 Ok(Verdict::NoOpinion) => {}
@@ -196,6 +229,7 @@ impl Guards {
             refusal: NOT_ALLOWED,
             reason: None,
             rule: None,
+            hidden: false,
         })
     }
 
@@ -212,6 +246,9 @@ impl Guards {
 ///
 /// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Shared with [`Verdict::hide`], so a hidden tool reads as an unknown one.
+pub(crate) const NOT_FOUND: &str = "tool not found";
 
 const NOT_ALLOWED: Refusal = Refusal::new("not allowed to call this tool");
 const TIMED_OUT: Refusal = Refusal::new("not decided in time");
