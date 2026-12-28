@@ -39,7 +39,7 @@ pub struct ExtensionInit<T> {
     pub status: watch::Receiver<Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
-    /// Tells clients that the extension's [`guard`](Extension::guard) answers differently.
+    /// Announces a changed [`guard`](Extension::guard).
     pub announcer: Announcer,
 }
 
@@ -140,7 +140,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Read once, after `init`. Once any extension returns a guard, a call runs
     /// only if at least one allows it and none denies it. `None` from all leaves
     /// calls unguarded; see [`App::require_guard`](crate::App::require_guard).
-    /// A guard that changes its mind says so through [`ExtensionInit::announcer`].
+    /// Announce a changed guard through [`ExtensionInit::announcer`].
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
         None
     }

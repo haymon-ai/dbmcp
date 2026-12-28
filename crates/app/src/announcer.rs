@@ -6,14 +6,13 @@ use std::time::Duration;
 use dbmcp_mcp::Server;
 use tokio::sync::watch;
 
-/// The least time between two rounds of asking the guards for every listening client.
+/// The least time between two announcements.
 const PAUSE: Duration = Duration::from_secs(1);
 
 /// Tells clients that an extension's [`guard`](crate::Extension::guard) now answers differently.
 ///
-/// Keep it past [`init`](crate::Extension::init): a server whose `hotreload` watches
-/// nothing advertises `tools.listChanged` only if an extension guards calls and
-/// one still holds an announcer when the server starts.
+/// Keep it past [`init`](crate::Extension::init): without a watched `hotreload`,
+/// `tools.listChanged` is advertised only while a guarding extension holds one.
 #[derive(Clone, Debug)]
 pub struct Announcer(watch::Sender<()>);
 
@@ -23,16 +22,10 @@ impl Announcer {
         (Self(sender), changes)
     }
 
-    /// Has the guards asked again, and tells each listening client whose tools changed.
+    /// Asks the guards again and tells each listening client whose tools changed.
     ///
-    /// Call it once the guard gives its new answers. It never blocks, works
-    /// before the server serves, and may be called often: calls close together
-    /// are answered as one, up to a second later.
-    ///
-    /// Stdio clients and HTTP clients with an open `subscriptions/listen` stream
-    /// are told. Other HTTP clients never are: they see the change at their next
-    /// `tools/list`. Until a client lists again it may show an outdated list, but
-    /// the guards decide every call.
+    /// Never blocks, works before the server serves, and merges calls within a second.
+    /// HTTP clients without a `subscriptions/listen` stream see the change at their next `tools/list`.
     pub fn tools_changed(&self) {
         self.0.send_replace(());
     }

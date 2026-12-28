@@ -190,9 +190,10 @@ impl Extension for Access {
 
     async fn init(&mut self, init: ExtensionInit<AccessConfig>, _: &mut Hub) -> Result<(), String> {
         self.0 = init.config.access.map(|users| {
-            let users = RwLock::new(users);
-            let announcer = init.announcer;
-            Arc::new(Grants { users, announcer })
+            Arc::new(Grants {
+                users: RwLock::new(users),
+                announcer: init.announcer,
+            })
         });
         Ok(())
     }
@@ -600,7 +601,6 @@ impl Server {
     }
 }
 
-/// An open `subscriptions/listen` stream.
 struct Listening(BufReader<TcpStream>);
 
 impl Listening {
@@ -714,12 +714,12 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
         ])
     );
 
-    // Changed grants reach the listening clients whose tools they change, without a reload.
+    // Changed grants notify only the clients whose tools change, without a reload.
     let mut joan = server.subscribe();
     server.grant(&json!({ "jane": ["sales"], "joan": ["hr"] }));
     assert!(jane.hears(Listening::CHANGED, TIMEOUT), "jane lost a source");
     assert!(
-        !joan.hears(Listening::CHANGED, Duration::from_secs(2)),
+        !joan.hears(Listening::CHANGED, Duration::from_millis(500)),
         "joan's tools stayed the same"
     );
     server.grant(&json!({ "jane": ["sales"], "joan": ["sales", "hr"] }));

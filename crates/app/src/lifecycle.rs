@@ -127,7 +127,6 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     let server = Server::new(info, Observers::new(metrics.clone(), &contributions), mounts);
     let mut server = contributions.guards(server);
     let tool_changes = start.tool_changes.clone();
-    // An announcement changes nothing without a guard, and cannot come once no extension holds an announcer.
     let announcing = contributions.guarded() && tool_changes.has_changed().is_ok();
     if watching || announcing {
         server = server.enable_tool_list_changed();
@@ -2018,10 +2017,9 @@ mod tests {
         }
     }
 
-    /// A start with hotreload off, guarded by a switch.
     mod announcements {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        use std::sync::{Arc, Mutex};
+        use std::sync::{Arc, OnceLock};
         use std::time::Duration;
 
         use dbmcp_config::{Document, LoadOptions};
@@ -2040,14 +2038,13 @@ mod tests {
         #[derive(Debug, Default)]
         struct Switch {
             shut: AtomicBool,
-            /// How often the tools were checked.
-            checks: AtomicUsize,
+            explain_checks: AtomicUsize,
         }
 
         impl CallGuard for Switch {
             fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
                 let explain = call.tool == "explain";
-                self.checks.fetch_add(usize::from(explain), Ordering::SeqCst);
+                self.explain_checks.fetch_add(usize::from(explain), Ordering::SeqCst);
                 let verdict = if explain && self.shut.load(Ordering::SeqCst) {
                     Verdict::deny(Refusal::new("not granted"))
                 } else {
@@ -2060,8 +2057,8 @@ mod tests {
         #[derive(Debug, Default)]
         struct Access {
             guard: Option<Arc<Switch>>,
-            /// Where `init` keeps the announcer; `None` drops it.
-            kept: Option<Arc<Mutex<Option<Announcer>>>>,
+            /// `None`: `init` drops the announcer.
+            kept: Option<Arc<OnceLock<Announcer>>>,
         }
 
         impl Extension for Access {
@@ -2070,7 +2067,7 @@ mod tests {
             async fn init(&mut self, init: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
                 init.announcer.tools_changed();
                 if let Some(kept) = &self.kept {
-                    *kept.lock().expect("kept lock") = Some(init.announcer);
+                    kept.set(init.announcer).expect("init runs once");
                 }
                 Ok(())
             }
@@ -2093,24 +2090,18 @@ mod tests {
             serving
         }
 
-        fn app() -> App {
-            App::new("dbmcp", "0.0.0")
-        }
-
-        /// A start guarded by the returned switch, and the announcer its extension kept.
         async fn guarded() -> (Serving, Arc<Switch>, Announcer) {
             let switch = Arc::new(Switch::default());
             let kept = Arc::default();
-            let serving = start(app().extension(Access {
+            let serving = start(App::new("dbmcp", "0.0.0").extension(Access {
                 guard: Some(Arc::clone(&switch)),
                 kept: Some(Arc::clone(&kept)),
             }))
             .await;
-            let announcer = kept.lock().expect("kept lock").take().expect("init ran");
+            let announcer = kept.get().expect("init ran").clone();
             (serving, switch, announcer)
         }
 
-        /// A stdio client past its handshake.
         struct Client {
             writer: WriteHalf<DuplexStream>,
             lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
@@ -2150,7 +2141,7 @@ mod tests {
                 self.writer.write_all(line.as_bytes()).await.expect("message sent");
             }
 
-            /// The next message; `None` if none comes within 5 (paused) seconds.
+            /// `None` after 5 quiet (paused) seconds.
             async fn next(&mut self) -> Option<Value> {
                 let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
                     .await
@@ -2180,17 +2171,21 @@ mod tests {
             announcer.tools_changed();
             assert_eq!(client.notices().await, 1);
 
-            let checks = switch.checks.load(Ordering::SeqCst);
+            let checks = switch.explain_checks.load(Ordering::SeqCst);
             announcer.tools_changed();
             assert_eq!(client.notices().await, 0, "its tools stayed the same");
-            assert_eq!(switch.checks.load(Ordering::SeqCst), checks + 1, "the guard was asked");
+            assert_eq!(
+                switch.explain_checks.load(Ordering::SeqCst),
+                checks + 1,
+                "the guard was asked"
+            );
         }
 
         #[tokio::test(start_paused = true)]
         async fn many_announcements_in_a_row_lead_to_few_checks() {
             let (serving, switch, announcer) = guarded().await;
             let mut client = Client::connect(serving.reloader.server().clone()).await;
-            let before = switch.checks.load(Ordering::SeqCst);
+            let before = switch.explain_checks.load(Ordering::SeqCst);
 
             for round in 0..100 {
                 switch.shut.store(round % 2 == 0, Ordering::SeqCst);
@@ -2202,7 +2197,7 @@ mod tests {
             announcer.tools_changed();
 
             assert!(client.notices().await >= 1);
-            let checks = switch.checks.load(Ordering::SeqCst) - before;
+            let checks = switch.explain_checks.load(Ordering::SeqCst) - before;
             assert!((1..=2).contains(&checks), "{checks} checks");
         }
 
@@ -2227,11 +2222,15 @@ mod tests {
             let switch = || Some(Arc::new(Switch::default()));
             let kept = || Some(Arc::default());
             let cases = [
-                ("no extension", app(), false),
-                ("neither", app().extension(Access::default()), false),
+                ("no extension", App::new("dbmcp", "0.0.0"), false),
+                (
+                    "neither",
+                    App::new("dbmcp", "0.0.0").extension(Access::default()),
+                    false,
+                ),
                 (
                     "a guard that drops the announcer",
-                    app().extension(Access {
+                    App::new("dbmcp", "0.0.0").extension(Access {
                         guard: switch(),
                         kept: None,
                     }),
@@ -2239,7 +2238,7 @@ mod tests {
                 ),
                 (
                     "an announcer without a guard",
-                    app().extension(Access {
+                    App::new("dbmcp", "0.0.0").extension(Access {
                         guard: None,
                         kept: kept(),
                     }),
@@ -2247,7 +2246,7 @@ mod tests {
                 ),
                 (
                     "both",
-                    app().extension(Access {
+                    App::new("dbmcp", "0.0.0").extension(Access {
                         guard: switch(),
                         kept: kept(),
                     }),
