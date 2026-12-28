@@ -2482,7 +2482,7 @@ mod tests {
             Refused::Source(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(
                 "model".into(),
             ))),
-            Refused::Remount(dbmcp_mcp::RemountError::Empty),
+            Refused::Remount(dbmcp_mcp::RemountError::NotMounted("crm".into())),
             Refused::Unreachable {
                 id: None,
                 after: std::time::Duration::from_secs(1),
