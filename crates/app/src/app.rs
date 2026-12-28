@@ -1,5 +1,6 @@
 //! [`App`] and its entry points.
 
+use std::fmt;
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
@@ -7,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_cli::Invocation;
-use dbmcp_config::{LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Entries, LoadOptions, Loaded, Sections, load_with};
 use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
@@ -16,10 +17,12 @@ use tracing::warn;
 
 use crate::announcer::Announcer;
 use crate::answer;
+use crate::catalog::{Catalog, Readiness, Setup};
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
 use crate::error::ErrorKind;
-use crate::extension::{self, Checker, Extension, Plugged};
+use crate::extension::{self, Checker, Extension, ExtensionInit, Plugged};
+use crate::follower::Feed;
 use crate::hub::Hub;
 use crate::panic;
 use crate::phase::Status;
@@ -55,6 +58,10 @@ pub struct App {
 
     pub(crate) storage: Option<Box<dyn Storage>>,
 
+    catalog: Option<Attached>,
+
+    pub(crate) readiness: Readiness,
+
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
@@ -72,6 +79,8 @@ impl App {
             description: None,
             homepage: None,
             storage: None,
+            catalog: None,
+            readiness: Readiness::default(),
             extensions: Vec::new(),
             guard_required: false,
             status: watch::Sender::new(Status::STARTING),
@@ -94,6 +103,24 @@ impl App {
     /// reloads the config unless `hotreload` is off.
     pub fn storage(mut self, storage: impl Storage) -> Self {
         self.storage = Some(Box::new(storage));
+        self
+    }
+
+    /// Serves the sources of `catalog`, set up when `setup` says.
+    ///
+    /// A config file may then set no source setting but `privacy.model`, and one from the
+    /// environment is ignored with a warning. The catalog is followed even with `hotreload` off.
+    /// Telemetry stays off.
+    pub fn catalog(mut self, catalog: impl Catalog, setup: Setup) -> Self {
+        self.catalog = Some(Attached(Arc::new(catalog), setup));
+        self
+    }
+
+    /// What `/readyz` asks for.
+    ///
+    /// [`Readiness::Catalog`] without a [`catalog`](App::catalog) acts as [`Readiness::AnySource`].
+    pub fn readiness(mut self, readiness: Readiness) -> Self {
+        self.readiness = readiness;
         self
     }
 
@@ -134,7 +161,7 @@ impl App {
     /// so a start can still fail on those. A non-loopback bind that only an
     /// extension could authenticate is a warning.
     ///
-    /// Warnings are returned in [`Loaded::warnings`], not logged.
+    /// Warnings are returned in [`Loaded::warnings`], not logged. A [`catalog`](App::catalog) is not read.
     ///
     /// # Errors
     ///
@@ -148,9 +175,23 @@ impl App {
             Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
             None => std::mem::take(&mut options.documents),
         };
+        options.catalog = self.catalog.is_some();
         Drafts::new(options, self.fragments(), self.checkers())
             .check(documents)
             .await
+    }
+
+    /// Returns the check a running app hands its [`Catalog`], without serving.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::check`], which runs first: an entry is checked with the config's `privacy.model`.
+    ///
+    /// # Panics
+    ///
+    /// As [`App::check`].
+    pub async fn entries(&self, options: LoadOptions) -> Result<Entries, CheckError> {
+        self.check(options).await.map(|(loaded, _)| loaded.entries)
     }
 
     fn checkers(&self) -> Vec<Checker> {
@@ -222,6 +263,7 @@ impl App {
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
+        options.catalog = self.catalog.is_some();
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
@@ -277,21 +319,23 @@ impl App {
         let (announcer, tool_changes) = Announcer::new();
         let documents = std::mem::take(&mut options.documents);
         let drafts = Drafts::new(options, schemas, self.checkers());
+        let init = || ExtensionInit {
+            config: (),
+            global: live.borrow().clone(),
+            live: live.subscribe(),
+            reloads: reloads.subscribe(),
+            status: self.status.subscribe(),
+            drafts: drafts.clone(),
+            entries: loaded.entries.clone(),
+            announcer: announcer.clone(),
+        };
         let mut hub = Hub::default();
         let mut contributors = Vec::with_capacity(self.extensions.len());
         let mut extensions = self.extensions.iter_mut();
         while let Some(extension) = extensions.next() {
             let name = extension.name();
-            let init = extension.init(
-                live.subscribe(),
-                reloads.subscribe(),
-                self.status.subscribe(),
-                drafts.clone(),
-                announcer.clone(),
-                &mut hub,
-            );
             // The payload may quote values, so it is dropped unread; the name tells which one.
-            let ended = AssertUnwindSafe(init)
+            let ended = AssertUnwindSafe(extension.init(init(), &mut hub))
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|_| Err(format!("`{name}` panicked in init")));
@@ -305,16 +349,7 @@ impl App {
                 let search = async {
                     for later in extensions {
                         // A panic must not replace the reason the start failed.
-                        let _ = AssertUnwindSafe(later.init(
-                            live.subscribe(),
-                            reloads.subscribe(),
-                            self.status.subscribe(),
-                            drafts.clone(),
-                            announcer.clone(),
-                            &mut hub,
-                        ))
-                        .catch_unwind()
-                        .await;
+                        let _ = AssertUnwindSafe(later.init(init(), &mut hub)).catch_unwind().await;
                         if let Some(provider) = hub.provider(missed) {
                             return Some(provider);
                         }
@@ -350,8 +385,22 @@ impl App {
             extensions: std::mem::take(&mut self.extensions),
             watched,
             stored: Stored::new(self.storage.take(), documents),
+            feed: self.catalog.take().map(|Attached(catalog, setup)| Feed {
+                catalog,
+                setup,
+                entries: loaded.entries,
+            }),
         };
         Ok((start, contributions))
+    }
+}
+
+/// What [`App::catalog`] was given; `Debug` shows only the setup, as a [`Catalog`] need not have one.
+struct Attached(Arc<dyn Catalog>, Setup);
+
+impl fmt::Debug for Attached {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Attached").field(&self.1).finish_non_exhaustive()
     }
 }
 
@@ -390,7 +439,6 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::ExtensionInit;
     use crate::outcome::ReloadOutcome;
     use crate::phase::Phase;
     use crate::storage::BoxFuture;
@@ -559,6 +607,25 @@ mod tests {
 
         let ids: Vec<_> = live.borrow().sources.iter().map(|source| source.id.clone()).collect();
         assert_eq!(ids, ["crm"]);
+    }
+
+    #[tokio::test]
+    async fn an_entry_can_be_checked_without_serving_or_reading_the_catalog() {
+        let app = app().catalog(crate::follower::tests::Fake::default(), Setup::FirstCall);
+        let mut options = LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: ner.onnx\n")];
+
+        let entries = app.entries(options.clone()).await.expect("the config is valid");
+        let checked = |entry| entries.check("crm", &entry, &std::collections::BTreeMap::new());
+
+        let (source, _) =
+            checked(serde_json::json!({ "database": { "backend": "sqlite", "name": ":memory:" } })).expect("valid");
+        assert!(source.privacy.expect("on by default").model.is_some());
+        checked(serde_json::json!({ "database": { "port": "x" } })).expect_err("invalid");
+
+        options.documents = vec![Document::new("dbmcp.yaml", SQLITE)];
+        let error = app.entries(options).await.expect_err("sources belong in the catalog");
+        assert!(error.to_string().contains("database.backend"), "{error}");
     }
 
     #[derive(Debug)]

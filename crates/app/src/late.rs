@@ -1,4 +1,4 @@
-//! [`Late`]: a configured source that opens at its first call.
+//! [`Late`]: a configured source that opens at its first call or through its [`Opener`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,38 +17,57 @@ use tracing::warn;
 
 use crate::error::SourceError;
 use crate::reload::blocking;
-use crate::sources::mode;
+use crate::sources::{mode, ping_limit};
+use crate::storage::BoxFuture;
 
-/// Mounts `configured`; its tunnel and privacy are set up at its first call.
-pub(crate) fn mount(configured: Source, process: Arc<Process>, check: Arc<Check>) -> Mount {
+pub(crate) trait Opener: Send + Sync {
+    /// Connects to nothing; a failure is logged and returned.
+    fn set_up(&self) -> BoxFuture<'_, Result<(), String>>;
+
+    /// Pings once; a failure is logged unless the source was closed meanwhile.
+    fn probe(&self) -> BoxFuture<'_, ()>;
+}
+
+/// Closes with the last mount that shares it.
+pub(crate) type SharedTunnel = Arc<OnceCell<TunnelHandle>>;
+
+/// `tunnel` may be shared only between sources with the same tunnel settings.
+pub(crate) fn mount(
+    configured: Source,
+    process: Arc<Process>,
+    check: Arc<Check>,
+    tunnel: SharedTunnel,
+) -> (Mount, Arc<dyn Opener>) {
     match configured.database.backend {
-        database::Backend::Sqlite => Late::mount(configured, process, check, SqliteSource::new),
-        database::Backend::Postgres => Late::mount(configured, process, check, PostgresSource::new),
+        database::Backend::Sqlite => Late::new(configured, process, check, tunnel, SqliteSource::new).mount(),
+        database::Backend::Postgres => Late::new(configured, process, check, tunnel, PostgresSource::new).mount(),
         database::Backend::Mysql | database::Backend::Mariadb => {
-            Late::mount(configured, process, check, MysqlSource::new)
+            Late::new(configured, process, check, tunnel, MysqlSource::new).mount()
         }
     }
 }
 
 type Build<S> = fn(&database::Config, Privacy, Mode, Arc<Check>) -> S;
 
+/// Fields drop in order: the pools before the tunnel they connect through.
 struct Late<S> {
     configured: Source,
     process: Arc<Process>,
     check: Arc<Check>,
     build: Build<S>,
     closed: AtomicBool,
-    opened: OnceCell<Opened<S>>,
-}
-
-/// Fields drop in order: the pools before the tunnel they connect through.
-struct Opened<S> {
-    source: Arc<S>,
-    tunnel: Option<TunnelHandle>,
+    opened: OnceCell<Arc<S>>,
+    tunnel: SharedTunnel,
 }
 
 impl<S: Features> Late<S> {
-    fn new(configured: Source, process: Arc<Process>, check: Arc<Check>, build: Build<S>) -> Self {
+    fn new(
+        configured: Source,
+        process: Arc<Process>,
+        check: Arc<Check>,
+        tunnel: SharedTunnel,
+        build: Build<S>,
+    ) -> Self {
         Self {
             configured,
             process,
@@ -56,43 +75,86 @@ impl<S: Features> Late<S> {
             build,
             closed: AtomicBool::new(false),
             opened: OnceCell::new(),
+            tunnel,
         }
     }
 
-    fn mount(configured: Source, process: Arc<Process>, check: Arc<Check>, build: Build<S>) -> Mount {
-        let late = Arc::new(Self::new(configured, process, check, build));
+    fn mount(self) -> (Mount, Arc<dyn Opener>) {
+        let late = Arc::new(self);
+        let opener = Arc::clone(&late);
         let mount = Mount::late(&late.configured.id, Arc::clone(&late));
-        mount.with_error_context(ErrorContext::new(move |outcome| {
+        let mount = mount.with_error_context(ErrorContext::new(move |outcome| {
             if outcome != Outcome::Connection {
                 return None;
             }
-            let cause = late.opened.get()?.tunnel.as_ref()?.last_error().get()?;
+            let cause = late.tunnel.get()?.last_error().get()?;
             Some(format!("SSH tunnel: {cause}"))
-        }))
+        }));
+        (mount, opener)
     }
 
-    async fn start(&self) -> Result<Opened<S>, SourceError> {
+    async fn start(&self) -> Result<Arc<S>, SourceError> {
         let (process, section) = (Arc::clone(&self.process), self.configured.privacy.clone());
         let privacy = blocking(move || Privacy::new(&process, section.as_ref()))
             .await
             .map_err(SourceError::Privacy)?;
         let mut database = self.configured.database.clone();
-        let tunnel = match &self.configured.ssh {
-            None => None,
-            Some(ssh) => Some(
-                Tunnel::start(ssh, &database.host, database.port)
-                    .await
-                    .map_err(|error| SourceError::Ssh {
-                        id: None,
-                        error: Box::new(error),
-                    })?,
-            ),
-        };
-        database.tunnel = tunnel.as_ref().map(TunnelHandle::local_addr);
+        if let Some(ssh) = &self.configured.ssh {
+            let start = || Tunnel::start(ssh, &database.host, database.port);
+            let tunnel = self
+                .tunnel
+                .get_or_try_init(start)
+                .await
+                .map_err(|error| SourceError::Ssh {
+                    id: None,
+                    error: Box::new(error),
+                })?;
+            database.tunnel = Some(tunnel.local_addr());
+        }
         let source = (self.build)(&database, privacy, self.mode(), Arc::clone(&self.check));
-        Ok(Opened {
-            source: Arc::new(source),
-            tunnel,
+        Ok(Arc::new(source))
+    }
+
+    /// Nothing opens once closed.
+    async fn open_logged(&self) -> Result<Arc<S>, String> {
+        let open = async || {
+            if self.is_closed() {
+                return Err("it was closed".to_owned());
+            }
+            self.start().await.map_err(|error| {
+                warn!(source = %self.configured.id, "a source could not be opened: {error}");
+                error.to_string()
+            })
+        };
+        let opened = self.opened.get_or_try_init(open).await?;
+        Ok(Arc::clone(opened))
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+}
+
+impl<S: Features> Opener for Late<S> {
+    fn set_up(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { self.open_logged().await.map(drop) })
+    }
+
+    fn probe(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            let Ok(source) = self.open_logged().await else {
+                return;
+            };
+            let limit = ping_limit(&self.configured);
+            // Its own task, so the limit does not cut its connect.
+            let ping = tokio::spawn(async move { source.ping().await });
+            let answered = matches!(tokio::time::timeout(limit, ping).await, Ok(Ok(true)));
+            if !answered && !self.is_closed() {
+                warn!(
+                    source = %self.configured.id,
+                    "the database of a new or changed source did not answer; its calls try again"
+                );
+            }
         })
     }
 }
@@ -105,21 +167,11 @@ impl<S: Features> Provider for Late<S> {
     }
 
     async fn open(&self) -> Result<Arc<S>, Unopened> {
-        let open = async || {
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(Unopened);
-            }
-            self.start().await.map_err(|error| {
-                warn!(source = %self.configured.id, "a source could not be opened: {error}");
-                Unopened
-            })
-        };
-        let opened = self.opened.get_or_try_init(open).await?;
-        Ok(Arc::clone(&opened.source))
+        self.open_logged().await.map_err(|_| Unopened)
     }
 
     fn opened(&self) -> Option<Arc<S>> {
-        Some(Arc::clone(&self.opened.get()?.source))
+        self.opened.get().cloned()
     }
 
     async fn shutdown(&self) {
@@ -132,7 +184,7 @@ impl<S: Features> Provider for Late<S> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::{Ipv4Addr, TcpListener};
     use std::path::PathBuf;
     use std::time::Duration;
@@ -170,16 +222,16 @@ mod tests {
         call(router, "tools/call", &params.to_string()).await
     }
 
-    fn free(port: u16) -> bool {
+    pub(crate) fn free(port: u16) -> bool {
         TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
     }
 
-    fn fixture_key() -> PathBuf {
+    pub(crate) fn fixture_key() -> PathBuf {
         concat!(env!("CARGO_MANIFEST_DIR"), "/../ssh/testdata/openssh_ed25519").into()
     }
 
     /// In-memory, so it ignores its tunnel.
-    fn tunnelled(key: PathBuf, local_port: u16) -> Source {
+    pub(crate) fn tunnelled(key: PathBuf, local_port: u16) -> Source {
         let ssh = ssh::Config {
             key: Some(key),
             ..bastion(None, Some(local_port))
@@ -188,14 +240,28 @@ mod tests {
     }
 
     fn late(configured: Source) -> Late<SqliteSource> {
-        Late::new(configured, process(), check(), SqliteSource::new)
+        Late::new(
+            configured,
+            process(),
+            check(),
+            SharedTunnel::default(),
+            SqliteSource::new,
+        )
     }
 
     #[tokio::test]
     async fn a_key_that_does_not_load_fails_the_call_until_it_is_fixed() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (key, port) = (dir.path().join("key"), free_port());
-        let (_, router) = serve(vec![mount(tunnelled(key.clone(), port), process(), check())]);
+        let (_, router) = serve(vec![
+            mount(
+                tunnelled(key.clone(), port),
+                process(),
+                check(),
+                SharedTunnel::default(),
+            )
+            .0,
+        ]);
 
         let failed = read(&router, "SELECT 1 AS one").await;
         std::fs::copy(fixture_key(), &key).expect("copy the key");
@@ -253,12 +319,21 @@ mod tests {
                 connection_timeout: Some(1),
                 ..database::Config::default()
             };
-            mount(configured(database, None, None), process(), check())
+            mount(
+                configured(database, None, None),
+                process(),
+                check(),
+                SharedTunnel::default(),
+            )
+            .0
         };
         let mut answering = configured(sqlite_memory(), None, None);
         answering.id = "local".to_owned();
         let (_, stalled) = serve(vec![silent()]);
-        let (both, _) = serve(vec![silent(), mount(answering, process(), check())]);
+        let (both, _) = serve(vec![
+            silent(),
+            mount(answering, process(), check(), SharedTunnel::default()).0,
+        ]);
         let limit = Duration::from_secs(10);
 
         let failed = tokio::time::timeout(limit, read(&stalled, "SELECT 1")).await;
@@ -303,11 +378,15 @@ mod tests {
             });
             let tunnels = ssh.is_some();
             let check = check();
-            let (server, router) = serve(vec![mount(
-                configured(database, Some(privacy::Config::default()), ssh),
-                process(),
-                Arc::clone(&check),
-            )]);
+            let (server, router) = serve(vec![
+                mount(
+                    configured(database, Some(privacy::Config::default()), ssh),
+                    process(),
+                    Arc::clone(&check),
+                    SharedTunnel::default(),
+                )
+                .0,
+            ]);
 
             let listed = call(&router, "tools/list", "{}").await;
             assert_eq!(listed["tools"].as_array().map(Vec::len), Some(3), "{listed}");

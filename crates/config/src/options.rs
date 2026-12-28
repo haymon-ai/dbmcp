@@ -27,6 +27,11 @@ pub struct LoadOptions {
     /// A non-loopback bind nothing in the config authenticates then loads,
     /// with its refusal in [`Loaded::unauthenticated`](crate::Loaded::unauthenticated).
     pub authenticates: bool,
+    /// The caller keeps its sources outside the config.
+    ///
+    /// [`Config::sources`](dbmcp_types::Config::sources) is then empty. A file may set no
+    /// source setting but `privacy.model`; one set by the environment is ignored with a warning.
+    pub catalog: bool,
 }
 
 /// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.

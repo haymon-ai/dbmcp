@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::guard::{Decision, Guards, NOT_FOUND};
-use crate::observer::{Call, CallId, CallObserver, CallRecord, Statement};
+use crate::observer::{Call, CallId, CallObserver, CallRecord, Facts, Statement};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
 
@@ -55,6 +55,7 @@ pub(crate) struct Routed<'a> {
     pub(crate) observer: &'a dyn CallObserver,
     pub(crate) guards: &'a Guards,
     pub(crate) source: &'a str,
+    pub(crate) facts: &'a Facts,
     pub(crate) redact: &'a dyn Redact,
     pub(crate) context: Option<&'a ErrorContext>,
 }
@@ -132,7 +133,7 @@ async fn admit(report: &mut Report<'_>, cancel: &CancellationToken) -> Result<()
     } = report;
     let call = Call {
         statement: statement.as_deref().map(Statement::new),
-        ..caller.call(Some(*id), routed.source, tool)
+        ..caller.call(Some(*id), routed.source, routed.facts, tool)
     };
     let passed = AssertUnwindSafe(async {
         let decision = routed.guards.decide(&call).await;
@@ -215,6 +216,7 @@ impl Report<'_> {
         self.routed.observer.on_call(&CallRecord {
             id: self.id,
             source: self.routed.source,
+            facts: Some(self.routed.facts),
             tool: self.tool,
             caller: &self.caller.extensions,
             verdict: self.verdict.take(),
@@ -346,10 +348,17 @@ impl Caller {
         }
     }
 
-    pub(crate) fn call<'a>(&'a self, id: Option<CallId>, source: &'a str, tool: &'static str) -> Call<'a> {
+    pub(crate) fn call<'a>(
+        &'a self,
+        id: Option<CallId>,
+        source: &'a str,
+        facts: &'a Facts,
+        tool: &'static str,
+    ) -> Call<'a> {
         Call {
             id,
             source,
+            facts: Some(facts),
             tool,
             caller: &self.extensions,
             client: self.client.as_deref(),
@@ -434,6 +443,7 @@ mod tests {
 
     struct Hooks {
         observer: Arc<dyn CallObserver>,
+        facts: Facts,
         guards: Guards,
         context: Option<ErrorContext>,
         cancel: CancellationToken,
@@ -443,6 +453,7 @@ mod tests {
         fn new(observer: impl CallObserver) -> Self {
             Self {
                 observer: Arc::new(observer),
+                facts: Facts::default(),
                 guards: Guards::default(),
                 context: None,
                 cancel: CancellationToken::new(),
@@ -468,6 +479,7 @@ mod tests {
                 observer: &*self.observer,
                 guards: &self.guards,
                 source: "default",
+                facts: &self.facts,
                 redact,
                 context: self.context.as_ref(),
             };

@@ -13,9 +13,9 @@ pub mod tool;
 pub mod validate;
 
 pub use guard::{CallGuard, Check, Decision, Verdict};
-pub use observer::{Before, Call, CallId, CallObserver, CallRecord, Refusal, Statement};
+pub use observer::{Before, Call, CallId, CallObserver, CallRecord, Facts, Refusal, Statement};
 pub use outcome::Outcome;
-pub use server::{Mount, Provider, RemountError, Removed, Server, Slot, Unopened};
+pub use server::{Mount, Provider, RemountError, Removed, Server, Slot, Unopened, valid_id};
 pub use tool::{
     ErrorContext, ExplainTool, Features, ObjectsTool, ReadTool, ToolDefinition, ToolDescription, ToolExecution,
     ToolManager, WriteTool, marked_error,

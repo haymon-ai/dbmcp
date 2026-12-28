@@ -1,5 +1,6 @@
 //! [`Server`], the only [`ServerHandler`], and the [`Mount`]s it routes tool calls to.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
@@ -20,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::guard::{CallGuard, Guards};
-use crate::observer::CallObserver;
+use crate::observer::{CallObserver, Facts};
 use crate::outcome::Outcome;
 use crate::pipe::{self, Caller, Redact, Routed, known, not_found};
 use crate::tool::{ErrorContext, Features, Ran, ToolManager};
@@ -130,7 +131,9 @@ impl Server {
         let old = std::mem::replace(&mut *current, Arc::clone(&next));
         // Unlock first: the old snapshot may hold a source's last reference.
         drop(current);
-        let changed = self.tool_list.receiver_count() > 0 && old.tools() != next.tools();
+        // Guards may decide on facts, so new ones can change what a caller sees.
+        let changed =
+            self.tool_list.receiver_count() > 0 && (old.tools() != next.tools() || !old.facts().eq(next.facts()));
         drop(old);
         self.tool_list.send_if_modified(|()| changed);
         Ok(Removed { routes: removed })
@@ -328,18 +331,17 @@ struct Snapshot {
 impl Snapshot {
     /// The snapshot `slots`, passed by [`check`], make of `running`, and the running routes it drops.
     fn build(slots: Vec<Slot>, running: &[Route]) -> (Self, Vec<Route>) {
-        let mut left = running.to_vec();
+        let mut left: HashMap<Arc<str>, Route> = running
+            .iter()
+            .map(|route| (Arc::clone(&route.id), route.clone()))
+            .collect();
         let prefixed = slots.len() > 1;
         let renamed = prefixed != (running.len() > 1);
         let routes: Box<[Route]> = slots
             .into_iter()
             .map(|slot| match slot {
                 Slot::Keep(id) => {
-                    let at = left
-                        .iter()
-                        .position(|route| *route.id == *id)
-                        .expect("check found every kept id");
-                    let mut route = left.swap_remove(at);
+                    let mut route = left.remove(&*id).expect("check found every kept id");
                     if renamed {
                         route.source = route.source.rename(prefixed.then_some(&*route.id));
                     }
@@ -348,11 +350,15 @@ impl Snapshot {
                 Slot::Mount(mount) => mount.route(prefixed),
             })
             .collect();
-        (Self { routes }, left)
+        (Self { routes }, left.into_values().collect())
     }
 
     fn tools(&self) -> Vec<&Tool> {
         self.offered().map(|(_, _, tool)| tool).collect()
+    }
+
+    fn facts(&self) -> impl Iterator<Item = &Facts> {
+        self.routes.iter().map(|route| &*route.facts)
     }
 
     /// Every tool after its route and its unprefixed name, in route order.
@@ -371,7 +377,7 @@ impl Snapshot {
     ) -> Result<Vec<(&Route, &Tool)>, ErrorData> {
         let offered = self
             .offered()
-            .map(|(route, name, tool)| (caller.call(None, &route.id, name), (route, tool)));
+            .map(|(route, name, tool)| (caller.call(None, &route.id, &route.facts, name), (route, tool)));
         cancel
             .run_until_cancelled(guards.visible(offered))
             .await
@@ -421,7 +427,8 @@ impl Snapshot {
 ///
 /// Borrows `slots`, so [`Server::remount`] drops refused ones after unlocking.
 fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
+    let running: HashSet<&str> = running.iter().map(|route| &*route.id).collect();
     for slot in slots {
         let id = slot.id();
         if slots.len() > 1 && !valid_id(id) {
@@ -430,7 +437,7 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
         if !seen.insert(id) {
             return Err(RemountError::DuplicateId(id.into()));
         }
-        if matches!(slot, Slot::Keep(_)) && !running.iter().any(|route| *route.id == *id) {
+        if matches!(slot, Slot::Keep(_)) && !running.contains(id) {
             return Err(RemountError::NotMounted(id.into()));
         }
     }
@@ -510,6 +517,7 @@ impl ServerHandler for Server {
             observer: &*self.observer,
             guards: &self.guards,
             source: &route.id,
+            facts: &route.facts,
             redact: &*route.source,
             context: route.error_context.as_ref(),
         };
@@ -616,9 +624,10 @@ async fn notify<E>(send: impl Future<Output = Result<(), E>>, closed: impl Fn(&E
 
 /// Whether `id` may prefix tool names: 1 to 32 ASCII letters, digits or `-`.
 ///
-/// No `_`, so [`Snapshot::route`] splits a name at its first `_`; the cap keeps
+/// No `_`, so a tool name splits at its first `_`; the cap keeps
 /// `{id}_{name}` within client limits on tool names (64 characters at most).
-fn valid_id(id: &str) -> bool {
+#[must_use]
+pub fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
@@ -633,6 +642,7 @@ pub struct Mount {
     id: Arc<str>,
     /// Its tools named bare; renamed when routed beside other sources.
     source: Arc<dyn Mounted>,
+    facts: Facts,
     error_context: Option<ErrorContext>,
 }
 
@@ -656,6 +666,7 @@ impl Mount {
         Self {
             id: id.into(),
             source: Erased::build(provider, None),
+            facts: Facts::of(id),
             error_context: None,
         }
     }
@@ -669,6 +680,7 @@ impl Mount {
         Self {
             id: id.into(),
             source: Arc::new(Broken { prefix: String::new() }),
+            facts: Facts::of(id),
             error_context: None,
         }
     }
@@ -693,10 +705,18 @@ impl Mount {
                 self.source
             },
             id: self.id,
+            facts: Arc::new(self.facts),
             error_context: self.error_context,
             in_flight: watch::Sender::new(()),
             pinging: Arc::default(),
         }
+    }
+
+    /// Tells guards and observers `facts` about the source; by default its id is the key.
+    #[must_use]
+    pub fn with_facts(mut self, facts: Facts) -> Self {
+        self.facts = facts;
+        self
     }
 
     /// Appends `context` to tool error messages it selects, before redaction.
@@ -712,6 +732,7 @@ impl Mount {
 struct Route {
     id: Arc<str>,
     source: Arc<dyn Mounted>,
+    facts: Arc<Facts>,
     error_context: Option<ErrorContext>,
     /// Each running call holds a receiver; [`Removed::close`] waits until none do.
     in_flight: watch::Sender<()>,
@@ -2418,6 +2439,93 @@ mod tests {
         assert!(one().guard("hiding", Hiding::default()).get_tool("echo").is_none());
     }
 
+    type Told = (&'static str, crate::Facts);
+
+    #[derive(Clone, Default)]
+    struct FactLog(Arc<Mutex<Vec<Told>>>);
+
+    impl FactLog {
+        fn push(&self, hook: &'static str, facts: Option<&crate::Facts>) {
+            let facts = facts.expect("a routed call has facts").clone();
+            self.0.lock().expect("facts lock").push((hook, facts));
+        }
+
+        fn take(&self) -> Vec<Told> {
+            std::mem::take(&mut *self.0.lock().expect("facts lock"))
+        }
+    }
+
+    impl CallGuard for FactLog {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.push("check", call.facts);
+            let hr = call
+                .facts
+                .is_some_and(|facts| facts.labels.get("team").is_some_and(|team| team == "hr"));
+            Box::pin(std::future::ready(if hr { DENIED } else { Verdict::allow() }))
+        }
+    }
+
+    impl CallObserver for FactLog {
+        fn before<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Before<'a> {
+            self.push("before", call.facts);
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn on_call(&self, record: &crate::CallRecord<'_>) {
+            self.push("on_call", record.facts);
+        }
+    }
+
+    fn facts(key: &str, backend: Option<&'static str>, team: &str) -> crate::Facts {
+        crate::Facts {
+            key: key.to_owned(),
+            backend,
+            labels: [("team".to_owned(), team.to_owned())].into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_hook_sees_the_facts_of_the_source_that_answers() {
+        let log = FactLog::default();
+        let sales = facts("7", Some("postgres"), "sales");
+        let broken = facts("8", None, "sales");
+        let mounts = vec![
+            Mount::new("sales", Fixture::default()).with_facts(sales.clone()),
+            Mount::broken("crm").with_facts(broken.clone()),
+            Mount::new("bare", Fixture::default()),
+        ];
+        let server = Server::new(info(), log.clone(), mounts).guard("facts", log.clone());
+        let bare = crate::Facts {
+            key: "bare".to_owned(),
+            ..crate::Facts::default()
+        };
+
+        for (tool, expected) in [("sales_echo", &sales), ("crm_read", &broken), ("bare_echo", &bare)] {
+            let (context, _running) = request();
+            server.call_tool(named(tool, "hi"), context).await.expect("routes");
+            let hooks = ["check", "before", "on_call"].map(|hook| (hook, expected.clone()));
+            assert_eq!(log.take(), hooks, "{tool}");
+        }
+
+        listed(&server, request()).await;
+        assert_eq!(log.take(), [("check", sales), ("check", bare)]);
+    }
+
+    #[tokio::test]
+    async fn a_guard_that_reads_labels_follows_a_relabelled_source() {
+        let log = FactLog::default();
+        let mount = |team| Mount::new("default", Fixture::default()).with_facts(facts("7", None, team));
+        let server = Server::new(info(), (), vec![mount("sales")]).guard("facts", log);
+
+        assert_eq!(names(&server).await, ["echo"]);
+        server
+            .remount(vec![Slot::Mount(mount("hr"))])
+            .expect("remounts")
+            .close()
+            .await;
+        assert_eq!(names(&server).await, Vec::<String>::new());
+    }
+
     fn watch_tools(
         server: &Server,
         stop: &CancellationToken,
@@ -2490,6 +2598,26 @@ mod tests {
                 assert!(told.try_recv().is_err(), "one notice at most");
             }
         }
+        stop.cancel();
+        watching.await.expect("watcher ends");
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_is_told_when_a_guard_hides_a_relabelled_source() {
+        let mount = |team| Mount::new("default", Fixture::default()).with_facts(facts("7", None, team));
+        let log = FactLog::default();
+        let server = Server::new(info(), (), vec![mount("sales")])
+            .guard("facts", log.clone())
+            .enable_tool_list_changed();
+        let stop = CancellationToken::new();
+        let (mut told, watching) = watch_tools(&server, &stop);
+        eventually(|| !log.take().is_empty()).await;
+
+        let removed = server.remount(vec![Slot::Mount(mount("hr"))]).expect("remounts");
+        let notice = tokio::time::timeout(Duration::from_secs(5), told.recv()).await;
+
+        assert_eq!(notice, Ok(Some(())));
+        removed.close().await;
         stop.cancel();
         watching.await.expect("watcher ends");
     }

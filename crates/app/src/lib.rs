@@ -1,18 +1,19 @@
 //! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
 //!
 //! A build with its own arguments extends [`command`] and calls [`App::run_with`].
-//! The types an [`Extension`] or [`Storage`] names are re-exported here.
+//! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here.
 
 mod announcer;
 mod answer;
 mod app;
+mod catalog;
 mod check;
 mod contributions;
 mod error;
 mod extension;
+mod follower;
 mod http;
 mod hub;
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing in the app opens a source late yet"))]
 mod late;
 mod lifecycle;
 mod logging;
@@ -29,13 +30,15 @@ mod storage;
 
 pub use announcer::Announcer;
 pub use app::App;
+pub use catalog::{Applied, Catalog, Changes, Listed, Readiness, Setup, Snapshot};
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{
     Configuration, Document, Entries, LoadError, LoadOptions, Loaded, Sections, fragment, load_with,
 };
 pub use dbmcp_mcp::{
-    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Outcome, Refusal, Statement, Verdict,
+    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Facts, Outcome, Refusal, Statement,
+    Verdict,
 };
 pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit, Reconfigure};

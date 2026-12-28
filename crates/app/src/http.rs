@@ -26,13 +26,15 @@ use tracing::{info, warn};
 
 use crate::contributions::Contributions;
 use crate::error::ErrorKind;
+use crate::follower::Followed;
 use crate::lifecycle::DRAIN_TIMEOUT;
 use crate::phase::Status;
 use crate::probe;
 
 /// Serves MCP over Streamable HTTP on the configured host and port.
 ///
-/// Requests share `server`'s connection pools; `/readyz` answers from `status`.
+/// Requests share `server`'s connection pools; `/readyz` answers from `status`,
+/// then from `catalog` if set, else from a ping.
 /// `listening` runs once the port is bound. Once `signal` resolves it stops accepting, cancels running tool
 /// calls, and returns once open connections close or [`DRAIN_TIMEOUT`] later;
 /// connections still open then die with the runtime.
@@ -43,9 +45,10 @@ pub(crate) async fn serve(
     listening: impl FnOnce(),
     signal: impl Future<Output = ()> + Send + 'static,
     status: watch::Receiver<Status>,
+    catalog: Option<watch::Receiver<Followed>>,
 ) -> Result<(), ErrorKind> {
     let cancel_token = CancellationToken::new();
-    let router = build_http_router(config, server, contributions, &cancel_token, status);
+    let router = build_http_router(config, server, contributions, &cancel_token, status, catalog);
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     info!("Starting MCP server via HTTP transport on {bind_addr}...");
@@ -109,10 +112,14 @@ fn build_http_router(
     contributions: &Contributions,
     cancel_token: &CancellationToken,
     status: watch::Receiver<Status>,
+    catalog: Option<watch::Receiver<Followed>>,
 ) -> axum::Router {
     let pinged = server.clone();
     let open = probe::router(
         move || -> probe::PingFuture {
+            if let Some(catalog) = &catalog {
+                return Box::pin(std::future::ready(!catalog.borrow().unreadable));
+            }
             let server = pinged.clone();
             Box::pin(async move { server.ping().await })
         },
@@ -360,6 +367,7 @@ mod tests {
             &contributions.into_iter().collect(),
             &cancel,
             status.subscribe(),
+            None,
         )
     }
 
@@ -397,6 +405,7 @@ mod tests {
             || listening = true,
             std::future::pending(),
             watch::Sender::new(Status::STARTING).subscribe(),
+            None,
         )
         .await;
 

@@ -8,6 +8,8 @@ pub enum ReloadOutcome {
     Applied {
         /// Changed extension sections not taken live, sorted; only a restart applies them.
         pending_restart: Vec<String>,
+        /// Ids of the [`Catalog`](crate::Catalog)'s broken sources, sorted.
+        broken: Vec<String>,
     },
     /// The running config keeps serving.
     Refused {

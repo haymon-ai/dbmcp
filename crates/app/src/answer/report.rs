@@ -50,6 +50,11 @@ impl Report {
                 warnings: warnings.clone(),
             }),
             ErrorKind::Storage(reason) => Some(Self::stated("storage", reason.clone())),
+            ErrorKind::Catalog(_) => Some(Self::stated("catalog", format!("it cannot be read; {SEE_LOG}"))),
+            ErrorKind::Unserved(_) => Some(Self::stated(
+                "catalog",
+                format!("none of its sources can be set up; {SEE_LOG}"),
+            )),
             ErrorKind::Source(SourceError::Ssh { id, error }) => Some(Self::stated(
                 "SSH tunnel",
                 format!("{}{}", named(id.as_deref()), ssh(error)),
