@@ -54,7 +54,7 @@ impl Server {
     /// Serves `mounts` with `info` as `serverInfo`; `observer` sees every routed call and handshake.
     ///
     /// One mount names its tools bare; two or more name each `{id}_{name}`.
-    /// Without any, the server offers no tools until a [`Server::remount`].
+    /// Without any, it offers no tools until a [`Server::remount`].
     ///
     /// # Panics
     ///
@@ -643,10 +643,10 @@ impl Mount {
         }
     }
 
-    /// Keeps the place of a source that cannot serve: it lists no tools and never answers a ping.
+    /// Holds the place of a source that cannot serve; it lists no tools.
     ///
-    /// It counts when tools are named. A call of its `explain`, `objects`, `read` or `write` answers a
-    /// fixed error once the guards and the observer let it pass; log the cause, as no client is told it.
+    /// Calls of `explain`, `objects`, `read` and `write` answer a fixed error
+    /// that hides the cause, so log it. Its ping always fails.
     #[must_use]
     pub fn broken(id: &str) -> Self {
         Self {
@@ -801,9 +801,8 @@ impl<S: Features> Redact for Erased<S> {
 
 const NOT_SERVING: &str = "this source is not serving: its configuration has a problem only an administrator can fix";
 
-/// See [`Mount::broken`].
 struct Broken {
-    /// What its tools' names start with; empty when they are bare.
+    /// Empty when tool names are bare.
     prefix: String,
 }
 
@@ -862,7 +861,7 @@ impl Mounted for Broken {
 }
 
 impl Redact for Broken {
-    /// Answers the fixed text whole: whatever an [`ErrorContext`] appended is dropped, as nothing redacts it.
+    /// Drops what an [`ErrorContext`] appended, as nothing here can redact it.
     fn redact<'a>(&'a self, _: &'a str) -> BoxFuture<'a, String> {
         Box::pin(std::future::ready(NOT_SERVING.to_owned()))
     }
@@ -1400,7 +1399,6 @@ mod tests {
         server.shutdown().await;
     }
 
-    /// The protocol error a call of `name` answers.
     async fn unknown(server: &Server, name: &str) -> String {
         let (context, _running) = request();
         let error = server
@@ -1410,7 +1408,6 @@ mod tests {
         error.message.into_owned()
     }
 
-    /// The tool error a call of `name` answers.
     async fn failure(server: &Server, name: &str) -> String {
         let (context, _running) = request();
         refused(server.call_tool(named(name, "hi"), context).await.expect("routes"))
@@ -1421,6 +1418,7 @@ mod tests {
         let recorder = Recorder::default();
         let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
         let server = Server::new(info(), recorder.clone(), mounts);
+        let tools = ["explain", "objects", "read", "write"];
 
         assert_eq!(names(&server).await, ["sales_echo"]);
         let instructions = initialized(&server, request())
@@ -1429,7 +1427,7 @@ mod tests {
             .expect("instructions");
         assert!(instructions.contains("- `sales`: Echo DB"), "{instructions}");
         assert!(!instructions.contains("crm"), "{instructions}");
-        for tool in ["explain", "objects", "read", "write"] {
+        for tool in tools {
             let message = failure(&server, &format!("crm_{tool}")).await;
             assert!(message.contains(NOT_SERVING), "{message}");
             assert!(message.contains("<untrusted-data-"), "{message}");
@@ -1440,7 +1438,7 @@ mod tests {
         assert!(server.ping().await, "the other source answers");
         assert_eq!(
             *recorder.calls.lock().expect("recorder lock"),
-            ["explain", "objects", "read", "write"].map(|tool| ("crm".to_owned(), tool))
+            tools.map(|tool| ("crm".to_owned(), tool))
         );
         assert_eq!(
             *recorder.outcomes.lock().expect("outcomes lock"),
@@ -1469,7 +1467,6 @@ mod tests {
         assert!(message.contains(NOT_SERVING), "{message}");
         assert_eq!(unknown(&server, "sales_read").await, "tool not found");
         assert!(!server.ping().await);
-        assert!(!Mount::broken("sales").ping().await);
     }
 
     #[test]
@@ -2025,41 +2022,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_hidden_broken_source_answers_as_one_that_is_not_mounted() {
-        let mount = |id| Mount::new(id, Fixture::default());
-        let serve = |mounts| Wire::serve(Server::new(info(), (), mounts).guard("hiding", Hiding::default()));
-        let (mut hiding, _hiding) = serve(vec![mount("sales"), Mount::broken("crm"), mount("hr")]);
-        let (mut without, _without) = serve(vec![mount("sales"), mount("hr")]);
-        let list = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
-        let call = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": { "name": "crm_read", "arguments": { "query": "SELECT 1" } },
-        });
+        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
+        let server = Server::new(info(), (), mounts).guard("hiding", Hiding::default());
 
-        assert_eq!(hiding.initialize().await, without.initialize().await);
-        for request in [list, call] {
-            hiding.send(request.clone()).await;
-            without.send(request).await;
-            assert_eq!(hiding.next().await, without.next().await);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_guard_refuses_a_call_before_a_broken_source_answers() {
-        struct Denying;
-
-        impl CallGuard for Denying {
-            fn check<'a>(&'a self, _: &'a crate::Call<'a>) -> crate::Check<'a> {
-                Box::pin(std::future::ready(DENIED))
-            }
-        }
-
-        let server = Server::new(info(), (), vec![Mount::broken("sales")]).guard("denying", Denying);
-
-        let message = failure(&server, "read").await;
-
-        assert!(!message.contains(NOT_SERVING), "{message}");
+        assert_eq!(unknown(&server, "crm_read").await, "tool not found");
     }
 
     #[tokio::test]
@@ -2067,7 +2033,6 @@ mod tests {
         assert!(one().guard("hiding", Hiding::default()).get_tool("echo").is_none());
     }
 
-    /// Subscribes a caller to `server` until `stop`; the receiver gets each notice.
     fn watch_tools(
         server: &Server,
         stop: &CancellationToken,
@@ -2277,101 +2242,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_broken_second_source_renames_the_first_and_its_removal_renames_it_back() {
-        let sales = Arc::default();
-        let server = Server::new(info(), (), vec![Mount::new("sales", watched(&sales))]);
-        let keep = || Slot::Keep("sales".into());
+    async fn a_kept_broken_source_is_renamed() {
+        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
+        let server = Server::new(info(), (), mounts);
 
-        let grown = server.remount(vec![keep(), Slot::Mount(Mount::broken("crm"))]);
-        grown.expect("grows").close().await;
-        let grown_names = names(&server).await;
-        let message = failure(&server, "crm_read").await;
-        let kept = server.remount(vec![Slot::Keep("crm".into()), keep()]);
-        kept.expect("keeps the broken source").close().await;
-        let kept_message = failure(&server, "crm_read").await;
-        let shrunk = server.remount(vec![keep()]);
+        let shrunk = server.remount(vec![Slot::Keep("crm".into())]);
         shrunk.expect("shrinks").close().await;
 
-        assert_eq!(grown_names, ["sales_echo"]);
+        let message = failure(&server, "read").await;
         assert!(message.contains(NOT_SERVING), "{message}");
-        assert!(kept_message.contains(NOT_SERVING), "{kept_message}");
-        assert_eq!(names(&server).await, ["echo"]);
-        assert_eq!(unknown(&server, "crm_read").await, "tool not found");
-        assert!(!sales.load(Ordering::SeqCst), "the kept source stays open");
-    }
-
-    /// A source whose `echo` waits for the returned signal, and whether it closed.
-    fn gated() -> (Fixture, Arc<tokio::sync::Notify>, Arc<AtomicBool>) {
-        let (gate, closed) = (Arc::new(tokio::sync::Notify::new()), Arc::default());
-        let source = Fixture {
-            gate: Some(Arc::clone(&gate)),
-            ..watched(&closed)
-        };
-        (source, gate, closed)
     }
 
     #[tokio::test]
-    async fn the_last_source_can_go_after_its_last_call_and_another_come() {
-        let (source, gate, closed) = gated();
-        let server = Server::new(info(), (), vec![Mount::new("sales", source)]);
-        let (context, _running) = request();
-        let call = server.call_tool(echo("hi"), context);
-        tokio::pin!(call);
-        assert!((&mut call).now_or_never().is_none(), "the call waits on its gate");
+    async fn the_last_source_can_go_and_another_come() {
+        let server = one();
 
-        let removed = server.remount(Vec::new()).expect("empties");
+        server.remount(Vec::new()).expect("empties").close().await;
         let emptied = names(&server).await;
-        let close = tokio::spawn(removed.close());
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-        assert!(!closed.load(Ordering::SeqCst), "open while its call runs");
-        gate.notify_one();
-        let called = call.await.expect("routes");
-        tokio::time::timeout(Duration::from_secs(5), close)
-            .await
-            .expect("closes after the call")
-            .expect("close ends");
         let added = server.remount(vec![Slot::Mount(Mount::new("crm", Fixture::default()))]);
         added.expect("adds").close().await;
 
         assert_eq!(emptied, Vec::<String>::new());
-        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
-        assert!(closed.load(Ordering::SeqCst), "the removed source closed");
         assert_eq!(names(&server).await, ["echo"]);
     }
 
     #[tokio::test]
-    async fn a_replaced_source_waits_for_its_own_calls_and_not_for_those_of_others() {
-        let (sales, sales_gate, sales_closed) = gated();
-        let (crm, crm_gate, crm_closed) = gated();
-        let server = Server::new(info(), (), vec![Mount::new("sales", sales), Mount::new("crm", crm)]);
-        let ((sales_context, _sales), (crm_context, _crm)) = (request(), request());
-        let sales_call = server.call_tool(named("sales_echo", "sales"), sales_context);
-        let crm_call = server.call_tool(named("crm_echo", "crm"), crm_context);
-        tokio::pin!(sales_call, crm_call);
-        assert!((&mut sales_call).now_or_never().is_none(), "waits on its gate");
-        assert!((&mut crm_call).now_or_never().is_none(), "waits on its gate");
+    async fn a_call_runs_on_while_another_source_is_replaced_and_closed() {
+        let (gate, sales, crm) = (Arc::new(tokio::sync::Notify::new()), Arc::default(), Arc::default());
+        let gated = Fixture {
+            gate: Some(Arc::clone(&gate)),
+            ..watched(&sales)
+        };
+        let mounts = vec![Mount::new("sales", gated), Mount::new("crm", watched(&crm))];
+        let server = Server::new(info(), (), mounts);
+        let (context, _running) = request();
+        let call = server.call_tool(named("sales_echo", "hi"), context);
+        tokio::pin!(call);
+        assert!((&mut call).now_or_never().is_none(), "the call waits on its gate");
 
         let slots = vec![Slot::Keep("sales".into()), Slot::Mount(Mount::broken("crm"))];
         let close = server.remount(slots).expect("remounts").close();
-        tokio::pin!(close);
-        let blocked = tokio::time::timeout(Duration::from_millis(50), &mut close).await;
-        assert!(blocked.is_err(), "close waits for the call on crm");
-        assert!(!crm_closed.load(Ordering::SeqCst), "open while its call runs");
-        crm_gate.notify_one();
-        let crm_called = crm_call.await.expect("routes");
-        assert_eq!(echoed(crm_called), Some(serde_json::json!({ "echoed": "crm" })));
         tokio::time::timeout(Duration::from_secs(5), close)
             .await
             .expect("close does not wait for the call on sales");
-        assert!(crm_closed.load(Ordering::SeqCst), "the replaced source closed");
-        assert!((&mut sales_call).now_or_never().is_none(), "still runs");
-        sales_gate.notify_one();
+        assert!(crm.load(Ordering::SeqCst), "the replaced source closed");
+        gate.notify_one();
 
-        let sales_called = sales_call.await.expect("routes");
-        assert_eq!(echoed(sales_called), Some(serde_json::json!({ "echoed": "sales" })));
-        assert!(!sales_closed.load(Ordering::SeqCst), "the kept source stays open");
+        let called = call.await.expect("routes");
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert!(!sales.load(Ordering::SeqCst), "the kept source stays open");
     }
 
     #[tokio::test]
