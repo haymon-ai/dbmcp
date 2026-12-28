@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use dbmcp_cli::Invocation;
 use dbmcp_config::{LoadOptions, Loaded, Sections, load_with};
-use dbmcp_types::LogLevel;
+use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -217,7 +217,7 @@ impl App {
         lifecycle::run(&mut self, options).await
     }
 
-    /// Loads the storage and the config, starts tracing, then checks the extensions' sections.
+    /// Loads the storage and the config, then starts tracing.
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         let schemas = self.fragments();
         options.authenticates = !self.extensions.is_empty();
@@ -238,19 +238,6 @@ impl App {
         let (loaded, sections) = loaded?;
         // Read now, so an edit made after the load is seen.
         let watched = Watched::new(&loaded.files);
-        let findings: Vec<String> = self
-            .extensions
-            .iter_mut()
-            .filter_map(|extension| extension.check(&sections).err())
-            .collect();
-        if !findings.is_empty() {
-            return Err(ErrorKind::Extension {
-                class: "invalid settings",
-                problems: findings,
-                transport: loaded.config.transport,
-                warnings: loaded.warnings,
-            });
-        }
         Ok(Initialise {
             options,
             schemas,
@@ -260,7 +247,8 @@ impl App {
         })
     }
 
-    /// Initialises the extensions in plug-in order, then reads what they contribute.
+    /// Checks the extensions' sections, then initialises the extensions in
+    /// plug-in order and reads what they contribute.
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
         let Initialise {
             mut options,
@@ -269,14 +257,20 @@ impl App {
             sections,
             watched,
         } = init;
-        let transport = loaded.config.transport;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Extension {
             class,
             problems,
-            transport,
             warnings: warnings.clone(),
         };
+        let findings: Vec<String> = self
+            .extensions
+            .iter_mut()
+            .filter_map(|extension| extension.check(&sections).err())
+            .collect();
+        if !findings.is_empty() {
+            return Err(refused("invalid settings", findings));
+        }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
         let documents = std::mem::take(&mut options.documents);
@@ -363,6 +357,12 @@ pub(crate) struct Initialise {
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
+}
+
+impl Initialise {
+    pub(crate) const fn transport(&self) -> Transport {
+        self.loaded.config.transport
+    }
 }
 
 fn runtime() -> Runtime {

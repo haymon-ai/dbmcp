@@ -32,7 +32,8 @@ pub(super) struct Report {
 }
 
 impl Report {
-    pub(super) fn early(kind: &ErrorKind) -> Option<Self> {
+    /// `None` for a failure of the serving transport; `config` is `Some` once the build began.
+    pub(super) fn new(kind: &ErrorKind, config: Option<&Config>) -> Option<Self> {
         match kind {
             ErrorKind::Config(error) => Some(Self {
                 class: error.class(),
@@ -43,14 +44,22 @@ impl Report {
                 class,
                 problems,
                 warnings,
-                ..
             } => Some(Self {
                 class: (*class).to_owned(),
                 problems: problems.clone(),
                 warnings: warnings.clone(),
             }),
             ErrorKind::Storage(reason) => Some(Self::stated("storage", reason.clone())),
-            _ => None,
+            ErrorKind::Source(SourceError::Ssh { id, error }) => Some(Self::stated(
+                "SSH tunnel",
+                format!("{}{}", named(id.as_deref()), ssh(error)),
+            )),
+            ErrorKind::Source(SourceError::Privacy(error)) => Some(Self::stated("privacy", privacy(error, config))),
+            ErrorKind::Panicked => Some(Self::stated(
+                "internal error",
+                format!("a start step panicked; {SEE_LOG}"),
+            )),
+            ErrorKind::Transport(_) | ErrorKind::Bind(_) | ErrorKind::Io(_) | ErrorKind::Task => None,
         }
     }
 
@@ -60,17 +69,6 @@ impl Report {
             problems: vec![problem],
             warnings: Vec::new(),
         }
-    }
-
-    pub(super) fn init(kind: &ErrorKind, config: &Config) -> Option<Self> {
-        let (class, problem) = match kind {
-            ErrorKind::Source(SourceError::Ssh { id, error }) => {
-                ("SSH tunnel", format!("{}{}", named(id.as_deref()), ssh(error)))
-            }
-            ErrorKind::Source(SourceError::Privacy(error)) => ("privacy", privacy(error, config)),
-            _ => return None,
-        };
-        Some(Self::stated(class, problem))
     }
 
     pub(super) fn render(&self, home: Option<&Path>) -> String {
@@ -127,10 +125,10 @@ fn ssh(error: &SshError) -> String {
 }
 
 /// Replaces a redactor init failure's third-party text with a fixed reason.
-fn privacy(error: &RedactorInitError, config: &Config) -> String {
+fn privacy(error: &RedactorInitError, config: Option<&Config>) -> String {
     let model = config
-        .sources
-        .iter()
+        .into_iter()
+        .flat_map(|config| &config.sources)
         .filter_map(|source| source.privacy.as_ref())
         .find_map(|privacy| privacy.model.as_ref());
     match error {
@@ -288,7 +286,7 @@ mod tests {
         };
         let problem = |config: &Config| {
             let error = RedactorInitError::Ner("MARKER-ort".into());
-            let report = Report::init(&SourceError::Privacy(error).into(), config).expect("an init failure");
+            let report = Report::new(&SourceError::Privacy(error).into(), Some(config)).expect("an init failure");
             assert_eq!(report.class, "privacy");
             report.problems.concat()
         };
@@ -301,20 +299,11 @@ mod tests {
 
     #[test]
     fn a_named_source_leads_its_problem() {
-        use dbmcp_types::{Transport, telemetry};
-
-        let config = Config {
-            transport: Transport::Stdio,
-            sources: Vec::new(),
-            http: None,
-            telemetry: Err(telemetry::Off::Mode),
-            hotreload: false,
-        };
         let ssh = ErrorKind::from(SourceError::Ssh {
             id: Some("crm".into()),
             error: Box::new(SshError::MissingCredentials),
         });
-        let report = Report::init(&ssh, &config).expect("an init failure");
+        let report = Report::new(&ssh, None).expect("an init failure");
         assert_eq!(
             report.problems,
             [format!("source `crm`: {}", SshError::MissingCredentials)]
@@ -342,10 +331,9 @@ mod tests {
         let kind = ErrorKind::Extension {
             class: "extension",
             problems: vec!["auth: needs the http transport".into()],
-            transport: dbmcp_types::Transport::Stdio,
             warnings: vec!["f.yaml:2:13: auth.audience: the \"AUDIENCE\" variable is not set".into()],
         };
-        let message = Report::early(&kind).expect("an early failure").render(None);
+        let message = Report::new(&kind, None).expect("a start failure").render(None);
         assert!(
             message.starts_with("dbmcp could not start: extension: auth: needs the http transport\n"),
             "{message}"
@@ -359,7 +347,7 @@ mod tests {
     #[test]
     fn a_storage_failure_names_the_storage() {
         let kind = ErrorKind::Storage("store unreachable".into());
-        let message = Report::early(&kind).expect("an early failure").render(None);
+        let message = Report::new(&kind, None).expect("a start failure").render(None);
         assert!(
             message.starts_with("dbmcp could not start: storage: store unreachable"),
             "{message}"
@@ -367,9 +355,9 @@ mod tests {
     }
 
     #[test]
-    fn runtime_io_errors_are_not_early() {
+    fn runtime_io_errors_are_not_reported() {
         assert!(
-            Report::early(&ErrorKind::Io(std::io::Error::other("x"))).is_none(),
+            Report::new(&ErrorKind::Io(std::io::Error::other("x")), None).is_none(),
             "a runtime I/O error is not a startup failure"
         );
     }
