@@ -862,9 +862,9 @@ impl Mounted for Broken {
 }
 
 impl Redact for Broken {
-    /// Its only message is a fixed text.
-    fn redact<'a>(&'a self, message: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(std::future::ready(message.to_owned()))
+    /// Answers the fixed text whole: whatever an [`ErrorContext`] appended is dropped, as nothing redacts it.
+    fn redact<'a>(&'a self, _: &'a str) -> BoxFuture<'a, String> {
+        Box::pin(std::future::ready(NOT_SERVING.to_owned()))
     }
 }
 
@@ -1446,6 +1446,17 @@ mod tests {
             *recorder.outcomes.lock().expect("outcomes lock"),
             [Outcome::Connection; 4]
         );
+    }
+
+    #[tokio::test]
+    async fn a_broken_source_drops_its_error_context() {
+        let mount =
+            Mount::broken("crm").with_error_context(ErrorContext::new(|_| Some("SSH tunnel: secret".to_owned())));
+        let server = Server::new(info(), (), vec![mount]);
+
+        let message = failure(&server, "read").await;
+        assert!(message.contains(NOT_SERVING), "{message}");
+        assert!(!message.contains("secret"), "{message}");
     }
 
     #[tokio::test]
