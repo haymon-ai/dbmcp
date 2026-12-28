@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use dbmcp_source::Mode;
@@ -84,7 +84,8 @@ impl Server {
     /// tools the caller may call, and the instructions name only their sources,
     /// though the text of either may still mention another tool. A denied call
     /// still tells the client that the tool exists, unless the guard
-    /// [hides](crate::Verdict::hide) it. Clients are not notified when a guard
+    /// [hides](crate::Verdict::hide) it. A list-changed subscriber is told only
+    /// when the tools it may call change. Clients are not notified when a guard
     /// changes its mind, unless [`Server::tool_list_changed`] is called.
     #[must_use]
     pub fn guard(mut self, name: &'static str, guard: impl CallGuard) -> Self {
@@ -114,7 +115,8 @@ impl Server {
     /// Swaps are serialized; only sessions initialized afterwards see the new
     /// instructions. Returns the removed sources, to [close](Removed::close).
     ///
-    /// Signals [list-changed](Server::enable_tool_list_changed) subscribers when the tool list (order included) changes.
+    /// Tells each [list-changed](Server::enable_tool_list_changed) subscriber
+    /// when the tools it may call (order included) change.
     ///
     /// # Errors
     ///
@@ -134,7 +136,8 @@ impl Server {
         Ok(Removed { routes: removed })
     }
 
-    /// Signals [list-changed](Server::enable_tool_list_changed) subscribers without a remount.
+    /// Asks each [list-changed](Server::enable_tool_list_changed) subscriber's
+    /// guards again without a remount, and tells those whose tools changed.
     ///
     /// Call it when a [guard](Server::guard)'s answers changed.
     pub fn tool_list_changed(&self) {
@@ -194,6 +197,70 @@ impl Server {
     fn current(&self) -> Arc<Snapshot> {
         let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&snapshot)
+    }
+
+    /// Subscribes `caller` to tool list changes; see [`Watcher::run`].
+    fn watcher(&self, caller: Caller) -> Watcher {
+        // Read and subscribed under one lock, so no remount falls between them.
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        Watcher {
+            first: Arc::clone(&snapshot),
+            changes: self.tool_list.subscribe(),
+            snapshot: Arc::downgrade(&self.snapshot),
+            guards: self.guards.clone(),
+            caller,
+        }
+    }
+}
+
+/// One list-changed subscriber's view of the tools it may call.
+struct Watcher {
+    /// The snapshot when it subscribed; dropped once its tools are read.
+    first: Arc<Snapshot>,
+    changes: watch::Receiver<()>,
+    /// Weak, so a subscriber that is gone keeps no source alive.
+    snapshot: Weak<RwLock<Arc<Snapshot>>>,
+    guards: Guards,
+    caller: Caller,
+}
+
+impl Watcher {
+    /// Calls `notify` each time the tools the caller may call change.
+    ///
+    /// Ends when `notify` breaks, the server is dropped or `cancel` fires.
+    async fn run<F>(self, cancel: &CancellationToken, mut notify: impl FnMut() -> F)
+    where
+        F: Future<Output = ControlFlow<()>>,
+    {
+        let Self {
+            first,
+            mut changes,
+            snapshot,
+            guards,
+            caller,
+        } = self;
+        let Ok(mut seen) = first.visible_tools(&guards, &caller, cancel).await else {
+            return;
+        };
+        drop(first);
+        while let Some(Ok(())) = cancel.run_until_cancelled(changes.changed()).await {
+            let Some(lock) = snapshot.upgrade() else {
+                break;
+            };
+            let current = Arc::clone(&*lock.read().unwrap_or_else(PoisonError::into_inner));
+            drop(lock);
+            let Ok(tools) = current.visible_tools(&guards, &caller, cancel).await else {
+                break;
+            };
+            drop(current);
+            if tools == seen {
+                continue;
+            }
+            seen = tools;
+            if notify().await.is_break() {
+                break;
+            }
+        }
     }
 }
 
@@ -313,6 +380,17 @@ impl Snapshot {
             .run_until_cancelled(guards.visible(offered))
             .await
             .ok_or_else(|| ErrorData::internal_error("request cancelled", None))
+    }
+
+    /// The tools of `visible`.
+    async fn visible_tools(
+        &self,
+        guards: &Guards,
+        caller: &Caller,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Tool>, ErrorData> {
+        let visible = self.visible(guards, caller, cancel).await?;
+        Ok(visible.into_iter().map(|(_, tool)| tool.clone()).collect())
     }
 
     /// The only mount's instructions, else shared rules and a line per source of
@@ -456,14 +534,18 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         mut context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let snapshot = self.current();
         let caller = Caller::take(&mut context);
-        let visible = snapshot.visible(&self.guards, &caller, &context.ct).await?;
-        let tools = visible.into_iter().map(|(_, tool)| tool.clone()).collect();
+        let tools = self.current().visible_tools(&self.guards, &caller, &context.ct).await?;
         Ok(ListToolsResult::with_all_items(tools))
     }
 
+    /// The tool's definition, for rmcp's HTTP check of `Mcp-Param-*` headers;
+    /// `None` with any guard, which this call cannot ask, so a
+    /// [hidden](crate::Verdict::hide) tool is checked as an unknown one is.
     fn get_tool(&self, name: &str) -> Option<Tool> {
+        if !self.guards.is_empty() {
+            return None;
+        }
         self.current().route(name)?.source.get(name).cloned()
     }
 
@@ -477,21 +559,18 @@ impl ServerHandler for Server {
             context.cancelled().await;
             return Ok(());
         }
-        let mut changes = self.tool_list.subscribe();
-        let send = async {
-            while changes.changed().await.is_ok() {
-                let sent = notify(context.sink().notify_tool_list_changed(), |error| {
-                    matches!(
-                        error,
-                        SubscriptionSendError::SubscriptionClosed
-                            | SubscriptionSendError::Service(ServiceError::TransportClosed)
-                    )
-                });
-                if sent.await.is_break() {
-                    break;
-                }
-            }
-        };
+        let request = context.request_context();
+        let watcher = self.watcher(Caller::read(request));
+        let sink = context.sink();
+        let send = watcher.run(&request.ct, move || {
+            notify(sink.notify_tool_list_changed(), |error| {
+                matches!(
+                    error,
+                    SubscriptionSendError::SubscriptionClosed
+                        | SubscriptionSendError::Service(ServiceError::TransportClosed)
+                )
+            })
+        });
         tokio::select! {
             () = context.cancelled() => {}
             () = send => {}
@@ -504,19 +583,18 @@ impl ServerHandler for Server {
         tracing::info!("client initialized");
         self.observer.on_initialized();
         if self.list_changed {
-            let mut changes = self.tool_list.subscribe();
+            let watcher = self.watcher(Caller::session(&context));
             let peer = context.peer;
-            self.notifiers
-                .spawn(self.stop.clone().run_until_cancelled_owned(async move {
-                    while changes.changed().await.is_ok() {
-                        let sent = notify(peer.notify_tool_list_changed(), |error| {
-                            matches!(error, ServiceError::TransportClosed)
-                        });
-                        if sent.await.is_break() {
-                            break;
-                        }
-                    }
-                }));
+            let stop = self.stop.clone();
+            self.notifiers.spawn(stop.clone().run_until_cancelled_owned(async move {
+                let peer = &peer;
+                let send = move || {
+                    notify(peer.notify_tool_list_changed(), |error| {
+                        matches!(error, ServiceError::TransportClosed)
+                    })
+                };
+                watcher.run(&stop, send).await;
+            }));
         }
     }
 }
@@ -1784,6 +1862,71 @@ mod tests {
             hiding.send(call(name)).await;
             assert_eq!(hiding.next().await, unknown, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_guarded_server_gives_rmcp_no_tool_definition() {
+        let mounts = || {
+            vec![
+                Mount::new("sales", Fixture::default()),
+                Mount::new("crm", Fixture::default()),
+            ]
+        };
+        let open = Server::new(info(), (), mounts());
+        let guarded = Server::new(info(), (), mounts()).guard("hiding", Hiding);
+
+        assert!(open.get_tool("crm_echo").is_some());
+        for name in ["sales_echo", "crm_echo", "nope_echo"] {
+            assert_eq!(guarded.get_tool(name), None, "{name}");
+        }
+    }
+
+    /// [`Hiding`], counting what it was asked.
+    #[derive(Clone, Default)]
+    struct Counting(Arc<AtomicUsize>);
+
+    impl CallGuard for Counting {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Hiding.check(call)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_is_told_only_when_the_tools_it_may_call_change() {
+        let counting = Counting::default();
+        let asked = || counting.0.load(Ordering::SeqCst);
+        let mounts = ["sales", "hr", "crm"].map(|id| Mount::new(id, Fixture::default()));
+        let server = Server::new(info(), (), mounts.into())
+            .guard("hiding", counting.clone())
+            .enable_tool_list_changed();
+        let (notices, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = server.watcher(Caller::default());
+        let stop = CancellationToken::new();
+        let watching = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                let notify = move || {
+                    notices.send(()).expect("receiver open");
+                    std::future::ready(ControlFlow::Continue(()))
+                };
+                watcher.run(&stop, notify).await;
+            }
+        });
+        eventually(|| asked() > 0).await;
+        let remount = |slots: &[&str]| server.remount(slots.iter().map(|id| Slot::Keep((*id).into())).collect());
+
+        let before = asked();
+        remount(&["sales", "hr"]).expect("drops crm").close().await;
+        eventually(|| asked() > before).await;
+        let hidden = told.try_recv();
+        remount(&["hr", "sales"]).expect("reorders").close().await;
+        let visible = told.recv().await;
+
+        assert!(hidden.is_err(), "a hidden source changed: not told");
+        assert_eq!(visible, Some(()), "its tools changed: told");
+        stop.cancel();
+        watching.await.expect("watcher ends");
     }
 
     struct Versioned;

@@ -82,10 +82,14 @@ impl Verdict {
     /// Refuses the call as if the tool did not exist.
     ///
     /// The client reads the answer for an unknown tool, so it cannot probe for
-    /// source ids; observers still see the refusal. Two gaps remain. An unknown
-    /// tool is answered without asking the guards, so the time taken can differ.
-    /// And the first guard to [deny](Self::deny) decides, so add the one that
-    /// hides first; a guard that panics or runs out of time hides nothing.
+    /// source ids; observers still see the refusal. Gaps remain:
+    ///
+    /// - An unknown tool is answered without asking the guards, so the time
+    ///   taken can differ.
+    /// - The first guard to [deny](Self::deny) decides, so add the one that
+    ///   hides first; a guard that panics or runs out of time hides nothing.
+    /// - A call no guard allows or denies is denied, not hidden: return `hide()`,
+    ///   never [`NoOpinion`](Self::NoOpinion), for each tool to hide.
     pub const fn hide() -> Self {
         Self::Deny {
             refusal: Refusal::new(NOT_FOUND),
@@ -183,9 +187,13 @@ impl Guards {
         Self(self.0.iter().cloned().chain([(name, added)]).collect())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Asks the guards in order until one denies, panics or [`TIMEOUT`] runs out.
     pub(crate) async fn decide(&self, call: &Call<'_>) -> Decision {
-        if self.0.is_empty() {
+        if self.is_empty() {
             return Decision::Unguarded;
         }
         let deadline = Instant::now() + TIMEOUT;

@@ -21,12 +21,13 @@
 //! is unchanged.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::FutureExt as _;
 use futures_util::future::BoxFuture;
 use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion};
-use rmcp::service::RequestContext;
+use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::transport::common::http_header::HEADER_MCP_PROTOCOL_VERSION;
 use rmcp::{ErrorData, RoleServer};
 use tokio_util::sync::CancellationToken;
@@ -67,8 +68,8 @@ pub(crate) struct Routed<'a> {
 /// ([`PANICKED`]; its payload may quote values and is dropped unread) each
 /// become an `isError` result, but a hidden call answers [`not_found`]. A
 /// cancel drops the tool's future at once, releasing its connection. A panic
-/// outside the tool, as in the observer, becomes a value-free internal error,
-/// and the call is not observed.
+/// outside the tool, as in the observer, becomes a value-free internal error
+/// (or [`not_found`] for a hidden call), and the call is not observed.
 pub(crate) fn run<'a>(
     routed: Routed<'a>,
     tool: &'static str,
@@ -88,25 +89,30 @@ pub(crate) fn run<'a>(
         started: Instant::now(),
         verdict: None,
     };
-    let call = async move {
-        let (outcome, gate, mut result) = match admit(&mut report, &cancel).await {
-            Err((outcome, message)) => (outcome, None, error(message)),
-            Ok(()) => AssertUnwindSafe(execute(running, routed.redact, routed.context, &cancel))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| (Outcome::ToolError, None, error(PANICKED))),
+    Box::pin(async move {
+        // Outside the unwind guard, so a panic after a hiding verdict still hides.
+        let hidden = AtomicBool::new(false);
+        let hiding = &hidden;
+        let call = async move {
+            let (outcome, gate, mut result) = match admit(&mut report, &cancel).await {
+                Err((outcome, message)) => (outcome, None, error(message)),
+                Ok(()) => AssertUnwindSafe(execute(running, routed.redact, routed.context, &cancel))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| (Outcome::ToolError, None, error(PANICKED))),
+            };
+            hiding.store(report.verdict.as_ref().is_some_and(Decision::hidden), Ordering::Relaxed);
+            let output = (outcome == Outcome::Ok).then(|| measure(&result));
+            mark_untrusted(&mut result);
+            report.send(outcome, gate.as_deref(), output);
+            result
         };
-        let output = (outcome == Outcome::Ok).then(|| measure(&result));
-        mark_untrusted(&mut result);
-        let hidden = report.verdict.as_ref().is_some_and(Decision::hidden);
-        report.send(outcome, gate.as_deref(), output);
-        if hidden { Err(not_found()) } else { Ok(result) }
-    };
-    Box::pin(
-        AssertUnwindSafe(call)
-            .catch_unwind()
-            .map(|called| called.unwrap_or_else(|_| Err(ErrorData::internal_error(PANICKED, None)))),
-    )
+        match AssertUnwindSafe(call).catch_unwind().await {
+            _ if hidden.load(Ordering::Relaxed) => Err(not_found()),
+            Ok(result) => Ok(result),
+            Err(_) => Err(ErrorData::internal_error(PANICKED, None)),
+        }
+    })
 }
 
 /// The answer for a tool that does not exist or is hidden from the caller.
@@ -296,6 +302,43 @@ pub(crate) struct Caller {
 impl Caller {
     /// Reads the caller, moving the HTTP request's extensions out of `context`.
     pub(crate) fn take(context: &mut RequestContext<RoleServer>) -> Self {
+        let caller = Self::identify(context);
+        // Nothing after routing reads them.
+        let extensions = context
+            .extensions
+            .get_mut::<http::request::Parts>()
+            .map_or_default(|parts| std::mem::take(&mut parts.extensions));
+        Self { extensions, ..caller }
+    }
+
+    /// Reads the caller, copying the HTTP request's extensions out of `context`.
+    pub(crate) fn read(context: &RequestContext<RoleServer>) -> Self {
+        let extensions = context
+            .extensions
+            .get::<http::request::Parts>()
+            .map_or_default(|parts| parts.extensions.clone());
+        Self {
+            extensions,
+            ..Self::identify(context)
+        }
+    }
+
+    /// Reads a legacy session's caller from its `initialized` notification.
+    pub(crate) fn session(context: &NotificationContext<RoleServer>) -> Self {
+        let peer = context.peer.peer_info();
+        let extensions = context
+            .extensions
+            .get::<http::request::Parts>()
+            .map_or_default(|parts| parts.extensions.clone());
+        Self {
+            extensions,
+            client: peer.as_ref().map(|info| info.client_info.name.clone()),
+            protocol: peer.and_then(|info| known(&info.protocol_version)),
+        }
+    }
+
+    /// The caller's client and protocol, without its extensions.
+    fn identify(context: &RequestContext<RoleServer>) -> Self {
         let peer = context.peer.peer_info();
         let client = match context.meta.client_info() {
             Some(info) => Some(info.name),
@@ -312,13 +355,8 @@ impl Caller {
             .or_else(|| peer.map(|info| info.protocol_version.clone()))
             .filter(|_| !synthesized)
             .and_then(|version| known(&version));
-        // Nothing after routing reads them.
-        let extensions = context
-            .extensions
-            .get_mut::<http::request::Parts>()
-            .map_or_default(|parts| std::mem::take(&mut parts.extensions));
         Self {
-            extensions,
+            extensions: http::Extensions::new(),
             client,
             protocol,
         }
@@ -994,6 +1032,15 @@ mod tests {
                 hidden: true,
             })]
         );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_observer_still_hides_a_hidden_call() {
+        let hooks = Hooks::new(Panicking).guard("hiding", Judge::new(Verdict::hide()));
+
+        let error = hooks.call(&Masking, panics).await.expect_err("no tool result");
+
+        assert_eq!(error, ErrorData::invalid_params("tool not found", None));
     }
 
     #[tokio::test]
