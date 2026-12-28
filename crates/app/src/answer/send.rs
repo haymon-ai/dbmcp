@@ -1,12 +1,23 @@
 //! What a failed start writes to stderr and answers on stdio.
 
 use std::io::Write as _;
+use std::sync::Arc;
 
 use dbmcp_types::{Config, Transport};
 
 use super::report::Report;
 use super::respond;
 use crate::error::ErrorKind;
+
+/// How far the process got before it failed.
+#[derive(Debug)]
+pub(crate) enum Stage {
+    Loading,
+    Initialising(Transport),
+    Building(Arc<Config>),
+    /// A client may be connected, so nothing is written to stdout.
+    Serving,
+}
 
 #[derive(Debug)]
 pub(crate) struct Answer {
@@ -17,15 +28,16 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    /// `config` is `Some` once loaded.
-    pub(crate) fn new(kind: &ErrorKind, config: Option<&Config>) -> Self {
-        let report = match config {
-            None => Report::early(kind).filter(|_| !http_selected(kind)),
-            Some(config) => Report::init(kind, config).filter(|_| config.transport == Transport::Stdio),
+    pub(crate) fn new(kind: &ErrorKind, stage: &Stage) -> Self {
+        let (waits, config) = match stage {
+            Stage::Loading => (!http_selected(kind), None),
+            Stage::Initialising(transport) => (*transport == Transport::Stdio, None),
+            Stage::Building(config) => (config.transport == Transport::Stdio, Some(&**config)),
+            Stage::Serving => (false, None),
         };
         Self {
             line: kind.to_string(),
-            report,
+            report: waits.then(|| Report::new(kind, config)).flatten(),
         }
     }
 
@@ -59,8 +71,8 @@ fn stdin_is_terminal() -> bool {
     std::io::stdin().is_terminal()
 }
 
-/// A failed load or an extension's refusal names the transport selected so
-/// far; for an earlier failure only the raw process env is known.
+/// A failed load or refused sections name the transport selected so far; for
+/// any other failure while loading only the raw process env is known.
 fn http_selected(kind: &ErrorKind) -> bool {
     match kind {
         ErrorKind::Config(error) => error.transport == Some(Transport::Http),
@@ -85,8 +97,8 @@ mod tests {
     use super::*;
     use crate::error::SourceError;
 
-    fn config(transport: Transport) -> Config {
-        Config {
+    fn building(transport: Transport) -> Stage {
+        Stage::Building(Arc::new(Config {
             transport,
             sources: vec![Source {
                 id: Source::DEFAULT_ID.to_owned(),
@@ -97,7 +109,7 @@ mod tests {
             http: None,
             telemetry: Err(telemetry::Off::Mode),
             hotreload: false,
-        }
+        }))
     }
 
     fn load_error(transport: Transport) -> ErrorKind {
@@ -136,24 +148,30 @@ mod tests {
 
     #[test]
     fn answers_by_phase_and_transport() {
-        let stdio = config(Transport::Stdio);
-        let http = config(Transport::Http);
-        // (case, error, config, answers the client)
+        use Stage::{Initialising, Loading, Serving};
+        use Transport::{Http, Stdio};
+
+        // (case, error, stage, answers the client)
         let cases = [
-            ("load, stdio", load_error(Transport::Stdio), None, true),
-            ("load, http", load_error(Transport::Http), None, false),
-            ("extension, stdio", extension(Transport::Stdio), None, true),
-            ("extension, http", extension(Transport::Http), None, false),
-            ("ssh, no config", ssh(), None, false),
-            ("privacy, no config", privacy(), None, false),
-            ("ssh, stdio", ssh(), Some(&stdio), true),
-            ("privacy, stdio", privacy(), Some(&stdio), true),
-            ("ssh, http", ssh(), Some(&http), false),
-            ("runtime, no config", io(), None, false),
-            ("runtime, stdio", io(), Some(&stdio), false),
+            ("load, stdio", load_error(Stdio), Loading, true),
+            ("load, http", load_error(Http), Loading, false),
+            ("sections, stdio", extension(Stdio), Loading, true),
+            ("sections, http", extension(Http), Loading, false),
+            ("extension, stdio", extension(Stdio), Initialising(Stdio), true),
+            ("extension, http", extension(Http), Initialising(Http), false),
+            ("init panic, stdio", ErrorKind::Panicked, Initialising(Stdio), true),
+            ("init panic, http", ErrorKind::Panicked, Initialising(Http), false),
+            ("ssh, stdio", ssh(), building(Stdio), true),
+            ("privacy, stdio", privacy(), building(Stdio), true),
+            ("ssh, http", ssh(), building(Http), false),
+            ("build panic, stdio", ErrorKind::Panicked, building(Stdio), true),
+            ("build panic, http", ErrorKind::Panicked, building(Http), false),
+            ("runtime, stdio", io(), building(Stdio), false),
+            ("serving panic", ErrorKind::Panicked, Serving, false),
+            ("serving task", ErrorKind::Task, Serving, false),
         ];
-        for (case, kind, config, report) in cases {
-            let answer = Answer::new(&kind, config);
+        for (case, kind, stage, report) in cases {
+            let answer = Answer::new(&kind, &stage);
             assert_eq!(answer.report.is_some(), report, "{case}: report");
         }
     }
@@ -161,7 +179,7 @@ mod tests {
     #[test]
     fn line_is_the_errors_full_text() {
         let kind = load_error(Transport::Stdio);
-        let answer = Answer::new(&kind, None);
+        let answer = Answer::new(&kind, &Stage::Loading);
         assert_eq!(answer.line, kind.to_string());
     }
 }

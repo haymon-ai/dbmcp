@@ -4,4 +4,4 @@ mod report;
 mod respond;
 mod send;
 
-pub(crate) use send::{Answer, report_early};
+pub(crate) use send::{Answer, Stage, report_early};

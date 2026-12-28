@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use dbmcp_cli::Invocation;
 use dbmcp_config::{LoadOptions, Loaded, Sections, load_with};
-use dbmcp_types::LogLevel;
+use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -363,6 +363,12 @@ pub(crate) struct Initialise {
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
+}
+
+impl Initialise {
+    pub(crate) const fn transport(&self) -> Transport {
+        self.loaded.config.transport
+    }
 }
 
 fn runtime() -> Runtime {

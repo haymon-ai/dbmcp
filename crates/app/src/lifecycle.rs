@@ -36,7 +36,7 @@ use tokio::time::{Instant, Interval};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-use crate::answer::Answer;
+use crate::answer::{Answer, Stage};
 use crate::app::Initialise;
 use crate::contributions::Contributions;
 use crate::error::{ErrorKind, SourceError};
@@ -207,13 +207,16 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
         let from = state.name();
         // A panic payload may quote values, so it is dropped unread.
         state = match state {
-            State::Starting(starting) => AssertUnwindSafe(starting.advance(app))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| {
-                    error!(step = from, "a lifecycle step panicked");
-                    State::Ended(End::failed(ErrorKind::Panicked))
-                }),
+            State::Starting(starting) => {
+                let reached = starting.stage();
+                AssertUnwindSafe(starting.advance(app))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        error!(step = from, "a lifecycle step panicked");
+                        State::Ended(End::failed(ErrorKind::Panicked, reached))
+                    })
+            }
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
                 // What served drops here: server before tunnels.
@@ -255,11 +258,11 @@ enum End {
     Failed(Box<Failed>),
 }
 
-/// A failed start or serve, answered once the loop ends; `config` and
-/// `telemetry` are `Some` only after a failed build.
+/// A failed start or serve, answered once the loop ends.
 struct Failed {
     error: ErrorKind,
-    config: Option<Arc<Config>>,
+    stage: Stage,
+    /// `Some` only after a failed build; a panicked one drops it.
     telemetry: Option<Telemetry>,
 }
 
@@ -346,15 +349,24 @@ impl Starting {
         }
     }
 
+    fn stage(&self) -> Stage {
+        match self {
+            Self::Loading(_) => Stage::Loading,
+            Self::Initialising(init) => Stage::Initialising(init.transport()),
+            Self::Building(start, _) => Stage::Building(start.live.borrow().clone()),
+        }
+    }
+
     async fn advance(self, app: &mut App) -> State {
+        let stage = self.stage();
         match self {
             Self::Loading(options) => match app.load(*options).await {
                 Ok(init) => State::Starting(Self::Initialising(Box::new(init))),
-                Err(error) => State::Ended(End::failed(error)),
+                Err(error) => State::Ended(End::failed(error, stage)),
             },
             Self::Initialising(init) => match app.initialise(*init).await {
                 Ok((start, contributions)) => State::Starting(Self::Building(Box::new(start), contributions)),
-                Err(error) => State::Ended(End::failed(error)),
+                Err(error) => State::Ended(End::failed(error, stage)),
             },
             Self::Building(start, contributions) => match build(app, *start, contributions).await {
                 Ok(serving) => State::Live(Box::new(Live::up(serving))),
@@ -365,10 +377,10 @@ impl Starting {
 }
 
 impl End {
-    fn failed(error: ErrorKind) -> Self {
+    fn failed(error: ErrorKind, stage: Stage) -> Self {
         Self::Failed(Box::new(Failed {
             error,
-            config: None,
+            stage,
             telemetry: None,
         }))
     }
@@ -378,7 +390,7 @@ impl From<Served> for End {
     fn from(served: Served) -> Self {
         match served {
             Ok(()) => Self::Stopped,
-            Err(error) => Self::failed(error),
+            Err(error) => Self::failed(error, Stage::Serving),
         }
     }
 }
@@ -387,7 +399,7 @@ impl Failed {
     fn built(error: ErrorKind, config: Arc<Config>, telemetry: Telemetry) -> Box<Self> {
         Box::new(Self {
             error,
-            config: Some(config),
+            stage: Stage::Building(config),
             telemetry: Some(telemetry),
         })
     }
@@ -399,10 +411,10 @@ impl Failed {
     async fn answer(self) -> ErrorKind {
         let Self {
             error,
-            config,
+            stage,
             telemetry,
         } = self;
-        let answer = Answer::new(&error, config.as_deref());
+        let answer = Answer::new(&error, &stage);
         let respond = async move {
             let _ = tokio::task::spawn_blocking(move || answer.send()).await;
         };
@@ -966,6 +978,115 @@ mod tests {
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
 
+    /// Panics as the build settles its first load.
+    #[derive(Debug)]
+    struct PanickingSettle;
+
+    impl Storage for PanickingSettle {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+
+        fn settled(&self, _: &ReloadOutcome) {
+            panic!("the storage broke");
+        }
+    }
+
+    /// Panics where nothing but the step catches it.
+    #[derive(Debug)]
+    struct PanickingGuard;
+
+    impl crate::Extension for PanickingGuard {
+        type Config = ();
+
+        fn guard(&self) -> Option<Arc<dyn crate::CallGuard>> {
+            panic!("the extension broke");
+        }
+    }
+
+    #[test]
+    fn a_panicked_start_step_is_answered_to_a_stdio_client() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        use crate::error::ErrorKind;
+
+        if let Ok(case) = std::env::var(ANSWER_CHILD) {
+            let (step, transport) = case.split_once(' ').expect("a step and a transport");
+            let app = crate::App::new("dbmcp", "0.0.0");
+            let mut app = match step {
+                "loading" => app.storage(PanickingLoad),
+                "initialising" => app.extension(PanickingGuard),
+                _ => app.storage(PanickingSettle),
+            };
+            let mut options = dbmcp_config::LoadOptions::default();
+            options.environment = [
+                ("DBMCP_TRANSPORT", transport),
+                ("DBMCP_DB_BACKEND", "sqlite"),
+                ("DBMCP_DB_NAME", ":memory:"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into();
+            let ended = block_on(super::run(&mut app, options));
+            assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
+            return;
+        }
+        let panicked = ErrorKind::Panicked.to_string();
+        // The child's process env names no transport: only the loaded config does.
+        for (case, answers) in [
+            ("loading stdio", 1),
+            ("initialising stdio", 1),
+            ("building stdio", 1),
+            ("initialising http", 0),
+            ("building http", 0),
+        ] {
+            let mut child = Command::new(std::env::current_exe().expect("test binary path"))
+                .args([
+                    "--exact",
+                    "lifecycle::tests::a_panicked_start_step_is_answered_to_a_stdio_client",
+                    "--nocapture",
+                ])
+                .env(ANSWER_CHILD, case)
+                .env_remove("DBMCP_TRANSPORT")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("child runs");
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            // A child that answers no one may be gone already.
+            let _ = stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\"}\n");
+            drop(stdin);
+            let output = child.wait_with_output().expect("child ends");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{case}: child failed: {stdout}{stderr}"
+            );
+            assert_eq!(stdout.matches("jsonrpc").count(), answers, "{case}: {stdout}");
+            assert_eq!(
+                stdout.matches("dbmcp could not start: internal error: ").count(),
+                answers,
+                "{case}: {stdout}"
+            );
+            assert!(
+                !stdout.contains("broke"),
+                "{case}: the payload may quote values: {stdout}"
+            );
+            assert_eq!(
+                stderr.lines().filter(|line| *line == panicked).count(),
+                1,
+                "{case}: {stderr}"
+            );
+        }
+    }
+
     #[test]
     fn a_failed_build_is_answered_once_on_stderr() {
         if std::env::var_os(ANSWER_CHILD).is_none() {
@@ -1168,6 +1289,7 @@ mod tests {
 
         use super::super::{End, Live, Served, State, Step, conditions, drive};
         use super::{http_start, no_credentials, sqlite};
+        use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
         use crate::error::ErrorKind;
         use crate::metrics::Metrics;
@@ -1638,7 +1760,11 @@ mod tests {
 
             let state = live.recover();
 
-            assert!(matches!(state, State::Ended(End::Failed(failed)) if matches!(failed.error, ErrorKind::Panicked)));
+            assert!(matches!(
+                state,
+                State::Ended(End::Failed(failed))
+                    if matches!((&failed.error, &failed.stage), (ErrorKind::Panicked, Stage::Serving))
+            ));
         }
 
         #[tokio::test(start_paused = true)]
