@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_mcp::{ErrorContext, Mount, Outcome};
+use dbmcp_mcp::{ErrorContext, Facts, Mount, Outcome};
 use dbmcp_mysql::MysqlSource;
 use dbmcp_policy::{Privacy, Process};
 use dbmcp_postgres::PostgresSource;
@@ -120,6 +120,11 @@ pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tu
             Mount::new(id, MysqlSource::new(&database, privacy, mode, check))
         }
     };
+    mount = mount.with_facts(Facts {
+        key: id.to_owned(),
+        backend: Some(database.backend.as_str()),
+        ..Facts::default()
+    });
     if let Some(tunnel) = tunnel {
         let last_error = tunnel.last_error().clone();
         mount = mount.with_error_context(ErrorContext::new(move |outcome| {

@@ -27,6 +27,7 @@ use tracing::{info, warn};
 use crate::check::{CheckError, Drafts};
 use crate::error::{SourceError, named};
 use crate::extension::{Plugged, Reconfigure};
+use crate::follower::{Feed, View};
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::sources::{self, Built, ping_limit};
@@ -55,6 +56,7 @@ pub(crate) struct Start {
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
     pub(crate) watched: Watched,
     pub(crate) stored: Stored,
+    pub(crate) feed: Option<Feed>,
 }
 
 pub(crate) struct Reloader {
@@ -68,6 +70,8 @@ pub(crate) struct Reloader {
     closing: JoinSet<()>,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
+    /// A reload leaves its sources alone.
+    catalog: Option<View>,
 }
 
 /// Where the reload is while the sources serve.
@@ -201,7 +205,13 @@ impl Reloader {
             tunnels,
             closing: JoinSet::new(),
             broken: BTreeSet::new(),
+            catalog: None,
         }
+    }
+
+    pub(crate) fn beside(mut self, catalog: Option<View>) -> Self {
+        self.catalog = catalog;
+        self
     }
 
     /// Unbounded: the caller times it out.
@@ -213,9 +223,13 @@ impl Reloader {
         &self.server
     }
 
-    /// Whether the last storage load failed or a section is half applied.
     pub(crate) fn degraded(&self) -> bool {
-        self.start.stored.degraded() || !self.broken.is_empty()
+        self.start.stored.degraded()
+            || !self.broken.is_empty()
+            || self
+                .catalog
+                .as_ref()
+                .is_some_and(|catalog| catalog.followed.borrow().degraded())
     }
 
     /// How the reloads ended, as the extensions see it.
@@ -312,6 +326,7 @@ impl Reloader {
                 .as_ref()
                 .map_or_else(Refused::outcome, |reloaded| ReloadOutcome::Applied {
                     pending_restart: reloaded.pending_restart.clone(),
+                    broken: self.catalog.as_ref().map_or_default(View::broken),
                 }),
         );
         match (reloaded, retry_in) {
@@ -448,7 +463,12 @@ impl Reloader {
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
-        self.swap(plan, &reloaded)?;
+        match &self.catalog {
+            None => self.swap(plan, &reloaded)?,
+            Some(catalog) => {
+                catalog.entries.send_replace(Arc::new(loaded.entries));
+            }
+        }
         self.reconfigure(prepared, &sections, &mut reloaded);
 
         self.start.watched = watched;
@@ -549,7 +569,11 @@ impl Reloader {
                 new.sources
                     .iter()
                     .filter_map(|source| source.privacy.as_ref())
-                    .any(|privacy| !self.process.loaded(privacy)),
+                    .any(|privacy| !self.process.loaded(privacy))
+                    || self
+                        .catalog
+                        .as_ref()
+                        .is_some_and(|catalog| catalog.entries.borrow().model() != loaded.entries.model()),
             ),
         ];
         changes
@@ -796,14 +820,14 @@ fn connection(configured: &Source) -> [u8; 32] {
 }
 
 /// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
-fn tunnel(configured: &Source) -> Option<[u8; 32]> {
+pub(crate) fn tunnel(configured: &Source) -> Option<[u8; 32]> {
     let ssh = configured.ssh.as_ref()?;
     let database = &configured.database;
     Some(digest(&(ssh, &database.host, database.port), ssh.secrets()))
 }
 
 /// SHA-256 over `value`'s `Debug`, which hides secrets, plus the `secrets`.
-fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a SecretString>>) -> [u8; 32] {
+pub(crate) fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a SecretString>>) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(format!("{value:?}"));
     for secret in secrets {
@@ -851,6 +875,7 @@ pub(crate) mod tests {
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
         pending_restart: Vec::new(),
+        broken: Vec::new(),
     };
 
     struct Fixture {
@@ -893,6 +918,7 @@ pub(crate) mod tests {
                 sections,
                 extensions,
                 stored: Stored::new(None, Vec::new()),
+                feed: None,
             };
             let reloader = Reloader::new(start, process, server.clone(), metrics, tunnels);
             Self { dir, server, reloader }
@@ -908,6 +934,67 @@ pub(crate) mod tests {
         async fn tools(&self) -> Vec<String> {
             tools(&self.server).await
         }
+    }
+
+    #[tokio::test]
+    async fn a_reload_leaves_the_sources_of_a_catalog_alone_and_names_the_broken() {
+        use crate::Setup;
+        use crate::follower::Follower;
+        use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("dbmcp.yaml");
+        std::fs::write(&file, "transport: http\n").expect("write config");
+        let mut options = LoadOptions::default();
+        options.config_files = vec![file.clone()];
+        let env = dir.path().join(".env");
+        std::fs::write(&env, "NAME=old\n").expect("write env file");
+        options.env_files = vec![env.clone()];
+        options.catalog = true;
+        let mut start = Fixture::start(&sqlite(&["unused"])).await.reloader.start;
+        let loaded = load(&options).expect("config loads");
+        start.drafts = Drafts::new(options, Vec::new(), Vec::new());
+        start.live = watch::Sender::new(Arc::new(loaded.config));
+        let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
+        let process = Arc::new(Process::new([]).expect("process builds"));
+        let metrics = crate::metrics::Metrics::new([]);
+        let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
+        let mut feed = feed(fake.clone(), Setup::FirstCall);
+        feed.entries = loaded.entries;
+        let mut follower = Follower::start(feed, Arc::clone(&process), server.clone(), metrics.clone())
+            .await
+            .expect("the catalog is read");
+        let mut reloader = Reloader::new(
+            start,
+            process,
+            server.clone(),
+            metrics,
+            std::collections::BTreeMap::new(),
+        )
+        .beside(Some(follower.view()));
+        let before = tools(&server).await;
+        assert!(before.contains(&"one_read".to_owned()), "{before:?}");
+
+        std::fs::write(&env, "NAME=new\n").expect("edit env file");
+        let ended = reloader.reload().await;
+        reloader.reloaded(&ended, None);
+        follower.step().await;
+
+        assert_eq!(tools(&server).await, before);
+        assert_eq!(
+            fake.names(),
+            ["old", "new"],
+            "the catalog is read again with the new variables"
+        );
+        let applied = ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+            broken: vec!["two".to_owned()],
+        };
+        assert_eq!(*reloader.reloads().borrow(), Some(applied));
+
+        std::fs::write(&file, "transport: http\nprivacy:\n  model: other.onnx\n").expect("edit config");
+        let refused = reloader.reload().await.expect_err("the model loads only at the start");
+        assert_eq!(refused.pending_restart(), Some(&["privacy.model".to_owned()][..]));
     }
 
     /// Adds `storage`, as after a start that applied its documents.
@@ -2329,7 +2416,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
 
     impl io::Write for Log {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -2345,18 +2432,26 @@ pub(crate) mod tests {
     impl Log {
         fn watch(reloader: Reloader) -> (Self, CancellationToken) {
             let (log, stop) = (Self::default(), CancellationToken::new());
-            let writer = log.clone();
-            let subscriber = tracing_subscriber::fmt()
+            let watching = crate::lifecycle::watch(reloader, stop.clone());
+            tokio::spawn(watching.with_subscriber(log.subscriber()));
+            (log, stop)
+        }
+
+        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
+            tracing::subscriber::set_default(self.subscriber())
+        }
+
+        fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync + use<> {
+            let writer = self.clone();
+            tracing_subscriber::fmt()
                 .with_writer(move || writer.clone())
                 .with_ansi(false)
                 .without_time()
                 .with_max_level(tracing::Level::DEBUG)
-                .finish();
-            tokio::spawn(crate::lifecycle::watch(reloader, stop.clone()).with_subscriber(subscriber));
-            (log, stop)
+                .finish()
         }
 
-        fn text(&self) -> String {
+        pub(crate) fn text(&self) -> String {
             String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
         }
     }
@@ -2415,6 +2510,7 @@ pub(crate) mod tests {
 
         let pending = ReloadOutcome::Applied {
             pending_restart: ids(&["greeting"]),
+            broken: Vec::new(),
         };
         assert_eq!(*reloads.borrow(), Some(pending));
         let text = log.text();

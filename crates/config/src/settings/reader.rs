@@ -22,7 +22,7 @@ use super::{layers, pick};
 use crate::choices;
 use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
-use crate::node::SpannedNode;
+use crate::node::{Node, SpannedNode};
 use crate::options::LoadOptions;
 use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, PRIVACY_MODEL, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::schema::Compiled;
@@ -107,6 +107,21 @@ impl Settings {
         }
     }
 
+    fn ignored(&self) -> Option<String> {
+        let names: Vec<String> = SETTINGS
+            .iter()
+            .filter(|setting| setting.per_source())
+            .filter_map(|setting| self.source(*setting))
+            .map(ToString::to_string)
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} set but ignored: this build keeps its sources outside the config",
+                names.join(", ")
+            )
+        })
+    }
+
     pub(crate) fn transport(&self) -> Option<Transport> {
         transport_of(self.get(TRANSPORT)?)
     }
@@ -186,6 +201,15 @@ pub(crate) fn read(
         }
         LoadErrorKind::Settings(errors)
     })?;
+    if options.catalog {
+        let mut misplaced = misplaced(&files);
+        if !misplaced.is_empty() {
+            misplaced.sort_by(|a, b| a.order(&files, &layers).cmp(&b.order(&files, &layers)));
+            *transport = settings.transport();
+            return Err(LoadErrorKind::Settings(misplaced));
+        }
+        warnings.extend(settings.ignored());
+    }
     settings.fill();
     // Every file was read, the documents last.
     let read = files.paths().count() - options.documents.len();
@@ -201,6 +225,24 @@ pub(crate) fn read(
         variables: layers.variables(),
         sections: files.merged(&schema.sections),
     })
+}
+
+fn misplaced(files: &ConfigFiles) -> Vec<InputError> {
+    let settings = SETTINGS.iter().filter(|setting| setting.per_source());
+    let root = settings.flat_map(|setting| {
+        let set = files
+            .candidates(setting.path)
+            .filter(|(raw, _)| !matches!(raw, Raw::Node { node: Node::Null, .. }));
+        set.map(|(_, from)| (setting.path.to_owned(), from))
+    });
+    let entries = files.entries().into_iter();
+    root.chain(entries.map(|(id, from)| (format!("sources.{id}"), from)))
+        .map(|(path, from)| InputError {
+            from,
+            path,
+            reason: "this build keeps its sources outside the config; move it there".into(),
+        })
+        .collect()
 }
 
 /// Checks one `sources:` entry, which inherits only `model`.

@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use dbmcp_config::{Configuration, Sections, fragment};
+use dbmcp_config::{Configuration, Entries, Sections, fragment};
 use dbmcp_mcp::{CallGuard, CallObserver};
 use dbmcp_types::Config;
 use tokio::sync::watch;
@@ -39,6 +39,10 @@ pub struct ExtensionInit<T> {
     pub status: watch::Receiver<Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
+    /// Checks one source entry, by the rules of a config file, before it is stored.
+    ///
+    /// It keeps the `${}` variables and `privacy.model` read at the start.
+    pub entries: Entries,
     /// Announces a changed [`guard`](Extension::guard).
     pub announcer: Announcer,
 }
@@ -211,15 +215,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// Takes and keeps the extension's sections.
     fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
-    fn init<'a>(
-        &'a mut self,
-        live: watch::Receiver<Arc<Config>>,
-        reloads: watch::Receiver<Option<ReloadOutcome>>,
-        status: watch::Receiver<Status>,
-        drafts: Drafts,
-        announcer: Announcer,
-        hub: &'a mut Hub,
-    ) -> BoxFuture<'a, Result<Contributor, String>>;
+    fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>>;
 
     fn name(&self) -> &'static str;
 
@@ -257,25 +253,16 @@ impl<T: Extension> Plugged for Plug<T> {
         Ok(())
     }
 
-    fn init<'a>(
-        &'a mut self,
-        live: watch::Receiver<Arc<Config>>,
-        reloads: watch::Receiver<Option<ReloadOutcome>>,
-        status: watch::Receiver<Status>,
-        drafts: Drafts,
-        announcer: Announcer,
-        hub: &'a mut Hub,
-    ) -> BoxFuture<'a, Result<Contributor, String>> {
-        let config = self.config.take().expect("check runs before init");
-        let global = Arc::clone(&live.borrow());
+    fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>> {
         let init = ExtensionInit {
-            config,
-            global,
-            live,
-            reloads,
-            status,
-            drafts,
-            announcer,
+            config: self.config.take().expect("check runs before init"),
+            global: init.global,
+            live: init.live,
+            reloads: init.reloads,
+            status: init.status,
+            drafts: init.drafts,
+            entries: init.entries,
+            announcer: init.announcer,
         };
         hub.enter(std::any::type_name::<T>());
         Box::pin(async move {

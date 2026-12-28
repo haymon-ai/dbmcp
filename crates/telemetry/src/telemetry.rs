@@ -108,7 +108,7 @@ pub fn start(config: &Config) -> Telemetry {
         Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
     if config.sources.is_empty() {
-        return Telemetry::default();
+        return off("sources kept outside the config are not supported yet");
     }
     match provider(telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {

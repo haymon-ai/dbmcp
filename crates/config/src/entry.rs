@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dbmcp_env::{Lookup, substitute};
 use dbmcp_types::Source;
@@ -57,6 +57,15 @@ impl Entries {
             model: settings.get(PRIVACY_MODEL).cloned(),
             working_dir: options.working_dir.clone(),
             home: options.home.clone(),
+        }
+    }
+
+    /// The `privacy.model` every checked source gets.
+    #[must_use]
+    pub fn model(&self) -> Option<&Path> {
+        match &self.model {
+            Some(registry::Value::Path(path)) => Some(path),
+            _ => None,
         }
     }
 

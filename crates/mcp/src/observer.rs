@@ -1,5 +1,6 @@
 //! [`CallObserver`], the [`Call`] it may refuse and the [`CallRecord`] it sees.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
@@ -94,6 +95,25 @@ impl fmt::Debug for Statement<'_> {
     }
 }
 
+/// What the application told about a source; never sent to a client.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Tells the source apart, also after a rename if the application gave a lasting key.
+    pub key: String,
+    /// The `database.backend` value; `None` for a [broken](crate::Mount::broken) source.
+    pub backend: Option<&'static str>,
+    pub labels: BTreeMap<String, String>,
+}
+
+impl Facts {
+    pub(crate) fn of(id: &str) -> Self {
+        Self {
+            key: id.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
 /// The facts of a routed tool call before it runs.
 ///
 /// Value-free but for [`caller`](Self::caller), which may identify a person,
@@ -105,6 +125,9 @@ pub struct Call<'a> {
     pub id: Option<CallId>,
     /// The id of the source the call was routed to.
     pub source: &'a str,
+    /// The facts of the very source that answers; `None` only in a call built
+    /// by hand. A guard that decides on them must then deny.
+    pub facts: Option<&'a Facts>,
     pub tool: &'static str,
     /// The HTTP request's extensions, where a layer around `/mcp` puts who is
     /// calling; empty over stdio.
@@ -125,12 +148,13 @@ pub struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    /// A call with no id, client, protocol or statement.
+    /// A call with no id, facts, client, protocol or statement.
     #[must_use]
     pub const fn new(source: &'a str, tool: &'static str, caller: &'a http::Extensions) -> Self {
         Self {
             id: None,
             source,
+            facts: None,
             tool,
             caller,
             client: None,
@@ -156,6 +180,8 @@ pub struct CallRecord<'a> {
     pub id: CallId,
     /// The id of the source the call was routed to.
     pub source: &'a str,
+    /// As [`Call::facts`].
+    pub facts: Option<&'a Facts>,
     pub tool: &'static str,
     /// As [`Call::caller`].
     pub caller: &'a http::Extensions,
@@ -196,6 +222,7 @@ mod tests {
         let record = CallRecord {
             id: CallId::random(),
             source: "sales",
+            facts: None,
             tool: "read",
             caller: &caller,
             verdict: None,

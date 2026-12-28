@@ -42,6 +42,14 @@ pub(crate) enum ErrorKind {
     /// The reason is value-free.
     #[error("config storage failed: {0}")]
     Storage(String),
+
+    /// The reason is value-free.
+    #[error("the source catalog cannot be read: {0}")]
+    Catalog(String),
+
+    /// One reason per source.
+    #[error("no source of the catalog can be set up: {}", .0.join("; "))]
+    Unserved(Vec<String>),
 }
 
 impl From<SourceError> for ErrorKind {
@@ -102,6 +110,8 @@ mod tests {
             ErrorKind::Config(load_error()),
             ErrorKind::Task,
             ErrorKind::Panicked,
+            ErrorKind::Catalog("store unreachable".into()),
+            ErrorKind::Unserved(vec!["source `crm`: bad key".into()]),
             ErrorKind::from(SourceError::Ssh {
                 id: Some("sales".into()),
                 error: Box::new(dbmcp_ssh::SshError::MissingCredentials),

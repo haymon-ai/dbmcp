@@ -98,7 +98,7 @@ pub(crate) fn load_inner(
             kind: LoadErrorKind::Invalid(diagnostics),
         }
     };
-    match resolver.build(options.authenticates) {
+    match resolver.build(options) {
         Ok((config, log_level, unauthenticated)) => {
             warnings.extend(resolver.telemetry_warning());
             let unauthenticated = unauthenticated.map(|diagnostic| invalid(warnings.clone(), vec![diagnostic]));
@@ -196,9 +196,9 @@ impl Resolver<'_> {
     /// `privacy.rules`, `privacy.key` and `privacy.categories` are checked in
     /// every privacy mode, `none` included.
     ///
-    /// With `authenticates` the refusal of an unauthenticated bind is
+    /// Under [`LoadOptions::authenticates`] the refusal of an unauthenticated bind is
     /// returned beside the config instead of failing it.
-    fn build(&self, authenticates: bool) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
+    fn build(&self, options: &LoadOptions) -> Result<(Config, LogLevel, Option<Diagnostic>), Vec<Diagnostic>> {
         let transport = self
             .enumeration(registry::TRANSPORT, choices::TRANSPORT)
             .unwrap_or(Transport::Stdio);
@@ -209,7 +209,9 @@ impl Resolver<'_> {
         let (telemetry, telemetry_errors) = self.telemetry();
         let entries = self.settings.entries();
         let mut diagnostics = Vec::new();
-        let sources = if entries.is_empty() {
+        let sources = if options.catalog {
+            Vec::new()
+        } else if entries.is_empty() {
             vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)]
         } else {
             entries
@@ -237,7 +239,7 @@ impl Resolver<'_> {
         validated.extend(telemetry_errors);
         let unauthenticated = validated
             .extract_if(.., |diagnostic| {
-                authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
+                options.authenticates && matches!(diagnostic.error, ConfigError::UnauthenticatedNonLoopbackBind(_))
             })
             .next();
         if !validated.is_empty() {
@@ -1211,6 +1213,49 @@ pub(crate) mod tests {
         fixture.write("conf/dbmcp.yaml", "transport: http\n");
         let conf = fixture.dir.path().join("conf");
         assert_eq!(fixture.ok().files, [conf.join(".env"), conf.join("dbmcp.yaml")]);
+    }
+
+    #[test]
+    fn a_catalog_takes_the_place_of_every_source() {
+        let mut fixture = Fixture::new()
+            .config(
+                "dbmcp.yaml",
+                "transport: http\ndatabase:\nprivacy:\n  model: ner/model.onnx\n",
+            )
+            .env("DBMCP_DB_HOST", "db.internal")
+            .env("DBMCP_PRIVACY_KEY", "short");
+        fixture.options.catalog = true;
+
+        let loaded = fixture.ok();
+
+        assert!(loaded.config.sources.is_empty());
+        assert_eq!(
+            loaded.entries.model(),
+            Some(&*fixture.dir.path().join("ner/model.onnx"))
+        );
+        assert_eq!(
+            loaded.warnings,
+            ["DBMCP_DB_HOST, DBMCP_PRIVACY_KEY set but ignored: this build keeps its sources outside the config"]
+        );
+    }
+
+    #[test]
+    fn a_catalog_refuses_each_source_setting_of_a_file() {
+        let mut fixture = Fixture::new()
+            .config("a.yaml", "database:\n  user: ops\nsources:\n  sales: {}\n")
+            .config("b.yaml", "privacy:\n  mode: none\n");
+        fixture.options.catalog = true;
+        let file = |name: &str| fixture.dir.path().join(name).display().to_string();
+        let reason = "this build keeps its sources outside the config; move it there";
+
+        assert_eq!(
+            fixture.load().expect_err("refused").problems(),
+            [
+                format!("{}:2:9: database.user: {reason}", file("a.yaml")),
+                format!("{}:4:3: sources.sales: {reason}", file("a.yaml")),
+                format!("{}:2:9: privacy.mode: {reason}", file("b.yaml")),
+            ]
+        );
     }
 
     #[test]

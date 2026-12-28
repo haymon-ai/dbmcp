@@ -20,9 +20,10 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post, put};
 use dbmcp_app::{
-    Announcer, App, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Config, Configuration,
-    Decision, Document, Extension, ExtensionInit, Hub, Reconfigure, Refusal, ReloadOutcome, Statement, Storage,
-    Transport, Verdict, probe_source,
+    Announcer, App, Applied, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Catalog, Changes,
+    Check, Config, Configuration, Decision, Document, Entries, Extension, ExtensionInit, Hub, Listed, LoadOptions,
+    Readiness, Reconfigure, Refusal, ReloadOutcome, Setup, Snapshot, Source, Statement, Storage, Transport, Verdict,
+    probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -233,6 +234,10 @@ impl CallGuard for Grants {
             } else {
                 denied
             };
+            assert!(
+                call.facts
+                    .is_some_and(|facts| facts.key == call.source && facts.backend == Some("sqlite"))
+            );
             verdict.by_rule(format!("access.{user}"))
         })
     }
@@ -387,10 +392,70 @@ fn ids(config: &Config) -> Vec<&str> {
 
 fn spell(outcome: &ReloadOutcome) -> String {
     match outcome {
-        ReloadOutcome::Applied { pending_restart } => format!("applied {pending_restart:?}"),
+        ReloadOutcome::Applied { pending_restart, .. } => format!("applied {pending_restart:?}"),
         ReloadOutcome::Refused { kind, pending_restart } => format!("refused {kind} {pending_restart:?}"),
         _ => "unknown".to_owned(),
     }
+}
+
+struct Shelf {
+    entries: Vec<(String, Value)>,
+    applied: Mutex<Option<Applied>>,
+}
+
+impl Shelf {
+    fn listed(&self, entries: &Entries) -> Vec<Listed> {
+        let list = |(id, entry): &(String, Value)| Listed {
+            key: format!("key-of-{id}"),
+            id: id.clone(),
+            labels: BTreeMap::from([("team".to_owned(), "sales".to_owned())]),
+            source: entries
+                .check(id, entry, &BTreeMap::new())
+                .map(|(source, _): (Source, _)| source),
+        };
+        self.entries.iter().map(list).collect()
+    }
+}
+
+impl Catalog for Shelf {
+    fn snapshot<'a>(&'a self, entries: &'a Entries) -> BoxFuture<'a, Result<Snapshot, String>> {
+        let sources = self.listed(entries);
+        Box::pin(async { Ok(Snapshot { sources, upto: 1 }) })
+    }
+
+    fn changes<'a>(&'a self, since: i64, _: &'a Entries) -> BoxFuture<'a, Result<Changes, String>> {
+        Box::pin(async move { Ok(if since < 1 { Changes::Resync } else { Changes::Unchanged }) })
+    }
+
+    fn woken(&self) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn settled(&self, applied: &Applied) {
+        *self.applied.lock().expect("applied lock") = Some(applied.clone());
+    }
+}
+
+/// Compiles the seam; serves nothing.
+fn assert_checks_shelf() {
+    let shelf = |entry: Value| Shelf {
+        entries: vec![("sales".to_owned(), entry)],
+        applied: Mutex::default(),
+    };
+    let good = shelf(json!({ "database": { "backend": "sqlite", "name": ":memory:" } }));
+    let bad = shelf(json!({ "database": { "backend": "oracle" } }));
+    let app = App::new("downstream", "1.2.3")
+        .catalog(shelf(json!({})), Setup::FirstCall)
+        .readiness(Readiness::Catalog);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime builds");
+    let entries = runtime
+        .block_on(app.entries(LoadOptions::default()))
+        .expect("the config is valid");
+
+    assert!(good.listed(&entries)[0].source.is_ok());
+    assert!(bad.listed(&entries)[0].source.is_err());
 }
 
 /// A `tools/call` request that runs `sql`.
@@ -633,6 +698,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     if std::env::var_os(CHILD).is_some() {
         return build();
     }
+    assert_checks_shelf();
     let dir = tempfile::tempdir().expect("temp dir");
     #[cfg_attr(not(unix), expect(unused_mut, reason = "only a signal stops the build"))]
     let mut server = Server::start(dir.path());
