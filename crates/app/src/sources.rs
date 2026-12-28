@@ -139,7 +139,7 @@ pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_mcp::Server;
@@ -152,7 +152,11 @@ mod tests {
     use super::{Process, build, split};
     use crate::metrics::Metrics;
 
-    fn configured(database: database::Config, privacy: Option<privacy::Config>, ssh: Option<ssh::Config>) -> Source {
+    pub(crate) fn configured(
+        database: database::Config,
+        privacy: Option<privacy::Config>,
+        ssh: Option<ssh::Config>,
+    ) -> Source {
         Source {
             id: Source::DEFAULT_ID.to_owned(),
             database,
@@ -161,7 +165,7 @@ mod tests {
         }
     }
 
-    fn sqlite_memory() -> database::Config {
+    pub(crate) fn sqlite_memory() -> database::Config {
         database::Config {
             backend: database::Backend::Sqlite,
             name: Some(":memory:".into()),
@@ -170,7 +174,7 @@ mod tests {
         }
     }
 
-    fn http_config() -> http::Config {
+    pub(crate) fn http_config() -> http::Config {
         http::Config {
             host: http::Config::DEFAULT_HOST.into(),
             port: http::Config::DEFAULT_PORT,
@@ -181,7 +185,7 @@ mod tests {
         }
     }
 
-    async fn call(router: &axum::Router, method: &str, params: &str) -> Value {
+    pub(crate) async fn call(router: &axum::Router, method: &str, params: &str) -> Value {
         let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
         let request = Request::builder()
             .method(Method::POST)

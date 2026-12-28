@@ -49,6 +49,7 @@ JOBS="${TESTS_JOBS:-3}"
 #   ssh        → functional_ssh for mysql/postgres, run through the sshd service
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
+#                (ssh and policy also run dbmcp-app's ignored late-opening test)
 #   telemetry  → functional_telemetry against the HTTPS collector (functional only)
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
@@ -419,13 +420,14 @@ run_entry() {
                     SSHD_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q sshd)" \
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
+                    cargo nextest run --workspace --no-fail-fast --ignore-default-filter --run-ignored all \
+                        -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/^late::tests::a_real_database/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --no-fail-fast -E "package(dbmcp-${db_type}) & kind(lib)" --run-ignored only 2>&1
+                    cargo nextest run --workspace --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
                 ) || test_exit=$?
             else
                 test_output=$(

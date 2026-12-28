@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
-use dbmcp_source::Mode;
+use dbmcp_source::{Mode, Source as _};
 use futures_util::future::BoxFuture;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
@@ -143,27 +143,24 @@ impl Server {
         self.tool_list.send_replace(());
     }
 
-    /// Returns `true` once any mounted source's default database answers a trivial query; pinged concurrently.
+    /// Returns `true` once any mounted source's default database answers a trivial query.
     ///
+    /// The open sources are pinged at once. While none answers, [late](Mount::late)
+    /// ones are opened and pinged too, one after another in mount order.
     /// A source runs one ping at a time; callers share it, and it outlives a caller that stops waiting.
     pub async fn ping(&self) -> bool {
         let snapshot = self.current();
-        let mut pings = JoinSet::new();
-        for route in &snapshot.routes {
-            let mut answer = route.ping();
-            pings.spawn(async move {
-                answer
-                    .wait_for(Option::is_some)
-                    .await
-                    .is_ok_and(|answer| *answer == Some(true))
-            });
-        }
-        while let Some(answered) = pings.join_next().await {
-            if answered.is_ok_and(|answered| answered) {
+        let (open, unopened): (Vec<&Route>, Vec<&Route>) =
+            snapshot.routes.iter().partition(|route| route.source.is_open());
+        let mut pings: JoinSet<bool> = open.into_iter().map(Route::answers).collect();
+        for route in unopened {
+            // One that stays silent must not use up the caller's time limit.
+            if let Ok(true) = tokio::time::timeout(OPEN_NEXT_AFTER, any(&mut pings)).await {
                 return true;
             }
+            pings.spawn(route.answers());
         }
-        false
+        any(&mut pings).await
     }
 
     /// Ends the legacy notifiers and closes every source's pools, concurrently. Idempotent.
@@ -209,6 +206,19 @@ impl Server {
             caller,
         }
     }
+}
+
+/// How long [`Server::ping`] waits for an answer before it opens another source.
+const OPEN_NEXT_AFTER: Duration = Duration::from_millis(250);
+
+/// Whether one of `pings` succeeds; returns at the first that does.
+async fn any(pings: &mut JoinSet<bool>) -> bool {
+    while let Some(answered) = pings.join_next().await {
+        if answered.is_ok_and(|answered| answered) {
+            return true;
+        }
+    }
+    false
 }
 
 /// One list-changed subscriber's view of the tools it may call.
@@ -638,7 +648,19 @@ impl Mount {
     pub fn new<S: Features>(id: &str, source: S) -> Self {
         Self {
             id: id.into(),
-            source: Erased::build(Arc::new(source), None),
+            source: Erased::build(Arc::new(Ready(Arc::new(source))), None),
+            error_context: None,
+        }
+    }
+
+    /// Mounts a source that `provider` opens at its first call or [ping](Server::ping).
+    ///
+    /// Listing its tools opens nothing. If it cannot open, the call answers a
+    /// fixed error that hides the cause, and the next call tries again.
+    pub fn late<P: Provider>(id: &str, provider: Arc<P>) -> Self {
+        Self {
+            id: id.into(),
+            source: Erased::build(provider, None),
             error_context: None,
         }
     }
@@ -703,6 +725,17 @@ struct Route {
 }
 
 impl Route {
+    /// Whether the source answers a ping, which this call starts unless one runs.
+    fn answers(&self) -> impl Future<Output = bool> + Send + 'static {
+        let mut answer = self.ping();
+        async move {
+            answer
+                .wait_for(Option::is_some)
+                .await
+                .is_ok_and(|answer| *answer == Some(true))
+        }
+    }
+
     /// The source's running ping, or a new one; a spawned ping is never cut off mid-handshake.
     fn ping(&self) -> watch::Receiver<Option<bool>> {
         let mut running = self.pinging.lock().unwrap_or_else(PoisonError::into_inner);
@@ -721,6 +754,55 @@ impl Route {
     }
 }
 
+/// Opens one source when it is first needed; see [`Mount::late`].
+pub trait Provider: Send + Sync + 'static {
+    type Source: Features;
+
+    /// The mode the source has once open; it must never change.
+    fn mode(&self) -> Mode;
+
+    /// The source, opened if it is not; callers at the same time must share one open.
+    ///
+    /// # Errors
+    ///
+    /// [`Unopened`] when it cannot open; the next call tries again.
+    fn open(&self) -> impl Future<Output = Result<Arc<Self::Source>, Unopened>> + Send;
+
+    /// The source, if it is open.
+    fn opened(&self) -> Option<Arc<Self::Source>>;
+
+    /// Closes the source, also one that is still opening; it must not open again. Idempotent.
+    fn shutdown(&self) -> impl Future<Output = ()> + Send;
+}
+
+/// A [`Provider`] could not open its source; the provider logs why, as clients never learn it.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("the source could not be opened")]
+pub struct Unopened;
+
+/// The provider of a source that is open from the start.
+struct Ready<S>(Arc<S>);
+
+impl<S: Features> Provider for Ready<S> {
+    type Source = S;
+
+    fn mode(&self) -> Mode {
+        self.0.mode()
+    }
+
+    async fn open(&self) -> Result<Arc<S>, Unopened> {
+        Ok(Arc::clone(&self.0))
+    }
+
+    fn opened(&self) -> Option<Arc<S>> {
+        Some(Arc::clone(&self.0))
+    }
+
+    async fn shutdown(&self) {
+        self.0.shutdown().await;
+    }
+}
+
 /// A source with its tools, its type erased.
 trait Mounted: Redact + Send + Sync + 'static {
     fn backend(&self) -> &'static str;
@@ -729,43 +811,47 @@ trait Mounted: Redact + Send + Sync + 'static {
     /// Each tool after its unprefixed name.
     fn list(&self) -> Vec<(&'static str, &Tool)>;
     fn get(&self, name: &str) -> Option<&Tool>;
-    /// See [`ToolManager::run`].
+    /// Starts tool `name`, with its unprefixed name; nothing runs or opens until the future is polled.
     fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)>;
+    /// Whether a ping needs to open nothing.
+    fn is_open(&self) -> bool;
     fn ping(&self) -> BoxFuture<'_, bool>;
     fn shutdown(&self) -> BoxFuture<'_, ()>;
     /// The same source with its tools named for the given id, or bare given `None`.
     fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted>;
 }
 
-struct Erased<S> {
-    source: Arc<S>,
-    tools: ToolManager<S>,
+const NOT_OPENED: &str = "this source could not be opened; an administrator finds the reason in the server log";
+
+struct Erased<P: Provider> {
+    provider: Arc<P>,
+    tools: ToolManager<P::Source>,
 }
 
-impl<S: Features> Erased<S> {
-    fn build(source: Arc<S>, id: Option<&str>) -> Arc<dyn Mounted> {
+impl<P: Provider> Erased<P> {
+    fn build(provider: Arc<P>, id: Option<&str>) -> Arc<dyn Mounted> {
         let tools = match id {
             None => ToolManager::new(),
-            Some(id) => ToolManager::named(id, S::BACKEND),
+            Some(id) => ToolManager::named(id, P::Source::BACKEND),
         };
         Arc::new(Self {
-            tools: S::tools(source.mode(), tools),
-            source,
+            tools: P::Source::tools(provider.mode(), tools),
+            provider,
         })
     }
 }
 
-impl<S: Features> Mounted for Erased<S> {
+impl<P: Provider> Mounted for Erased<P> {
     fn backend(&self) -> &'static str {
-        S::BACKEND
+        P::Source::BACKEND
     }
 
     fn mode(&self) -> Mode {
-        self.source.mode()
+        self.provider.mode()
     }
 
     fn instructions(&self) -> String {
-        S::instructions(self.source.mode())
+        P::Source::instructions(self.provider.mode())
     }
 
     fn list(&self) -> Vec<(&'static str, &Tool)> {
@@ -777,25 +863,51 @@ impl<S: Features> Mounted for Erased<S> {
     }
 
     fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)> {
-        self.tools.run(&*self.source, name, arguments)
+        let (tool, run) = self.tools.runner(name)?;
+        let running = async move {
+            match self.provider.open().await {
+                Ok(source) => run(&source, arguments).await,
+                Err(Unopened) => Ran::Failed {
+                    outcome: Outcome::Connection,
+                    gate: None,
+                    message: NOT_OPENED.to_owned(),
+                },
+            }
+        };
+        Some((tool, Box::pin(running)))
+    }
+
+    fn is_open(&self) -> bool {
+        self.provider.opened().is_some()
     }
 
     fn ping(&self) -> BoxFuture<'_, bool> {
-        Box::pin(self.source.ping())
+        Box::pin(async {
+            match self.provider.open().await {
+                Ok(source) => source.ping().await,
+                Err(Unopened) => false,
+            }
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
-        Box::pin(self.source.shutdown())
+        Box::pin(self.provider.shutdown())
     }
 
     fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted> {
-        Self::build(Arc::clone(&self.source), id)
+        Self::build(Arc::clone(&self.provider), id)
     }
 }
 
-impl<S: Features> Redact for Erased<S> {
+impl<P: Provider> Redact for Erased<P> {
+    /// Unopened, it has nothing to redact with, so only the fixed text goes out.
     fn redact<'a>(&'a self, message: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(self.source.redact(message))
+        Box::pin(async move {
+            match self.provider.opened() {
+                Some(source) => source.redact(message).await,
+                None => NOT_OPENED.to_owned(),
+            }
+        })
     }
 }
 
@@ -844,6 +956,10 @@ impl Mounted for Broken {
             message: NOT_SERVING.to_owned(),
         };
         Some((tool, Box::pin(std::future::ready(ran))))
+    }
+
+    fn is_open(&self) -> bool {
+        true
     }
 
     fn ping(&self) -> BoxFuture<'_, bool> {
@@ -898,6 +1014,8 @@ mod tests {
         gate: Option<Arc<tokio::sync::Notify>>,
         /// Whether `echo` panics with its text.
         panics: bool,
+        /// Whether `echo` fails with its text.
+        fails: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
     }
@@ -936,6 +1054,7 @@ mod tests {
                 meet: None,
                 gate: None,
                 panics: false,
+                fails: false,
                 dropped: Probe::default(),
             }
         }
@@ -943,7 +1062,7 @@ mod tests {
 
     impl Source for Fixture {
         async fn redact(&self, message: &str) -> String {
-            message.to_owned()
+            message.replace("jane@doe.com", "<EMAIL_ADDRESS>")
         }
 
         async fn ping(&self) -> bool {
@@ -1052,6 +1171,9 @@ mod tests {
                 gate.notified().await;
             }
             assert!(!fixture.panics, "{}", request.text);
+            if fixture.fails {
+                return Err(ErrorData::internal_error(request.text, None));
+            }
             Ok(Response { echoed: request.text })
         }
     }
@@ -1467,6 +1589,294 @@ mod tests {
         assert!(message.contains(NOT_SERVING), "{message}");
         assert_eq!(unknown(&server, "sales_read").await, "tool not found");
         assert!(!server.ping().await);
+    }
+
+    /// Opens its fixture at the first call, after `failures` failed attempts.
+    struct Opening {
+        mode: Mode,
+        fixture: Mutex<Option<Fixture>>,
+        opened: tokio::sync::OnceCell<Arc<Fixture>>,
+        attempts: Arc<AtomicUsize>,
+        failures: usize,
+        /// Signal each attempt waits on.
+        gate: Option<Arc<tokio::sync::Notify>>,
+    }
+
+    impl Opening {
+        fn new(fixture: Fixture) -> Self {
+            Self {
+                mode: fixture.mode,
+                fixture: Mutex::new(Some(fixture)),
+                opened: tokio::sync::OnceCell::new(),
+                attempts: Arc::default(),
+                failures: 0,
+                gate: None,
+            }
+        }
+
+        fn failing(failures: usize) -> Self {
+            Self {
+                failures,
+                ..Self::new(Fixture::default())
+            }
+        }
+
+        /// The mount, and how often it tried to open.
+        fn mount(self, id: &str) -> (Mount, Arc<AtomicUsize>) {
+            let attempts = Arc::clone(&self.attempts);
+            (Mount::late(id, Arc::new(self)), attempts)
+        }
+    }
+
+    impl Provider for Opening {
+        type Source = Fixture;
+
+        fn mode(&self) -> Mode {
+            self.mode
+        }
+
+        async fn open(&self) -> Result<Arc<Fixture>, Unopened> {
+            let open = async || {
+                let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+                if let Some(gate) = &self.gate {
+                    gate.notified().await;
+                }
+                if attempt < self.failures {
+                    return Err(Unopened);
+                }
+                let fixture = self.fixture.lock().expect("fixture lock").take();
+                Ok(Arc::new(fixture.expect("opened once")))
+            };
+            self.opened.get_or_try_init(open).await.cloned()
+        }
+
+        fn opened(&self) -> Option<Arc<Fixture>> {
+            self.opened.get().cloned()
+        }
+
+        async fn shutdown(&self) {
+            if let Some(fixture) = self.opened.get() {
+                fixture.shutdown().await;
+            }
+        }
+    }
+
+    fn down() -> Fixture {
+        Fixture {
+            down: true,
+            ..Fixture::default()
+        }
+    }
+
+    /// A source whose ping never returns.
+    fn silent() -> Fixture {
+        Fixture {
+            meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
+            ..Fixture::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_source_is_listed_and_described_unopened_as_an_open_one() {
+        let fixture = || Fixture::new(true, false, true);
+        let (alone, first) = Opening::new(fixture()).mount("sales");
+        let (beside, second) = Opening::new(fixture()).mount("sales");
+        let pairs = [
+            (vec![alone], vec![Mount::new("sales", fixture())]),
+            (
+                vec![beside, Mount::new("crm", fixture())],
+                vec![Mount::new("sales", fixture()), Mount::new("crm", fixture())],
+            ),
+        ];
+
+        for (late, open) in pairs {
+            let (late, open) = (Server::new(info(), (), late), Server::new(info(), (), open));
+            assert_eq!(late.current().tools(), open.current().tools());
+            assert_eq!(
+                initialized(&late, request()).await.instructions,
+                initialized(&open, request()).await.instructions
+            );
+            assert!(late.get_tool(&names(&open).await[0]).is_some());
+        }
+        assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn two_first_calls_at_once_open_a_late_source_once() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let opening = Opening {
+            gate: Some(Arc::clone(&gate)),
+            ..Opening::new(Fixture::default())
+        };
+        let (mount, attempts) = opening.mount("sales");
+        let server = Server::new(info(), (), vec![mount]);
+        let (context, _running) = request();
+        let calls = futures_util::future::join(
+            server.call_tool(echo("one"), context.clone()),
+            server.call_tool(echo("two"), context),
+        );
+        tokio::pin!(calls);
+        assert!((&mut calls).now_or_never().is_none(), "both wait for the open");
+
+        gate.notify_one();
+        let (one, two) = tokio::time::timeout(Duration::from_secs(5), calls)
+            .await
+            .expect("both calls end");
+
+        assert_eq!(
+            echoed(one.expect("routes")),
+            Some(serde_json::json!({ "echoed": "one" }))
+        );
+        assert_eq!(
+            echoed(two.expect("routes")),
+            Some(serde_json::json!({ "echoed": "two" }))
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_open_answers_a_fixed_text_and_the_next_call_tries_again() {
+        let recorder = Recorder::default();
+        let (mount, attempts) = Opening::failing(1).mount("sales");
+        let mount = mount.with_error_context(ErrorContext::new(|_| Some("secret".to_owned())));
+        let server = Server::new(info(), recorder.clone(), vec![mount]);
+
+        let message = failure(&server, "echo").await;
+        let (context, _running) = request();
+        let called = server.call_tool(echo("hi"), context).await.expect("routes");
+
+        assert!(message.contains(NOT_OPENED), "{message}");
+        assert!(message.contains("<untrusted-data-"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *recorder.outcomes.lock().expect("outcomes lock"),
+            [Outcome::Connection, Outcome::Ok]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hidden_call_opens_nothing() {
+        let (mount, attempts) = Opening::new(Fixture::default()).mount("crm");
+        let mounts = vec![mount, Mount::new("sales", Fixture::default())];
+        let server = Server::new(info(), (), mounts).guard("hiding", Hiding::default());
+
+        assert_eq!(unknown(&server, "crm_echo").await, "tool not found");
+        assert_eq!(unknown(&server, "crm_nope").await, "tool not found");
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_opened_late_source_redacts_its_errors() {
+        let failing = Fixture {
+            fails: true,
+            ..Fixture::default()
+        };
+        let (mount, _) = Opening::new(failing).mount("sales");
+        let mount = mount.with_error_context(ErrorContext::new(|_| Some("for jane@doe.com".to_owned())));
+        let server = Server::new(info(), (), vec![mount]);
+        let (context, _running) = request();
+
+        let called = server.call_tool(echo("no jane@doe.com"), context).await;
+
+        let message = refused(called.expect("routes"));
+        assert!(
+            message.contains("no <EMAIL_ADDRESS> (for <EMAIL_ADDRESS>)"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kept_late_source_is_renamed_and_stays_open() {
+        let closed = Arc::default();
+        let (mount, attempts) = Opening::new(watched(&closed)).mount("default");
+        let server = Server::new(info(), (), vec![mount]);
+        let (context, _running) = request();
+        let _ = server.call_tool(echo("hi"), context.clone()).await.expect("opens");
+
+        grow(&server).await;
+        let called = server.call_tool(named("default_echo", "hi"), context).await;
+
+        assert_eq!(
+            echoed(called.expect("routes")),
+            Some(serde_json::json!({ "echoed": "hi" }))
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(!closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_replaced_late_source_closes_after_the_call_that_opens_it() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let closed = Arc::default();
+        let opening = Opening {
+            gate: Some(Arc::clone(&gate)),
+            ..Opening::new(watched(&closed))
+        };
+        let (mount, _) = opening.mount("sales");
+        let server = Server::new(info(), (), vec![mount]);
+        let (context, _running) = request();
+        let mut call = Box::pin(server.call_tool(echo("hi"), context));
+        assert!((&mut call).now_or_never().is_none(), "the call waits for the open");
+
+        let mut close = Box::pin(server.remount(Vec::new()).expect("empties").close());
+        assert!((&mut close).now_or_never().is_none(), "the close waits for the call");
+        gate.notify_one();
+        let called = call.await.expect("routes");
+        close.await;
+
+        assert_eq!(echoed(called), Some(serde_json::json!({ "echoed": "hi" })));
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn ping_opens_no_late_source_while_an_open_one_answers() {
+        let (mount, attempts) = Opening::new(Fixture::default()).mount("sales");
+        let server = Server::new(info(), (), vec![mount, Mount::new("crm", Fixture::default())]);
+
+        assert!(server.ping().await);
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ping_opens_late_sources_in_order_until_one_answers() {
+        let (failing, _) = Opening::failing(usize::MAX).mount("failing");
+        let (dead, _) = Opening::new(down()).mount("dead");
+        let (stalled, _) = Opening::new(silent()).mount("silent");
+        let (up, opened) = Opening::new(Fixture::default()).mount("up");
+        let (unasked, untouched) = Opening::new(Fixture::default()).mount("unasked");
+        let server = Server::new(info(), (), vec![failing, dead, stalled, up, unasked]);
+        let start = tokio::time::Instant::now();
+
+        assert!(server.ping().await);
+
+        assert!(
+            (OPEN_NEXT_AFTER..OPEN_NEXT_AFTER * 2).contains(&start.elapsed()),
+            "only the silent source is waited for: {:?}",
+            start.elapsed()
+        );
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert_eq!(untouched.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ping_moves_past_an_open_source_that_never_answers() {
+        let (up, _) = Opening::new(Fixture::default()).mount("up");
+        let server = Server::new(info(), (), vec![Mount::new("silent", silent()), up]);
+
+        let answered = tokio::time::timeout(Duration::from_secs(1), server.ping()).await;
+        assert_eq!(answered, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn ping_fails_once_every_late_source_was_tried() {
+        let (dead, first) = Opening::new(down()).mount("dead");
+        let (failing, second) = Opening::failing(usize::MAX).mount("failing");
+        let server = Server::new(info(), (), vec![dead, failing, Mount::broken("crm")]);
+
+        assert!(!server.ping().await);
+        assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (1, 1));
     }
 
     #[test]

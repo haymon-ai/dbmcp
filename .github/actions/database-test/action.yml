@@ -38,9 +38,9 @@ runs:
     - name: Functional tests
       shell: bash
       run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional_$DB_FAMILY)"
-    - name: Policy tests
+    - name: Policy and late opening tests
       shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE -E "package(dbmcp-$DB_FAMILY) & kind(lib)" --run-ignored only
+      run: cargo-nextest nextest run $NEXTEST_REUSE -E "(package(dbmcp-$DB_FAMILY) | package(dbmcp-app)) & kind(lib)" --run-ignored only
     - name: SSH tunnel tests
       shell: bash
       env:
@@ -61,4 +61,5 @@ runs:
         fi
         # sshd reaches the database by its service name.
         DBMCP_DB_BACKEND="$DB_FAMILY" DBMCP_DB_HOST="$BACKEND" DBMCP_DB_PORT="$DBMCP_DB_PORT" \
-          cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_ssh)'
+          cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter --run-ignored all \
+          -E 'binary_id(dbmcp::functional_ssh) | (package(dbmcp-app) & kind(lib) & test(/^late::tests::a_real_database/))'
