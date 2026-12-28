@@ -421,7 +421,7 @@ run_entry() {
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --no-fail-fast --ignore-default-filter --run-ignored all \
-                        -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/^late::tests::a_real_database/))" 2>&1
+                        -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then

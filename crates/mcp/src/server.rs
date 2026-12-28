@@ -145,8 +145,8 @@ impl Server {
 
     /// Returns `true` once any mounted source's default database answers a trivial query.
     ///
-    /// The open sources are pinged at once. While none answers, [late](Mount::late)
-    /// ones are opened and pinged too, one after another in mount order.
+    /// Open sources are pinged at once; [late](Mount::late) ones only while none
+    /// answers, one after another in mount order.
     /// A source runs one ping at a time; callers share it, and it outlives a caller that stops waiting.
     pub async fn ping(&self) -> bool {
         let snapshot = self.current();
@@ -154,7 +154,6 @@ impl Server {
             snapshot.routes.iter().partition(|route| route.source.is_open());
         let mut pings: JoinSet<bool> = open.into_iter().map(Route::answers).collect();
         for route in unopened {
-            // One that stays silent must not use up the caller's time limit.
             if let Ok(true) = tokio::time::timeout(OPEN_NEXT_AFTER, any(&mut pings)).await {
                 return true;
             }
@@ -208,10 +207,10 @@ impl Server {
     }
 }
 
-/// How long [`Server::ping`] waits for an answer before it opens another source.
+/// How long [`Server::ping`] waits before it opens another source, so a silent
+/// one cannot use up the caller's time limit.
 const OPEN_NEXT_AFTER: Duration = Duration::from_millis(250);
 
-/// Whether one of `pings` succeeds; returns at the first that does.
 async fn any(pings: &mut JoinSet<bool>) -> bool {
     while let Some(answered) = pings.join_next().await {
         if answered.is_ok_and(|answered| answered) {
@@ -646,17 +645,13 @@ impl fmt::Debug for Mount {
 impl Mount {
     /// Mounts `source` under `id`.
     pub fn new<S: Features>(id: &str, source: S) -> Self {
-        Self {
-            id: id.into(),
-            source: Erased::build(Arc::new(Ready(Arc::new(source))), None),
-            error_context: None,
-        }
+        Self::late(id, Arc::new(Ready(Arc::new(source))))
     }
 
     /// Mounts a source that `provider` opens at its first call or [ping](Server::ping).
     ///
-    /// Listing its tools opens nothing. If it cannot open, the call answers a
-    /// fixed error that hides the cause, and the next call tries again.
+    /// Listing its tools opens nothing. A failed open answers a fixed error that
+    /// hides the cause; the next call tries again.
     pub fn late<P: Provider>(id: &str, provider: Arc<P>) -> Self {
         Self {
             id: id.into(),
@@ -725,7 +720,6 @@ struct Route {
 }
 
 impl Route {
-    /// Whether the source answers a ping, which this call starts unless one runs.
     fn answers(&self) -> impl Future<Output = bool> + Send + 'static {
         let mut answer = self.ping();
         async move {
@@ -754,14 +748,14 @@ impl Route {
     }
 }
 
-/// Opens one source when it is first needed; see [`Mount::late`].
+/// Opens one source when first needed; see [`Mount::late`].
 pub trait Provider: Send + Sync + 'static {
     type Source: Features;
 
     /// The mode the source has once open; it must never change.
     fn mode(&self) -> Mode;
 
-    /// The source, opened if it is not; concurrent callers must share one open.
+    /// The source, opened if needed; concurrent callers must share one open.
     ///
     /// # Errors
     ///
@@ -771,16 +765,15 @@ pub trait Provider: Send + Sync + 'static {
     /// The source, if it is open.
     fn opened(&self) -> Option<Arc<Self::Source>>;
 
-    /// Closes the source, also one that is still opening; it must not open again. Idempotent.
+    /// Closes the source, even one still opening; it must not open again. Idempotent.
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
 }
 
-/// A [`Provider`] could not open its source; it logs why, as clients never learn.
-#[derive(Clone, Copy, Debug, thiserror::Error)]
+/// A [`Provider`] could not open its source; the provider logs why.
+#[derive(Debug, thiserror::Error)]
 #[error("the source could not be opened")]
 pub struct Unopened;
 
-/// The provider of a source that is open from the start.
 struct Ready<S>(Arc<S>);
 
 impl<S: Features> Provider for Ready<S> {
@@ -811,9 +804,9 @@ trait Mounted: Redact + Send + Sync + 'static {
     /// Each tool after its unprefixed name.
     fn list(&self) -> Vec<(&'static str, &Tool)>;
     fn get(&self, name: &str) -> Option<&Tool>;
-    /// Starts tool `name`, with its unprefixed name; nothing runs or opens until the future is polled.
+    /// Starts tool `name`, with its unprefixed name; opens nothing until polled.
     fn run(&self, name: &str, arguments: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)>;
-    /// Whether a ping needs to open nothing.
+    /// Whether a ping opens nothing.
     fn is_open(&self) -> bool;
     fn ping(&self) -> BoxFuture<'_, bool>;
     fn shutdown(&self) -> BoxFuture<'_, ()>;
@@ -900,7 +893,7 @@ impl<P: Provider> Mounted for Erased<P> {
 }
 
 impl<P: Provider> Redact for Erased<P> {
-    /// Unopened, it has nothing to redact with, so only the fixed text goes out.
+    /// Unopened, nothing here can redact, so only the fixed text goes out.
     fn redact<'a>(&'a self, message: &'a str) -> BoxFuture<'a, String> {
         Box::pin(async move {
             match self.provider.opened() {
@@ -1014,7 +1007,6 @@ mod tests {
         gate: Option<Arc<tokio::sync::Notify>>,
         /// Whether `echo` panics with its text.
         panics: bool,
-        /// Whether `echo` fails with its text.
         fails: bool,
         #[expect(dead_code, reason = "read only by its Drop")]
         dropped: Probe,
@@ -1593,20 +1585,17 @@ mod tests {
 
     /// Opens its fixture at the first call, after `failures` failed attempts.
     struct Opening {
-        mode: Mode,
-        fixture: Mutex<Option<Fixture>>,
-        opened: tokio::sync::OnceCell<Arc<Fixture>>,
+        fixture: Arc<Fixture>,
+        opened: tokio::sync::OnceCell<()>,
         attempts: Arc<AtomicUsize>,
         failures: usize,
-        /// Signal each attempt waits on.
         gate: Option<Arc<tokio::sync::Notify>>,
     }
 
     impl Opening {
         fn new(fixture: Fixture) -> Self {
             Self {
-                mode: fixture.mode,
-                fixture: Mutex::new(Some(fixture)),
+                fixture: Arc::new(fixture),
                 opened: tokio::sync::OnceCell::new(),
                 attempts: Arc::default(),
                 failures: 0,
@@ -1621,7 +1610,7 @@ mod tests {
             }
         }
 
-        /// The mount, and how often it tried to open.
+        /// The mount and its count of open attempts.
         fn mount(self, id: &str) -> (Mount, Arc<AtomicUsize>) {
             let attempts = Arc::clone(&self.attempts);
             (Mount::late(id, Arc::new(self)), attempts)
@@ -1632,7 +1621,7 @@ mod tests {
         type Source = Fixture;
 
         fn mode(&self) -> Mode {
-            self.mode
+            self.fixture.mode
         }
 
         async fn open(&self) -> Result<Arc<Fixture>, Unopened> {
@@ -1644,19 +1633,19 @@ mod tests {
                 if attempt < self.failures {
                     return Err(Unopened);
                 }
-                let fixture = self.fixture.lock().expect("fixture lock").take();
-                Ok(Arc::new(fixture.expect("opened once")))
+                Ok(())
             };
-            self.opened.get_or_try_init(open).await.cloned()
+            self.opened.get_or_try_init(open).await?;
+            Ok(Arc::clone(&self.fixture))
         }
 
         fn opened(&self) -> Option<Arc<Fixture>> {
-            self.opened.get().cloned()
+            self.opened.get().map(|()| Arc::clone(&self.fixture))
         }
 
         async fn shutdown(&self) {
-            if let Some(fixture) = self.opened.get() {
-                fixture.shutdown().await;
+            if self.opened.initialized() {
+                self.fixture.shutdown().await;
             }
         }
     }
@@ -1668,7 +1657,7 @@ mod tests {
         }
     }
 
-    /// A source whose ping never returns.
+    /// Nothing else waits on its barrier: its ping never returns.
     fn silent() -> Fixture {
         Fixture {
             meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
@@ -1908,17 +1897,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_mount_pings_its_source_before_it_is_served() {
-        let down = Fixture {
-            down: true,
-            ..Fixture::default()
-        };
-
         assert!(
             Mount::new("default", Fixture::default()).ping().await,
             "an answering source"
         );
         assert!(
-            !Mount::new("default", down).ping().await,
+            !Mount::new("default", down()).ping().await,
             "a source that does not answer"
         );
     }
@@ -1953,15 +1937,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn ping_is_ready_without_waiting_for_a_source_that_never_answers() {
-        // Nothing else waits on this barrier: the ping never returns.
-        let stalled = Fixture {
-            meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
-            ..Fixture::default()
-        };
         let server = Server::new(
             info(),
             (),
-            vec![Mount::new("sales", stalled), Mount::new("crm", Fixture::default())],
+            vec![Mount::new("sales", silent()), Mount::new("crm", Fixture::default())],
         );
 
         let answered = tokio::time::timeout(std::time::Duration::from_secs(1), server.ping()).await;
@@ -1991,10 +1970,6 @@ mod tests {
 
     #[tokio::test]
     async fn ping_is_not_ready_when_no_source_answers() {
-        let down = || Fixture {
-            down: true,
-            ..Fixture::default()
-        };
         let server = Server::new(info(), (), vec![Mount::new("sales", down()), Mount::new("crm", down())]);
 
         assert!(!server.ping().await, "every source down: not ready");

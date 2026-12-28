@@ -12,7 +12,7 @@ use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_ssh::{Tunnel, TunnelHandle};
-use dbmcp_types::{Source, database};
+use dbmcp_types::{Source, database, privacy};
 use tracing::info;
 
 use crate::error::SourceError;
@@ -111,13 +111,7 @@ pub(crate) fn ping_limit(configured: &Source) -> Duration {
 pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tunnel: Option<&TunnelHandle>) -> Mount {
     let id = configured.id.as_str();
     let mut database = configured.database.clone();
-    let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
-        rules: privacy.ruled().is_some(),
-        masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-    };
+    let mode = mode(configured);
     database.tunnel = tunnel.map(TunnelHandle::local_addr);
     let mut mount = match database.backend {
         database::Backend::Sqlite => Mount::new(id, SqliteSource::new(&database, privacy, mode, check)),
@@ -138,10 +132,25 @@ pub(crate) fn mount(configured: &Source, privacy: Privacy, check: Arc<Check>, tu
     mount
 }
 
+/// Told from the settings alone, so a source can be listed before its [`Privacy`] is built.
+pub(crate) fn mode(configured: &Source) -> Mode {
+    let database = &configured.database;
+    let privacy = configured.privacy.as_ref();
+    let rules = privacy.is_some_and(|privacy| !privacy.rules.is_empty());
+    Mode {
+        readonly: database.readonly,
+        pinned: database.name.is_some(),
+        rules,
+        masking: rules || privacy.is_some_and(|privacy| privacy.mode == privacy::Mode::Full),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
+    use dbmcp_config::{Document, LoadOptions};
     use dbmcp_mcp::Server;
     use dbmcp_types::{Source, database, http, privacy, ssh};
     use rmcp::model::Implementation;
@@ -149,7 +158,7 @@ pub(crate) mod tests {
     use tokio_util::sync::CancellationToken;
     use tower::ServiceExt as _;
 
-    use super::{Process, build, split};
+    use super::{Privacy, Process, build, mode, split};
     use crate::metrics::Metrics;
 
     pub(crate) fn configured(
@@ -199,6 +208,32 @@ pub(crate) mod tests {
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.expect("body bytes");
         let reply: Value = serde_json::from_slice(&bytes).expect("JSON-RPC reply");
         reply["result"].clone()
+    }
+
+    #[test]
+    fn the_mode_matches_the_built_privacy() {
+        let process = Process::new([]).expect("process builds");
+        let rules = "  rules:\n    ssn: { columns: [users.ssn], entity: US_SSN }\n";
+        for privacy_mode in ["none", "rules", "full"] {
+            for rest in ["", rules, "  categories: [financial]\n"] {
+                let yaml = format!(
+                    "database:\n  backend: sqlite\n  name: ':memory:'\nprivacy:\n  mode: {privacy_mode}\n{rest}"
+                );
+                let mut options = LoadOptions::default();
+                options.documents = vec![Document::new("test", yaml.as_str())];
+                let config = dbmcp_config::load(&options).expect("loads").config;
+                let section = config.sources[0].privacy.as_ref();
+
+                let privacy = Privacy::new(&process, section).expect("privacy builds");
+                let told = mode(&config.sources[0]);
+
+                assert_eq!(
+                    (told.rules, told.masking),
+                    (privacy.ruled().is_some(), privacy.masks()),
+                    "{yaml}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

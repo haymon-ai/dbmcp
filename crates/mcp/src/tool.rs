@@ -106,7 +106,6 @@ pub(crate) enum Ran {
     },
 }
 
-/// Runs one tool on a source; nothing runs until the future is polled.
 pub(crate) type Runner<S> = for<'a> fn(&'a S, JsonObject) -> BoxFuture<'a, Ran>;
 
 fn run<S, T, P>(source: &S, arguments: JsonObject) -> BoxFuture<'_, Ran>
@@ -240,7 +239,7 @@ impl<S: Source> ToolManager<S> {
         self.entry(name).map(|(_, entry)| &entry.tool)
     }
 
-    /// What runs tool `name`, after its unprefixed name; `None` when no tool has that name.
+    /// The runner of tool `name`, after its unprefixed name.
     pub(crate) fn runner(&self, name: &str) -> Option<(&'static str, Runner<S>)> {
         self.entry(name).map(|(bare, entry)| (bare, entry.run))
     }
