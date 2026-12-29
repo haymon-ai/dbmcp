@@ -525,9 +525,7 @@ impl Serving {
     /// Takes one transition of the reloader, raced against a stop and the
     /// transport's end; returns how serving ended once either comes first.
     ///
-    /// Either drops the transition, which keeps the reloader's state. No check
-    /// runs during a reload: an edit made during it is seen at the next check,
-    /// and a storage change after it.
+    /// Either drops the transition, which keeps the reloader's state.
     async fn advance(&mut self) -> Option<Served> {
         let Self {
             transport,

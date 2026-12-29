@@ -195,19 +195,23 @@ impl Reloader {
     ///
     /// Cancel-safe: the state changes only once the wait is done, with
     /// nothing awaited after it. Dropped during a reload, it drops the reload,
-    /// which awaits nothing after its swap. Without `ticks` (no hotreload),
-    /// only the fleet's status comes.
+    /// which awaits nothing after its swap. No check runs during a reload: an
+    /// edit made during it is seen at the next check, and a storage change
+    /// after it. Without `ticks` (no hotreload), a wait ends only on the
+    /// fleet's status.
     pub(crate) async fn advance(&mut self, ticks: Option<&mut Interval>) {
         let next = match self.state {
             State::Running { ref pending } => {
                 let held = pending.is_some();
                 let input = self.wait(ticks, held, std::future::pending::<Infallible>()).await;
-                self.running(input)
+                let pending = self.take_pending();
+                self.running(pending, input)
             }
             State::Retrying { retry, ref pending } => {
                 let held = pending.is_some();
                 let input = self.wait(ticks, held, tokio::time::sleep_until(retry.at)).await;
-                self.retrying(retry, input)
+                let pending = self.take_pending();
+                self.retrying(retry, pending, input)
             }
             State::Reloading { backoff } => {
                 let reloaded = self.reload().await;
@@ -270,9 +274,8 @@ impl Reloader {
         }
     }
 
-    /// The state after `input` came while running.
-    fn running(&mut self, input: Input<Infallible>) -> State {
-        let pending = self.take_pending();
+    /// The state after `input` came while running with `pending`.
+    fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
         match input {
             Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
             Input::Storage => State::Reloading { backoff: None },
@@ -281,9 +284,8 @@ impl Reloader {
         }
     }
 
-    /// The state after `input` came while `retry` waits.
-    fn retrying(&mut self, retry: Retry, input: Input<()>) -> State {
-        let pending = self.take_pending();
+    /// The state after `input` came while `retry` waits with `pending`.
+    fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
         // A fresh change drops the backoff.
         match input {
             Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Retrying { retry, pending }),
@@ -1708,7 +1710,7 @@ pub(crate) mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        let state = reloader.running(Input::Checked(Some(seen.clone())));
+        let state = reloader.running(None, Input::Checked(Some(seen.clone())));
 
         assert_eq!(state, State::Running { pending: Some(seen) });
     }
@@ -1718,11 +1720,7 @@ pub(crate) mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        reloader.state = State::Running {
-            pending: Some(seen.clone()),
-        };
-
-        let state = reloader.running(Input::Checked(Some(seen.clone())));
+        let state = reloader.running(Some(seen.clone()), Input::Checked(Some(seen.clone())));
 
         assert_eq!(state, State::Reloading { backoff: None });
         assert_eq!(reloader.watched(), seen, "taken as read");
@@ -1734,9 +1732,7 @@ pub(crate) mod tests {
         let first = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let second = edit(&dir, &reloader, &sqlite(&["sales", "crm", "hr"])).expect("new contents");
 
-        reloader.state = State::Running { pending: Some(first) };
-
-        let state = reloader.running(Input::Checked(Some(second.clone())));
+        let state = reloader.running(Some(first), Input::Checked(Some(second.clone())));
 
         assert_eq!(state, State::Running { pending: Some(second) });
     }
@@ -1746,9 +1742,7 @@ pub(crate) mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        reloader.state = State::Running { pending: Some(seen) };
-
-        let state = reloader.running(Input::Checked(None));
+        let state = reloader.running(Some(seen), Input::Checked(None));
 
         assert_eq!(state, State::Running { pending: None });
     }
@@ -1761,7 +1755,7 @@ pub(crate) mod tests {
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
 
-        let state = reloader.running(Input::Storage);
+        let state = reloader.running(None, Input::Storage);
 
         assert_eq!(state, State::Reloading { backoff: None });
     }
@@ -1775,7 +1769,7 @@ pub(crate) mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let retry = Retry::after(None);
 
-        let state = reloader.retrying(retry, Input::Due(()));
+        let state = reloader.retrying(retry, None, Input::Due(()));
 
         assert_eq!(
             state,
@@ -1791,12 +1785,8 @@ pub(crate) mod tests {
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let retry = Retry::after(None);
 
-        reloader.state = State::Retrying {
-            retry,
-            pending: Some(seen.clone()),
-        };
-        let edited = reloader.retrying(retry, Input::Checked(Some(seen)));
-        let stored = reloader.retrying(retry, Input::Storage);
+        let edited = reloader.retrying(retry, Some(seen.clone()), Input::Checked(Some(seen)));
+        let stored = reloader.retrying(retry, None, Input::Storage);
 
         assert_eq!(edited, State::Reloading { backoff: None });
         assert_eq!(stored, State::Reloading { backoff: None });
@@ -1808,7 +1798,7 @@ pub(crate) mod tests {
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let retry = Retry::after(None);
 
-        let state = reloader.retrying(retry, Input::Checked(Some(seen.clone())));
+        let state = reloader.retrying(retry, None, Input::Checked(Some(seen.clone())));
 
         assert_eq!(
             state,
