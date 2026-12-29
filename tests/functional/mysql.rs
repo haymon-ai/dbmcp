@@ -2400,11 +2400,8 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
             )
             .await
             .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
-
-        assert!(
-            response.objects.as_brief().is_some(),
-            "payload {payload:?} returned non-brief shape"
-        );
+        let names = response.objects.as_brief().expect("brief mode");
+        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
 }
 
@@ -3668,11 +3665,8 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
             )
             .await
             .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
-
-        assert!(
-            response.objects.as_brief().is_some(),
-            "payload {payload:?} returned non-brief shape"
-        );
+        let names = response.objects.as_brief().expect("brief mode");
+        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
 }
 
