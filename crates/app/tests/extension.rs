@@ -400,7 +400,7 @@ fn spell(outcome: &ReloadOutcome) -> String {
 
 struct Shelf {
     entries: Vec<(String, Value)>,
-    /// By setting path, for every entry.
+    /// By setting path.
     secrets: BTreeMap<String, SecretString>,
     applied: Mutex<Option<Applied>>,
 }

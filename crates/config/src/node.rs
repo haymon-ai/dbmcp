@@ -100,24 +100,15 @@ pub fn parse_yaml(text: &str) -> Result<serde_json::Value, String> {
 
 /// Renders `error` as `line:column: reason`, without a value.
 pub(crate) fn problem(error: &Error) -> String {
-    let place = error.location().map_or_default(place);
-    let mut inner = error;
-    while let Error::AliasError { error, .. } | Error::WithSnippet { error, .. } = inner {
-        inner = error;
-    }
-    let message = match inner {
+    let message = UserMessageFormatter.format_message(error);
+    let reason = match (error.original_error(), message.lines().next().unwrap_or_default()) {
         // The library quotes the number.
-        Error::NonFiniteFloat { .. } => "number out of range".into(),
-        _ => UserMessageFormatter.format_message(error),
+        (Error::NonFiniteFloat { .. }, _) => "number out of range",
+        // The scanner quotes the character, which can be part of a value.
+        (_, line) if line.starts_with("unexpected character") => "unexpected character",
+        (_, line) => line,
     };
-    let reason = message.lines().next().unwrap_or_default();
-    // The scanner quotes the character, which can be part of a value.
-    let reason = if reason.starts_with("unexpected character") {
-        "unexpected character"
-    } else {
-        reason
-    };
-    format!("{place}{reason}")
+    format!("{}{reason}", error.location().map_or_default(place))
 }
 
 fn place(at: Location) -> String {
@@ -127,7 +118,6 @@ fn place(at: Location) -> String {
     format!("{}:{}: ", at.line(), at.column())
 }
 
-/// Returns where the first [`Node::Unsupported`] is.
 fn tagged(node: &SpannedNode) -> Option<Location> {
     match &node.value {
         Node::Unsupported(_) => Some(node.referenced),
