@@ -428,9 +428,9 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ExplainTool {
 /// The tool's runner reads the marker back for the call's observer. Without a
 /// `kind` the error carries no `data`.
 #[must_use]
-pub fn marked_error(message: String, kind: Option<&str>, gate: Option<&str>) -> ErrorData {
+pub fn marked_error(message: String, kind: Option<&str>, gate: Option<Gate>) -> ErrorData {
     let data = kind.map(|kind| match gate {
-        Some(gate) => serde_json::json!({ "kind": kind, "gate": gate }),
+        Some(gate) => serde_json::json!({ "kind": kind, "gate": gate.as_str() }),
         None => serde_json::json!({ "kind": kind }),
     });
     ErrorData::internal_error(message, data)
@@ -452,8 +452,7 @@ fn gate(error: &ErrorData, outcome: Outcome) -> Option<Gate> {
     if outcome != Outcome::Refused {
         return None;
     }
-    let name = error.data.as_ref()?.get("gate")?.as_str()?;
-    Gate::ALL.iter().copied().find(|gate| gate.as_str() == name)
+    error.data.as_ref()?.get("gate")?.as_str()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -533,7 +532,7 @@ mod tests {
 
     impl ToolExecution<TestSource, Request> for FailingTool {
         async fn invoke(_: &TestSource, _: Request) -> Result<Response, ErrorData> {
-            Err(marked_error(ERROR.into(), Some("refused"), Some("wildcard")))
+            Err(marked_error(ERROR.into(), Some("refused"), Some(Gate::Wildcard)))
         }
     }
 
@@ -796,7 +795,6 @@ mod tests {
         let rows = [
             (marked("refused", "wildcard".into()), Some(Gate::Wildcard)),
             (marked("refused", "spoof".into()), None),
-            (marked("refused", "Wildcard".into()), None),
             (kinded("denied", "refused"), None),
             (
                 ErrorData::invalid_params(
@@ -815,7 +813,7 @@ mod tests {
 
     #[test]
     fn marked_errors_carry_kind_and_gate() {
-        let gated = marked_error("denied".into(), Some("refused"), Some("wildcard"));
+        let gated = marked_error("denied".into(), Some("refused"), Some(Gate::Wildcard));
         assert_eq!(gated.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(gated.message, "denied");
         assert_eq!(gate(&gated, outcome(&gated)), Some(Gate::Wildcard));

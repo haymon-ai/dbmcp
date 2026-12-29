@@ -9,5 +9,5 @@ mod rules;
 pub use category::Category;
 pub use config::{ColumnRule, Config, Mode, Operator};
 pub use entity::{Entity, ParseEntityError};
-pub use gate::Gate;
+pub use gate::{Gate, ParseGateError};
 pub use rules::Rules;

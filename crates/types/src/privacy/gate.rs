@@ -5,6 +5,7 @@
 //! schema change.
 
 use std::convert::Infallible;
+use std::str::FromStr;
 
 /// Closed set of column-rule checks that can refuse a statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -112,6 +113,23 @@ impl Gate {
     }
 }
 
+/// Error returned by `<Gate as FromStr>::from_str` on an unknown spelling.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown column-rule gate: {0}")]
+pub struct ParseGateError(pub String);
+
+impl FromStr for Gate {
+    type Err = ParseGateError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|gate| gate.as_str() == s)
+            .ok_or_else(|| ParseGateError(s.to_owned()))
+    }
+}
+
 impl From<Infallible> for Gate {
     fn from(never: Infallible) -> Self {
         match never {}
@@ -152,5 +170,15 @@ mod tests {
                 "rollback",
             ]
         );
+    }
+
+    #[test]
+    fn parses_only_the_published_spellings() {
+        for &gate in Gate::ALL {
+            assert_eq!(gate.as_str().parse(), Ok(gate));
+        }
+        for unknown in ["spoof", "", "Wildcard"] {
+            assert_eq!(unknown.parse::<Gate>(), Err(ParseGateError(unknown.to_owned())));
+        }
     }
 }

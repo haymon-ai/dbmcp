@@ -150,7 +150,6 @@ pub struct Server<'a> {
 pub struct ToolCall<'a> {
     pub name: Cow<'static, str>,
     pub backend: Backend,
-    /// The source's classified line and tier, if any.
     pub server: Option<Server<'a>>,
     /// The call's `error.type`; `None` on success.
     pub error: Option<&'static str>,
@@ -633,19 +632,18 @@ mod tests {
     fn each_reload_counts_under_its_closed_error_type() {
         let harness = Harness::new();
         harness.instruments.record_reload(None);
-        let errors = [
-            (ReloadError::Storage, "storage"),
-            (ReloadError::Load, "load"),
-            (ReloadError::Restart, "restart"),
-            (ReloadError::Extension, "extension"),
-        ];
-        for (error, _) in errors {
+        for error in [
+            ReloadError::Storage,
+            ReloadError::Load,
+            ReloadError::Restart,
+            ReloadError::Extension,
+        ] {
             harness.instruments.record_reload(Some(error));
         }
 
-        let mut expected: Vec<Point> = errors
+        let mut expected: Vec<Point> = ["storage", "load", "restart", "extension"]
             .into_iter()
-            .map(|(_, error)| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
+            .map(|error| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
             .collect();
         expected.push((attributes(&[("network.transport", "pipe")]), 1));
         expected.sort();
