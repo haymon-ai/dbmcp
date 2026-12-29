@@ -394,12 +394,12 @@ impl App {
                 setup,
                 entries: loaded.entries,
             }),
+            tool_changes,
         };
         let start = Start {
             drafts,
             live,
             reloads,
-            tool_changes,
             log_level: loaded.log_level,
             sections,
             extensions: std::mem::take(&mut self.extensions),

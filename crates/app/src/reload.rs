@@ -43,8 +43,6 @@ pub(crate) struct Start {
     pub(crate) drafts: Drafts,
     pub(crate) live: watch::Sender<Arc<Config>>,
     pub(crate) reloads: watch::Sender<Option<ReloadOutcome>>,
-    /// Closed once no extension holds an [`Announcer`](crate::Announcer).
-    pub(crate) tool_changes: watch::Receiver<()>,
     pub(crate) log_level: LogLevel,
     /// The ones the extensions run on: the start's, until an extension takes its own live.
     pub(crate) sections: Sections,
@@ -652,7 +650,6 @@ pub(crate) mod tests {
                 drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
                 live: watch::Sender::new(Arc::new(config)),
                 reloads: watch::Sender::new(None),
-                tool_changes: watch::Sender::new(()).subscribe(),
                 log_level: LogLevel::default(),
                 sections: Sections::default(),
                 extensions: Vec::new(),

@@ -89,22 +89,19 @@ pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), Error
 
 /// Like [`run`], from the build step.
 #[cfg(test)]
-async fn serve(app: &mut App, start: Start, seed: Seed, contributions: Contributions) -> Result<(), ErrorKind> {
-    drive(
-        app,
-        State::Starting(Starting::Building(Box::new(start), Box::new(seed), contributions)),
-    )
-    .await
+async fn serve(app: &mut App, start: Start, seed: Seed) -> Result<(), ErrorKind> {
+    let building = Starting::Building(Box::new(start), Box::new(seed), Contributions::default());
+    drive(app, State::Starting(building)).await
 }
 
 /// What the start load read for [`build`] alone; it never reaches the [`Reloader`].
-#[derive(Default)]
 pub(crate) struct Seed {
     pub(crate) feed: Option<Feed>,
-    /// The `sources:` entries the start load left out.
     pub(crate) broken: Vec<Broken>,
     /// An extra model to load, which a broken or later source may need.
     pub(crate) model: Option<PathBuf>,
+    /// Closed once no extension holds an [`Announcer`](crate::Announcer).
+    pub(crate) tool_changes: watch::Receiver<()>,
 }
 
 /// Builds the sources and the transport; `Ok` once the transport listens.
@@ -118,7 +115,12 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let Seed { feed, broken, model } = seed;
+    let Seed {
+        feed,
+        broken,
+        model,
+        tool_changes,
+    } = seed;
     let cataloged = feed.is_some();
     let configured = Arc::clone(&config);
     let load = move || {
@@ -147,7 +149,6 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     let watching = config.hotreload && (!start.watched.is_empty() || start.stored.exists());
     let server = Server::new(info, Observers::new(metrics.clone(), &contributions), Vec::new());
     let mut server = contributions.guards(server);
-    let tool_changes = start.tool_changes.clone();
     let announcing = contributions.guarded() && tool_changes.has_changed().is_ok();
     if watching || announcing || feed.is_some() {
         server = server.enable_tool_list_changed();
@@ -706,9 +707,20 @@ mod tests {
 
     use super::Seed;
     use crate::ReloadOutcome;
-    use crate::contributions::Contributions;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
     use crate::storage::{BoxFuture, Storage};
+
+    impl Seed {
+        /// A seed with no feed, broken entry, model or announcer.
+        fn for_test() -> Self {
+            Self {
+                feed: None,
+                broken: Vec::new(),
+                model: None,
+                tool_changes: tokio::sync::watch::Sender::new(()).subscribe(),
+            }
+        }
+    }
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
     const fn counted(kind: ErrorKind) -> Outcome {
@@ -774,12 +786,7 @@ mod tests {
     ) -> crate::error::ErrorKind {
         tokio::time::timeout(
             Duration::from_secs(5),
-            super::serve(
-                app,
-                http_start(sources, storage),
-                Seed::default(),
-                Contributions::default(),
-            ),
+            super::serve(app, http_start(sources, storage), Seed::for_test()),
         )
         .await
         .expect("fails before serving")
@@ -830,13 +837,10 @@ mod tests {
 
         let mut app = crate::App::new("dbmcp", "0.0.0");
         let start = http_start(vec![sqlite("default")], Some(Box::new(Panicking)));
-        let ended = tokio::time::timeout(
-            Duration::from_secs(10),
-            super::serve(&mut app, start, Seed::default(), Contributions::default()),
-        )
-        .await
-        .expect("serving ends once a step panicked")
-        .expect_err("serving fails");
+        let ended = tokio::time::timeout(Duration::from_secs(10), super::serve(&mut app, start, Seed::for_test()))
+            .await
+            .expect("serving ends once a step panicked")
+            .expect_err("serving fails");
 
         assert!(matches!(ended, ErrorKind::Panicked), "{ended:?}");
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
@@ -847,8 +851,7 @@ mod tests {
         let mut app = crate::App::new("dbmcp", "0.0.0");
         let mut status = app.status.subscribe();
         let start = http_start(vec![sqlite("default")], None);
-        let serving =
-            tokio::spawn(async move { super::serve(&mut app, start, Seed::default(), Contributions::default()).await });
+        let serving = tokio::spawn(async move { super::serve(&mut app, start, Seed::for_test()).await });
 
         let served = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|now| now.phase().serves())).await;
         serving.abort();
@@ -1139,11 +1142,11 @@ mod tests {
         let start = http_start(Vec::new(), Some(Box::new(storage)));
         let seed = Seed {
             feed: Some(feed(Fake::default(), crate::Setup::Start)),
-            ..Seed::default()
+            ..Seed::for_test()
         };
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        let ended = super::serve(&mut app, start, seed, Contributions::default()).await;
+        let ended = super::serve(&mut app, start, seed).await;
 
         assert!(matches!(ended, Err(crate::error::ErrorKind::Catalog(_))), "{ended:?}");
         assert!(settled.lock().expect("settled lock").is_empty());
@@ -1171,15 +1174,8 @@ mod tests {
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
         let start = http_start(vec![sqlite("default")], Some(Box::new(storage)));
-        let serving = tokio::spawn(async move {
-            super::serve(
-                &mut crate::App::new("dbmcp", "0.0.0"),
-                start,
-                Seed::default(),
-                Contributions::default(),
-            )
-            .await
-        });
+        let mut app = crate::App::new("dbmcp", "0.0.0");
+        let serving = tokio::spawn(async move { super::serve(&mut app, start, Seed::for_test()).await });
 
         for _ in 0..50 {
             if !settled.lock().expect("settled lock").is_empty() {
