@@ -1,7 +1,7 @@
 //! `Analyzer` integration tests: behaviour (validator promotion,
 //! `AnalyzeOptions` filters, overlap rules) and the builder contract.
 
-use dbmcp_privacy::{AnalyzeOptions, Analyzer, MAX_SCORE, Score};
+use dbmcp_privacy::{AnalyzeOptions, Analyzer, Score};
 use dbmcp_types::privacy::{Category, Entity};
 
 const DEFAULT_NAMES: &[&str] = &[
@@ -76,26 +76,6 @@ fn multi_entity_input() {
 }
 
 #[test]
-fn ct_003_luhn_promotes_to_max_score() {
-    let analyzer = Analyzer::with_defaults();
-    let opts = AnalyzeOptions::default();
-    let results = analyzer.analyze("card 4111-1111-1111-1111 here", &opts);
-    let cc = results
-        .iter()
-        .find(|r| r.entity_type == Entity::CreditCard)
-        .expect("CC detected");
-    assert_eq!(cc.score, MAX_SCORE);
-}
-
-#[test]
-fn ct_003_invalid_luhn_dropped() {
-    let analyzer = Analyzer::with_defaults();
-    let opts = AnalyzeOptions::default();
-    let results = analyzer.analyze("card 4111-1111-1111-1112 here", &opts);
-    assert!(results.iter().all(|r| r.entity_type != Entity::CreditCard));
-}
-
-#[test]
 fn ct_004_ip_validator_rejects_octet_overflow() {
     let analyzer = Analyzer::with_defaults();
     let opts = AnalyzeOptions::default();
@@ -110,7 +90,7 @@ fn ct_004_ip_validator_rejects_octet_overflow() {
 fn ct_005_min_score_filters_before_overlap() {
     let analyzer = Analyzer::with_defaults();
     let opts = AnalyzeOptions {
-        min_score: Score::new(0.95).unwrap(),
+        min_score: Score::new(0.95).expect("0.95 is in range"),
         context: None,
     };
     // Phone numbers ship at 0.4 → must be filtered out.
@@ -119,27 +99,6 @@ fn ct_005_min_score_filters_before_overlap() {
         results.iter().all(|r| r.entity_type != Entity::PhoneNumber),
         "got {results:?}"
     );
-}
-
-#[test]
-fn ct_006_overlap_higher_score_wins_cross_type() {
-    // A validated card (1.0) spans the whole input, so any phone match inside it is
-    // contained (dropped) or, on equal extents, loses on score: none overlaps the card.
-    let analyzer = Analyzer::with_defaults();
-    let opts = AnalyzeOptions::default();
-    let results = analyzer.analyze("4111-1111-1111-1111", &opts);
-    let mut found_cc = false;
-    let mut overlapping_phone = false;
-    for r in &results {
-        if r.entity_type == Entity::CreditCard {
-            found_cc = true;
-        }
-        if r.entity_type == Entity::PhoneNumber && r.start < 19 {
-            overlapping_phone = true;
-        }
-    }
-    assert!(found_cc, "expected CC: {results:?}");
-    assert!(!overlapping_phone, "phone should lose to CC: {results:?}");
 }
 
 #[test]

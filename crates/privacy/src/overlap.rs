@@ -232,7 +232,7 @@ mod tests {
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";
 
     fn rr(et: Entity, start: usize, end: usize, score: f32, detector: Detector) -> RecognizerResult {
-        let s = Score::new(score).unwrap();
+        let s = Score::new(score).expect("score in range");
         RecognizerResult {
             entity_type: et,
             start,

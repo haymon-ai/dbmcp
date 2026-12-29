@@ -92,7 +92,7 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn accepts_valid_regex() {
-        let p = Pattern::new("digits", r"\b\d+\b", s(0.5)).unwrap();
+        let p = Pattern::new("digits", r"\b\d+\b", s(0.5)).expect("regex compiles");
         assert_eq!(p.score().as_f32(), 0.5);
     }
 
