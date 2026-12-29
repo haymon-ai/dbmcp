@@ -97,65 +97,24 @@ fn text(result: &CallToolResult) -> &str {
     &result.content[0].as_text().expect("text content").text
 }
 
-#[tokio::test]
-async fn test_server_info_read_write() {
-    common::run_with_client(server(false), |peer| async move {
-        let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_read_write", info, {
-            ".serverInfo.version" => "[version]"
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_server_info_readonly() {
-    common::run_with_client(server(true), |peer| async move {
-        let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_readonly", info, {
-            ".serverInfo.version" => "[version]"
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_list_tools_read_write() {
-    common::run_with_client(server(false), |peer| async move {
-        let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_read_write", tools);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_list_tools_readonly() {
-    common::run_with_client(server(true), |peer| async move {
-        let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_readonly", tools);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_server_info_two_sources() {
-    common::run_with_client(two_sources(), |peer| async move {
-        let info = peer.peer_info().expect("missing peer_info");
-        insta::assert_json_snapshot!("server_info_two_sources", info, {
-            ".serverInfo.version" => "[version]"
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn test_list_tools_two_sources() {
-    common::run_with_client(two_sources(), |peer| async move {
-        let tools = peer.list_all_tools().await.expect("list_all_tools failed");
-        insta::assert_json_snapshot!("list_tools_two_sources", tools);
-    })
-    .await;
-}
+common::snapshot_tests!(
+    read_write,
+    test_server_info_read_write,
+    test_list_tools_read_write,
+    server(false)
+);
+common::snapshot_tests!(
+    readonly,
+    test_server_info_readonly,
+    test_list_tools_readonly,
+    server(true)
+);
+common::snapshot_tests!(
+    two_sources,
+    test_server_info_two_sources,
+    test_list_tools_two_sources,
+    two_sources()
+);
 
 #[tokio::test]
 async fn test_list_tools_cache_hints_are_private() {
