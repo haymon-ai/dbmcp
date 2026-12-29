@@ -70,18 +70,19 @@ pub(crate) struct Remounted {
 }
 
 impl Remounted {
-    fn between(before: Vec<(String, [u8; 32])>, after: &[(String, [u8; 32])]) -> Self {
+    fn between(before: &[(String, [u8; 32])], after: &[(String, [u8; 32])]) -> Self {
         let mut remounted = Self::default();
+        let mut left: HashMap<&str, &[u8; 32]> = before.iter().map(|(key, old)| (&**key, old)).collect();
         for (key, fingerprint) in after {
-            let keys = match before.iter().find(|(old, _)| old == key) {
+            let keys = match left.remove(&**key) {
                 None => &mut remounted.added,
-                Some((_, old)) if old == fingerprint => &mut remounted.kept,
+                Some(old) if old == fingerprint => &mut remounted.kept,
                 Some(_) => &mut remounted.changed,
             };
             keys.push(key.clone());
         }
-        let removed = before.into_iter().map(|(key, _)| key);
-        remounted.removed = removed.filter(|key| after.iter().all(|(new, _)| new != key)).collect();
+        let removed = before.iter().map(|(key, _)| key);
+        remounted.removed = removed.filter(|key| left.contains_key(&***key)).cloned().collect();
         remounted
     }
 }
@@ -162,7 +163,7 @@ impl Sources {
         let before = self.fingerprints();
         let fresh = self.update(changed, gone);
         self.follow_up(fresh);
-        Remounted::between(before, &self.fingerprints())
+        Remounted::between(&before, &self.fingerprints())
     }
 
     /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`; returns what to set up.
@@ -816,6 +817,29 @@ pub(crate) mod tests {
         assert_ne!(connection(&running), edited(|db| db.ssl_verify_identity = false));
         assert_eq!(connection(&running), edited(|db| db.max_pool_size = 2));
         assert_eq!(connection(&running), edited(|db| db.connection_timeout = Some(1)));
+    }
+
+    #[test]
+    fn a_remount_tells_each_outcome_in_listed_order() {
+        let list = |entries: &[(&str, u8)]| -> Vec<(String, [u8; 32])> {
+            entries
+                .iter()
+                .map(|&(key, print)| (key.to_owned(), [print; 32]))
+                .collect()
+        };
+        let before = list(&[("e", 1), ("d", 1), ("c", 1), ("b", 1), ("a", 1)]);
+        let after = list(&[("z", 1), ("b", 1), ("d", 2), ("y", 1), ("a", 1)]);
+
+        let keys = |keys: [&str; 2]| keys.map(str::to_owned).to_vec();
+        assert_eq!(
+            Remounted::between(&before, &after),
+            Remounted {
+                added: keys(["z", "y"]),
+                changed: vec!["d".to_owned()],
+                kept: keys(["b", "a"]),
+                removed: keys(["e", "c"]),
+            }
+        );
     }
 
     #[test]
