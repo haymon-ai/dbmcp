@@ -254,7 +254,7 @@ fn misplaced(files: &ConfigFiles) -> Vec<InputError> {
         .collect()
 }
 
-/// Checks one `sources:` entry, which inherits only `model`, and returns it with its id.
+/// Checks one `sources:` entry, which inherits only `model`.
 ///
 /// Errors are `path: reason`, the path inside the entry.
 pub(crate) fn entry(

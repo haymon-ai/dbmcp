@@ -1,6 +1,5 @@
 //! [`Source`], one source to serve, and [`SourceId`], the one rule for its id.
 
-use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -82,7 +81,6 @@ impl SourceId {
     }
 }
 
-/// [`Source::DEFAULT_ID`], the id of a config without `sources:`.
 impl Default for SourceId {
     fn default() -> Self {
         Self(Arc::from(Source::DEFAULT_ID))
@@ -97,18 +95,6 @@ impl Deref for SourceId {
     }
 }
 
-impl AsRef<str> for SourceId {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for SourceId {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
 impl fmt::Display for SourceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -118,12 +104,6 @@ impl fmt::Display for SourceId {
 impl fmt::Debug for SourceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&*self.0, f)
-    }
-}
-
-impl PartialEq<str> for SourceId {
-    fn eq(&self, other: &str) -> bool {
-        *self.0 == *other
     }
 }
 

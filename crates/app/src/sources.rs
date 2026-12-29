@@ -95,7 +95,7 @@ struct Fresh {
 }
 
 enum Fate<'a> {
-    Serves(SourceId, &'a Source),
+    Serves(&'a Source),
     /// Its tools are not listed; a call is refused.
     Broken(SourceId, String),
     /// Its id cannot be mounted.
@@ -306,7 +306,7 @@ impl Sources {
         for ((listed, fingerprint), fate) in self.listed.iter().zip(self.fates()) {
             let Listed { key, labels, .. } = listed;
             let (id, serving) = match fate {
-                Fate::Serves(id, source) => (id, Some(source)),
+                Fate::Serves(source) => (source.id.clone(), Some(source)),
                 Fate::Broken(id, reason) => {
                     broken.insert(key.clone(), reason);
                     (id, None)
@@ -332,7 +332,7 @@ impl Sources {
                 .and_then(|old| old.tunnel.clone())
                 .filter(|(running, _)| Some(*running) == settings);
             let connection = serving.map(connection);
-            let connected = old.is_some_and(|old| old.connection == connection && old.id == *id);
+            let connected = old.is_some_and(|old| old.connection == connection && old.id == id);
             let port = serving.and_then(port);
             let binds = running.is_none() && port.is_some();
             let next = Mounted {
@@ -424,23 +424,22 @@ impl Sources {
             |at, port| held(at).is_some_and(|old| old.port == Some(port)),
         );
         all.map(|at| {
-            let Some(id) = id(at) else {
+            let Some(id) = &parsed[at] else {
                 return Fate::Left(SourceIdError.to_string());
             };
-            if ids[id] != at {
+            if ids[id.as_str()] != at {
                 return Fate::Left("id: also used by another source".to_owned());
             }
-            let id = parsed[at].clone().expect("checked above");
             let source = match &self.listed[at].0.source {
                 Ok(source) => source,
-                Err(reason) => return Fate::Broken(id, reason.clone()),
+                Err(reason) => return Fate::Broken(id.clone(), reason.clone()),
             };
             match port(at).map(|port| ports[&port]) {
                 Some(holder) if holder != at => Fate::Broken(
-                    id,
+                    id.clone(),
                     format!("ssh.local_port: also used by source `{}`", self.listed[holder].0.id),
                 ),
-                _ => Fate::Serves(id, source),
+                _ => Fate::Serves(source),
             }
         })
         .collect()

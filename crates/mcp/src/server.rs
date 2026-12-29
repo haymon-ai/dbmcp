@@ -998,12 +998,13 @@ mod tests {
 
     use super::*;
 
-    fn source_id(id: &str) -> SourceId {
-        SourceId::parse(id).expect("valid id")
-    }
     use crate::guard::Verdict;
     use crate::pipe::PANICKED;
     use crate::tool::{ToolDefinition, ToolExecution};
+
+    fn source_id(id: &str) -> SourceId {
+        SourceId::parse(id).expect("valid id")
+    }
 
     const INSTRUCTIONS: &str = "Call `echo` first.";
 
