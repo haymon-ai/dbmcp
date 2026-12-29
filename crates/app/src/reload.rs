@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{Broken, Loaded, Sections};
+use dbmcp_config::{Loaded, Sections};
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
 use dbmcp_telemetry::ReloadError;
@@ -24,7 +24,6 @@ use tracing::{info, warn};
 use crate::check::{CheckError, Drafts};
 use crate::extension::{Plugged, Reconfigure};
 use crate::fleet::Fleet;
-use crate::follower::Feed;
 use crate::outcome::ReloadOutcome;
 use crate::phase::Conditions;
 use crate::sources::{Remounted, digest};
@@ -53,10 +52,6 @@ pub(crate) struct Start {
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
     pub(crate) watched: Watched,
     pub(crate) stored: Stored,
-    pub(crate) feed: Option<Feed>,
-    pub(crate) broken: Vec<Broken>,
-    /// An extra model to load, which a broken or later source may need.
-    pub(crate) model: Option<PathBuf>,
 }
 
 pub(crate) struct Reloader {
@@ -651,7 +646,7 @@ pub(crate) mod tests {
     };
 
     impl Start {
-        /// A start serving `config`, with no extension, watched file, storage or feed.
+        /// A start serving `config`, with no extension, watched file or storage.
         pub(crate) fn for_test(config: Config) -> Self {
             Self {
                 drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
@@ -663,9 +658,6 @@ pub(crate) mod tests {
                 extensions: Vec::new(),
                 watched: Watched::new(&[]),
                 stored: Stored::new(None, Vec::new()),
-                feed: None,
-                broken: Vec::new(),
-                model: None,
             }
         }
     }

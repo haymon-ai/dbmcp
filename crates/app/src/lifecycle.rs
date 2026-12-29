@@ -15,11 +15,12 @@
 
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, resume_unwind};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::LoadOptions;
+use dbmcp_config::{Broken, LoadOptions};
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
@@ -37,7 +38,7 @@ use crate::app::Initialise;
 use crate::contributions::Contributions;
 use crate::error::{Cause, ErrorKind, SourceError};
 use crate::fleet::Fleet;
-use crate::follower::Followed;
+use crate::follower::{Feed, Followed};
 use crate::metrics::Metrics;
 use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
@@ -88,14 +89,28 @@ pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), Error
 
 /// Like [`run`], from the build step.
 #[cfg(test)]
-async fn serve(app: &mut App, start: Start, contributions: Contributions) -> Result<(), ErrorKind> {
-    drive(app, State::Starting(Starting::Building(Box::new(start), contributions))).await
+async fn serve(app: &mut App, start: Start, seed: Seed, contributions: Contributions) -> Result<(), ErrorKind> {
+    drive(
+        app,
+        State::Starting(Starting::Building(Box::new(start), Box::new(seed), contributions)),
+    )
+    .await
+}
+
+/// What the start load read for [`build`] alone; it never reaches the [`Reloader`].
+#[derive(Default)]
+pub(crate) struct Seed {
+    pub(crate) feed: Option<Feed>,
+    /// The `sources:` entries the start load left out.
+    pub(crate) broken: Vec<Broken>,
+    /// An extra model to load, which a broken or later source may need.
+    pub(crate) model: Option<PathBuf>,
 }
 
 /// Builds the sources and the transport; `Ok` once the transport listens.
 ///
 /// Pools open on the first tool call, so the server starts with the database down.
-async fn build(app: &App, mut start: Start, contributions: Contributions) -> Result<Serving, Box<Failed>> {
+async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions) -> Result<Serving, Box<Failed>> {
     let config = start.live.borrow().clone();
     let telemetry = dbmcp_telemetry::start(&config);
     // Bypass the subscriber so no log level hides the notice.
@@ -103,8 +118,7 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
         let _ = writeln!(std::io::stderr().lock(), "{notice}");
     }
 
-    let feed = start.feed.take();
-    let model = start.model.take();
+    let Seed { feed, broken, model } = seed;
     let cataloged = feed.is_some();
     let configured = Arc::clone(&config);
     let load = move || {
@@ -138,7 +152,6 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     if watching || announcing || feed.is_some() {
         server = server.enable_tool_list_changed();
     }
-    let broken = std::mem::take(&mut start.broken);
     let built = Fleet::start(
         feed,
         &config.sources,
@@ -285,7 +298,7 @@ enum State {
 enum Starting {
     Loading(Box<LoadOptions>),
     Initialising(Box<Initialise>),
-    Building(Box<Start>, Contributions),
+    Building(Box<Start>, Box<Seed>, Contributions),
 }
 
 enum End {
@@ -369,7 +382,7 @@ impl Starting {
         match self {
             Self::Loading(options) => Stage::loading(&options.environment),
             Self::Initialising(init) => Stage::Loaded(init.transport()),
-            Self::Building(start, _) => Stage::Building(start.live.borrow().clone()),
+            Self::Building(start, ..) => Stage::Building(start.live.borrow().clone()),
         }
     }
 
@@ -377,10 +390,10 @@ impl Starting {
         Ok(match self {
             Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options).await?))),
             Self::Initialising(init) => {
-                let (start, contributions) = app.initialise(*init).await?;
-                State::Starting(Self::Building(Box::new(start), contributions))
+                let (start, seed, contributions) = app.initialise(*init).await?;
+                State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
             }
-            Self::Building(start, contributions) => match build(app, *start, contributions).await {
+            Self::Building(start, seed, contributions) => match build(app, *start, *seed, contributions).await {
                 Ok(serving) => State::Live(Box::new(Live::up(serving))),
                 Err(failed) => State::Ended(End::Failed(failed)),
             },
@@ -691,6 +704,7 @@ mod tests {
     use dbmcp_mcp::Outcome;
     use dbmcp_sql::ErrorKind;
 
+    use super::Seed;
     use crate::ReloadOutcome;
     use crate::contributions::Contributions;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
@@ -760,7 +774,12 @@ mod tests {
     ) -> crate::error::ErrorKind {
         tokio::time::timeout(
             Duration::from_secs(5),
-            super::serve(app, http_start(sources, storage), Contributions::default()),
+            super::serve(
+                app,
+                http_start(sources, storage),
+                Seed::default(),
+                Contributions::default(),
+            ),
         )
         .await
         .expect("fails before serving")
@@ -813,7 +832,7 @@ mod tests {
         let start = http_start(vec![sqlite("default")], Some(Box::new(Panicking)));
         let ended = tokio::time::timeout(
             Duration::from_secs(10),
-            super::serve(&mut app, start, Contributions::default()),
+            super::serve(&mut app, start, Seed::default(), Contributions::default()),
         )
         .await
         .expect("serving ends once a step panicked")
@@ -828,7 +847,8 @@ mod tests {
         let mut app = crate::App::new("dbmcp", "0.0.0");
         let mut status = app.status.subscribe();
         let start = http_start(vec![sqlite("default")], None);
-        let serving = tokio::spawn(async move { super::serve(&mut app, start, Contributions::default()).await });
+        let serving =
+            tokio::spawn(async move { super::serve(&mut app, start, Seed::default(), Contributions::default()).await });
 
         let served = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|now| now.phase().serves())).await;
         serving.abort();
@@ -1116,11 +1136,14 @@ mod tests {
 
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
-        let mut start = http_start(Vec::new(), Some(Box::new(storage)));
-        start.feed = Some(feed(Fake::default(), crate::Setup::Start));
+        let start = http_start(Vec::new(), Some(Box::new(storage)));
+        let seed = Seed {
+            feed: Some(feed(Fake::default(), crate::Setup::Start)),
+            ..Seed::default()
+        };
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        let ended = super::serve(&mut app, start, Contributions::default()).await;
+        let ended = super::serve(&mut app, start, seed, Contributions::default()).await;
 
         assert!(matches!(ended, Err(crate::error::ErrorKind::Catalog(_))), "{ended:?}");
         assert!(settled.lock().expect("settled lock").is_empty());
@@ -1149,7 +1172,13 @@ mod tests {
         let settled = Arc::clone(&storage.0);
         let start = http_start(vec![sqlite("default")], Some(Box::new(storage)));
         let serving = tokio::spawn(async move {
-            super::serve(&mut crate::App::new("dbmcp", "0.0.0"), start, Contributions::default()).await
+            super::serve(
+                &mut crate::App::new("dbmcp", "0.0.0"),
+                start,
+                Seed::default(),
+                Contributions::default(),
+            )
+            .await
         });
 
         for _ in 0..50 {
@@ -2077,8 +2106,8 @@ mod tests {
             let mut options = LoadOptions::default();
             options.documents = vec![Document::new("dbmcp.yaml", yaml)];
             let init = app.load(options).await.expect("the config loads");
-            let (start, contributions) = app.initialise(init).await.expect("the extensions initialise");
-            let Ok(serving) = build(&app, start, contributions).await else {
+            let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
+            let Ok(serving) = build(&app, start, seed, contributions).await else {
                 panic!("the build fails");
             };
             serving
