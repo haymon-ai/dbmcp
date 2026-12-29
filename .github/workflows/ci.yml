@@ -133,7 +133,7 @@ jobs:
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       # Every database-free target that builds here.
-      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test extension --test ner --test sources
+      - run: cargo nextest run --workspace --lib --bins --test it --test extension --test sources
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
@@ -155,7 +155,7 @@ jobs:
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       # Every database-free target that builds here.
-      - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test extension --test ner --test sources
+      - run: cargo nextest run --workspace --lib --bins --test it --test extension --test sources
 
   helm:
     name: Helm chart
