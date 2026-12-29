@@ -31,7 +31,6 @@ COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
 COMPOSE_PROJECT_NAME="${TESTS_PROJECT:-dbmcp-tests-$(printf '%s' "$SCRIPT_DIR" | sha256sum | cut -c1-8)}"
 export COMPOSE_PROJECT_NAME
 TIMEOUT="${TIMEOUT:-30}"
-TEST_TYPE="${TEST_TYPE:-all}"
 JOBS="${TESTS_JOBS:-3}"
 
 # Matrix: service_name:db_type:container_port:newest
@@ -45,12 +44,11 @@ JOBS="${TESTS_JOBS:-3}"
 #
 # Test binary names are derived by convention:
 #   functional → functional_$type (e.g. "functional_mysql", "functional_sqlite")
-#   approval   → approval_$type   (e.g. "approval_mysql", "approval_sqlite")
-#   ssh        → functional_ssh for mysql/postgres, run through the sshd service
+#   ssh        → functional_ssh through the sshd service, once per mysql/postgres backend
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
 #                (ssh and policy also run dbmcp-app's ignored late-opening test)
-#   telemetry  → functional_telemetry against the HTTPS collector (functional only)
+#   telemetry  → functional_telemetry against the HTTPS collector
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
     "mariadb_11_4:mysql:3306:"
@@ -107,7 +105,6 @@ Run functional tests against database containers.
 Options:
   --all-versions       Run every Supported version, not just the newest
   --filter <pattern>   Run only services matching pattern (substring match)
-  --type <type>        Test type: functional, approval, or all (default: all)
   --jobs <n>           Matrix entries run at once (default: 3)
   --help               Show this help message
 
@@ -119,8 +116,6 @@ Examples:
   ./tests/run.sh --all-versions --filter mariadb_10_11   # One specific service
   ./tests/run.sh --filter sqlite                         # SQLite only
   ./tests/run.sh --filter telemetry                      # HTTPS telemetry collector only
-  ./tests/run.sh --type functional                       # Functional tests only
-  ./tests/run.sh --type approval                         # Approval/snapshot tests only
   ./tests/run.sh --jobs 1                                # One entry at a time
 
 Environment:
@@ -245,12 +240,7 @@ run_telemetry() {
     start_time=$(date +%s)
 
     echo ""
-    echo "=== Testing ${service} (${TEST_TYPE}) ==="
-    if [ "$TEST_TYPE" = "approval" ]; then
-        echo "  No approval tests; skipped."
-        RESULTS+=("${service}|SKIP|0|0")
-        return
-    fi
+    echo "=== Testing ${service} ==="
     if ! command -v openssl &>/dev/null || ! command -v curl &>/dev/null; then
         echo "  openssl and curl are required"
         skip_telemetry "$service" "$start_time"; return
@@ -284,7 +274,7 @@ run_telemetry() {
         env -u ALL_PROXY -u all_proxy -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
         TELEMETRY_ENDPOINT="$TELEMETRY_ENDPOINT" TELEMETRY_CA="$TELEMETRY_TLS/ca.pem" \
         TELEMETRY_COLLECTOR="$(docker compose -f "$COMPOSE_FILE" ps -q "$service")" \
-        cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::functional_telemetry)" 2>&1
+        cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional_telemetry)" 2>&1
     ) || test_exit=$?
     echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
     local test_count
@@ -306,18 +296,17 @@ run_telemetry() {
     fi
 }
 
-# Returns space-separated list of test binaries for a given db_type
+# Services that run the SSH suite: the tunnel does not depend on the database version.
+SSH_SERVICES=""
+
+# Returns space-separated list of test binaries for `service` of `db_type`
 test_bins_for() {
-    local db_type="$1"
-    local bins=""
-    if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "functional" ]; then
-        bins="functional_${db_type}"
-        if [ "$db_type" != "sqlite" ]; then
-            bins="$bins functional_ssh policy_${db_type}"
-        fi
-    fi
-    if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "approval" ]; then
-        bins="${bins:+$bins }approval_${db_type}"
+    local service="$1"
+    local db_type="$2"
+    local bins="functional_${db_type}"
+    if [ "$db_type" != "sqlite" ]; then
+        bins="$bins policy_${db_type}"
+        [[ " $SSH_SERVICES " == *" $service "* ]] && bins="$bins functional_ssh"
     fi
     echo "$bins"
 }
@@ -333,10 +322,10 @@ run_entry() {
     local backend="${service%%_*}"
 
     local test_bins
-    test_bins=$(test_bins_for "$db_type")
+    test_bins=$(test_bins_for "$service" "$db_type")
 
     echo ""
-    echo "=== Testing ${service} (${TEST_TYPE}) ==="
+    echo "=== Testing ${service} ==="
     local start_time
     start_time=$(date +%s)
 
@@ -360,7 +349,7 @@ run_entry() {
         for bin in $test_bins; do
             test_output=$(
                 DB_PATH="$db_path" \
-                cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
+                cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
             local count
@@ -392,13 +381,10 @@ run_entry() {
 
         echo "  Running cargo nextest..."
         for bin in $test_bins; do
-            # Parallel entries take turns on suites with shared state: one sshd,
-            # which the SSH suite restarts, and each approval binary's snapshots.
-            local serial=()
-            if [ -n "$ENTRY_DIR" ] && [[ "$bin" == functional_ssh || "$bin" == approval_* ]]; then
-                serial=(flock "$ENTRY_DIR/$bin.lock")
-            fi
             if [ "$bin" = "functional_ssh" ]; then
+                # Parallel entries take turns on the one sshd, which the SSH suite restarts.
+                local serial=()
+                [ -n "$ENTRY_DIR" ] && serial=(flock "$ENTRY_DIR/$bin.lock")
                 if ! ensure_sshd; then
                     test_exit=1
                     continue
@@ -420,20 +406,19 @@ run_entry() {
                     SSHD_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q sshd)" \
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --no-fail-fast --ignore-default-filter --run-ignored all \
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast --run-ignored all \
                         -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
                 ) || test_exit=$?
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --no-fail-fast --ignore-default-filter -E "binary_id(dbmcp::$bin)" 2>&1
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?
             fi
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
@@ -504,14 +489,7 @@ run_parallel() {
 
     # Creates the project network and sshd before the entries race for them.
     docker compose -f "$COMPOSE_FILE" up --no-start sshd >/dev/null 2>&1 || true
-    local entry db_type
-    for entry in "${SELECTED[@]}"; do
-        IFS=':' read -r _ db_type _ _ <<< "$entry"
-        if [[ " $(test_bins_for "$db_type") " == *" functional_ssh "* ]]; then
-            ensure_sshd || true
-            break
-        fi
-    done
+    [ -n "$SSH_SERVICES" ] && { ensure_sshd || true; }
 
     set -m
     local i=0
@@ -586,17 +564,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --all-versions) ALL_VERSIONS=true; shift ;;
         --filter) FILTER="$2"; shift 2 ;;
-        --type) TEST_TYPE="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
     esac
 done
-
-case "$TEST_TYPE" in
-    functional|approval|all) ;;
-    *) echo "ERROR: --type must be one of: functional, approval, all"; exit 1 ;;
-esac
 
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: --jobs must be a positive integer"; exit 1
@@ -613,10 +585,10 @@ check_nextest
 
 VERSIONS="newest"
 [ "$ALL_VERSIONS" = true ] && VERSIONS="all"
-echo "Database Functional Test Suite (type: ${TEST_TYPE}, versions: ${VERSIONS}, jobs: ${JOBS})"
+echo "Database Functional Test Suite (versions: ${VERSIONS}, jobs: ${JOBS})"
 echo "=============================================="
 echo "Building project..."
-cargo nextest run --workspace --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
+cargo nextest run --workspace --features dbmcp/database-tests --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
 
 SELECTED=()
 for entry in "${MATRIX[@]}"; do
@@ -624,6 +596,14 @@ for entry in "${MATRIX[@]}"; do
     [ "$ALL_VERSIONS" = false ] && [ "$newest" != "newest" ] && continue
     [ -n "$FILTER" ] && [[ "$service" != *"$FILTER"* ]] && continue
     SELECTED+=("$entry")
+done
+
+# The last selected entry of each backend is its newest: MATRIX lists oldest first.
+for ((i = ${#SELECTED[@]} - 1; i >= 0; i--)); do
+    IFS=':' read -r service db_type _ _ <<< "${SELECTED[$i]}"
+    [[ "$db_type" == mysql || "$db_type" == postgres ]] || continue
+    [[ " $SSH_SERVICES" == *" ${service%%_*}_"* ]] && continue
+    SSH_SERVICES="${SSH_SERVICES:+$SSH_SERVICES }$service"
 done
 
 # Pull every selected image at once; compose pulls in parallel.

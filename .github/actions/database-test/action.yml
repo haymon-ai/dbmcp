@@ -32,12 +32,9 @@ runs:
           echo "DBMCP_DB_HOST=127.0.0.1"
           echo "DBMCP_DB_PORT=$port"
         } >> "$GITHUB_ENV"
-    - name: Approval tests
-      shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::approval_$DB_FAMILY)"
     - name: Functional tests
       shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional_$DB_FAMILY)"
+      run: cargo-nextest nextest run $NEXTEST_REUSE -E "binary_id(dbmcp::functional_$DB_FAMILY)"
     - name: Policy and late opening tests
       shell: bash
       run: cargo-nextest nextest run $NEXTEST_REUSE -E "(package(dbmcp-$DB_FAMILY) | package(dbmcp-app)) & kind(lib)" --run-ignored only
@@ -61,5 +58,5 @@ runs:
         fi
         # sshd reaches the database by its service name.
         DBMCP_DB_BACKEND="$DB_FAMILY" DBMCP_DB_HOST="$BACKEND" DBMCP_DB_PORT="$DBMCP_DB_PORT" \
-          cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter --run-ignored all \
+          cargo-nextest nextest run $NEXTEST_REUSE --run-ignored all \
           -E 'binary_id(dbmcp::functional_ssh) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))'

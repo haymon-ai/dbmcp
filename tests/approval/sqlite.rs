@@ -43,18 +43,18 @@ fn server(readonly: bool) -> Server {
 fn server_with_privacy(readonly: bool, privacy: Option<&privacy::Config>) -> Server {
     let config = database::Config {
         backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        name: Some(":memory:".into()),
         readonly,
         ..database::Config::default()
     };
     common::new_server(new_source(&config, built_privacy(privacy)))
 }
 
-/// Serves two sources from `DB_PATH`: `sales` read-only without masking, `hr` read-write masking values.
+/// Serves two in-memory sources: `sales` read-only without masking, `hr` read-write masking values.
 fn two_sources() -> Server {
     let config = |readonly| database::Config {
         backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        name: Some(":memory:".into()),
         readonly,
         ..database::Config::default()
     };

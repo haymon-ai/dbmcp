@@ -24,30 +24,25 @@ fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
 }
 
 fn server(readonly: bool, pinned: bool) -> Server {
-    common::new_server(new_source(&job(readonly, pinned), Privacy::default()))
+    common::new_server(new_source(&config(readonly, pinned), Privacy::default()))
 }
 
-/// The job's database config from `DBMCP_DB_HOST` and `DBMCP_DB_PORT`.
-fn job(readonly: bool, pinned: bool) -> database::Config {
+/// The pool is lazy, so no database is needed.
+fn config(readonly: bool, pinned: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Mysql,
-        host: std::env::var("DBMCP_DB_HOST").expect("DBMCP_DB_HOST must be set"),
-        port: std::env::var("DBMCP_DB_PORT")
-            .expect("DBMCP_DB_PORT must be set")
-            .parse()
-            .expect("DBMCP_DB_PORT must be a valid port number"),
         name: pinned.then(|| "app".into()),
         readonly,
         ..database::Config::default()
     }
 }
 
-/// Serves the job database unpinned as `app` beside an in-memory SQLite `local`.
+/// Serves an unpinned `app` beside an in-memory SQLite `local`.
 fn mixed() -> Server {
     common::serve_mounts(vec![
         Mount::new(
             SourceId::parse("app").expect("valid id"),
-            new_source(&job(true, false), Privacy::default()),
+            new_source(&config(true, false), Privacy::default()),
         ),
         common::sqlite_local(),
     ])

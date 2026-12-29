@@ -247,19 +247,6 @@ async fn unknown_flag_on_a_pipe_answers_and_keeps_exit_2() {
 }
 
 #[tokio::test]
-async fn positional_argument_is_never_echoed_to_the_client() {
-    const MARKER: &str = "MARKER-positional-token";
-    let home = temp_home();
-    let mut command = dbmcp(home.path());
-    command.arg(MARKER);
-    let output = run(command, HANDSHAKE).await;
-    assert_eq!(output.status.code(), Some(2));
-    assert!(!String::from_utf8_lossy(&output.stdout).contains(MARKER));
-    assert!(!replies(&output).is_empty());
-    assert!(stderr(&output).contains(MARKER), "stderr keeps the full text");
-}
-
-#[tokio::test]
 async fn http_transport_in_the_process_env_skips_the_answer() {
     let home = temp_home();
     let mut command = broken_port(home.path());
@@ -464,10 +451,11 @@ async fn open_stdin_waits_the_grace_after_initialize_then_exits() {
 #[tokio::test]
 async fn argument_values_are_never_echoed_to_the_client() {
     const MARKER: &str = "MARKER-argument-value";
-    for args in [
-        vec![format!("--help={MARKER}")],
-        vec![format!("-- {MARKER}")],
-        vec!["--config-file".to_owned()],
+    for (args, on_stderr) in [
+        (vec![format!("--help={MARKER}")], false),
+        (vec![format!("-- {MARKER}")], false),
+        (vec!["--config-file".to_owned()], false),
+        (vec![MARKER.to_owned()], true),
     ] {
         let home = temp_home();
         let mut command = dbmcp(home.path());
@@ -478,6 +466,9 @@ async fn argument_values_are_never_echoed_to_the_client() {
         assert!(!stdout.contains(MARKER), "{args:?}: {stdout}");
         assert!(!stdout.contains("For more information"), "{args:?}: {stdout}");
         assert!(!replies(&output).is_empty(), "{args:?}");
+        if on_stderr {
+            assert!(stderr(&output).contains(MARKER), "{args:?}: stderr keeps the full text");
+        }
     }
 }
 
