@@ -18,7 +18,7 @@ use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::Privacy;
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
-    Detail, ExplainRequest, ExplainResponse, ListObjectsResponse, Objects, ReadRequest, ReadResponse, WriteRequest,
+    Detail, ExplainRequest, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest,
     WriteResponse,
 };
 use dbmcp_sql::SqlError;
@@ -27,7 +27,7 @@ use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_names, all_rows, analyze_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
     assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
     glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
     try_explain, try_list, try_read, try_write, write_ok,
@@ -226,6 +226,13 @@ shared_tests!(
     test_list_triggers_detailed_search_narrows_payload,
     test_list_functions_returns_seeded_functions,
     test_list_procedures_returns_seeded_procedures,
+    test_lists_databases,
+    test_lists_databases_includes_cross_db,
+    test_list_databases_pagination_traverses_pages,
+    test_list_databases_respects_configured_page_size,
+    test_objects_kind_database_lists_only_the_pinned_database,
+    test_objects_kind_database_rejects_database_parameter,
+    test_uses_default_pool_for_matching_database,
 );
 
 search_tests!(
@@ -323,15 +330,6 @@ async fn session_timeout(source: &MysqlSource) -> f64 {
         .as_f64()
         .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
         .unwrap_or_else(|| panic!("unexpected {variable} value: {value}"))
-}
-
-#[tokio::test]
-async fn test_lists_databases() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let dbs = names(&source, Kind::Database, None).await;
-
-    assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
 }
 
 async fn assert_nul_refused(source: &MysqlSource, query: &str) {
@@ -469,33 +467,6 @@ async fn read_refuses_unsafe_sql() {
         let err = try_read(&In(&source, db), sql).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
-}
-
-#[tokio::test]
-async fn test_lists_databases_includes_cross_db() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let dbs = names(&source, Kind::Database, None).await;
-
-    assert!(
-        dbs.iter().any(|db| db == "analytics"),
-        "Expected 'analytics' in databases: {dbs:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_uses_default_pool_for_matching_database() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = listed(&source, Listing::default()).await;
-    let Objects::Brief(tables) = response.objects else {
-        panic!("expected brief-mode tables");
-    };
-
-    assert!(
-        tables.iter().any(|t| t == "users"),
-        "Expected 'users' when explicitly passing default db: {tables:?}"
-    );
 }
 
 #[tokio::test]
@@ -999,49 +970,6 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
         .await
         .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
-}
-
-#[tokio::test]
-async fn test_list_databases_pagination_traverses_pages() {
-    let source_paged = source(false, false, 1);
-    let source_full = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let collected = all_names(&source_paged, Kind::Database, None).await;
-
-    let single_page = listed(
-        &source_full,
-        Listing {
-            kind: Kind::Database,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert_eq!(
-        collected,
-        single_page.objects.into_brief().expect("database names"),
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_databases_respects_configured_page_size() {
-    let source = source(false, false, 1);
-    let first = listed(
-        &source,
-        Listing {
-            kind: Kind::Database,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
 }
 
 #[tokio::test]
@@ -4580,37 +4508,6 @@ async fn write_query_returning_reports_rows_affected() {
     assert_eq!(counts(run_hint, "executable comment the server runs"), (1, 1, false));
     assert_eq!(counts(skip_hint, "executable comment the server skips"), (0, 1, true));
     assert_eq!(counts(delete, "delete with ORDER BY and LIMIT"), (3, 3, false));
-}
-
-#[tokio::test]
-async fn test_objects_kind_database_lists_only_the_pinned_database() {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("pinned source lists its database");
-    assert_eq!(response.objects.into_brief().expect("database names"), ["app"]);
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_objects_kind_database_rejects_database_parameter() {
-    let error = source(false, false, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect_err("kind database must refuse a database argument");
-    assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
 #[tokio::test]

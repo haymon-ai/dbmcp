@@ -1150,3 +1150,102 @@ pub async fn test_list_procedures_returns_seeded_procedures<B: Fixture>() {
         "expected seeded touch_post procedure, got {names:?}"
     );
 }
+
+pub async fn test_lists_databases<B: Fixture>() {
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let dbs = names(&source, Kind::Database, None).await;
+
+    assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
+}
+
+pub async fn test_lists_databases_includes_cross_db<B: Fixture>() {
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let dbs = names(&source, Kind::Database, None).await;
+
+    assert!(
+        dbs.iter().any(|db| db == "analytics"),
+        "Expected 'analytics' in databases: {dbs:?}"
+    );
+}
+
+pub async fn test_list_databases_pagination_traverses_pages<B: Fixture>() {
+    let source_paged = source::<B>(false, false, 1);
+    let source_full = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let collected = all_names(&source_paged, Kind::Database, None).await;
+
+    let single_page = listed(
+        &source_full,
+        Listing {
+            kind: Kind::Database,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    assert_eq!(
+        collected,
+        single_page.objects.into_brief().expect("database names"),
+        "paged traversal must yield identical results (and ordering) to a single full page"
+    );
+    let unique: std::collections::HashSet<&String> = collected.iter().collect();
+    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
+}
+
+pub async fn test_list_databases_respects_configured_page_size<B: Fixture>() {
+    let source = source::<B>(false, false, 1);
+    let first = listed(
+        &source,
+        Listing {
+            kind: Kind::Database,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
+    assert!(
+        first.next_cursor.is_some(),
+        "page 1 must emit nextCursor when total > page_size"
+    );
+}
+
+pub async fn test_objects_kind_database_lists_only_the_pinned_database<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let request = Listing {
+        kind: Kind::Database,
+        ..Default::default()
+    };
+    let response = try_list(&source, request)
+        .await
+        .expect("pinned source lists its database");
+    assert_eq!(response.objects.into_brief().expect("database names"), ["app"]);
+    assert!(response.next_cursor.is_none());
+}
+
+pub async fn test_objects_kind_database_rejects_database_parameter<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+    let request = Listing {
+        kind: Kind::Database,
+        ..Default::default()
+    };
+    let error = try_list(&In(&source, "app"), request)
+        .await
+        .expect_err("kind database must refuse a database argument");
+    assert!(error.to_string().contains("omit `database`"), "{error}");
+}
+
+pub async fn test_uses_default_pool_for_matching_database<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let tables = names(&source, Kind::Table, None).await;
+
+    assert!(
+        tables.iter().any(|t| t == "users"),
+        "Expected 'users' when explicitly passing default db: {tables:?}"
+    );
+}

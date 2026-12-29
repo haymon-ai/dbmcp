@@ -23,7 +23,7 @@ use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_names, analyze_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok,
     assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
     glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
     try_explain, try_list, try_read, try_write, write_ok,
@@ -218,6 +218,13 @@ shared_tests!(
     test_list_triggers_empty_for_trigger_less_database,
     test_list_functions_returns_seeded_functions,
     test_list_procedures_returns_seeded_procedures,
+    test_lists_databases,
+    test_lists_databases_includes_cross_db,
+    test_list_databases_pagination_traverses_pages,
+    test_list_databases_respects_configured_page_size,
+    test_objects_kind_database_lists_only_the_pinned_database,
+    test_objects_kind_database_rejects_database_parameter,
+    test_uses_default_pool_for_matching_database,
 );
 
 search_tests!(
@@ -321,15 +328,6 @@ async fn session_timeout(source: &PostgresSource) -> u64 {
         .expect("statement_timeout is a millisecond count")
 }
 
-#[tokio::test]
-async fn test_lists_databases() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let dbs = names(&source, Kind::Database, None).await;
-
-    assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
-}
-
 async fn assert_nul_refused(source: &PostgresSource, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
     let error = try_read(source, query).await.expect_err("read refuses a NUL");
@@ -429,36 +427,12 @@ async fn read_refuses_unsafe_sql() {
 }
 
 #[tokio::test]
-async fn test_lists_databases_includes_cross_db() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let dbs = names(&source, Kind::Database, None).await;
-
-    assert!(
-        dbs.iter().any(|db| db == "analytics"),
-        "Expected 'analytics' in databases: {dbs:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_returns_error_for_nonexistent_database() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = try_list(&In(&source, "nonexistent_db_xyz"), Listing::default()).await;
 
     assert!(response.is_err(), "Expected error for nonexistent database");
-}
-
-#[tokio::test]
-async fn test_uses_default_pool_for_matching_database() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let tables = names(&source, Kind::Table, None).await;
-
-    assert!(
-        tables.iter().any(|t| t == "users"),
-        "Expected 'users' when explicitly passing default db: {tables:?}"
-    );
 }
 
 #[tokio::test]
@@ -714,49 +688,6 @@ async fn test_list_tables_control_char_database_rejected() {
 }
 
 const PG_DB: &str = "app";
-
-#[tokio::test]
-async fn test_list_databases_pagination_traverses_pages() {
-    let source_paged = source(false, false, 1);
-    let source_full = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let collected = all_names(&source_paged, Kind::Database, None).await;
-
-    let single_page = listed(
-        &source_full,
-        Listing {
-            kind: Kind::Database,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert_eq!(
-        collected,
-        single_page.objects.into_brief().expect("database names"),
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_databases_respects_configured_page_size() {
-    let source = source(false, false, 1);
-    let first = listed(
-        &source,
-        Listing {
-            kind: Kind::Database,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
-}
 
 #[tokio::test]
 async fn test_read_query_pagination_preserves_inner_limit() {
@@ -3618,22 +3549,6 @@ async fn column_rules_refuse_row_movement_between_differently_ruled_partitions()
 }
 
 #[tokio::test]
-async fn test_objects_kind_database_lists_only_the_pinned_database() {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("pinned source lists its database");
-    assert_eq!(response.objects.into_brief().expect("database names"), ["app"]);
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
 async fn test_objects_kind_database_lists_a_pinned_template_database() {
     let response = source_with(&database::Config {
         name: Some("template1".into()),
@@ -3649,21 +3564,6 @@ async fn test_objects_kind_database_lists_a_pinned_template_database() {
     .await
     .expect("pinned source lists its template database");
     assert_eq!(response.objects.into_brief().expect("database names"), ["template1"]);
-}
-
-#[tokio::test]
-async fn test_objects_kind_database_rejects_database_parameter() {
-    let error = source(false, false, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect_err("kind database must refuse a database argument");
-    assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
 /// Runs `sql` through `read` and returns the first row's `v` column.
