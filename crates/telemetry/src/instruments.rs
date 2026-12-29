@@ -94,18 +94,13 @@ impl ExitReason {
 /// Adding a variant is a schema change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReloadError {
-    /// The storage could not be read.
     Storage,
-    /// The config did not load.
     Load,
-    /// A restart-only setting changed.
     Restart,
-    /// An extension refused its section.
     Extension,
 }
 
 impl ReloadError {
-    /// Returns the `error.type` value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -150,12 +145,10 @@ pub struct Server<'a> {
     pub tier: &'static str,
 }
 
-/// One call of tool `name` at a `backend` source, as [`tool_call`] records it.
-#[derive(Debug, Clone)]
+/// One tool call, as [`tool_call`] records it.
+#[derive(Debug)]
 pub struct ToolCall<'a> {
-    /// The tool's name, prefix included.
     pub name: Cow<'static, str>,
-    /// The backend of the source the call ran on.
     pub backend: Backend,
     /// The source's classified line and tier, if any.
     pub server: Option<Server<'a>>,
@@ -165,7 +158,6 @@ pub struct ToolCall<'a> {
     pub client: Option<&'a str>,
     /// The MCP protocol version; only `dbmcp.process.ready` carries it.
     pub protocol: Option<&'static str>,
-    /// How long the call took.
     pub duration: Duration,
 }
 
@@ -370,8 +362,6 @@ pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: Gate) {
 }
 
 /// Counts one concluded config reload: `error` is its refusal kind, `None` once it applied.
-///
-/// A no-op while telemetry is off.
 pub fn record_reload(error: Option<ReloadError>) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_reload(error);
@@ -592,9 +582,8 @@ mod tests {
         tier: "supported",
     };
 
-    #[test]
-    fn recording_without_start_is_a_no_op() {
-        tool_call(ToolCall {
+    fn call() -> ToolCall<'static> {
+        ToolCall {
             name: "read".into(),
             backend: Backend::Postgres,
             server: Some(SUPPORTED),
@@ -602,7 +591,12 @@ mod tests {
             client: Some("claude-code"),
             protocol: None,
             duration: DURATION,
-        });
+        }
+    }
+
+    #[test]
+    fn recording_without_start_is_a_no_op() {
+        tool_call(call());
         record_catalog_rounds(Backend::Postgres, 1);
         record_refusal("read".into(), Backend::Postgres, Gate::Reference);
         record_reload(Some(ReloadError::Storage));
@@ -639,18 +633,19 @@ mod tests {
     fn each_reload_counts_under_its_closed_error_type() {
         let harness = Harness::new();
         harness.instruments.record_reload(None);
-        for error in [
-            ReloadError::Storage,
-            ReloadError::Load,
-            ReloadError::Restart,
-            ReloadError::Extension,
-        ] {
+        let errors = [
+            (ReloadError::Storage, "storage"),
+            (ReloadError::Load, "load"),
+            (ReloadError::Restart, "restart"),
+            (ReloadError::Extension, "extension"),
+        ];
+        for (error, _) in errors {
             harness.instruments.record_reload(Some(error));
         }
 
-        let mut expected: Vec<Point> = ["storage", "load", "restart", "extension"]
+        let mut expected: Vec<Point> = errors
             .into_iter()
-            .map(|error| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
+            .map(|(_, error)| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
             .collect();
         expected.push((attributes(&[("network.transport", "pipe")]), 1));
         expected.sort();
@@ -660,15 +655,7 @@ mod tests {
     #[test]
     fn histograms_have_the_published_bounds() {
         let harness = Harness::new();
-        harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
-            backend: Backend::Postgres,
-            server: Some(SUPPORTED),
-            error: None,
-            client: Some("claude-code"),
-            protocol: None,
-            duration: DURATION,
-        });
+        harness.instruments.tool_call(call());
         harness
             .instruments
             .tool_output("read".into(), Backend::Postgres, 100, false);
@@ -704,23 +691,11 @@ mod tests {
                     KeyValue::new("db.system.name", "postgresql"),
                 ]),
             );
-            harness.instruments.tool_call(ToolCall {
-                name: "read".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
-                error: None,
-                client: Some("claude-code"),
-                protocol: None,
-                duration: DURATION,
-            });
+            harness.instruments.tool_call(call());
             harness.instruments.tool_call(ToolCall {
                 name: "write".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
                 error: Some("refused"),
-                client: Some("claude-code"),
-                protocol: None,
-                duration: DURATION,
+                ..call()
             });
             harness
                 .instruments
@@ -888,12 +863,9 @@ mod tests {
         for error in ERRORS {
             harness.instruments.tool_call(ToolCall {
                 name: "explain".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
                 error,
                 client: Some("cursor"),
-                protocol: None,
-                duration: DURATION,
+                ..call()
             });
         }
 
@@ -922,12 +894,11 @@ mod tests {
         for error in ERRORS {
             harness.instruments.tool_call(ToolCall {
                 name: "explain".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
                 error,
                 client: Some("cursor"),
                 protocol: Some("2025-11-25"),
                 duration: Duration::from_millis(1500),
+                ..call()
             });
         }
 
@@ -1024,13 +995,11 @@ mod tests {
         };
         let harness = Harness::new();
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
             backend: Backend::Mysql,
             server: Some(best_effort),
             error: Some("db_error"),
             client: Some("first"),
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
         assert!(
             harness.points("dbmcp.process.ready").is_empty(),
@@ -1038,22 +1007,14 @@ mod tests {
         );
 
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
             backend: Backend::Sqlite,
-            server: Some(SUPPORTED),
-            error: None,
-            client: Some("claude-code"),
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
             backend: Backend::Mysql,
             server: Some(best_effort),
-            error: None,
             client: Some("cursor"),
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
 
         assert_eq!(
@@ -1070,13 +1031,8 @@ mod tests {
             )]
         );
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
-            backend: Backend::Postgres,
-            server: Some(SUPPORTED),
-            error: None,
             client: Some("cursor"),
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
         assert!(harness.points("dbmcp.process.ready").is_empty(), "ready fired again");
     }
@@ -1086,13 +1042,9 @@ mod tests {
         for (protocol, expected) in [(Some("2025-11-25"), Some("2025-11-25")), (None, None)] {
             let harness = Harness::new();
             harness.instruments.tool_call(ToolCall {
-                name: "read".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
-                error: None,
                 client: Some("cursor"),
                 protocol,
-                duration: DURATION,
+                ..call()
             });
 
             let mut exported = harness.export();
@@ -1112,22 +1064,15 @@ mod tests {
     fn ready_takes_the_protocol_version_of_the_first_ok_call() {
         let harness = Harness::new();
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
-            backend: Backend::Postgres,
-            server: Some(SUPPORTED),
             error: Some("db_error"),
             client: Some("cursor"),
             protocol: Some("2026-07-28"),
-            duration: DURATION,
+            ..call()
         });
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
-            backend: Backend::Postgres,
-            server: Some(SUPPORTED),
-            error: None,
             client: Some("cursor"),
             protocol: Some("2025-06-18"),
-            duration: DURATION,
+            ..call()
         });
 
         let ready = harness.points("dbmcp.process.ready");
@@ -1140,12 +1085,9 @@ mod tests {
         let harness = Harness::new();
         harness.instruments.tool_call(ToolCall {
             name: "objects".into(),
-            backend: Backend::Postgres,
             server: None,
-            error: None,
             client: None,
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
 
         assert_eq!(
@@ -1221,23 +1163,15 @@ mod tests {
         let names: Vec<String> = (0..=CLIENT_NAMES_MAX).map(|n| format!("client-{n}")).collect();
         for name in names.iter().chain(&names) {
             harness.instruments.tool_call(ToolCall {
-                name: "read".into(),
-                backend: Backend::Postgres,
-                server: Some(SUPPORTED),
                 error: Some("invalid"),
                 client: Some(name),
-                protocol: None,
-                duration: DURATION,
+                ..call()
             });
         }
         harness.instruments.tool_call(ToolCall {
-            name: "read".into(),
-            backend: Backend::Postgres,
-            server: Some(SUPPORTED),
             error: Some("invalid"),
             client: Some(""),
-            protocol: None,
-            duration: DURATION,
+            ..call()
         });
 
         let mut sent: Vec<_> = harness
@@ -1313,7 +1247,7 @@ mod tests {
                                 error,
                                 client: Some(client),
                                 protocol,
-                                duration: DURATION,
+                                ..call()
                             });
                         }
                     }

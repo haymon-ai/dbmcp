@@ -25,7 +25,6 @@ use crate::check::{CheckError, Drafts};
 use crate::extension::{Plugged, Reconfigure};
 use crate::fleet::Fleet;
 use crate::follower::Feed;
-use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
 use crate::phase::Conditions;
 use crate::sources::{Remounted, digest};
@@ -337,7 +336,7 @@ impl Reloader {
 
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
     fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
-        Metrics::reload(reloaded.as_ref().err().map(Refused::kind));
+        dbmcp_telemetry::record_reload(reloaded.as_ref().err().map(Refused::kind));
         let broken = self.fleet.broken();
         self.report(
             reloaded

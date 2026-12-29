@@ -5,9 +5,8 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
-use dbmcp_telemetry::{ReloadError, Server, ToolCall};
+use dbmcp_telemetry::{Server, ToolCall};
 use dbmcp_types::database::Backend;
-use dbmcp_types::privacy::Gate;
 
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
 
@@ -36,16 +35,6 @@ impl Metrics {
         let (backend, check) = sources.get(id)?;
         Some((*backend, Arc::clone(check)))
     }
-
-    /// Counts one concluded hot reload: `error` is its refusal kind, `None` once it applied.
-    pub(crate) fn reload(error: Option<ReloadError>) {
-        dbmcp_telemetry::record_reload(error);
-    }
-}
-
-/// `None` for a name outside [`Gate::ALL`]: the error data is unchecked.
-fn gate(name: &str) -> Option<Gate> {
-    Gate::ALL.iter().copied().find(|gate| gate.as_str() == name)
 }
 
 fn server(check: &Check) -> Option<Server<'_>> {
@@ -62,7 +51,7 @@ impl CallObserver for Metrics {
         };
         let server = server(&check);
         let tool = record.tool;
-        if let Some(gate) = record.gate.and_then(gate) {
+        if let Some(gate) = record.gate {
             dbmcp_telemetry::record_refusal(tool.into(), backend, gate);
         }
         if let Some(chars) = record.chars {
@@ -90,9 +79,8 @@ mod tests {
 
     use dbmcp_sql::support::{Check, Line, Report};
     use dbmcp_types::database::Backend;
-    use dbmcp_types::privacy::Gate;
 
-    use super::{Metrics, gate, server};
+    use super::{Metrics, server};
 
     fn classified(check: &Check, backend: Backend, major: u32, minor: u32) {
         let report = Report::Classified {
@@ -128,15 +116,5 @@ mod tests {
         metrics.insert("default".to_owned(), Backend::Postgres, Arc::new(Check::new(None)));
 
         assert!(metrics.source("other").is_none());
-    }
-
-    #[test]
-    fn only_a_published_gate_name_maps_to_its_gate() {
-        for known in Gate::ALL {
-            assert_eq!(gate(known.as_str()), Some(*known));
-        }
-        for unknown in ["spoof", "", "Wildcard"] {
-            assert_eq!(gate(unknown), None, "{unknown:?}");
-        }
     }
 }
