@@ -3,7 +3,6 @@
 use dbmcp_mcp::marked_error;
 use dbmcp_policy::{EnforceError, RedactionError};
 use dbmcp_sql_error::{ErrorKind, SqlError};
-use dbmcp_types::privacy::Gate;
 use rmcp::model::ErrorData;
 
 /// Error a tool call returns: a failed or blocked statement or an MCP-level error.
@@ -34,11 +33,9 @@ impl From<ToolError> for ErrorData {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::Mcp(error) => error,
-            ToolError::Statement(error) => marked_error(
-                error.to_string(),
-                error.kind().map(ErrorKind::as_str),
-                error.gate().map(Gate::as_str),
-            ),
+            ToolError::Statement(error) => {
+                marked_error(error.to_string(), error.kind().map(ErrorKind::as_str), error.gate())
+            }
         }
     }
 }
