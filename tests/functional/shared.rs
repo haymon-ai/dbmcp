@@ -1085,3 +1085,42 @@ pub async fn test_list_views_pagination_traverses_pages<B: Fixture>() {
     let single_names = single.objects.as_brief().expect("brief").to_vec();
     assert_eq!(all, single_names, "paginated traversal should equal single page");
 }
+
+pub async fn test_list_triggers_returns_seeded_triggers<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&source, Kind::Trigger, None).await;
+    assert!(
+        names.contains(&"users_before_insert".to_string()),
+        "expected seeded users_before_insert trigger, got {names:?}"
+    );
+    assert!(
+        names.contains(&"posts_before_update".to_string()),
+        "expected seeded posts_before_update trigger, got {names:?}"
+    );
+}
+
+pub async fn test_list_triggers_empty_for_trigger_less_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(true, false, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&In(&source, "analytics"), Kind::Trigger, None).await;
+    assert!(names.is_empty(), "analytics has no triggers, got {names:?}");
+}
+
+pub async fn test_list_triggers_detailed_search_narrows_payload<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = details(&source, Kind::Trigger, Some("audit")).await;
+    for name in objects.keys() {
+        assert!(
+            name.contains("audit"),
+            "non-matching trigger {name:?} appeared in audit-filtered detailed payload"
+        );
+    }
+    for forbidden in ["users_before_insert", "posts_before_update", "posts_after_insert"] {
+        assert!(
+            !objects.contains_key(forbidden),
+            "{forbidden} must be excluded from audit-filtered payload"
+        );
+    }
+}

@@ -214,6 +214,8 @@ shared_tests!(
     test_list_views_excludes_base_tables,
     test_list_views_empty_for_view_less_database,
     test_list_views_pagination_traverses_pages,
+    test_list_triggers_returns_seeded_triggers,
+    test_list_triggers_empty_for_trigger_less_database,
 );
 
 search_tests!(
@@ -231,6 +233,15 @@ search_tests!(
         &[("active%users", &[Lists::Exactly(&["active_users"])]), ("a_chived", &[Lists::With(&["archived_orders"])])];
     test_list_views_search_sql_meta_payloads_are_safe: View, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
     test_list_views_search_paginates_filtered_results: View, Some(1), &[("active", &[])];
+    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
+        &[("audit", &[Lists::Exactly(&["orders_audit_trigger"])])];
+    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_trigger_xyz", NOTHING)];
+    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_triggers_search_paginates_filtered_results: Trigger, Some(1), &[("before", &[])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -956,20 +967,6 @@ async fn test_list_views_detailed_excludes_materialized_views() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_returns_seeded_triggers() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Trigger, None).await;
-    assert!(
-        names.contains(&"users_before_insert".to_string()),
-        "expected seeded users_before_insert trigger, got {names:?}"
-    );
-    assert!(
-        names.contains(&"posts_before_update".to_string()),
-        "expected seeded posts_before_update trigger, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_excludes_internal_triggers() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = names(&source, Kind::Trigger, None).await;
@@ -980,128 +977,6 @@ async fn test_list_triggers_excludes_internal_triggers() {
             "internal FK trigger {trg} leaked into listTriggers output: {names:?}"
         );
     }
-}
-
-#[tokio::test]
-async fn test_list_triggers_empty_for_trigger_less_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&In(&source, "analytics"), Kind::Trigger, None).await;
-    assert!(names.is_empty(), "analytics has no user triggers, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Trigger, Some("audit")).await;
-    assert_eq!(names, &["orders_audit_trigger".to_string()], "got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let upper = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("AUDIT".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let lower = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("nonexistent_trigger_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_supports_wildcard_semantics() {
-    // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let plain = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let with_wildcard = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("%audit%".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Trigger,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_paginates_filtered_results() {
-    let paged = source(false, true, 1);
-    let all = all_names(&paged, Kind::Trigger, Some("before")).await;
-
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("before".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page list_triggers");
-    assert_eq!(
-        all,
-        single.objects.as_brief().expect("brief"),
-        "paginated traversal should equal single-page result"
-    );
 }
 
 #[tokio::test]

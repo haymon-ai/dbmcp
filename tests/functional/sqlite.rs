@@ -23,8 +23,8 @@ use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
     Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, assert_duplicate_names_page, built_privacy,
-    collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, name_pages, names,
-    read_ok, rows, ruled_read, search_tests, shared_tests, try_explain, try_list, try_read, try_write, write_ok,
+    collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, names, read_ok, rows,
+    ruled_read, search_tests, shared_tests, try_explain, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -172,6 +172,8 @@ shared_tests!(
     test_list_views_returns_seeded_views,
     test_list_views_excludes_base_tables,
     test_list_views_pagination_traverses_pages,
+    test_list_triggers_returns_seeded_triggers,
+    test_list_triggers_detailed_search_narrows_payload,
 );
 
 search_tests!(
@@ -183,6 +185,16 @@ search_tests!(
         &[("p_sts", &[Lists::With(&["posts"]), Lists::Without(&["post_tags"])])];
     test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'; DROP TABLE users; --", NOTHING)];
     test_list_tables_search_paginates_filtered_results: Table, Some(1), &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])];
+    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
+        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])];
+    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_xyz", NOTHING)];
+    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\"", NOTHING), ("/* */", NOTHING), ("'; DROP TABLE users; --", NOTHING)];
+    test_list_triggers_search_paginates_filtered_results: Trigger, Some(2),
+        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])];
 );
 
 fn base_db_config(readonly: bool) -> database::Config {
@@ -522,20 +534,6 @@ async fn test_read_query_temporal_columns_preserved() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_returns_seeded_triggers() {
-    let source = source(true);
-    let names = names(&source, Kind::Trigger, None).await;
-    assert!(
-        names.contains(&"users_before_insert".to_string()),
-        "expected seeded users_before_insert trigger, got {names:?}"
-    );
-    assert!(
-        names.contains(&"posts_before_update".to_string()),
-        "expected seeded posts_before_update trigger, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_detailed_returns_full_metadata_for_posts() {
     let source = source(true);
     let objects = details(&source, Kind::Table, Some("posts")).await;
@@ -690,134 +688,6 @@ const AUDIT_TRIGGERS: &[&str] = &[
 ];
 
 #[tokio::test]
-async fn test_list_triggers_search_filter_returns_only_matches() {
-    let source = source(true);
-    let names = names(&source, Kind::Trigger, Some("audit")).await;
-    let expected: Vec<String> = AUDIT_TRIGGERS.iter().map(|s| (*s).to_string()).collect();
-    assert_eq!(
-        names, expected,
-        "search 'audit' must match exactly the four *_audit_* triggers, alphabetically"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_is_case_insensitive() {
-    let source = source(true);
-    let lower = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let upper = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("AUDIT".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(
-        lower.objects.as_brief().expect("brief"),
-        upper.objects.as_brief().expect("brief"),
-        "case-insensitive (SQLite `LIKE` is ASCII-case-insensitive by default)"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_no_match_returns_empty() {
-    let source = source(true);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("nonexistent_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_supports_wildcard_semantics() {
-    let source = source(true);
-    // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
-    let bare = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let wildcards = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("%audit%".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(
-        bare.objects.as_brief().expect("brief"),
-        wildcards.objects.as_brief().expect("brief"),
-        "%/_ retain LIKE wildcard semantics consistent with listTables"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
-    let source = source(true);
-    for payload in ["'", ";", "--", "\"", "/* */", "'; DROP TABLE users; --"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Trigger,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("payload {payload:?} must not error: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-    let follow_up = listed(&source, Listing::default()).await;
-    assert!(
-        follow_up
-            .objects
-            .as_brief()
-            .expect("brief")
-            .iter()
-            .any(|n| n == "users"),
-        "users table must survive every adversarial search payload"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_paginates_filtered_results() {
-    let source = source_with_page_size(2);
-    let chunks = name_pages(&source, Kind::Trigger, Some("audit")).await;
-    for chunk in &chunks {
-        assert!(chunk.len() <= 2, "page exceeds the page size: {chunk:?}");
-    }
-    let collected = chunks.concat();
-    let expected: Vec<String> = AUDIT_TRIGGERS.iter().map(|s| (*s).to_string()).collect();
-    assert_eq!(
-        collected, expected,
-        "paginated audit-filter must yield the full set in alphabetical order"
-    );
-}
-
-#[tokio::test]
 async fn test_list_triggers_detailed_returns_keyed_object_with_three_fields() {
     let source = source(true);
     let objects = details(&source, Kind::Trigger, Some("users_audit_after_insert")).await;
@@ -898,26 +768,6 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
     assert!(
         definition.contains("a note\nspans two lines"),
         "definition must preserve the seeded literal newline + quote characters byte-for-byte: {definition:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_detailed_search_narrows_payload() {
-    let source = source(true);
-    let objects = details(&source, Kind::Trigger, Some("audit")).await;
-    for name in objects.keys() {
-        assert!(
-            name.contains("audit"),
-            "search 'audit' + detailed must not surface unrelated triggers: got {name:?}"
-        );
-    }
-    assert!(
-        !objects.contains_key("users_before_insert"),
-        "non-audit triggers must not appear in detailed audit-filtered response"
-    );
-    assert!(
-        !objects.contains_key("posts_before_update"),
-        "non-audit triggers must not appear in detailed audit-filtered response"
     );
 }
 

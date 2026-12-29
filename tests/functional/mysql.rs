@@ -221,6 +221,9 @@ shared_tests!(
     test_list_views_excludes_base_tables,
     test_list_views_empty_for_view_less_database,
     test_list_views_pagination_traverses_pages,
+    test_list_triggers_returns_seeded_triggers,
+    test_list_triggers_empty_for_trigger_less_database,
+    test_list_triggers_detailed_search_narrows_payload,
 );
 
 search_tests!(
@@ -239,6 +242,15 @@ search_tests!(
         &[("%users%", &[Lists::With(&["active_users"]), Lists::Containing("users")]), ("active\\_%", &[Lists::StartingWith("active_")])];
     test_list_views_search_sql_meta_payloads_are_safe: View, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("`", NOTHING), ("\\", NOTHING), ("active'; DROP VIEW bad; --", NOTHING)];
+    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
+        &[("audit", &[Lists::Exactly(&["posts_audit_after_delete", "posts_audit_after_insert", "posts_audit_after_update", "users_audit_after_insert"])])];
+    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_trigger_xyz", NOTHING)];
+    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
+    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING)];
+    test_list_triggers_search_paginates_filtered_results: Trigger, Some(2), &[("audit", &[])];
 );
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -1241,27 +1253,6 @@ async fn test_list_views_omitted_database_falls_back_to_default() {
 }
 
 #[tokio::test]
-async fn test_list_triggers_returns_seeded_triggers() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Trigger, None).await;
-    assert!(
-        names.contains(&"users_before_insert".to_string()),
-        "expected seeded users_before_insert trigger, got {names:?}"
-    );
-    assert!(
-        names.contains(&"posts_before_update".to_string()),
-        "expected seeded posts_before_update trigger, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_empty_for_trigger_less_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&In(&source, "analytics"), Kind::Trigger, None).await;
-    assert!(names.is_empty(), "analytics has no triggers, got {names:?}");
-}
-
-#[tokio::test]
 async fn test_list_triggers_omitted_database_falls_back_to_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let response = listed(
@@ -1276,127 +1267,6 @@ async fn test_list_triggers_omitted_database_falls_back_to_default() {
         !response.objects.is_empty(),
         "default db has seeded triggers, got {:?}",
         response.objects
-    );
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Trigger, Some("audit")).await;
-    let expected = [
-        "posts_audit_after_delete".to_string(),
-        "posts_audit_after_insert".to_string(),
-        "posts_audit_after_update".to_string(),
-        "users_audit_after_insert".to_string(),
-    ];
-    assert_eq!(names, &expected, "got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let upper = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("AUDIT".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let lower = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("nonexistent_trigger_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_supports_wildcard_semantics() {
-    // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let plain = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("audit".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let with_wildcard = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("%audit%".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\", "`", "/* */"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Trigger,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_triggers_search_paginates_filtered_results() {
-    let paged = source(false, true, 2);
-    let all = all_names(&paged, Kind::Trigger, Some("audit")).await;
-
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page list_triggers");
-    assert_eq!(
-        all,
-        single.objects.as_brief().expect("brief"),
-        "paginated traversal should equal single-page result"
     );
 }
 
@@ -1682,24 +1552,6 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
         definition.contains("'a note"),
         "expected single-quoted string literal in body, got: {definition:?}"
     );
-}
-
-#[tokio::test]
-async fn test_list_triggers_detailed_search_narrows_payload() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = details(&In(&source, "app"), Kind::Trigger, Some("audit")).await;
-    for name in objects.keys() {
-        assert!(
-            name.contains("audit"),
-            "non-matching trigger {name:?} appeared in audit-filtered detailed payload"
-        );
-    }
-    for forbidden in ["users_before_insert", "posts_before_update", "posts_after_insert"] {
-        assert!(
-            !objects.contains_key(forbidden),
-            "{forbidden} must be excluded from audit-filtered payload"
-        );
-    }
 }
 
 #[tokio::test]
