@@ -264,6 +264,17 @@ search_tests!(
     test_list_procedures_search_sql_meta_payloads_are_safe: Procedure, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
     test_list_procedures_search_paginates_filtered_results: Procedure, Some(1), &[("archive_order", &[])];
+    test_list_materialized_views_search_filter_returns_only_matches: MaterializedView, None,
+        &[("orders", &[Lists::Exactly(&["mv_archived_orders", "mv_orders_by_region", "mv_recent_orders"])])];
+    test_list_materialized_views_search_is_case_insensitive: MaterializedView, None,
+        &[("ORDERS", &[Lists::SameAs(Some("orders"))])];
+    test_list_materialized_views_search_no_match_returns_empty: MaterializedView, None,
+        &[("zzznomatchxyz", NOTHING)];
+    test_list_materialized_views_search_supports_wildcard_semantics: MaterializedView, None,
+        &[("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]), ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])])];
+    test_list_materialized_views_search_sql_meta_payloads_are_safe: MaterializedView, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_materialized_views_search_paginates_filtered_results: MaterializedView, Some(1), &[("orders", &[])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -1441,91 +1452,6 @@ async fn test_list_materialized_views_empty_for_empty_database() {
 }
 
 // === Materialized views: search and detailed mode ===
-
-#[tokio::test]
-async fn test_list_materialized_views_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::MaterializedView, Some("orders")).await;
-    assert_eq!(
-        names,
-        vec![
-            "mv_archived_orders".to_string(),
-            "mv_orders_by_region".to_string(),
-            "mv_recent_orders".to_string(),
-        ],
-        "search=orders must return the three *orders* matviews alphabetically, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::MaterializedView, Some("orders")).await;
-    let upper = names(&source, Kind::MaterializedView, Some("ORDERS")).await;
-    assert_eq!(lower, upper, "ILIKE must be case-insensitive");
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::MaterializedView, Some("zzznomatchxyz")).await;
-    assert!(names.is_empty(), "no match must return empty array, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_search_supports_wildcard_semantics() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let percent = names(&source, Kind::MaterializedView, Some("mv_orders%region")).await;
-    assert_eq!(
-        percent,
-        vec!["mv_orders_by_region".to_string()],
-        "% wildcard must match mv_orders_by_region only"
-    );
-    let underscore = names(&source, Kind::MaterializedView, Some("mv_or_ers_by_region")).await;
-    assert!(
-        underscore.contains(&"mv_orders_by_region".to_string()),
-        "_ wildcard must match mv_orders_by_region, got {underscore:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::MaterializedView,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("search={payload:?} must not raise SQL error: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_materialized_views_search_paginates_filtered_results() {
-    let paged = source(false, true, 1);
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let all = all_names(&paged, Kind::MaterializedView, Some("orders")).await;
-
-    let single = listed(
-        &full,
-        Listing {
-            kind: Kind::MaterializedView,
-            search: Some("orders".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let single_names = single.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(all, single_names, "paginated filter must equal single page");
-}
 
 #[tokio::test]
 async fn test_list_materialized_views_excludes_regular_views_and_system_schemas() {
