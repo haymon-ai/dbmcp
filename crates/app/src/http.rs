@@ -306,7 +306,7 @@ mod tests {
     use axum::http::{HeaderName, Method, Request, request::Builder};
     use dbmcp_mcp::{CallObserver, CallRecord};
     use dbmcp_policy::Process;
-    use dbmcp_types::{Source, database};
+    use dbmcp_types::{Source, SourceId, database};
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
@@ -374,7 +374,7 @@ mod tests {
 
     async fn server(observer: impl CallObserver) -> Server {
         let source = Source {
-            id: Source::DEFAULT_ID.to_owned(),
+            id: SourceId::default(),
             database: sqlite_memory_db_config(),
             privacy: None,
             ssh: None,

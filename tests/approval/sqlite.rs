@@ -9,7 +9,7 @@ use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::{Privacy, Process};
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
-use dbmcp_types::{database, privacy};
+use dbmcp_types::{SourceId, database, privacy};
 use rmcp::RoleClient;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, JsonObject, ProtocolVersion,
@@ -60,8 +60,14 @@ fn two_sources() -> Server {
     };
     let masking = privacy::Config::default();
     common::serve_mounts(vec![
-        Mount::new("sales", new_source(&config(true), Privacy::default())),
-        Mount::new("hr", new_source(&config(false), built_privacy(Some(&masking)))),
+        Mount::new(
+            SourceId::parse("sales").expect("valid id"),
+            new_source(&config(true), Privacy::default()),
+        ),
+        Mount::new(
+            SourceId::parse("hr").expect("valid id"),
+            new_source(&config(false), built_privacy(Some(&masking))),
+        ),
     ])
 }
 

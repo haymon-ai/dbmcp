@@ -119,7 +119,7 @@ impl Entries {
         }
 
         let home = self.home.as_deref();
-        let settings = settings::entry(id, entry, &self.working_dir, home, self.model.clone())
+        let (id, settings) = settings::entry(id, entry, &self.working_dir, home, self.model.clone())
             .map_err(|reasons| reasons.join("\n"))?;
         let resolver = Resolver {
             settings: &settings,
@@ -127,7 +127,7 @@ impl Entries {
             environment: &self.pghostaddr,
         };
         let mut diagnostics = Vec::new();
-        let source = resolver.serve(id, &mut diagnostics);
+        let source = resolver.serve(&id, &mut diagnostics);
         let mut problems = validate::source(&source);
         problems.extend(diagnostics);
         if problems.is_empty() {
@@ -451,6 +451,14 @@ mod tests {
             ("-a", json!({}), bad_id),
             ("a.b", json!({}), bad_id),
             ("", json!({}), bad_id),
+            (
+                "Sales",
+                json!({"database": {"prot": 5432}}),
+                "source id must be 1 to 32 characters of a-z, 0-9 and -, starting and ending with a letter or digit\n\
+                 database.prot: unknown field; expected one of backend, host, port, user, password, name, charset, \
+                 ssl, ssl_ca, ssl_cert, ssl_key, ssl_verify_cert, ssl_verify_identity, readonly, max_pool_size, \
+                 connection_timeout, query_timeout, max_query_timeout, page_size, max_cell_chars, max_response_chars",
+            ),
         ] {
             same(id, &entry, Err(expected));
         }

@@ -182,7 +182,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
 }
 
 fn mount(draft: &Source, check: Arc<Check>) -> Mount {
-    let (id, database, mode) = (draft.id.as_str(), &draft.database, mode(draft));
+    let (id, database, mode) = (draft.id.clone(), &draft.database, mode(draft));
     let privacy = Privacy::default();
     match database.backend {
         Backend::Sqlite => Mount::new(id, SqliteSource::new(database, privacy, mode, check)),
@@ -199,7 +199,7 @@ pub(crate) mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use dbmcp_types::{database, ssh};
+    use dbmcp_types::{SourceId, database, ssh};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::timeout;
@@ -337,7 +337,7 @@ pub(crate) mod tests {
 
     fn draft(database: database::Config) -> Source {
         Source {
-            id: "sales".to_owned(),
+            id: SourceId::parse("sales").expect("valid id"),
             database,
             privacy: None,
             ssh: None,

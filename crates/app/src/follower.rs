@@ -193,7 +193,7 @@ pub(crate) mod tests {
 
     use dbmcp_config::{LoadOptions, load};
     use dbmcp_mcp::{Call, CallGuard, Check as Checked, Refusal, Verdict};
-    use dbmcp_types::{Source, privacy};
+    use dbmcp_types::{Source, SourceIdError, privacy};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio::sync::Notify;
@@ -534,6 +534,20 @@ pub(crate) mod tests {
 
         assert!(broken.is_empty(), "{broken:?}");
         assert_eq!(fixture.ids().await, ["two", "one"]);
+    }
+
+    #[tokio::test]
+    async fn a_source_whose_id_breaks_the_source_id_rule_is_broken() {
+        let mut fixture = Fixture::new(vec![sqlite("1", "one"), sqlite("2", "two")]).await;
+
+        let broken = fixture
+            .change(delta(vec![sqlite("3", "Sales"), sqlite("4", "-ops")], &[], 2))
+            .await;
+
+        for key in ["3", "4"] {
+            assert_eq!(broken[key], SourceIdError.to_string(), "{key}");
+        }
+        assert_eq!(fixture.ids().await, ["one", "two"]);
     }
 
     #[tokio::test]

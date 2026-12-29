@@ -100,7 +100,7 @@ mod tests {
     use dbmcp_config::LoadOptions;
     use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
-    use dbmcp_types::{Source, database, privacy, telemetry};
+    use dbmcp_types::{Source, SourceId, database, privacy, telemetry};
 
     use super::*;
     use crate::error::SourceError;
@@ -109,7 +109,7 @@ mod tests {
         Stage::Building(Arc::new(Config {
             transport,
             sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
+                id: SourceId::default(),
                 database: database::Config::default(),
                 privacy: Some(privacy::Config::default()),
                 ssh: None,

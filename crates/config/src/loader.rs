@@ -27,7 +27,7 @@ use crate::schema::{self, Compiled};
 use crate::settings::{self, Read, Settings};
 use crate::source::Source;
 use crate::validate;
-use dbmcp_types::{Config, LogLevel, Transport, database, http, privacy, ssh, telemetry};
+use dbmcp_types::{Config, LogLevel, SourceId, Transport, database, http, privacy, ssh, telemetry};
 
 /// A successfully loaded configuration.
 #[derive(Debug)]
@@ -235,7 +235,7 @@ impl Resolver<'_> {
         let sources = if options.catalog {
             Vec::new()
         } else if entries.is_empty() && self.settings.broken().is_empty() {
-            vec![self.serve(dbmcp_types::Source::DEFAULT_ID, &mut diagnostics)]
+            vec![self.serve(&SourceId::default(), &mut diagnostics)]
         } else {
             entries
                 .iter()
@@ -253,7 +253,10 @@ impl Resolver<'_> {
         let mut validated = validate::config(&config).err().unwrap_or_default();
         validated.extend(diagnostics);
         for diagnostic in &mut validated {
-            match entries.iter().find(|(id, _)| diagnostic.entry.as_ref() == Some(id)) {
+            match entries
+                .iter()
+                .find(|(id, _)| diagnostic.entry.as_deref() == Some(id.as_str()))
+            {
                 Some((_, settings)) => diagnostic.attach_sources(settings.sources()),
                 // Without `sources:`, problems name no entry.
                 None => diagnostic.entry = None,
@@ -313,7 +316,7 @@ impl Resolver<'_> {
             }
         }
         for source in std::mem::take(&mut config.sources) {
-            if broken.contains_key(&source.id) {
+            if broken.contains_key(source.id.as_str()) {
                 continue;
             }
             let Some(shared) = validate::shared_port(&config.sources, &source) else {
@@ -324,14 +327,14 @@ impl Resolver<'_> {
             if let Some((_, settings)) = self.settings.entries().iter().find(|(id, _)| *id == source.id) {
                 shared.attach_sources(settings.sources());
             }
-            broken.insert(source.id, vec![shared.to_string()]);
+            broken.insert(source.id.to_string(), vec![shared.to_string()]);
         }
         let broken = broken.into_iter();
         broken.map(|(id, problems)| Broken { id, problems }).collect()
     }
 
     /// Resolves one source from these settings, pushing its problems, tagged `id`, to `diagnostics`.
-    pub(crate) fn serve(&self, id: &str, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
+    pub(crate) fn serve(&self, id: &SourceId, diagnostics: &mut Vec<Diagnostic>) -> dbmcp_types::Source {
         let start = diagnostics.len();
         let database = self.database();
         let operator = self
@@ -383,10 +386,10 @@ impl Resolver<'_> {
         }
         diagnostics.extend(rule_errors);
         for diagnostic in &mut diagnostics[start..] {
-            diagnostic.entry = Some(id.to_owned());
+            diagnostic.entry = Some(id.to_string());
         }
         dbmcp_types::Source {
-            id: id.to_owned(),
+            id: id.clone(),
             database,
             privacy,
             ssh,
@@ -1064,7 +1067,12 @@ pub(crate) mod tests {
         let loaded = fixture.ok();
         let broken = loaded.broken.into_iter();
         (
-            loaded.config.sources.into_iter().map(|source| source.id).collect(),
+            loaded
+                .config
+                .sources
+                .into_iter()
+                .map(|source| source.id.to_string())
+                .collect(),
             broken.map(|entry| (entry.id, entry.problems.join("\n"))).collect(),
         )
     }

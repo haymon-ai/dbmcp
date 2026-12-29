@@ -1206,10 +1206,10 @@ mod tests {
         privacy: Option<dbmcp_types::privacy::Config>,
         ssh: Option<dbmcp_types::ssh::Config>,
     ) -> dbmcp_types::Source {
-        use dbmcp_types::{Source, database};
+        use dbmcp_types::{Source, SourceId, database};
 
         Source {
-            id: id.to_owned(),
+            id: SourceId::parse(id).expect("valid id"),
             database: database::Config {
                 backend: database::Backend::Sqlite,
                 name: Some(":memory:".into()),
@@ -1320,7 +1320,7 @@ mod tests {
         use dbmcp_policy::Process;
         use dbmcp_source::Mode;
         use dbmcp_ssh::TunnelHandle;
-        use dbmcp_types::{Source, database, ssh};
+        use dbmcp_types::{Source, SourceId, database, ssh};
         use rmcp::model::Implementation;
         use tokio::sync::{Notify, OnceCell, oneshot};
         use tokio::task::JoinHandle;
@@ -1704,7 +1704,7 @@ mod tests {
                 .serving
                 .reloader
                 .server()
-                .remount(vec![Slot::Mount(Mount::new("default", Broken))])
+                .remount(vec![Slot::Mount(Mount::new(SourceId::default(), Broken))])
                 .expect("remounts");
             live.step = Step::Closing(Ok(()));
             let (contributions, closed) = closers(&[Ending::Returns]);
@@ -1893,7 +1893,7 @@ mod tests {
         #[tokio::test]
         async fn what_serves_drops_the_server_before_the_tunnels() {
             let source = Source {
-                id: "sales".into(),
+                id: SourceId::parse("sales").expect("valid id"),
                 database: database::Config {
                     backend: database::Backend::Postgres,
                     host: "db.internal".into(),

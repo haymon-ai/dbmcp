@@ -261,7 +261,7 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use dbmcp_types::database::Backend;
-    use dbmcp_types::{Source, database};
+    use dbmcp_types::{Source, SourceId, database};
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
@@ -564,7 +564,7 @@ mod tests {
         let config = Config {
             transport: Transport::Stdio,
             sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
+                id: SourceId::default(),
                 database: database::Config::default(),
                 privacy: None,
                 ssh: None,
@@ -671,7 +671,7 @@ mod tests {
             let config = Config {
                 transport: Transport::Stdio,
                 sources: vec![Source {
-                    id: Source::DEFAULT_ID.to_owned(),
+                    id: SourceId::default(),
                     database: database::Config::default(),
                     privacy: None,
                     ssh: None,

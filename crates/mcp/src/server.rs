@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use dbmcp_source::{Mode, Source as _};
+use dbmcp_types::SourceId;
 use futures_util::future::BoxFuture;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
@@ -59,8 +60,7 @@ impl Server {
     ///
     /// # Panics
     ///
-    /// Panics when two or more mounts share an id or one has an id outside
-    /// `[A-Za-z0-9-]{1,32}`.
+    /// Panics when two or more mounts share an id.
     pub fn new(info: Implementation, observer: impl CallObserver, mounts: Vec<Mount>) -> Self {
         let slots: Vec<Slot> = mounts.into_iter().map(Slot::Mount).collect();
         check(&slots, &[]).unwrap_or_else(|error| panic!("{error}"));
@@ -269,7 +269,7 @@ impl Watcher {
 #[derive(Debug)]
 pub enum Slot {
     /// Keeps the running source with this id, and its pools and calls in flight.
-    Keep(String),
+    Keep(SourceId),
     /// Mounts a new source; one under a running id replaces it.
     Mount(Mount),
 }
@@ -287,8 +287,6 @@ impl Slot {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RemountError {
-    #[error("mount id {0:?} is not [A-Za-z0-9-]{{1,32}}")]
-    InvalidId(Arc<str>),
     #[error("mount id {0:?} is used twice")]
     DuplicateId(Arc<str>),
     #[error("no mounted source has id {0:?}")]
@@ -431,9 +429,6 @@ fn check(slots: &[Slot], running: &[Route]) -> Result<(), RemountError> {
     let running: HashSet<&str> = running.iter().map(|route| &*route.id).collect();
     for slot in slots {
         let id = slot.id();
-        if slots.len() > 1 && !valid_id(id) {
-            return Err(RemountError::InvalidId(id.into()));
-        }
         if !seen.insert(id) {
             return Err(RemountError::DuplicateId(id.into()));
         }
@@ -622,15 +617,6 @@ async fn notify<E>(send: impl Future<Output = Result<(), E>>, closed: impl Fn(&E
     }
 }
 
-/// Whether `id` may prefix tool names: 1 to 32 ASCII letters, digits or `-`.
-///
-/// No `_`, so a tool name splits at its first `_`; the cap keeps
-/// `{id}_{name}` within client limits on tool names (64 characters at most).
-#[must_use]
-pub fn valid_id(id: &str) -> bool {
-    (1..=32).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-}
-
 #[derive(TemplateSimple)]
 #[template(path = "server/instructions.md")]
 struct Instructions<'a> {
@@ -654,7 +640,7 @@ impl fmt::Debug for Mount {
 
 impl Mount {
     /// Mounts `source` under `id`.
-    pub fn new<S: Features>(id: &str, source: S) -> Self {
+    pub fn new<S: Features>(id: SourceId, source: S) -> Self {
         Self::late(id, Arc::new(Ready(Arc::new(source))))
     }
 
@@ -662,11 +648,11 @@ impl Mount {
     ///
     /// Listing its tools opens nothing. A failed open answers a fixed error that
     /// hides the cause; the next call tries again.
-    pub fn late<P: Provider>(id: &str, provider: Arc<P>) -> Self {
+    pub fn late<P: Provider>(id: SourceId, provider: Arc<P>) -> Self {
         Self {
+            facts: Facts::of(&id),
             id: id.into(),
             source: Erased::build(provider, None),
-            facts: Facts::of(id),
             error_context: None,
         }
     }
@@ -676,11 +662,11 @@ impl Mount {
     /// Calls of `explain`, `objects`, `read` and `write` answer a fixed error
     /// that hides the cause, so log it. Its ping always fails.
     #[must_use]
-    pub fn broken(id: &str) -> Self {
+    pub fn broken(id: SourceId) -> Self {
         Self {
+            facts: Facts::of(&id),
             id: id.into(),
             source: Arc::new(Broken { prefix: String::new() }),
-            facts: Facts::of(id),
             error_context: None,
         }
     }
@@ -1011,9 +997,14 @@ mod tests {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
 
     use super::*;
+
     use crate::guard::Verdict;
     use crate::pipe::PANICKED;
     use crate::tool::{ToolDefinition, ToolExecution};
+
+    fn source_id(id: &str) -> SourceId {
+        SourceId::parse(id).expect("valid id")
+    }
 
     const INSTRUCTIONS: &str = "Call `echo` first.";
 
@@ -1328,7 +1319,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_mount_advertises_its_instructions_and_the_server_info() {
-        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())]);
 
         let config = initialized(&server, request()).await;
 
@@ -1343,9 +1334,9 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::new(true, true, true)),
-                Mount::new("crm", Fixture::new(false, false, false)),
-                Mount::new("ops", Fixture::new(false, true, false)),
+                Mount::new(source_id("sales"), Fixture::new(true, true, true)),
+                Mount::new(source_id("crm"), Fixture::new(false, false, false)),
+                Mount::new(source_id("ops"), Fixture::new(false, true, false)),
             ],
         );
 
@@ -1378,8 +1369,8 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("app", Fixture::new(false, true, false)),
-                Mount::new("reports", Fixture::new(false, true, false)),
+                Mount::new(source_id("app"), Fixture::new(false, true, false)),
+                Mount::new(source_id("reports"), Fixture::new(false, true, false)),
             ],
         );
 
@@ -1402,7 +1393,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_mount_lists_and_routes_its_tools_under_bare_names() {
-        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())]);
         let (context, _running) = request();
 
         let listed = server.list_tools(None, context.clone()).await.expect("lists");
@@ -1426,7 +1417,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_tool_is_not_found() {
-        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())]);
         let (context, _running) = request();
 
         let error = server
@@ -1444,8 +1435,8 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         );
         let (context, _running) = request();
@@ -1469,8 +1460,8 @@ mod tests {
             info(),
             recorder.clone(),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         );
         let (context, _running) = request();
@@ -1505,18 +1496,8 @@ mod tests {
     #[should_panic(expected = "mount id \"sales\" is used twice")]
     fn new_refuses_two_mounts_under_one_id() {
         let mounts = vec![
-            Mount::new("sales", Fixture::default()),
-            Mount::new("sales", Fixture::default()),
-        ];
-        let _ = Server::new(info(), (), mounts);
-    }
-
-    #[test]
-    #[should_panic(expected = "mount id \"my_db\" is not [A-Za-z0-9-]{1,32}")]
-    fn new_refuses_an_id_that_cannot_prefix_tool_names() {
-        let mounts = vec![
-            Mount::new("my_db", Fixture::default()),
-            Mount::new("crm", Fixture::default()),
+            Mount::new(source_id("sales"), Fixture::default()),
+            Mount::new(source_id("sales"), Fixture::default()),
         ];
         let _ = Server::new(info(), (), mounts);
     }
@@ -1551,7 +1532,10 @@ mod tests {
     #[tokio::test]
     async fn a_broken_source_beside_another_lists_nothing_and_says_that_it_is_not_serving() {
         let recorder = Recorder::default();
-        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
+        let mounts = vec![
+            Mount::new(source_id("sales"), Fixture::default()),
+            Mount::broken(source_id("crm")),
+        ];
         let server = Server::new(info(), recorder.clone(), mounts);
         let tools = ["explain", "objects", "read", "write"];
 
@@ -1583,8 +1567,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_broken_source_drops_its_error_context() {
-        let mount =
-            Mount::broken("crm").with_error_context(ErrorContext::new(|_| Some("SSH tunnel: secret".to_owned())));
+        let mount = Mount::broken(source_id("crm"))
+            .with_error_context(ErrorContext::new(|_| Some("SSH tunnel: secret".to_owned())));
         let server = Server::new(info(), (), vec![mount]);
 
         let message = failure(&server, "read").await;
@@ -1594,7 +1578,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_broken_source_alone_answers_to_bare_names() {
-        let server = Server::new(info(), (), vec![Mount::broken("sales")]);
+        let server = Server::new(info(), (), vec![Mount::broken(source_id("sales"))]);
 
         assert_eq!(names(&server).await, Vec::<String>::new());
         assert_eq!(initialized(&server, request()).await.instructions, None);
@@ -1634,7 +1618,7 @@ mod tests {
         /// The mount and its count of open attempts.
         fn mount(self, id: &str) -> (Mount, Arc<AtomicUsize>) {
             let attempts = Arc::clone(&self.attempts);
-            (Mount::late(id, Arc::new(self)), attempts)
+            (Mount::late(source_id(id), Arc::new(self)), attempts)
         }
     }
 
@@ -1692,10 +1676,13 @@ mod tests {
         let (alone, first) = Opening::new(fixture()).mount("sales");
         let (beside, second) = Opening::new(fixture()).mount("sales");
         let pairs = [
-            (vec![alone], vec![Mount::new("sales", fixture())]),
+            (vec![alone], vec![Mount::new(source_id("sales"), fixture())]),
             (
-                vec![beside, Mount::new("crm", fixture())],
-                vec![Mount::new("sales", fixture()), Mount::new("crm", fixture())],
+                vec![beside, Mount::new(source_id("crm"), fixture())],
+                vec![
+                    Mount::new(source_id("sales"), fixture()),
+                    Mount::new(source_id("crm"), fixture()),
+                ],
             ),
         ];
 
@@ -1769,7 +1756,7 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_call_opens_nothing() {
         let (mount, attempts) = Opening::new(Fixture::default()).mount("crm");
-        let mounts = vec![mount, Mount::new("sales", Fixture::default())];
+        let mounts = vec![mount, Mount::new(source_id("sales"), Fixture::default())];
         let server = Server::new(info(), (), mounts).guard("hiding", Hiding::default());
 
         assert_eq!(unknown(&server, "crm_echo").await, "tool not found");
@@ -1843,7 +1830,11 @@ mod tests {
     #[tokio::test]
     async fn ping_opens_no_late_source_while_an_open_one_answers() {
         let (mount, attempts) = Opening::new(Fixture::default()).mount("sales");
-        let server = Server::new(info(), (), vec![mount, Mount::new("crm", Fixture::default())]);
+        let server = Server::new(
+            info(),
+            (),
+            vec![mount, Mount::new(source_id("crm"), Fixture::default())],
+        );
 
         assert!(server.ping().await);
         assert_eq!(attempts.load(Ordering::SeqCst), 0);
@@ -1873,7 +1864,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn ping_moves_past_an_open_source_that_never_answers() {
         let (up, _) = Opening::new(Fixture::default()).mount("up");
-        let server = Server::new(info(), (), vec![Mount::new("silent", silent()), up]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("silent"), silent()), up]);
 
         let answered = tokio::time::timeout(Duration::from_secs(1), server.ping()).await;
         assert_eq!(answered, Ok(true));
@@ -1883,32 +1874,22 @@ mod tests {
     async fn ping_fails_once_every_late_source_was_tried() {
         let (dead, first) = Opening::new(down()).mount("dead");
         let (failing, second) = Opening::failing(usize::MAX).mount("failing");
-        let server = Server::new(info(), (), vec![dead, failing, Mount::broken("crm")]);
+        let server = Server::new(info(), (), vec![dead, failing, Mount::broken(source_id("crm"))]);
 
         assert!(!server.ping().await);
         assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (1, 1));
     }
 
-    #[test]
-    fn valid_id_takes_letters_digits_and_dashes_up_to_32() {
-        for id in ["sales", "crm-2", "A1", &"a".repeat(32)] {
-            assert!(valid_id(id), "{id}");
-        }
-        for id in ["", "my_db", "sales db", "säles", "a.b", &"a".repeat(33)] {
-            assert!(!valid_id(id), "{id}");
-        }
-    }
-
     #[tokio::test]
     async fn ping_and_shutdown_reach_the_mounted_source() {
         let closed = Arc::new(AtomicBool::new(false));
-        let up = Server::new(info(), (), vec![Mount::new("default", Fixture::default())]);
+        let up = Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())]);
         let down = Fixture {
             down: true,
             closed: Arc::clone(&closed),
             ..Fixture::default()
         };
-        let down = Server::new(info(), (), vec![Mount::new("default", down)]);
+        let down = Server::new(info(), (), vec![Mount::new(source_id("default"), down)]);
 
         assert!(up.ping().await, "an answering source");
         assert!(!down.ping().await, "a source that does not answer");
@@ -1919,11 +1900,11 @@ mod tests {
     #[tokio::test]
     async fn a_mount_pings_its_source_before_it_is_served() {
         assert!(
-            Mount::new("default", Fixture::default()).ping().await,
+            Mount::new(source_id("default"), Fixture::default()).ping().await,
             "an answering source"
         );
         assert!(
-            !Mount::new("default", down()).ping().await,
+            !Mount::new(source_id("default"), down()).ping().await,
             "a source that does not answer"
         );
     }
@@ -1942,8 +1923,8 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", waiting(false, Arc::default())),
-                Mount::new("crm", waiting(true, Arc::clone(&closed))),
+                Mount::new(source_id("sales"), waiting(false, Arc::default())),
+                Mount::new(source_id("crm"), waiting(true, Arc::clone(&closed))),
             ],
         );
         let at_once = std::time::Duration::from_secs(5);
@@ -1961,7 +1942,10 @@ mod tests {
         let server = Server::new(
             info(),
             (),
-            vec![Mount::new("sales", silent()), Mount::new("crm", Fixture::default())],
+            vec![
+                Mount::new(source_id("sales"), silent()),
+                Mount::new(source_id("crm"), Fixture::default()),
+            ],
         );
 
         let answered = tokio::time::timeout(std::time::Duration::from_secs(1), server.ping()).await;
@@ -1978,7 +1962,10 @@ mod tests {
         let server = Server::new(
             info(),
             (),
-            vec![Mount::new("sales", Fixture::default()), Mount::new("crm", slower)],
+            vec![
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), slower),
+            ],
         );
 
         assert!(server.ping().await, "the answering source decides");
@@ -1991,7 +1978,14 @@ mod tests {
 
     #[tokio::test]
     async fn ping_is_not_ready_when_no_source_answers() {
-        let server = Server::new(info(), (), vec![Mount::new("sales", down()), Mount::new("crm", down())]);
+        let server = Server::new(
+            info(),
+            (),
+            vec![
+                Mount::new(source_id("sales"), down()),
+                Mount::new(source_id("crm"), down()),
+            ],
+        );
 
         assert!(!server.ping().await, "every source down: not ready");
     }
@@ -2002,7 +1996,7 @@ mod tests {
         let server = Server::new(
             info(),
             recorder.clone(),
-            vec![Mount::new("default", Fixture::default())],
+            vec![Mount::new(source_id("default"), Fixture::default())],
         );
         let (context, _running) = request();
 
@@ -2030,7 +2024,11 @@ mod tests {
             panics: true,
             ..Fixture::default()
         };
-        let server = Server::new(info(), recorder.clone(), vec![Mount::new("default", panicking)]);
+        let server = Server::new(
+            info(),
+            recorder.clone(),
+            vec![Mount::new(source_id("default"), panicking)],
+        );
         let (context, _running) = request();
 
         let called = server
@@ -2053,7 +2051,7 @@ mod tests {
         let server = Server::new(
             info(),
             recorder.clone(),
-            vec![Mount::new("default", Fixture::default())],
+            vec![Mount::new(source_id("default"), Fixture::default())],
         );
         let (over_http, _running) = as_caller("jane");
         let (over_stdio, _running) = request();
@@ -2102,8 +2100,8 @@ mod tests {
             info(),
             gate.clone(),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         );
 
@@ -2166,7 +2164,8 @@ mod tests {
 
         /// A server with one [`Trio`], hooked by `self` alone.
         fn server(&self) -> Server {
-            Server::new(info(), self.clone(), vec![Mount::new("default", Trio)]).guard("statements", self.clone())
+            Server::new(info(), self.clone(), vec![Mount::new(source_id("default"), Trio)])
+                .guard("statements", self.clone())
         }
     }
 
@@ -2255,7 +2254,7 @@ mod tests {
     #[tokio::test]
     async fn a_remount_during_the_check_does_not_move_the_call_to_the_new_source() {
         let allow = Arc::new(tokio::sync::Notify::new());
-        let server = Server::new(info(), (), vec![Mount::new("default", Fixture::default())])
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())])
             .guard("waiting", Waiting(Arc::clone(&allow)));
         let unchecked = Fixture {
             panics: true,
@@ -2266,7 +2265,7 @@ mod tests {
         let mut call = std::pin::pin!(server.call_tool(echo("hi"), context));
         assert!(call.as_mut().now_or_never().is_none(), "the check waits");
         let _removed = server
-            .remount(vec![Slot::Mount(Mount::new("default", unchecked))])
+            .remount(vec![Slot::Mount(Mount::new(source_id("default"), unchecked))])
             .expect("remounts");
         allow.notify_one();
 
@@ -2288,7 +2287,7 @@ mod tests {
 
     fn granting(grants: &'static [(&'static str, &'static str, &'static str)]) -> (Server, Recorder) {
         let recorder = Recorder::default();
-        let mounts = ["sales", "crm", "broken"].map(|id| Mount::new(id, Trio));
+        let mounts = ["sales", "crm", "broken"].map(|id| Mount::new(source_id(id), Trio));
         let server = Server::new(info(), recorder.clone(), mounts.into()).guard("grants", Grants(grants));
         (server, recorder)
     }
@@ -2362,7 +2361,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_single_source_keeps_its_own_instructions_while_any_tool_is_allowed() {
-        let server = Server::new(info(), (), vec![Mount::new("default", Trio)])
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), Trio)])
             .guard("grants", Grants(&[("jane", "default", "hush")]));
 
         assert_eq!(names_for(&server, "jane").await, ["hush"]);
@@ -2398,7 +2397,10 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_source_answers_as_one_that_is_not_mounted() {
         let serve = |ids: &[&str]| {
-            let mounts = ids.iter().map(|id| Mount::new(id, Fixture::default())).collect();
+            let mounts = ids
+                .iter()
+                .map(|id| Mount::new(source_id(id), Fixture::default()))
+                .collect();
             Wire::serve(Server::new(info(), (), mounts).guard("hiding", Hiding::default()))
         };
         let (mut hiding, _hiding) = serve(&["sales", "crm", "hr"]);
@@ -2428,7 +2430,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_hidden_broken_source_answers_as_one_that_is_not_mounted() {
-        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
+        let mounts = vec![
+            Mount::new(source_id("sales"), Fixture::default()),
+            Mount::broken(source_id("crm")),
+        ];
         let server = Server::new(info(), (), mounts).guard("hiding", Hiding::default());
 
         assert_eq!(unknown(&server, "crm_read").await, "tool not found");
@@ -2490,9 +2495,9 @@ mod tests {
         let sales = facts("7", Some("postgres"), "sales");
         let broken = facts("8", None, "sales");
         let mounts = vec![
-            Mount::new("sales", Fixture::default()).with_facts(sales.clone()),
-            Mount::broken("crm").with_facts(broken.clone()),
-            Mount::new("bare", Fixture::default()),
+            Mount::new(source_id("sales"), Fixture::default()).with_facts(sales.clone()),
+            Mount::broken(source_id("crm")).with_facts(broken.clone()),
+            Mount::new(source_id("bare"), Fixture::default()),
         ];
         let server = Server::new(info(), log.clone(), mounts).guard("facts", log.clone());
         let bare = crate::Facts {
@@ -2514,7 +2519,7 @@ mod tests {
     #[tokio::test]
     async fn a_guard_that_reads_labels_follows_a_relabelled_source() {
         let log = FactLog::default();
-        let mount = |team| Mount::new("default", Fixture::default()).with_facts(facts("7", None, team));
+        let mount = |team| Mount::new(source_id("default"), Fixture::default()).with_facts(facts("7", None, team));
         let server = Server::new(info(), (), vec![mount("sales")]).guard("facts", log);
 
         assert_eq!(names(&server).await, ["echo"]);
@@ -2547,14 +2552,14 @@ mod tests {
     async fn a_subscriber_is_told_only_when_the_tools_it_may_call_change() {
         let hiding = Hiding::default();
         let asked = || hiding.0.load(Ordering::SeqCst);
-        let mounts = ["sales", "hr", "crm"].map(|id| Mount::new(id, Fixture::default()));
+        let mounts = ["sales", "hr", "crm"].map(|id| Mount::new(source_id(id), Fixture::default()));
         let server = Server::new(info(), (), mounts.into())
             .guard("hiding", hiding.clone())
             .enable_tool_list_changed();
         let stop = CancellationToken::new();
         let (mut told, watching) = watch_tools(&server, &stop);
         eventually(|| asked() > 0).await;
-        let remount = |slots: &[&str]| server.remount(slots.iter().map(|id| Slot::Keep((*id).into())).collect());
+        let remount = |slots: &[&str]| server.remount(slots.iter().map(|id| Slot::Keep(source_id(id))).collect());
 
         let before = asked();
         remount(&["sales", "hr"]).expect("drops crm").close().await;
@@ -2574,9 +2579,13 @@ mod tests {
         let ids = ["sales", "hr", "crm"];
         let hiding = Hiding::default();
         let asked = || hiding.0.load(Ordering::SeqCst);
-        let server = Server::new(info(), (), ids.map(|id| Mount::new(id, Fixture::default())).into())
-            .guard("hiding", hiding.clone())
-            .enable_tool_list_changed();
+        let server = Server::new(
+            info(),
+            (),
+            ids.map(|id| Mount::new(source_id(id), Fixture::default())).into(),
+        )
+        .guard("hiding", hiding.clone())
+        .enable_tool_list_changed();
         let stop = CancellationToken::new();
         let (mut told, watching) = watch_tools(&server, &stop);
         eventually(|| asked() > 0).await;
@@ -2584,9 +2593,9 @@ mod tests {
         for (id, expected) in [("crm", false), ("hr", true)] {
             for broken in [true, false] {
                 let slots = ids.map(|other| match other == id {
-                    true if broken => Slot::Mount(Mount::broken(id)),
-                    true => Slot::Mount(Mount::new(id, Fixture::default())),
-                    false => Slot::Keep(other.into()),
+                    true if broken => Slot::Mount(Mount::broken(source_id(id))),
+                    true => Slot::Mount(Mount::new(source_id(id), Fixture::default())),
+                    false => Slot::Keep(source_id(other)),
                 });
                 let before = asked();
                 server.remount(slots.into()).expect("remounts").close().await;
@@ -2604,7 +2613,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_subscriber_is_told_when_a_guard_hides_a_relabelled_source() {
-        let mount = |team| Mount::new("default", Fixture::default()).with_facts(facts("7", None, team));
+        let mount = |team| Mount::new(source_id("default"), Fixture::default()).with_facts(facts("7", None, team));
         let log = FactLog::default();
         let server = Server::new(info(), (), vec![mount("sales")])
             .guard("facts", log.clone())
@@ -2685,13 +2694,16 @@ mod tests {
         let server = Server::new(
             info(),
             (),
-            vec![Mount::new("sales", watched(&sales)), Mount::new("crm", watched(&crm))],
+            vec![
+                Mount::new(source_id("sales"), watched(&sales)),
+                Mount::new(source_id("crm"), watched(&crm)),
+            ],
         );
 
         let removed = server
             .remount(vec![
-                Slot::Mount(Mount::new("hr", Fixture::default())),
-                Slot::Keep("sales".into()),
+                Slot::Mount(Mount::new(source_id("hr"), Fixture::default())),
+                Slot::Keep(source_id("sales")),
             ])
             .expect("remounts");
 
@@ -2709,16 +2721,16 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", watched(&old)),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), watched(&old)),
             ],
         );
         let (context, _running) = request();
 
         let removed = server
             .remount(vec![
-                Slot::Keep("sales".into()),
-                Slot::Mount(Mount::new("crm", watched(&new))),
+                Slot::Keep(source_id("sales")),
+                Slot::Mount(Mount::new(source_id("crm"), watched(&new))),
             ])
             .expect("remounts");
         removed.close().await;
@@ -2735,17 +2747,17 @@ mod tests {
     #[tokio::test]
     async fn a_keep_across_one_and_many_renames_without_closing() {
         let sales = Arc::default();
-        let server = Server::new(info(), (), vec![Mount::new("sales", watched(&sales))]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("sales"), watched(&sales))]);
 
         let grown = server
             .remount(vec![
-                Slot::Keep("sales".into()),
-                Slot::Mount(Mount::new("crm", Fixture::default())),
+                Slot::Keep(source_id("sales")),
+                Slot::Mount(Mount::new(source_id("crm"), Fixture::default())),
             ])
             .expect("grows");
         let grown_names = names(&server).await;
         grown.close().await;
-        let shrunk = server.remount(vec![Slot::Keep("sales".into())]).expect("shrinks");
+        let shrunk = server.remount(vec![Slot::Keep(source_id("sales"))]).expect("shrinks");
         let shrunk_names = names(&server).await;
         shrunk.close().await;
 
@@ -2756,10 +2768,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_kept_broken_source_is_renamed() {
-        let mounts = vec![Mount::new("sales", Fixture::default()), Mount::broken("crm")];
+        let mounts = vec![
+            Mount::new(source_id("sales"), Fixture::default()),
+            Mount::broken(source_id("crm")),
+        ];
         let server = Server::new(info(), (), mounts);
 
-        let shrunk = server.remount(vec![Slot::Keep("crm".into())]);
+        let shrunk = server.remount(vec![Slot::Keep(source_id("crm"))]);
         shrunk.expect("shrinks").close().await;
 
         let message = failure(&server, "read").await;
@@ -2772,7 +2787,7 @@ mod tests {
 
         server.remount(Vec::new()).expect("empties").close().await;
         let emptied = names(&server).await;
-        let added = server.remount(vec![Slot::Mount(Mount::new("crm", Fixture::default()))]);
+        let added = server.remount(vec![Slot::Mount(Mount::new(source_id("crm"), Fixture::default()))]);
         added.expect("adds").close().await;
 
         assert_eq!(emptied, Vec::<String>::new());
@@ -2786,14 +2801,20 @@ mod tests {
             gate: Some(Arc::clone(&gate)),
             ..watched(&sales)
         };
-        let mounts = vec![Mount::new("sales", gated), Mount::new("crm", watched(&crm))];
+        let mounts = vec![
+            Mount::new(source_id("sales"), gated),
+            Mount::new(source_id("crm"), watched(&crm)),
+        ];
         let server = Server::new(info(), (), mounts);
         let (context, _running) = request();
         let call = server.call_tool(named("sales_echo", "hi"), context);
         tokio::pin!(call);
         assert!((&mut call).now_or_never().is_none(), "the call waits on its gate");
 
-        let slots = vec![Slot::Keep("sales".into()), Slot::Mount(Mount::broken("crm"))];
+        let slots = vec![
+            Slot::Keep(source_id("sales")),
+            Slot::Mount(Mount::broken(source_id("crm"))),
+        ];
         let close = server.remount(slots).expect("remounts").close();
         tokio::time::timeout(Duration::from_secs(5), close)
             .await
@@ -2812,16 +2833,15 @@ mod tests {
         let server = Server::new(
             info(),
             (),
-            vec![Mount::new("sales", watched(&sales)), Mount::new("crm", watched(&crm))],
+            vec![
+                Mount::new(source_id("sales"), watched(&sales)),
+                Mount::new(source_id("crm"), watched(&crm)),
+            ],
         );
         let before = (names(&server).await, initialized(&server, request()).await.instructions);
-        let mount = |id: &str| Slot::Mount(Mount::new(id, Fixture::default()));
-        let keep = |id: &str| Slot::Keep(id.into());
-        let cases: [(Vec<Slot>, &str); 4] = [
-            (
-                vec![mount("my_db"), keep("sales")],
-                "mount id \"my_db\" is not [A-Za-z0-9-]{1,32}",
-            ),
+        let mount = |id: &str| Slot::Mount(Mount::new(source_id(id), Fixture::default()));
+        let keep = |id: &str| Slot::Keep(source_id(id));
+        let cases: [(Vec<Slot>, &str); 3] = [
             (vec![keep("sales"), mount("sales")], "mount id \"sales\" is used twice"),
             (vec![keep("crm"), keep("crm")], "mount id \"crm\" is used twice"),
             (vec![keep("hr")], "no mounted source has id \"hr\""),
@@ -2849,7 +2869,7 @@ mod tests {
             gate: Some(Arc::clone(&gate)),
             ..watched(&closed)
         };
-        let server = Server::new(info(), (), vec![Mount::new("default", gated)]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), gated)]);
         let (context, _running) = request();
         let blocked = std::time::Duration::from_millis(50);
         let at_once = std::time::Duration::from_secs(5);
@@ -2861,7 +2881,7 @@ mod tests {
             "the call waits on its gate"
         );
         let removed = server
-            .remount(vec![Slot::Mount(Mount::new("default", Fixture::default()))])
+            .remount(vec![Slot::Mount(Mount::new(source_id("default"), Fixture::default()))])
             .expect("remounts");
         let close = removed.close();
         tokio::pin!(close);
@@ -2894,7 +2914,7 @@ mod tests {
             gate: Some(Arc::clone(&gate)),
             ..Fixture::default()
         };
-        let server = Server::new(info(), recorder.clone(), vec![Mount::new("default", gated)]);
+        let server = Server::new(info(), recorder.clone(), vec![Mount::new(source_id("default"), gated)]);
         let (context, _running) = request();
         let blocked = std::time::Duration::from_millis(50);
         let at_once = std::time::Duration::from_secs(5);
@@ -2909,7 +2929,7 @@ mod tests {
             "the call waits on its gate"
         );
         let _removed = server
-            .remount(vec![Slot::Mount(Mount::new("default", Fixture::default()))])
+            .remount(vec![Slot::Mount(Mount::new(source_id("default"), Fixture::default()))])
             .expect("remounts");
         let finish = server.finish_calls();
         tokio::pin!(finish);
@@ -2943,7 +2963,7 @@ mod tests {
             gate: Some(Arc::clone(&gate)),
             ..watched(&closed)
         };
-        let server = Server::new(info(), (), vec![Mount::new("sales", gated)]);
+        let server = Server::new(info(), (), vec![Mount::new(source_id("sales"), gated)]);
         let (context, _running) = request();
         let blocked = std::time::Duration::from_millis(50);
         let at_once = std::time::Duration::from_secs(5);
@@ -2956,8 +2976,8 @@ mod tests {
         );
         let removed = server
             .remount(vec![
-                Slot::Keep("sales".into()),
-                Slot::Mount(Mount::new("crm", Fixture::default())),
+                Slot::Keep(source_id("sales")),
+                Slot::Mount(Mount::new(source_id("crm"), Fixture::default())),
             ])
             .expect("grows");
         tokio::time::timeout(at_once, removed.close())
@@ -2980,14 +3000,14 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         );
         let clone = server.clone();
 
         server
-            .remount(vec![Slot::Keep("crm".into())])
+            .remount(vec![Slot::Keep(source_id("crm"))])
             .expect("remounts")
             .close()
             .await;
@@ -3070,7 +3090,7 @@ mod tests {
     }
 
     fn one() -> Server {
-        Server::new(info(), (), vec![Mount::new("default", Fixture::default())])
+        Server::new(info(), (), vec![Mount::new(source_id("default"), Fixture::default())])
     }
 
     #[tokio::test]
@@ -3145,8 +3165,8 @@ mod tests {
     async fn grow(server: &Server) {
         server
             .remount(vec![
-                Slot::Keep("default".into()),
-                Slot::Mount(Mount::new("crm", Fixture::default())),
+                Slot::Keep(source_id("default")),
+                Slot::Mount(Mount::new(source_id("crm"), Fixture::default())),
             ])
             .expect("grows")
             .close()
@@ -3198,8 +3218,8 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         )
         .enable_tool_list_changed();
@@ -3209,15 +3229,15 @@ mod tests {
         let off = Server::new(
             info(),
             recorder.clone(),
-            vec![Mount::new("default", Fixture::default())],
+            vec![Mount::new(source_id("default"), Fixture::default())],
         );
         let (mut wire, _session) = Wire::serve(off.clone());
 
-        server.remount(vec![Slot::Keep("hr".into())]).expect_err("refused");
+        server.remount(vec![Slot::Keep(source_id("hr"))]).expect_err("refused");
         server
             .remount(vec![
-                Slot::Keep("sales".into()),
-                Slot::Mount(Mount::new("crm", Fixture::new(true, true, true))),
+                Slot::Keep(source_id("sales")),
+                Slot::Mount(Mount::new(source_id("crm"), Fixture::new(true, true, true))),
             ])
             .expect("remounts")
             .close()
@@ -3240,15 +3260,15 @@ mod tests {
             info(),
             (),
             vec![
-                Mount::new("sales", Fixture::default()),
-                Mount::new("crm", Fixture::default()),
+                Mount::new(source_id("sales"), Fixture::default()),
+                Mount::new(source_id("crm"), Fixture::default()),
             ],
         )
         .enable_tool_list_changed();
         let changes = server.tool_list.subscribe();
 
         server
-            .remount(vec![Slot::Keep("crm".into()), Slot::Keep("sales".into())])
+            .remount(vec![Slot::Keep(source_id("crm")), Slot::Keep(source_id("sales"))])
             .expect("reorders")
             .close()
             .await;
@@ -3318,7 +3338,7 @@ mod tests {
             dropped: Probe(Arc::clone(&dropped)),
             ..Fixture::default()
         };
-        let server = Server::new(info(), (), vec![Mount::new("default", probed)]).enable_tool_list_changed();
+        let server = Server::new(info(), (), vec![Mount::new(source_id("default"), probed)]).enable_tool_list_changed();
         let (mut wire, session) = Wire::serve(server.clone());
         wire.initialize().await;
         subscribed(&server, 1).await;

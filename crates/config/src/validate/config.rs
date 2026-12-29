@@ -25,7 +25,7 @@ pub(crate) fn shared_port(earlier: &[Source], source: &Source) -> Option<Diagnos
     let port_of = |source: &Source| source.ssh.as_ref()?.local_port;
     let port = port_of(source)?;
     let first = earlier.iter().find(|other| port_of(other) == Some(port))?;
-    Some(Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.clone())).involving(&[registry::SSH_LOCAL_PORT]))
+    Some(Diagnostic::new(ConfigError::SharedSshLocalPort(first.id.to_string())).involving(&[registry::SSH_LOCAL_PORT]))
 }
 
 /// Leaves out the rules spanning sources.
@@ -52,7 +52,7 @@ mod tests {
     use crate::validate::database::tests::database_config;
     use crate::validate::http::tests::config_with_host;
     use crate::validate::ssh::tests::ssh_config;
-    use dbmcp_types::{Transport, http, ssh, telemetry};
+    use dbmcp_types::{SourceId, Transport, http, ssh, telemetry};
 
     fn mysql() -> database::Config {
         database::Config {
@@ -67,7 +67,7 @@ mod tests {
         Config {
             transport: Transport::Stdio,
             sources: vec![Source {
-                id: Source::DEFAULT_ID.into(),
+                id: SourceId::default(),
                 database,
                 privacy: None,
                 ssh,
@@ -149,7 +149,7 @@ mod tests {
             })
         };
         let entry = |id: &str, ssh| Source {
-            id: id.into(),
+            id: SourceId::parse(id).expect("valid id"),
             database: mysql(),
             privacy: None,
             ssh,
