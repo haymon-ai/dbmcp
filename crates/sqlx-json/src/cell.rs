@@ -132,12 +132,12 @@ fn bigdecimal_to_json(value: &BigDecimal) -> Value {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use std::assert_matches;
     use std::str::FromStr;
 
-    pub(crate) fn dec(s: &str) -> BigDecimal {
+    fn dec(s: &str) -> BigDecimal {
         BigDecimal::from_str(s).expect("valid decimal literal")
     }
 
@@ -209,8 +209,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tiny_fractions_within_f64_range_are_numbers() {
-        // One digit, and f64 represents the magnitude, so the digit rule emits a number.
-        // 1e-300 is within f64's normal range (~2.2e-308 min): the underflow guard must not trigger.
+        // One digit within f64's normal range (~2.2e-308 min): a number, not an underflow string.
         for (input, expected) in [("1e-30", 1e-30), ("1e-300", 1e-300)] {
             let v = bigdecimal_to_json(&dec(input));
             let Value::Number(n) = v else {

@@ -136,9 +136,12 @@ fn text_value(row: &PgRow, idx: usize) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_pg_money_text, parse_pg_timestamptz_text};
-    use crate::cell::tests::dec;
+    use super::{BigDecimal, FromStr as _, parse_pg_money_text, parse_pg_timestamptz_text};
     use sqlx::types::time::{Date, PrimitiveDateTime, Time, UtcOffset};
+
+    fn dec(s: &str) -> BigDecimal {
+        BigDecimal::from_str(s).expect("valid decimal literal")
+    }
 
     fn utc(text: &str) -> Option<String> {
         parse_pg_timestamptz_text(text).map(|v| {

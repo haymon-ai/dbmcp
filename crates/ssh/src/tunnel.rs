@@ -1072,7 +1072,6 @@ mod tests {
         format!("{}\n", known_hosts::entry(&name, key).expect("encode"))
     }
 
-    /// Opens the tunnel's SSH session directly, surfacing its error.
     fn known_hosts(seed: Option<&str>) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("known_hosts");
@@ -1082,6 +1081,7 @@ mod tests {
         (dir, path)
     }
 
+    /// Opens the tunnel's SSH session directly, surfacing its error.
     async fn open_session(config: &ssh::Config) -> Result<(), SshError> {
         let tunnel = Tunnel::start(config, "127.0.0.1", 5432).await.expect("tunnel starts");
         tunnel.inner.session().await.map(drop)

@@ -2,15 +2,14 @@
 
 use super::Recognizer;
 
-/// One input text and the matched text and score of each match, in order.
+/// An input and each expected (match, score), in order.
 pub(crate) type Case<'a> = (&'a str, &'a [(&'a str, f32)]);
 
-/// Assert that `recognizer` finds exactly the expected matches in each case.
 pub(crate) fn assert_cases(recognizer: &Recognizer, cases: &[Case<'_>]) {
     check(recognizer, cases, false);
 }
 
-/// Like [`assert_cases`], but after overlap resolution, as the redactor sees the matches.
+/// [`assert_cases`] after overlap resolution.
 pub(crate) fn assert_resolved_cases(recognizer: &Recognizer, cases: &[Case<'_>]) {
     check(recognizer, cases, true);
 }

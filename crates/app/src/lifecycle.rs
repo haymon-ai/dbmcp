@@ -840,12 +840,7 @@ mod tests {
     async fn a_failed_build_never_serves() {
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        failed_start(
-            &mut app,
-            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
-            None,
-        )
-        .await;
+        failed_start(&mut app, vec![unreachable("default")], None).await;
 
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
@@ -1051,11 +1046,7 @@ mod tests {
         }
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        block_on(failed_start(
-            &mut app,
-            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
-            None,
-        ));
+        block_on(failed_start(&mut app, vec![unreachable("default")], None));
 
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
@@ -1181,31 +1172,19 @@ mod tests {
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
 
-        start_failure(
-            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
-            Some(Box::new(storage)),
-        )
-        .await;
+        start_failure(vec![unreachable("default")], Some(Box::new(storage))).await;
 
         assert!(settled.lock().expect("settled lock").is_empty());
     }
 
+    /// An in-memory SQLite source behind [`no_credentials`].
+    fn unreachable(id: &str) -> dbmcp_types::Source {
+        configured(id, sqlite_memory(), None, Some(no_credentials()))
+    }
+
     /// A bastion without credentials: starting its tunnel fails as SSH.
     fn no_credentials() -> dbmcp_types::ssh::Config {
-        use dbmcp_types::ssh;
-
-        ssh::Config {
-            host: "bastion.invalid".into(),
-            port: ssh::Config::DEFAULT_PORT,
-            user: "ops".into(),
-            password: None,
-            key: None,
-            key_passphrase: None,
-            known_hosts: None,
-            strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
-            keepalive_interval: std::time::Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-            local_port: None,
-        }
+        crate::probe::tests::bastion(None, None)
     }
 
     #[tokio::test]
@@ -1220,7 +1199,7 @@ mod tests {
         };
         let failed = start_failure(
             vec![
-                configured("sales", sqlite_memory(), None, Some(no_credentials())),
+                unreachable("sales"),
                 configured("crm", sqlite_memory(), Some(bad_model), None),
             ],
             None,
@@ -1239,19 +1218,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_source_is_named_only_beside_others() {
-        let two = start_failure(
-            vec![
-                configured("sales", sqlite_memory(), None, Some(no_credentials())),
-                configured("crm", sqlite_memory(), None, Some(no_credentials())),
-            ],
-            None,
-        )
-        .await;
-        let one = start_failure(
-            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
-            None,
-        )
-        .await;
+        let two = start_failure(vec![unreachable("sales"), unreachable("crm")], None).await;
+        let one = start_failure(vec![unreachable("default")], None).await;
 
         assert_eq!(
             two.to_string(),

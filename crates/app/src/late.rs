@@ -198,7 +198,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use dbmcp_mcp::Server;
-    use dbmcp_types::{SourceId, privacy, ssh};
+    use dbmcp_types::{privacy, ssh};
     use futures_util::FutureExt as _;
     use rmcp::model::Implementation;
     use serde_json::Value;
@@ -335,8 +335,7 @@ pub(crate) mod tests {
             )
             .0
         };
-        let mut answering = sqlite(Source::DEFAULT_ID);
-        answering.id = SourceId::parse("local").expect("valid id");
+        let answering = sqlite("local");
         let (_, stalled) = serve(vec![silent()]);
         let (both, _) = serve(vec![
             silent(),
