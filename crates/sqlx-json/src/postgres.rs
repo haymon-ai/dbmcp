@@ -137,9 +137,8 @@ fn text_value(row: &PgRow, idx: usize) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{parse_pg_money_text, parse_pg_timestamptz_text};
-    use bigdecimal::BigDecimal;
+    use crate::cell::tests::dec;
     use sqlx::types::time::{Date, PrimitiveDateTime, Time, UtcOffset};
-    use std::str::FromStr;
 
     fn utc(text: &str) -> Option<String> {
         parse_pg_timestamptz_text(text).map(|v| {
@@ -203,63 +202,32 @@ mod tests {
         }
     }
 
-    fn dec(s: &str) -> BigDecimal {
-        BigDecimal::from_str(s).expect("valid decimal literal")
+    #[test]
+    fn parses_money_text() {
+        let cases = [
+            ("$123.45", "123.45"),
+            ("$1,234.56", "1234.56"),
+            ("$1,234,567.89", "1234567.89"),
+            ("$0.00", "0"),
+            ("-$99.99", "-99.99"),
+            // Some locales render `$-99.99`.
+            ("$-99.99", "-99.99"),
+            // Known limitation: the filter strips the parentheses some `lc_monetary`
+            // locales put around negatives, so the sign is lost.
+            ("($99.99)", "99.99"),
+            // The maximum positive Postgres MONEY (i64::MAX cents), beyond f64's 15-digit safe range.
+            ("$92,233,720,368,547,758.07", "92233720368547758.07"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(parse_pg_money_text(text), Some(dec(expected)), "{text}");
+        }
     }
 
     #[test]
-    fn parses_plain_money() {
-        assert_eq!(parse_pg_money_text("$123.45"), Some(dec("123.45")));
-    }
-
-    #[test]
-    fn parses_money_with_thousand_separators() {
-        assert_eq!(parse_pg_money_text("$1,234.56"), Some(dec("1234.56")));
-        assert_eq!(parse_pg_money_text("$1,234,567.89"), Some(dec("1234567.89")));
-    }
-
-    #[test]
-    fn parses_zero_money() {
-        assert_eq!(parse_pg_money_text("$0.00"), Some(dec("0")));
-    }
-
-    #[test]
-    fn parses_negative_money_leading_minus_outside_symbol() {
-        assert_eq!(parse_pg_money_text("-$99.99"), Some(dec("-99.99")));
-    }
-
-    #[test]
-    fn parses_negative_money_with_minus_after_symbol() {
-        // Some locales render `$-99.99`.
-        assert_eq!(parse_pg_money_text("$-99.99"), Some(dec("-99.99")));
-    }
-
-    #[test]
-    fn empty_string_returns_none() {
-        assert!(parse_pg_money_text("").is_none());
-    }
-
-    #[test]
-    fn unparseable_returns_none() {
-        // After filtering: `..` — bigdecimal rejects this.
-        assert!(parse_pg_money_text("$.").is_none());
-        assert!(parse_pg_money_text("abc").is_none());
-    }
-
-    #[test]
-    fn accounting_parens_misparsed_as_positive() {
-        // Known limitation: the filter strips the parentheses some `lc_monetary`
-        // locales put around negatives, so the sign is lost.
-        assert_eq!(parse_pg_money_text("($99.99)"), Some(dec("99.99")));
-    }
-
-    #[test]
-    fn large_money_at_i64_max_cents() {
-        // $92,233,720,368,547,758.07 — the maximum positive Postgres MONEY,
-        // beyond f64's 15-digit safe range.
-        assert_eq!(
-            parse_pg_money_text("$92,233,720,368,547,758.07"),
-            Some(dec("92233720368547758.07"))
-        );
+    fn money_text_outside_the_shape_is_none() {
+        // `$.` filters to `.`, which bigdecimal rejects.
+        for text in ["", "$.", "abc"] {
+            assert!(parse_pg_money_text(text).is_none(), "{text}");
+        }
     }
 }

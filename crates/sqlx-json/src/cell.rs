@@ -132,33 +132,70 @@ fn bigdecimal_to_json(value: &BigDecimal) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::assert_matches;
     use std::str::FromStr;
 
-    fn dec(s: &str) -> BigDecimal {
+    pub(crate) fn dec(s: &str) -> BigDecimal {
         BigDecimal::from_str(s).expect("valid decimal literal")
     }
 
     #[test]
-    fn small_fixed_point_is_number() {
-        assert_eq!(bigdecimal_to_json(&dec("0.5")), Value::from(0.5));
-        assert_eq!(bigdecimal_to_json(&dec("42")), Value::from(42));
-        assert_eq!(bigdecimal_to_json(&dec("-1.25")), Value::from(-1.25));
+    fn bigdecimal_to_json_gives_the_exact_value() {
+        let string = |s: &str| Value::String(s.to_owned());
+        let cases = [
+            ("0.5", Value::from(0.5)),
+            ("42", Value::from(42)),
+            ("-1.25", Value::from(-1.25)),
+            ("1.20", Value::from(1.2)),
+            ("1.2", Value::from(1.2)),
+            // The binary form of 0.1 is approximate, but shortest round-trip
+            // serialization (ryu) matches the database value.
+            ("0.1", Value::from(0.1)),
+            ("0.10", Value::from(0.1)),
+            ("0.30", Value::from(0.3)),
+            ("0", Value::from(0)),
+            ("0.0", Value::from(0)),
+            ("0.0000", Value::from(0)),
+            // BigDecimal normalises -0 to 0; emit as integer zero so the wire
+            // form does not leak a meaningless minus sign.
+            ("-0", Value::from(0)),
+            ("-0.000", Value::from(0)),
+            ("123456789012345", Value::from(123_456_789_012_345_i64)),
+            (&i64::MAX.to_string(), Value::from(i64::MAX)),
+            (&i64::MIN.to_string(), Value::from(i64::MIN)),
+            // Normalizes to the whole number 123000, so the integer fast path applies.
+            ("1.23e5", Value::from(123_000)),
+            (
+                "12345678901234567890.1234567890",
+                string("12345678901234567890.123456789"),
+            ),
+            // i64::MAX + 1: is_integer() is true but to_i64() returns None;
+            // the digit gate (19 > 15) routes to string.
+            ("9223372036854775808", string("9223372036854775808")),
+            ("1234567890123456789012345", string("1234567890123456789012345")),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(bigdecimal_to_json(&dec(input)), expected, "{input}");
+        }
     }
 
     #[test]
-    fn trailing_zeros_normalize_consistently() {
-        let a = bigdecimal_to_json(&dec("1.20"));
-        let b = bigdecimal_to_json(&dec("1.2"));
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn value_beyond_f64_precision_is_string() {
-        let v = bigdecimal_to_json(&dec("12345678901234567890.1234567890"));
-        assert_eq!(v, Value::String("12345678901234567890.123456789".to_string()));
+    fn bigdecimal_to_json_picks_number_or_string_by_digits() {
+        assert_matches!(bigdecimal_to_json(&dec("12345678901234.5")), Value::Number(_));
+        let strings = [
+            "99999999999999999999.99",
+            "12345678901234.56",
+            "0.123456789012345678",
+            // 1 followed by 30 zeros (DECIMAL(38,0)). Mantissa has 1 digit but
+            // magnitude exceeds 2^53, so canonical form must emit as string —
+            // `Display` writes scientific form past its zero-threshold.
+            "1000000000000000000000000000000",
+        ];
+        for input in strings {
+            assert_matches!(bigdecimal_to_json(&dec(input)), Value::String(_), "{input}");
+        }
     }
 
     #[test]
@@ -171,108 +208,17 @@ mod tests {
     }
 
     #[test]
-    fn wide_fixed_point_is_string() {
-        let v = bigdecimal_to_json(&dec("99999999999999999999.99"));
-        assert_matches!(v, Value::String(_));
-    }
-
-    #[test]
-    fn integer_value_uses_integer_branch_regardless_of_digit_count() {
-        let v = bigdecimal_to_json(&dec(&i64::MAX.to_string()));
-        assert_eq!(v, Value::Number(i64::MAX.into()));
-    }
-
-    #[test]
-    fn boundary_15_digit_fraction_is_number() {
-        let v = bigdecimal_to_json(&dec("12345678901234.5"));
-        assert_matches!(v, Value::Number(_));
-    }
-
-    #[test]
-    fn boundary_16_digit_fraction_is_string() {
-        let v = bigdecimal_to_json(&dec("12345678901234.56"));
-        assert_matches!(v, Value::String(_));
-    }
-
-    #[test]
-    fn small_fraction_with_few_digits_is_number() {
-        // The binary form of 0.1 is approximate, but shortest round-trip
-        // serialization (ryu) matches the database value.
-        assert_eq!(bigdecimal_to_json(&dec("0.1")), Value::from(0.1));
-        assert_eq!(bigdecimal_to_json(&dec("0.10")), Value::from(0.1));
-        assert_eq!(bigdecimal_to_json(&dec("0.30")), Value::from(0.3));
-    }
-
-    #[test]
-    fn high_precision_fraction_is_string() {
-        let v = bigdecimal_to_json(&dec("0.123456789012345678"));
-        assert_matches!(v, Value::String(_));
-    }
-
-    #[test]
-    fn huge_magnitude_with_few_significant_digits_is_string() {
-        // 1 followed by 30 zeros (DECIMAL(38,0)). Mantissa has 1 digit but
-        // magnitude exceeds 2^53, so canonical form must emit as string —
-        // `Display` writes scientific form past its zero-threshold.
-        let v = bigdecimal_to_json(&dec("1000000000000000000000000000000"));
-        assert_matches!(v, Value::String(_));
-    }
-
-    #[test]
-    fn zero_is_integer_zero() {
-        assert_eq!(bigdecimal_to_json(&dec("0")), Value::from(0));
-        assert_eq!(bigdecimal_to_json(&dec("0.0")), Value::from(0));
-        assert_eq!(bigdecimal_to_json(&dec("0.0000")), Value::from(0));
-    }
-
-    #[test]
-    fn negative_zero_normalizes_to_zero() {
-        // BigDecimal normalises -0 to 0; emit as integer zero so the wire
-        // form does not leak a meaningless minus sign.
-        let v = bigdecimal_to_json(&dec("-0"));
-        assert_eq!(v, Value::from(0));
-        let v = bigdecimal_to_json(&dec("-0.000"));
-        assert_eq!(v, Value::from(0));
-    }
-
-    #[test]
-    fn i64_min_uses_integer_branch() {
-        let v = bigdecimal_to_json(&dec(&i64::MIN.to_string()));
-        assert_eq!(v, Value::Number(i64::MIN.into()));
-    }
-
-    #[test]
-    fn integer_one_past_i64_max_is_string() {
-        // 9223372036854775808 = i64::MAX + 1. is_integer() is true but
-        // to_i64() returns None; the digit gate (19 > 15) routes to string.
-        let v = bigdecimal_to_json(&dec("9223372036854775808"));
-        assert_eq!(v, Value::String("9223372036854775808".to_string()));
-    }
-
-    #[test]
-    fn very_large_integer_is_string() {
-        let v = bigdecimal_to_json(&dec("1234567890123456789012345"));
-        let Value::String(s) = v else {
-            panic!("expected string for huge integer");
-        };
-        assert_eq!(s, "1234567890123456789012345");
-    }
-
-    #[test]
-    fn tiny_fraction_within_digit_budget_is_number() {
+    fn tiny_fractions_within_f64_range_are_numbers() {
         // One digit, and f64 represents the magnitude, so the digit rule emits a number.
-        let v = bigdecimal_to_json(&dec("1e-30"));
-        let Value::Number(n) = v else {
-            panic!("expected JSON number for tiny fraction");
-        };
-        let f = n.as_f64().expect("f64 representable");
-        assert!((f - 1e-30).abs() < 1e-40);
-    }
-
-    #[test]
-    fn integer_15_digits_uses_integer_branch() {
-        let v = bigdecimal_to_json(&dec("123456789012345"));
-        assert_eq!(v, Value::Number(123_456_789_012_345_i64.into()));
+        // 1e-300 is within f64's normal range (~2.2e-308 min): the underflow guard must not trigger.
+        for (input, expected) in [("1e-30", 1e-30), ("1e-300", 1e-300)] {
+            let v = bigdecimal_to_json(&dec(input));
+            let Value::Number(n) = v else {
+                panic!("{input} must emit as JSON number, got {v:?}");
+            };
+            let f = n.as_f64().expect("number is f64");
+            assert!((f / expected - 1.0).abs() < 1e-10, "round-trip preserved: {f}");
+        }
     }
 
     #[test]
@@ -289,33 +235,12 @@ mod tests {
             lower.contains("e-1000") || lower.starts_with("0.0"),
             "must preserve magnitude: {s}"
         );
-    }
 
-    #[test]
-    fn negative_f64_underflow_falls_back_to_string() {
         let v = bigdecimal_to_json(&dec("-1e-500"));
         let Value::String(s) = v else {
             panic!("expected string for negative-tiny underflow, got {v:?}");
         };
         assert!(s.starts_with('-'), "negative sign preserved: {s}");
-    }
-
-    #[test]
-    fn near_underflow_within_f64_range_is_number() {
-        // Within f64's normal range (~2.2e-308 min): the underflow guard must not trigger.
-        let v = bigdecimal_to_json(&dec("1e-300"));
-        let Value::Number(n) = v else {
-            panic!("1e-300 must emit as JSON number, got {v:?}");
-        };
-        let f = n.as_f64().expect("number is f64");
-        assert!((f / 1e-300 - 1.0).abs() < 1e-10, "round-trip preserved: {f}");
-    }
-
-    #[test]
-    fn non_integer_with_negative_scale_is_handled() {
-        // Normalizes to the whole number 123000, so the integer fast path applies.
-        let v = bigdecimal_to_json(&dec("1.23e5"));
-        assert_eq!(v, Value::from(123_000));
     }
 
     #[test]

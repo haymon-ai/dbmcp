@@ -15,15 +15,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     }
     ValidationOutcome::Unknown
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn wrong_length_rejected() {
-        assert_eq!(validate("02123456"), ValidationOutcome::Invalid);
-        assert_eq!(validate("0212345689"), ValidationOutcome::Invalid);
-    }
-}

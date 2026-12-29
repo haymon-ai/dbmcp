@@ -828,52 +828,31 @@ mod tests {
         }
     }
 
-    fn expand(path: &str) -> PathBuf {
-        expand_tilde(Path::new(path), Some(&home()))
-    }
-
     #[test]
-    fn expand_tilde_slash_prefix() {
-        assert_eq!(expand("~/.ssh/id_ed25519"), home().join(".ssh").join("id_ed25519"));
-    }
-
-    #[test]
-    fn expand_tilde_double_slash_stays_under_home() {
-        assert_eq!(expand("~//.ssh/known_hosts"), home().join(".ssh").join("known_hosts"));
-    }
-
-    #[test]
-    fn expand_tilde_leaves_bare_and_trailing_slash_literal() {
-        assert_eq!(expand("~"), PathBuf::from("~"));
-        assert_eq!(expand("~/"), PathBuf::from("~/"));
-    }
-
-    #[test]
-    fn expand_tilde_leaves_tilde_user_literal() {
-        assert_eq!(expand("~deploy/.ssh/id"), PathBuf::from("~deploy/.ssh/id"));
-    }
-
-    #[test]
-    fn expand_tilde_leaves_non_tilde_paths_untouched() {
-        assert_eq!(expand("keys/id"), PathBuf::from("keys/id"));
-        assert_eq!(expand("a/~/b"), PathBuf::from("a/~/b"));
-    }
-
-    #[test]
-    fn expand_tilde_without_home_is_literal() {
-        assert_eq!(expand_tilde(Path::new("~/.ssh/id"), None), PathBuf::from("~/.ssh/id"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn expand_tilde_backslash_prefix_on_windows() {
-        assert_eq!(expand(r"~\.ssh\id_ed25519"), home().join(".ssh").join("id_ed25519"));
-        assert_eq!(expand(r"~\"), PathBuf::from(r"~\"));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn expand_tilde_backslash_is_literal_off_windows() {
-        assert_eq!(expand(r"~\.ssh\id"), PathBuf::from(r"~\.ssh\id"));
+    fn expand_tilde_expands_only_a_home_prefix() {
+        let home = home();
+        let mut cases = vec![
+            ("~/.ssh/id_ed25519", home.join(".ssh").join("id_ed25519")),
+            ("~//.ssh/known_hosts", home.join(".ssh").join("known_hosts")),
+            ("~", PathBuf::from("~")),
+            ("~/", PathBuf::from("~/")),
+            ("~deploy/.ssh/id", PathBuf::from("~deploy/.ssh/id")),
+            ("keys/id", PathBuf::from("keys/id")),
+            ("a/~/b", PathBuf::from("a/~/b")),
+        ];
+        if cfg!(windows) {
+            cases.push((r"~\.ssh\id_ed25519", home.join(".ssh").join("id_ed25519")));
+            cases.push((r"~\", PathBuf::from(r"~\")));
+        } else {
+            cases.push((r"~\.ssh\id", PathBuf::from(r"~\.ssh\id")));
+        }
+        for (path, expected) in cases {
+            assert_eq!(expand_tilde(Path::new(path), Some(&home)), expected, "{path}");
+        }
+        assert_eq!(
+            expand_tilde(Path::new("~/.ssh/id"), None),
+            PathBuf::from("~/.ssh/id"),
+            "without a home"
+        );
     }
 }
