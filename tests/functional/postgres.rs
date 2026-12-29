@@ -6,6 +6,7 @@
 //! ./tests/run.sh --filter postgres
 //! ```
 
+mod catalog;
 mod probe;
 mod rows;
 
@@ -6525,4 +6526,14 @@ async fn failed_session_reset_closes_the_connection() {
 #[tokio::test]
 async fn sources_serve_the_job_database_beside_sqlite() {
     probe::assert_beside_sqlite("postgres", "postgres", "- `app`: PostgreSQL database").await;
+}
+
+#[tokio::test]
+async fn catalog_sources_are_added_changed_and_removed() {
+    catalog::assert_follows_changes().await;
+}
+
+#[tokio::test]
+async fn a_catalog_source_whose_host_never_answers_leaves_the_others_serving() {
+    catalog::assert_outlives_a_silent_host().await;
 }

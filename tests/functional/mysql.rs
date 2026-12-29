@@ -7,6 +7,7 @@
 //! ./tests/run.sh --filter mysql      # MySQL
 //! ```
 
+mod catalog;
 mod probe;
 mod rows;
 
@@ -7260,4 +7261,14 @@ async fn test_write_drop_database_evicts_its_pool() {
 #[tokio::test]
 async fn sources_serve_the_job_database_beside_sqlite() {
     probe::assert_beside_sqlite("mysql", "root", "- `app`: MySQL or MariaDB database").await;
+}
+
+#[tokio::test]
+async fn catalog_sources_are_added_changed_and_removed() {
+    catalog::assert_follows_changes().await;
+}
+
+#[tokio::test]
+async fn a_catalog_source_whose_host_never_answers_leaves_the_others_serving() {
+    catalog::assert_outlives_a_silent_host().await;
 }

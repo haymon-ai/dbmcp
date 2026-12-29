@@ -18,6 +18,8 @@
 //! ./tests/run.sh --filter postgres   # PostgreSQL via sshd
 //! ```
 
+mod catalog;
+
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -405,4 +407,14 @@ async fn tls_database_with_wrong_ca_fails_through_ssh_tunnel() {
     let wrong = format!("{root}/tests/tls/wrong_ca.pem");
     let text = query_error_text(tls_command(&wrong)).await;
     assert!(text.contains("invalid peer certificate"), "{text}");
+}
+
+#[tokio::test]
+async fn catalog_sources_are_added_changed_and_removed_through_ssh() {
+    catalog::assert_follows_changes().await;
+}
+
+#[tokio::test]
+async fn a_catalog_source_whose_bastion_never_answers_leaves_the_others_serving() {
+    catalog::assert_outlives_a_silent_host().await;
 }
