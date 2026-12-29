@@ -304,26 +304,22 @@ pub struct WriteTool;
 pub struct ExplainTool;
 
 impl ObjectsTool {
-    /// Bare tool name.
-    pub const NAME: &'static str = "objects";
+    pub(crate) const NAME: &'static str = "objects";
 }
 
 impl ReadTool {
-    /// Bare tool name.
-    pub const NAME: &'static str = "read";
+    pub(crate) const NAME: &'static str = "read";
 }
 
 impl WriteTool {
-    /// Bare tool name.
-    pub const NAME: &'static str = "write";
+    pub(crate) const NAME: &'static str = "write";
 }
 
 impl ExplainTool {
-    /// Bare tool name.
-    pub const NAME: &'static str = "explain";
+    pub(crate) const NAME: &'static str = "explain";
 }
 
-/// Bare names of the four tools every source shares, sorted.
+/// Bare tool names, sorted.
 pub(crate) const TOOLS: [&str; 4] = [ExplainTool::NAME, ObjectsTool::NAME, ReadTool::NAME, WriteTool::NAME];
 
 fn reading() -> ToolAnnotations {

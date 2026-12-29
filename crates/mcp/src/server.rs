@@ -405,9 +405,7 @@ impl Snapshot {
         Some(instructions.render_once().expect("instructions template renders"))
     }
 
-    /// The route tool `name` belongs to, whether or not it offers that tool.
-    ///
-    /// That is the only route, else the one whose id [`SourceId::split_tool`] finds.
+    /// The route tool `name` belongs to, whether or not it offers that tool: the only one, else the one its prefix names.
     fn route(&self, name: &str) -> Option<&Route> {
         match &*self.routes {
             [only] => Some(only),
@@ -1533,7 +1531,7 @@ mod tests {
             Mount::broken(source_id("crm")),
         ];
         let server = Server::new(info(), recorder.clone(), mounts);
-        let tools = ["explain", "objects", "read", "write"];
+        let tools = TOOLS;
 
         assert_eq!(names(&server).await, ["sales_echo"]);
         let instructions = initialized(&server, request())

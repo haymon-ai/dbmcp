@@ -372,7 +372,7 @@ pub(crate) mod tests {
             let mut ids: Vec<String> = listed_tools(&self.server)
                 .await
                 .iter()
-                .filter_map(|name| Some(name.split_once('_')?.0.to_owned()))
+                .filter_map(|name| Some(dbmcp_types::SourceId::split_tool(name)?.0.to_owned()))
                 .collect();
             ids.dedup();
             ids
