@@ -28,9 +28,9 @@ use rmcp::model::ErrorData;
 use serde_json::Value;
 use shared::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
-    assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
-    glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
-    try_explain, try_list, try_read, try_write, write_ok,
+    assert_timed_out, built_privacy, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, names,
+    read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze, try_explain, try_list, try_read, try_write,
+    write_ok,
 };
 use std::assert_matches;
 use std::sync::Arc;
@@ -233,6 +233,12 @@ shared_tests!(
     test_objects_kind_database_lists_only_the_pinned_database,
     test_objects_kind_database_rejects_database_parameter,
     test_uses_default_pool_for_matching_database,
+    test_read_query_pagination_preserves_inner_limit,
+    // `LIMIT 18446744073709551615` is out of `i64`, so `plan` skips it.
+    test_read_query_pagination_keeps_order_by_desc_when_skipped("LIMIT 18446744073709551615"),
+    test_read_query_pagination_duplicate_names_when_skipped("LIMIT 18446744073709551615"),
+    test_read_query_pagination_late_error_fails_skipped_page("LIMIT 18446744073709551615"),
+    read_query_response_cap_counts_unpaged_rows_it_drops("DESCRIBE users"),
 );
 
 search_tests!(
@@ -970,20 +976,6 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
         .await
         .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_preserves_inner_limit() {
-    let source = source(false, true, 2);
-    let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0]["id"].as_i64(),
-        Some(2),
-        "inner OFFSET 1 LIMIT 1 must return id=2"
-    );
-    assert!(response.next_cursor.is_none());
 }
 
 #[tokio::test]
@@ -3202,17 +3194,6 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
 }
 
 #[tokio::test]
-async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
-    // A non-`SELECT` cannot resume, so dropped rows are counted instead.
-    let source = source_with_caps(0, 12, false);
-    let response = read_ok(&source, "DESCRIBE users").await;
-    assert_eq!(response.rows.len(), 1);
-    assert!(response.truncation.truncated);
-    assert!(response.next_cursor.is_none());
-    assert!(response.truncation.rows_omitted.is_some_and(|omitted| omitted > 0));
-}
-
-#[tokio::test]
 async fn write_query_response_cap_counts_returned_rows_it_drops() {
     if database_backend() != database::Backend::Mariadb {
         eprintln!("skip: needs DBMCP_DB_BACKEND=mariadb (INSERT ... RETURNING)");
@@ -3233,33 +3214,6 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
     assert_eq!(response.rows.len(), 1);
     assert!(response.truncation.truncated);
     assert_eq!(response.truncation.rows_omitted, Some(2));
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_keeps_order_by_desc_when_skipped() {
-    // `LIMIT 18446744073709551615` is out of `i64`, so `plan` skips it.
-    let ids =
-        collect_paged_ids::<MysqlSource>("SELECT id FROM users ORDER BY id DESC LIMIT 18446744073709551615").await;
-    assert_eq!(ids, vec![3, 2, 1]);
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_duplicate_names_when_skipped() {
-    assert_duplicate_names_page::<MysqlSource>(
-        "SELECT id, name AS id FROM users ORDER BY users.id LIMIT 18446744073709551615",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_late_error_fails_skipped_page() {
-    let source = source(false, true, 2);
-    let result = try_read(
-        &source,
-        &format!("{} LIMIT 18446744073709551615", MysqlSource::LATE_ERROR),
-    )
-    .await;
-    assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
 }
 
 // Column rules (`privacy.rules`)

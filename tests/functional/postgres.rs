@@ -23,10 +23,9 @@ use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok,
-    assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
-    glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
-    try_explain, try_list, try_read, try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok, assert_timed_out,
+    built_privacy, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, names, read_ok, rows,
+    ruled_read, search_tests, shared_tests, try_analyze, try_explain, try_list, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -153,10 +152,6 @@ fn source_with_operator(operator: privacy::Operator) -> PostgresSource {
     shared::source_with_operator(operator)
 }
 
-fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> PostgresSource {
-    shared::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
-}
-
 fn single_connection_config(query_timeout: u64) -> database::Config {
     shared::single_connection_config::<PostgresSource>(query_timeout)
 }
@@ -225,6 +220,12 @@ shared_tests!(
     test_objects_kind_database_lists_only_the_pinned_database,
     test_objects_kind_database_rejects_database_parameter,
     test_uses_default_pool_for_matching_database,
+    test_read_query_pagination_preserves_inner_limit,
+    // `FETCH FIRST` is a `Skip` shape.
+    test_read_query_pagination_keeps_order_by_desc_when_skipped("FETCH FIRST 100 ROWS ONLY"),
+    test_read_query_pagination_duplicate_names_when_skipped("FETCH FIRST 100 ROWS ONLY"),
+    test_read_query_pagination_late_error_fails_skipped_page("FETCH FIRST 100 ROWS ONLY"),
+    read_query_response_cap_counts_unpaged_rows_it_drops("SHOW ALL"),
 );
 
 search_tests!(
@@ -688,20 +689,6 @@ async fn test_list_tables_control_char_database_rejected() {
 }
 
 const PG_DB: &str = "app";
-
-#[tokio::test]
-async fn test_read_query_pagination_preserves_inner_limit() {
-    let source = source(false, true, 2);
-    let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0]["id"].as_i64(),
-        Some(2),
-        "inner OFFSET 1 LIMIT 1 must return id=2"
-    );
-    assert!(response.next_cursor.is_none());
-}
 
 #[tokio::test]
 async fn test_read_query_non_select_show_server_version_single_page() {
@@ -2125,44 +2112,6 @@ async fn test_write_query_reports_rows_affected() {
 
     let delete = write_ok(&source, "DELETE FROM users WHERE email LIKE 'counter_@test.com'").await;
     assert_eq!(delete.rows_affected, 2);
-}
-
-#[tokio::test]
-async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
-    // A non-`SELECT` cannot resume, so dropped rows are counted instead.
-    let source = source_with_caps(0, 12, false);
-    let response = read_ok(&source, "SHOW ALL").await;
-    assert_eq!(response.rows.len(), 1);
-    assert!(response.truncation.truncated);
-    assert!(response.next_cursor.is_none());
-    assert!(response.truncation.rows_omitted.is_some_and(|omitted| omitted > 0));
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_keeps_order_by_desc_when_skipped() {
-    // `FETCH FIRST` is a `Skip` shape.
-    let ids =
-        collect_paged_ids::<PostgresSource>("SELECT id FROM users ORDER BY id DESC FETCH FIRST 100 ROWS ONLY").await;
-    assert_eq!(ids, vec![3, 2, 1]);
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_duplicate_names_when_skipped() {
-    assert_duplicate_names_page::<PostgresSource>(
-        "SELECT id, name AS id FROM users ORDER BY users.id FETCH FIRST 100 ROWS ONLY",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_late_error_fails_skipped_page() {
-    let source = source(false, true, 2);
-    let result = try_read(
-        &source,
-        &format!("{} FETCH FIRST 100 ROWS ONLY", PostgresSource::LATE_ERROR),
-    )
-    .await;
-    assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
 }
 
 // Column rules (`privacy.rules`)

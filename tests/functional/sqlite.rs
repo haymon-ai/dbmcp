@@ -22,9 +22,9 @@ use dbmcp_sqlite::{SqliteSource, ToolError};
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, assert_duplicate_names_page, built_privacy,
-    collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, names, read_ok, rows,
-    ruled_read, search_tests, shared_tests, try_explain, try_read, try_write, write_ok,
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, detail_pages, details,
+    explain_ok, glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests,
+    try_explain, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -128,10 +128,6 @@ fn source_with_operator(operator: privacy::Operator) -> SqliteSource {
     shared::source_with_operator(operator)
 }
 
-fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> SqliteSource {
-    shared::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
-}
-
 fn source_with_rules(page_size: u16) -> SqliteSource {
     shared::source_with_rules(page_size)
 }
@@ -174,6 +170,12 @@ shared_tests!(
     test_list_views_pagination_traverses_pages,
     test_list_triggers_returns_seeded_triggers,
     test_list_triggers_detailed_search_narrows_payload,
+    test_read_query_pagination_preserves_inner_limit,
+    // A subquery limit is a `Skip` shape.
+    test_read_query_pagination_keeps_order_by_desc_when_skipped("LIMIT (SELECT 100)"),
+    test_read_query_pagination_duplicate_names_when_skipped("LIMIT (SELECT 100)"),
+    test_read_query_pagination_late_error_fails_skipped_page("LIMIT (SELECT 100)"),
+    read_query_response_cap_counts_unpaged_rows_it_drops("EXPLAIN SELECT * FROM users"),
 );
 
 search_tests!(
@@ -438,20 +440,6 @@ async fn test_write_query_create_table() {
     );
 
     write_ok(&source, "DROP TABLE write_test_create").await;
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_preserves_inner_limit() {
-    let source = source_with_page_size(2);
-    let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
-    let rows = &response.rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0]["id"].as_i64(),
-        Some(2),
-        "inner OFFSET 1 LIMIT 1 must return id=2"
-    );
-    assert!(response.next_cursor.is_none(), "inner 1-row result fits on one page");
 }
 
 #[tokio::test]
@@ -883,39 +871,6 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     write_ok(&source, "DELETE FROM users WHERE email = 'counter1@test.com'").await;
 
     assert_eq!((insert.rows_affected, insert.last_insert_id), (1, id));
-}
-
-#[tokio::test]
-async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
-    // A non-`SELECT` cannot resume, so dropped rows are counted instead.
-    let source = source_with_caps(0, 12, false);
-    let response = read_ok(&source, "EXPLAIN SELECT * FROM users").await;
-    assert_eq!(response.rows.len(), 1);
-    assert!(response.truncation.truncated);
-    assert!(response.next_cursor.is_none());
-    assert!(response.truncation.rows_omitted.is_some_and(|omitted| omitted > 0));
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_keeps_order_by_desc_when_skipped() {
-    // A subquery limit is a `Skip` shape.
-    let ids = collect_paged_ids::<SqliteSource>("SELECT id FROM users ORDER BY id DESC LIMIT (SELECT 100)").await;
-    assert_eq!(ids, vec![3, 2, 1]);
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_duplicate_names_when_skipped() {
-    assert_duplicate_names_page::<SqliteSource>(
-        "SELECT id, name AS id FROM users ORDER BY users.id LIMIT (SELECT 100)",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_late_error_fails_skipped_page() {
-    let source = source_with_page_size(2);
-    let result = try_read(&source, &format!("{} LIMIT (SELECT 100)", SqliteSource::LATE_ERROR)).await;
-    assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
 }
 
 // Column rules (`privacy.rules`)

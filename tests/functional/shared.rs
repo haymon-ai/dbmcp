@@ -1249,3 +1249,41 @@ pub async fn test_uses_default_pool_for_matching_database<B: Fixture>() {
         "Expected 'users' when explicitly passing default db: {tables:?}"
     );
 }
+
+pub async fn test_read_query_pagination_preserves_inner_limit<B: Fixture>() {
+    let source = source::<B>(false, true, 2);
+    let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
+    let rows = &response.rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]["id"].as_i64(),
+        Some(2),
+        "inner OFFSET 1 LIMIT 1 must return id=2"
+    );
+    assert!(response.next_cursor.is_none(), "inner 1-row result fits on one page");
+}
+
+pub async fn test_read_query_pagination_keeps_order_by_desc_when_skipped<B: Fixture>(limit: &str) {
+    let ids = collect_paged_ids::<B>(&format!("SELECT id FROM users ORDER BY id DESC {limit}")).await;
+    assert_eq!(ids, vec![3, 2, 1]);
+}
+
+pub async fn test_read_query_pagination_duplicate_names_when_skipped<B: Fixture>(limit: &str) {
+    assert_duplicate_names_page::<B>(&format!("SELECT id, name AS id FROM users ORDER BY users.id {limit}")).await;
+}
+
+pub async fn test_read_query_pagination_late_error_fails_skipped_page<B: Fixture>(limit: &str) {
+    let source = source::<B>(false, true, 2);
+    let result = try_read(&source, &format!("{} {limit}", B::LATE_ERROR)).await;
+    assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
+}
+
+pub async fn read_query_response_cap_counts_unpaged_rows_it_drops<B: Fixture>(query: &str) {
+    // A non-`SELECT` cannot resume, so dropped rows are counted instead.
+    let source = source_with_caps::<B>(0, 12, false);
+    let response = read_ok(&source, query).await;
+    assert_eq!(response.rows.len(), 1);
+    assert!(response.truncation.truncated);
+    assert!(response.next_cursor.is_none());
+    assert!(response.truncation.rows_omitted.is_some_and(|omitted| omitted > 0));
+}
