@@ -27,9 +27,9 @@ use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, PRIVACY_TEST_KEY, Server, all_names, all_rows, analyze_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, PRIVACY_TEST_KEY, Server, all_names, all_rows, analyze_ok,
     assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
-    glob_key, is_email_token, keys, listed, name_pages, names, read_ok, rows, ruled_read, shared_tests, try_analyze,
+    glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
     try_explain, try_list, try_read, try_write, write_ok,
 };
 use std::assert_matches;
@@ -210,6 +210,23 @@ shared_tests!(
     test_read_query_pagination_duplicate_names_when_merged,
     test_read_query_pagination_late_error_spares_merged_first_page,
     read_query_keys_follow_select_order,
+    test_lists_tables,
+    test_list_tables_pagination_traverses_pages,
+    test_list_tables_respects_configured_page_size,
+    test_lists_tables_cross_database,
+    test_list_tables_omitted_database_falls_back_to_default,
+    test_list_tables_detailed_values_have_no_redundant_name_field("post"),
+    test_list_tables_detailed_key_order_matches_brief_order("post"),
+);
+
+search_tests!(
+    MysqlSource;
+    test_list_tables_search_is_case_insensitive: Table, None,
+        &[("POST", &[Lists::SameAs(Some("post"))]), ("Post", &[Lists::SameAs(Some("post"))]), ("post", &[Lists::Containing("post")])];
+    test_list_tables_search_supports_wildcard_semantics: Table, None,
+        &[("post_", &[Lists::With(&["post_tags"])]), ("%post%", &[Lists::With(&["posts"])])];
+    test_list_tables_search_paginates_filtered_results: Table, Some(1),
+        &[("post", &[Lists::Containing("post"), Lists::With(&["posts", "post_tags"]), Lists::Distinct])];
 );
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -271,23 +288,6 @@ async fn test_lists_databases() {
     let dbs = names(&source, Kind::Database, None).await;
 
     assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
-}
-
-#[tokio::test]
-async fn test_lists_tables() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = listed(&source, Listing::default()).await;
-    let Objects::Brief(tables) = response.objects else {
-        panic!("expected brief-mode tables");
-    };
-
-    for expected in ["users", "posts", "tags", "post_tags"] {
-        assert!(
-            tables.iter().any(|t| t == expected),
-            "Missing '{expected}' in: {tables:?}"
-        );
-    }
 }
 
 async fn assert_nul_refused(source: &MysqlSource, query: &str) {
@@ -425,25 +425,6 @@ async fn read_refuses_unsafe_sql() {
         let err = try_read(&In(&source, db), sql).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
-}
-
-#[tokio::test]
-async fn test_lists_tables_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = listed(&In(&source, "analytics"), Listing::default()).await;
-    let Objects::Brief(tables) = response.objects else {
-        panic!("expected brief-mode tables");
-    };
-
-    assert!(
-        tables.iter().any(|t| t == "events"),
-        "Expected 'events' in analytics tables: {tables:?}"
-    );
-    assert!(
-        !tables.iter().any(|t| t == "users"),
-        "Should not see 'users' from default db in analytics: {tables:?}"
-    );
 }
 
 #[tokio::test]
@@ -658,17 +639,6 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
         response.objects.is_empty(),
         "Nonexistent database should return empty table list, got: {:?}",
         response.objects
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_omitted_database_falls_back_to_default() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let tables = names(&source, Kind::Table, None).await;
-    assert!(
-        tables.iter().any(|t| t == "users"),
-        "expected default-database tables, got {tables:?}",
     );
 }
 
@@ -985,33 +955,6 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
         .await
         .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
-}
-
-#[tokio::test]
-async fn test_list_tables_pagination_traverses_pages() {
-    let source_paged = source(false, true, 2);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let collected = all_names(&source_paged, Kind::Table, None).await;
-
-    let single_page_tables = names(&source_full, Kind::Table, None).await;
-    assert_eq!(
-        collected, single_page_tables,
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_tables_respects_configured_page_size() {
-    let source = source(false, true, 2);
-    let first = listed(&source, Listing::default()).await;
-    assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
 }
 
 #[tokio::test]
@@ -1995,68 +1938,6 @@ async fn list_tables_brief_excludes_views() {
 }
 
 #[tokio::test]
-async fn list_tables_brief_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::Table, Some("post")).await;
-    let upper = names(&source, Kind::Table, Some("POST")).await;
-    let mixed = names(&source, Kind::Table, Some("Post")).await;
-    assert_eq!(lower, upper, "case-insensitive: lower vs upper");
-    assert_eq!(lower, mixed, "case-insensitive: lower vs mixed");
-    assert!(
-        lower.iter().all(|n| n.to_lowercase().contains("post")),
-        "every match must contain 'post' case-insensitively: {lower:?}",
-    );
-}
-
-#[tokio::test]
-async fn list_tables_brief_search_wildcards() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    // The search is wrapped in `%…%`, so `post_` matches any name with one more
-    // character after `post`.
-    let underscore = names(&source, Kind::Table, Some("post_")).await;
-    assert!(
-        underscore.iter().any(|n| n == "post_tags" || n == "posts_audit"),
-        "underscore wildcard should match `post_tags` or `posts_audit`: {underscore:?}",
-    );
-
-    // `%` is not escaped, so `%post%` matches what `post` does.
-    let pct = names(&source, Kind::Table, Some("%post%")).await;
-    assert!(
-        pct.iter().any(|n| n == "posts"),
-        "percent wildcard should match `posts`: {pct:?}",
-    );
-}
-
-#[tokio::test]
-async fn list_tables_brief_pagination_under_search() {
-    let source = source(false, true, 1);
-    let chunks = name_pages(&source, Kind::Table, Some("post")).await;
-    for chunk in &chunks {
-        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
-    }
-    let collected = chunks.concat();
-    assert!(
-        collected.iter().all(|n| n.to_lowercase().contains("post")),
-        "paged search must apply filter consistently: {collected:?}",
-    );
-    assert!(
-        collected.contains(&"posts".to_string()) && collected.contains(&"post_tags".to_string()),
-        "paged search must yield expected matches: {collected:?}",
-    );
-    // The order depends on the server's collation (utf8mb4_general_ci on MariaDB
-    // sorts `_` after letters, a binary collation before), so only duplicates are
-    // checked.
-    let mut dedup = collected.clone();
-    dedup.sort();
-    dedup.dedup();
-    assert_eq!(
-        dedup.len(),
-        collected.len(),
-        "paged sequence has duplicates: {collected:?}"
-    );
-}
-
-#[tokio::test]
 async fn list_tables_detailed_returns_keyed_object() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = details(&source, Kind::Table, Some("posts")).await;
@@ -2330,31 +2211,6 @@ async fn list_tables_detailed_omits_system_views() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     let objects = details(&In(&source, "information_schema"), Kind::Table, None).await;
     assert!(objects.is_empty(), "system views must not be listed: {objects:?}");
-}
-
-#[tokio::test]
-async fn list_tables_detailed_omits_inner_name_field() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = details(&source, Kind::Table, Some("post")).await;
-    assert!(!objects.is_empty(), "fixture must yield at least one match");
-    for (key, value) in &objects {
-        assert!(
-            value.get("name").is_none(),
-            "value for `{key}` must not carry redundant `name`: {value}",
-        );
-    }
-}
-
-#[tokio::test]
-async fn list_tables_detailed_iteration_order_matches_brief_sort() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let brief = names(&source, Kind::Table, Some("post")).await;
-    let detailed = details(&source, Kind::Table, Some("post")).await;
-    let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
-    assert_eq!(
-        brief, detailed_keys,
-        "detailed key order must match brief alphabetical order",
-    );
 }
 
 #[tokio::test]

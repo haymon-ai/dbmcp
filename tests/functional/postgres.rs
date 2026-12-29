@@ -23,10 +23,10 @@ use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, PRIVACY_TEST_KEY, Server, all_names, analyze_ok, assert_duplicate_names_page,
-    assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token,
-    keys, listed, names, read_ok, rows, ruled_read, shared_tests, try_analyze, try_explain, try_list, try_read,
-    try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_names, analyze_ok,
+    assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
+    glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze,
+    try_explain, try_list, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -201,6 +201,25 @@ shared_tests!(
     test_read_query_pagination_duplicate_names_when_merged,
     test_read_query_pagination_late_error_spares_merged_first_page,
     read_query_keys_follow_select_order,
+    test_lists_tables,
+    test_list_tables_pagination_traverses_pages,
+    test_list_tables_respects_configured_page_size,
+    test_lists_tables_cross_database,
+    test_list_tables_omitted_database_falls_back_to_default,
+    test_list_tables_detailed_with_search_only_fetches_filtered_subset("order", &["erp_orders", "order_items", "orders"]),
+    test_list_tables_detailed_values_have_no_redundant_name_field("order"),
+    test_list_tables_detailed_paginates("order", &["erp_orders", "order_items", "orders"]),
+    test_list_tables_detailed_key_order_matches_brief_order("order"),
+);
+
+search_tests!(
+    PostgresSource;
+    test_list_tables_search_filter_returns_only_matches: Table, None, &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
+    test_list_tables_search_is_case_insensitive: Table, None, &[("ORDER", &[Lists::SameAs(Some("order"))])];
+    test_list_tables_search_no_match_returns_empty: Table, None, &[("nonexistent_concept_xyz", NOTHING)];
+    test_list_tables_search_supports_wildcard_semantics: Table, None, &[("_rder", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
+    test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_tables_search_paginates_filtered_results: Table, Some(2), &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -254,20 +273,6 @@ async fn test_lists_databases() {
     let dbs = names(&source, Kind::Database, None).await;
 
     assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
-}
-
-#[tokio::test]
-async fn test_lists_tables() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let tables = names(&source, Kind::Table, None).await;
-
-    for expected in ["users", "posts", "tags", "post_tags"] {
-        assert!(
-            tables.iter().any(|t| t == expected),
-            "Missing '{expected}' in: {tables:?}"
-        );
-    }
 }
 
 async fn assert_nul_refused(source: &PostgresSource, query: &str) {
@@ -366,22 +371,6 @@ async fn read_refuses_unsafe_sql() {
         let err = try_read(&In(&source, db), sql).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
-}
-
-#[tokio::test]
-async fn test_lists_tables_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let tables = names(&In(&source, "analytics"), Kind::Table, None).await;
-
-    assert!(
-        tables.iter().any(|t| t == "events"),
-        "Expected 'events' in analytics tables: {tables:?}"
-    );
-    assert!(
-        !tables.iter().any(|t| t == "users"),
-        "Should not see 'users' from default db in analytics: {tables:?}"
-    );
 }
 
 #[tokio::test]
@@ -605,17 +594,6 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
 }
 
 #[tokio::test]
-async fn test_list_tables_omitted_database_falls_back_to_default() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let names = names(&source, Kind::Table, None).await;
-    assert!(
-        names.iter().any(|t| t == "users"),
-        "expected default-database tables, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_read_query_explain_analyze_write_blocked() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for sql in [
@@ -681,33 +659,6 @@ async fn test_list_tables_control_char_database_rejected() {
 }
 
 const PG_DB: &str = "app";
-
-#[tokio::test]
-async fn test_list_tables_pagination_traverses_pages() {
-    let source_paged = source(false, true, 2);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let collected = all_names(&source_paged, Kind::Table, None).await;
-
-    let single_page_names = names(&source_full, Kind::Table, None).await;
-    assert_eq!(
-        collected, single_page_names,
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_tables_respects_configured_page_size() {
-    let source = source(false, true, 2);
-    let first = listed(&source, Listing::default()).await;
-    assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
-}
 
 #[tokio::test]
 async fn test_list_databases_pagination_traverses_pages() {
@@ -2228,71 +2179,6 @@ async fn test_list_materialized_views_detailed_excludes_regular_views() {
 }
 
 #[tokio::test]
-async fn test_list_tables_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Table, Some("order")).await;
-    assert_eq!(
-        names,
-        vec!["erp_orders", "order_items", "orders"],
-        "search 'order' must return only matching tables, alphabetically"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    assert_eq!(
-        names(&source, Kind::Table, Some("order")).await,
-        names(&source, Kind::Table, Some("ORDER")).await,
-        "ILIKE must be case-insensitive"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Table, Some("nonexistent_concept_xyz")).await;
-    assert!(names.is_empty(), "no match must return empty, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_tables_search_supports_like_wildcards() {
-    // `_` is the LIKE single-char wildcard.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Table, Some("_rder")).await;
-    assert_eq!(names, vec!["erp_orders", "order_items", "orders"]);
-}
-
-#[tokio::test]
-async fn test_list_tables_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("search={payload:?} must not raise SQL error: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_tables_search_paginates_filtered_results() {
-    let source = source(false, true, 2);
-    let collected = all_names(&source, Kind::Table, Some("order")).await;
-    assert_eq!(
-        collected,
-        vec!["erp_orders", "order_items", "orders"],
-        "filter must hold across pages"
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_detailed_returns_full_metadata_for_orders() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let objects = details(&source, Kind::Table, Some("orders")).await;
@@ -2368,67 +2254,6 @@ async fn test_list_tables_detailed_empty_arrays_when_no_metadata() {
         entry["triggers"].as_array().expect("array").len(),
         0,
         "erp_orders has no triggers"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = details(&source, Kind::Table, Some("order")).await;
-    let names: Vec<_> = objects.keys().cloned().collect();
-    assert_eq!(
-        names,
-        vec!["erp_orders", "order_items", "orders"],
-        "detailed search must return only filtered subset"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_values_have_no_redundant_name_field() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = details(&source, Kind::Table, Some("order")).await;
-    assert!(!objects.is_empty(), "fixture must yield at least one match for 'order'");
-    for (key, value) in &objects {
-        assert!(value.is_object(), "value for {key} must be a JSON object: {value}");
-        assert!(
-            value.get("name").is_none(),
-            "value for {key} still carries 'name': {value}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_paginates() {
-    let source = source(false, true, 1);
-    let chunks = detail_pages(&source, Kind::Table, Some("order")).await;
-    for chunk in &chunks {
-        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
-    }
-    let collected_names = chunks.concat();
-    assert_eq!(
-        collected_names,
-        vec!["erp_orders", "order_items", "orders"],
-        "detailed pagination must yield filtered sequence"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_key_order_matches_brief_order() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let brief = listed(
-        &source,
-        Listing {
-            search: Some("order".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let detailed = details(&source, Kind::Table, Some("order")).await;
-    let brief_names: Vec<String> = brief.objects.as_brief().expect("brief mode").to_vec();
-    let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
-    assert_eq!(
-        brief_names, detailed_keys,
-        "detailed key order must match brief string order"
     );
 }
 

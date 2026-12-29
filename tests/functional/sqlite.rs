@@ -22,9 +22,10 @@ use dbmcp_sqlite::{SqliteSource, ToolError};
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, Kind, Listing, PRIVACY_TEST_KEY, all_names, assert_duplicate_names_page, built_privacy,
-    collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, name_pages, names,
-    read_ok, rows, ruled_read, shared_tests, try_explain, try_list, try_read, try_write, write_ok,
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, all_names, assert_duplicate_names_page,
+    built_privacy, collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed,
+    name_pages, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_explain, try_list, try_read,
+    try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -162,6 +163,24 @@ shared_tests!(
     test_read_query_pagination_duplicate_names_when_merged,
     test_read_query_pagination_late_error_spares_merged_first_page,
     read_query_keys_follow_select_order,
+    test_lists_tables,
+    test_list_tables_pagination_traverses_pages,
+    test_list_tables_respects_configured_page_size,
+    test_list_tables_detailed_with_search_only_fetches_filtered_subset("post", &["post_tags", "posts", "posts_fts"]),
+    test_list_tables_detailed_values_have_no_redundant_name_field("post"),
+    test_list_tables_detailed_paginates("post", &["post_tags", "posts", "posts_fts"]),
+    test_list_tables_detailed_key_order_matches_brief_order("post"),
+);
+
+search_tests!(
+    SqliteSource;
+    test_list_tables_search_filter_returns_only_matches: Table, None,
+        &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])]), ("PoSt", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])];
+    test_list_tables_search_no_match_returns_empty: Table, None, &[("zzznosuch", NOTHING)];
+    test_list_tables_search_supports_wildcard_semantics: Table, None,
+        &[("p_sts", &[Lists::With(&["posts"]), Lists::Without(&["post_tags"])])];
+    test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'; DROP TABLE users; --", NOTHING)];
+    test_list_tables_search_paginates_filtered_results: Table, Some(1), &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])];
 );
 
 fn base_db_config(readonly: bool) -> database::Config {
@@ -182,20 +201,6 @@ fn source_with_page_size(page_size: u16) -> SqliteSource {
         page_size,
         ..base_db_config(false)
     })
-}
-
-#[tokio::test]
-async fn test_lists_tables() {
-    let source = source(false);
-
-    let tables = names(&source, Kind::Table, None).await;
-
-    for expected in ["users", "posts", "tags", "post_tags"] {
-        assert!(
-            tables.iter().any(|t| t == expected),
-            "Missing '{expected}' in: {tables:?}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -422,34 +427,6 @@ async fn test_write_query_create_table() {
 }
 
 #[tokio::test]
-async fn test_list_tables_pagination_traverses_pages() {
-    let source_paged = source_with_page_size(2);
-    let source_full = source(true);
-
-    let collected = all_names(&source_paged, Kind::Table, None).await;
-
-    let single_page_vec = names(&source_full, Kind::Table, None).await;
-
-    assert_eq!(
-        collected, single_page_vec,
-        "paged traversal must yield identical results (and ordering) to a single full page"
-    );
-    let unique: std::collections::HashSet<&String> = collected.iter().collect();
-    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
-}
-
-#[tokio::test]
-async fn test_list_tables_respects_configured_page_size() {
-    let source = source_with_page_size(2);
-    let first = listed(&source, Listing::default()).await;
-    assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
-    assert!(
-        first.next_cursor.is_some(),
-        "page 1 must emit nextCursor when total > page_size"
-    );
-}
-
-#[tokio::test]
 async fn test_read_query_pagination_preserves_inner_limit() {
     let source = source_with_page_size(2);
     let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
@@ -603,85 +580,6 @@ async fn test_list_triggers_returns_seeded_triggers() {
 }
 
 #[tokio::test]
-async fn test_list_tables_search_filter_returns_only_matches() {
-    let source = source(true);
-    for search in ["post", "PoSt"] {
-        let names = names(&source, Kind::Table, Some(search)).await;
-        assert_eq!(
-            names,
-            vec!["post_tags", "posts", "posts_fts"],
-            "search {search:?} must match exactly these three tables"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_tables_search_no_match_returns_empty() {
-    let source = source(true);
-    let response = listed(
-        &source,
-        Listing {
-            search: Some("zzznosuch".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_tables_search_supports_like_wildcards() {
-    let source = source(true);
-    // `p_sts` matches `posts` (single-char `_`) but NOT `post_tags` (would need `p____tags`).
-    let names = names(&source, Kind::Table, Some("p_sts")).await;
-    assert!(
-        names.iter().any(|n| n == "posts"),
-        "'_' wildcard should match 'posts': {names:?}"
-    );
-    assert!(
-        !names.iter().any(|n| n == "post_tags"),
-        "'_' wildcard should NOT match 'post_tags': {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_search_sql_meta_payloads_are_safe() {
-    let source = source(true);
-    let response = listed(
-        &source,
-        Listing {
-            search: Some("'; DROP TABLE users; --".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-
-    let follow_up = listed(&source, Listing::default()).await;
-    assert!(
-        follow_up
-            .objects
-            .as_brief()
-            .expect("brief")
-            .iter()
-            .any(|n| n == "users"),
-        "users table must survive any bind-based SQL meta payload"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_search_paginates_filtered_results() {
-    let source = source_with_page_size(1);
-    let collected = all_names(&source, Kind::Table, Some("post")).await;
-    assert_eq!(
-        collected,
-        vec!["post_tags", "posts", "posts_fts"],
-        "paginated filter must yield the full filtered set in order"
-    );
-}
-
-#[tokio::test]
 async fn test_list_tables_detailed_returns_full_metadata_for_posts() {
     let source = source(true);
     let objects = details(&source, Kind::Table, Some("posts")).await;
@@ -824,67 +722,6 @@ async fn test_list_tables_detailed_reports_trigger() {
         "trigger definition should be the raw CREATE TRIGGER text"
     );
     assert_eq!(trigger["enabled"], true, "SQLite triggers always report enabled: true");
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_paginates() {
-    let source = source_with_page_size(1);
-    let chunks = detail_pages(&source, Kind::Table, Some("post")).await;
-    for chunk in &chunks {
-        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
-    }
-    let collected = chunks.concat();
-    assert_eq!(
-        collected,
-        vec!["post_tags", "posts", "posts_fts"],
-        "detailed pagination must yield filtered sequence"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset() {
-    let source = source(true);
-    let objects = details(&source, Kind::Table, Some("post")).await;
-    let names: Vec<_> = objects.keys().cloned().collect();
-    assert_eq!(
-        names,
-        vec!["post_tags", "posts", "posts_fts"],
-        "detailed + search must yield only matching tables"
-    );
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_values_have_no_redundant_name_field() {
-    let source = source(true);
-    let objects = details(&source, Kind::Table, Some("post")).await;
-    assert!(!objects.is_empty(), "fixture must yield at least one match for 'post'");
-    for (key, value) in &objects {
-        assert!(value.is_object(), "value for {key} must be a JSON object: {value}");
-        assert!(
-            value.get("name").is_none(),
-            "value for {key} still carries 'name': {value}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_tables_detailed_key_order_matches_brief_order() {
-    let source = source(true);
-    let brief = listed(
-        &source,
-        Listing {
-            search: Some("post".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let detailed = details(&source, Kind::Table, Some("post")).await;
-    let brief_names: Vec<String> = brief.objects.as_brief().expect("brief mode").to_vec();
-    let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
-    assert_eq!(
-        brief_names, detailed_keys,
-        "detailed key order must match brief string order"
-    );
 }
 
 // ----- Triggers: search and detailed mode -----

@@ -422,6 +422,130 @@ macro_rules! shared_tests {
 }
 pub(crate) use shared_tests;
 
+/// What one search of [`search`] lists.
+pub enum Lists {
+    /// These names and no others, in this order.
+    Exactly(&'static [&'static str]),
+    /// Each of these names.
+    With(&'static [&'static str]),
+    /// None of these names.
+    Without(&'static [&'static str]),
+    /// One name or more, each with this text in it.
+    Containing(&'static str),
+    /// One name or more, each with this text at its start.
+    StartingWith(&'static str),
+    /// The names this other search lists; `None` is no search.
+    SameAs(Option<&'static str>),
+    /// No name twice.
+    Distinct,
+}
+
+/// No name.
+pub const NOTHING: &[Lists] = &[Lists::Exactly(&[])];
+
+/// Generates one `#[tokio::test]` per row; each row is a call of [`search`].
+macro_rules! search_tests {
+    ($backend:ty; $($name:ident: $kind:ident, $page_size:expr, $rows:expr;)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            $crate::shared::search::<$backend>($crate::shared::Kind::$kind, $page_size, $rows).await;
+        }
+    )*};
+}
+pub(crate) use search_tests;
+
+/// Lists the objects of one kind for each search and compares the names with the row.
+///
+/// With a page size, the pages of that size must also join to the names of the single page.
+pub async fn search<B: Fixture>(kind: Kind, page_size: Option<u16>, rows: &[(&str, &[Lists])]) {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    for &(search, expected) in rows {
+        let request = Listing {
+            kind,
+            search: Some(search.into()),
+            ..Default::default()
+        };
+        let response = try_list(&source, request)
+            .await
+            .unwrap_or_else(|error| panic!("search {search:?} must not fail: {error:?}"));
+        let listed = response.objects.as_brief().expect("brief names");
+        if listed.is_empty() {
+            assert!(response.next_cursor.is_none(), "search {search:?} lists nothing");
+        }
+        if let Some(size) = page_size {
+            let chunks = name_pages(&self::source::<B>(false, true, size), kind, Some(search)).await;
+            for chunk in &chunks {
+                assert!(
+                    chunk.len() <= usize::from(size),
+                    "page exceeds the page size: {chunk:?}"
+                );
+            }
+            assert_eq!(
+                chunks.concat(),
+                listed,
+                "search {search:?}: pages must equal the single page"
+            );
+        }
+        for expectation in expected {
+            match *expectation {
+                Lists::Exactly(names) => assert_eq!(listed, names, "search {search:?}"),
+                Lists::With(names) => {
+                    for name in names {
+                        assert!(
+                            listed.iter().any(|n| n == name),
+                            "search {search:?} must list {name}: {listed:?}"
+                        );
+                    }
+                }
+                Lists::Without(names) => {
+                    for name in names {
+                        assert!(
+                            !listed.iter().any(|n| n == name),
+                            "search {search:?} must not list {name}: {listed:?}"
+                        );
+                    }
+                }
+                Lists::Containing(text) => {
+                    assert!(!listed.is_empty(), "search {search:?} must list a name");
+                    assert!(
+                        listed.iter().all(|n| n.contains(text)),
+                        "search {search:?} must list only names with {text:?}: {listed:?}"
+                    );
+                }
+                Lists::StartingWith(text) => {
+                    assert!(!listed.is_empty(), "search {search:?} must list a name");
+                    assert!(
+                        listed.iter().all(|n| n.starts_with(text)),
+                        "search {search:?} must list only names that start with {text:?}: {listed:?}"
+                    );
+                }
+                Lists::SameAs(other) => {
+                    assert_eq!(
+                        listed,
+                        names(&source, kind, other).await,
+                        "search {search:?} must list what {other:?} lists"
+                    );
+                }
+                Lists::Distinct => {
+                    let mut unique = listed.to_vec();
+                    unique.sort();
+                    unique.dedup();
+                    assert_eq!(
+                        unique.len(),
+                        listed.len(),
+                        "search {search:?} lists a name twice: {listed:?}"
+                    );
+                }
+            }
+        }
+    }
+    let tables = names(&source, Kind::Table, Some("users")).await;
+    assert!(
+        tables.iter().any(|name| name == "users"),
+        "a search must not change the database: {tables:?}"
+    );
+}
+
 pub async fn test_write_query_insert_and_verify<B: Fixture>() {
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -783,4 +907,117 @@ pub async fn read_query_keys_follow_select_order<B: Fixture>() {
     .await
     .expect("read");
     assert_eq!(keys(&rows[0]), ["c", "a", "b"]);
+}
+
+pub async fn test_lists_tables<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let tables = names(&source, Kind::Table, None).await;
+
+    for expected in ["users", "posts", "tags", "post_tags"] {
+        assert!(
+            tables.iter().any(|t| t == expected),
+            "Missing '{expected}' in: {tables:?}"
+        );
+    }
+}
+
+pub async fn test_lists_tables_cross_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let tables = names(&In(&source, "analytics"), Kind::Table, None).await;
+
+    assert!(
+        tables.iter().any(|t| t == "events"),
+        "Expected 'events' in analytics tables: {tables:?}"
+    );
+    assert!(
+        !tables.iter().any(|t| t == "users"),
+        "Should not see 'users' from default db in analytics: {tables:?}"
+    );
+}
+
+pub async fn test_list_tables_omitted_database_falls_back_to_default<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let tables = names(&source, Kind::Table, None).await;
+    assert!(
+        tables.iter().any(|t| t == "users"),
+        "expected default-database tables, got {tables:?}",
+    );
+}
+
+pub async fn test_list_tables_pagination_traverses_pages<B: Fixture>() {
+    let source_paged = source::<B>(false, true, 2);
+    let source_full = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let collected = all_names(&source_paged, Kind::Table, None).await;
+
+    let single_page_tables = names(&source_full, Kind::Table, None).await;
+    assert_eq!(
+        collected, single_page_tables,
+        "paged traversal must yield identical results (and ordering) to a single full page"
+    );
+    let unique: std::collections::HashSet<&String> = collected.iter().collect();
+    assert_eq!(unique.len(), collected.len(), "no duplicates across pages");
+}
+
+pub async fn test_list_tables_respects_configured_page_size<B: Fixture>() {
+    let source = source::<B>(false, true, 2);
+    let first = listed(&source, Listing::default()).await;
+    assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
+    assert!(
+        first.next_cursor.is_some(),
+        "page 1 must emit nextCursor when total > page_size"
+    );
+}
+
+pub async fn test_list_tables_detailed_with_search_only_fetches_filtered_subset<B: Fixture>(
+    search: &str,
+    tables: &[&str],
+) {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = details(&source, Kind::Table, Some(search)).await;
+    let names: Vec<_> = objects.keys().cloned().collect();
+    assert_eq!(names, tables, "detailed search must return only filtered subset");
+}
+
+pub async fn test_list_tables_detailed_values_have_no_redundant_name_field<B: Fixture>(search: &str) {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let objects = details(&source, Kind::Table, Some(search)).await;
+    assert!(
+        !objects.is_empty(),
+        "fixture must yield at least one match for {search:?}"
+    );
+    for (key, value) in &objects {
+        assert!(value.is_object(), "value for {key} must be a JSON object: {value}");
+        assert!(
+            value.get("name").is_none(),
+            "value for {key} still carries 'name': {value}"
+        );
+    }
+}
+
+pub async fn test_list_tables_detailed_paginates<B: Fixture>(search: &str, tables: &[&str]) {
+    let source = source::<B>(false, true, 1);
+    let chunks = detail_pages(&source, Kind::Table, Some(search)).await;
+    for chunk in &chunks {
+        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
+    }
+    assert_eq!(
+        chunks.concat(),
+        tables,
+        "detailed pagination must yield filtered sequence"
+    );
+}
+
+pub async fn test_list_tables_detailed_key_order_matches_brief_order<B: Fixture>(search: &str) {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let brief = names(&source, Kind::Table, Some(search)).await;
+    let detailed = details(&source, Kind::Table, Some(search)).await;
+    let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
+    assert_eq!(brief, detailed_keys, "detailed key order must match brief string order");
 }
