@@ -1,8 +1,5 @@
 //! Serves a catalog from an app inside the test and follows its changes over HTTP.
-//!
-//! Shared by the networked functional tests. The sources reach the database `DBMCP_DB_*`
-//! names, through sshd when `DBMCP_SSH_HOST` is set. The app serves until its process ends,
-//! so each test needs its own process, which nextest gives it.
+//! The app serves until its process ends, so each test needs its own process (nextest).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
@@ -16,9 +13,6 @@ use tokio::net::TcpStream;
 use tokio::sync::{Notify, watch};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// `database.connection_timeout` of the source that never connects.
-const SILENT_SECS: u64 = 5;
 
 struct Entry {
     key: &'static str,
@@ -41,16 +35,22 @@ struct Shared {
     applied: watch::Sender<Applied>,
 }
 
+fn entry(key: &'static str, id: &'static str, settings: Value) -> Entry {
+    Entry { key, id, settings }
+}
+
 fn listed(sources: &[Entry], entries: &Entries) -> Vec<Listed> {
-    let list = |entry: &Entry| Listed {
-        key: entry.key.to_owned(),
-        id: entry.id.to_owned(),
-        labels: BTreeMap::new(),
-        source: entries
-            .check(entry.id, &entry.settings, &BTreeMap::new())
-            .map(|(source, _)| source),
-    };
-    sources.iter().map(list).collect()
+    sources
+        .iter()
+        .map(|entry| Listed {
+            key: entry.key.to_owned(),
+            id: entry.id.to_owned(),
+            labels: BTreeMap::new(),
+            source: entries
+                .check(entry.id, &entry.settings, &BTreeMap::new())
+                .map(|(source, _)| source),
+        })
+        .collect()
 }
 
 impl Catalog for Store {
@@ -169,7 +169,7 @@ fn free_port() -> u16 {
     listener.local_addr().expect("a local address").port()
 }
 
-/// Connects to nothing: MySQL blocks a host after too many dropped connections.
+/// Binds instead of connecting: MySQL blocks a host after too many dropped connections.
 fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
@@ -218,11 +218,11 @@ fn silent(listener: &TcpListener) -> Value {
     let first = if settings["ssh"].is_null() { "database" } else { "ssh" };
     settings[first]["host"] = json!("127.0.0.1");
     settings[first]["port"] = json!(listener.local_addr().expect("a local address").port());
-    settings["database"]["connection_timeout"] = json!(SILENT_SECS);
+    settings["database"]["connection_timeout"] = json!(5);
     settings
 }
 
-/// Adds, changes and removes sources while the app serves; the others keep their connections.
+/// The untouched sources keep their connections.
 pub async fn assert_follows_changes() {
     let (database, session) = if var("DBMCP_DB_BACKEND") == "postgres" {
         ("SELECT current_database() AS v", "SELECT pg_backend_pid() AS v")
@@ -235,31 +235,24 @@ pub async fn assert_follows_changes() {
         ssh["local_port"] = json!(port);
         port
     });
-    let app = Entry {
-        key: "1",
-        id: "app",
-        settings,
-    };
-    let second = |id, name| Entry {
-        key: "2",
-        id,
-        settings: seeded(name),
-    };
-
-    let served = Served::new(vec![app], Setup::FirstCall).await;
+    let served = Served::new(vec![entry("1", "app", settings)], Setup::FirstCall).await;
     assert_eq!(served.prefixes().await, [""]);
     let user = served.value("read", "SELECT name AS v FROM users WHERE id = 1").await;
     assert_eq!(user, "Alice Johnson");
     let running = served.value("read", session).await;
     assert!(running.is_number(), "{running}");
 
-    served.change(vec![second("events", "analytics")], Vec::new()).await;
+    served
+        .change(vec![entry("2", "events", seeded("analytics"))], Vec::new())
+        .await;
     assert_eq!(served.prefixes().await, ["app_", "events_"]);
     assert_eq!(served.value("events_read", database).await, "analytics");
     assert_eq!(served.value("app_read", database).await, "app");
     assert_eq!(served.value("app_read", session).await, running, "it was not replaced");
 
-    served.change(vec![second("people", "app")], Vec::new()).await;
+    served
+        .change(vec![entry("2", "people", seeded("app"))], Vec::new())
+        .await;
     assert_eq!(served.prefixes().await, ["app_", "people_"]);
     assert_eq!(served.value("people_read", database).await, "app");
     assert_eq!(served.value("app_read", session).await, running, "it was not replaced");
@@ -284,10 +277,9 @@ pub async fn assert_follows_changes() {
     }
 }
 
-/// Adds a source whose host never answers; the others serve and change while a call to it waits.
+/// A call to the silent source does not block the others.
 pub async fn assert_outlives_a_silent_host() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
-    let entry = |key, id, settings| Entry { key, id, settings };
     let served = Served::new(vec![entry("1", "app", seeded("app"))], Setup::Start).await;
     let one = "SELECT 1 AS v";
 
