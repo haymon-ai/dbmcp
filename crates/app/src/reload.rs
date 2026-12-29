@@ -22,10 +22,11 @@ use tracing::{info, warn};
 
 use crate::check::{CheckError, Drafts};
 use crate::extension::{Plugged, Reconfigure};
-use crate::follower::{Feed, View};
+use crate::fleet::Fleet;
+use crate::follower::Feed;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
-use crate::sources::{Remounted, Sources, digest, listed};
+use crate::sources::{Remounted, digest};
 use crate::storage::Stored;
 
 /// How often the lifecycle loop reads the config and env files.
@@ -57,36 +58,11 @@ pub(crate) struct Start {
     pub(crate) model: Option<PathBuf>,
 }
 
-/// What a reload applies the sources to.
-pub(crate) enum Origin {
-    /// The sources of the config.
-    Config(Sources),
-    /// A reload leaves its sources alone.
-    Catalog(View),
-}
-
-impl Origin {
-    /// Ids of the broken sources, sorted.
-    fn broken(&self) -> Vec<String> {
-        match self {
-            Self::Config(sources) => sources.broken_ids(),
-            Self::Catalog(view) => view.broken(),
-        }
-    }
-
-    fn degraded(&self) -> bool {
-        match self {
-            Self::Config(sources) => !sources.broken().is_empty(),
-            Self::Catalog(view) => view.followed.borrow().degraded(),
-        }
-    }
-}
-
 pub(crate) struct Reloader {
     start: Start,
     process: Arc<Process>,
     server: Server,
-    origin: Origin,
+    fleet: Fleet,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
 }
@@ -118,6 +94,8 @@ pub(crate) enum Input<T> {
     Checked(Option<Watched>),
     /// The storage may have changed.
     Storage,
+    /// The fleet's status may have changed.
+    Status,
     Due(T),
 }
 
@@ -173,22 +151,13 @@ impl Refused {
 }
 
 impl Reloader {
-    pub(crate) fn new(start: Start, process: Arc<Process>, server: Server, origin: Origin) -> Self {
+    pub(crate) fn new(start: Start, process: Arc<Process>, server: Server, fleet: Fleet) -> Self {
         Self {
             start,
             process,
             server,
-            origin,
+            fleet,
             broken: BTreeSet::new(),
-        }
-    }
-
-    /// Unbounded: the caller times it out.
-    pub(crate) async fn closed(&self) {
-        if let Origin::Config(sources) = &self.origin {
-            let closing = sources.closing();
-            closing.close();
-            closing.wait().await;
         }
     }
 
@@ -196,24 +165,25 @@ impl Reloader {
         &self.server
     }
 
+    pub(crate) fn fleet_mut(&mut self) -> &mut Fleet {
+        &mut self.fleet
+    }
+
     pub(crate) fn degraded(&self) -> bool {
-        self.start.stored.degraded() || !self.broken.is_empty() || self.origin.degraded()
+        self.start.stored.degraded() || !self.broken.is_empty() || self.fleet.degraded()
     }
 
     /// Tells the storage that its first load serves.
     pub(crate) fn started(&mut self) {
         self.start.stored.settled(&ReloadOutcome::Applied {
             pending_restart: Vec::new(),
-            broken: self.origin.broken(),
+            broken: self.fleet.broken(),
         });
     }
 
     #[cfg(test)]
-    pub(crate) fn sources(&self) -> &Sources {
-        match &self.origin {
-            Origin::Config(sources) => sources,
-            Origin::Catalog(_) => panic!("a catalog's sources are the follower's"),
-        }
+    pub(crate) fn sources(&self) -> &crate::sources::Sources {
+        self.fleet.sources()
     }
 
     /// How the reloads ended, as the extensions see it.
@@ -222,17 +192,22 @@ impl Reloader {
         self.start.reloads.subscribe()
     }
 
-    /// Waits for the next tick of `ticks`, a storage change or `due`.
+    /// Waits for the next tick of `ticks`, a storage change, `due` or a change of the fleet's status.
     ///
     /// A changed file is reloaded once two checks in a row read it the same, so a half-written file is not applied.
     /// While a file change is `pending`, the storage and `due` wait for it.
+    /// Without `ticks` (no hotreload), only the fleet's status comes.
     /// Dropped during a check, it loses only that check's read.
     pub(crate) async fn wait<T>(
         &mut self,
-        ticks: &mut Interval,
+        ticks: Option<&mut Interval>,
         pending: bool,
         due: impl Future<Output = T>,
     ) -> Input<T> {
+        let Some(ticks) = ticks else {
+            self.fleet.changed().await;
+            return Input::Status;
+        };
         tokio::select! {
             _ = ticks.tick() => {
                 let watched = self.watched();
@@ -240,6 +215,7 @@ impl Reloader {
             }
             () = self.start.stored.changed(), if !pending => Input::Storage,
             due = due, if !pending => Input::Due(due),
+            () = self.fleet.changed() => Input::Status,
         }
     }
 
@@ -247,6 +223,9 @@ impl Reloader {
         match input {
             Input::Checked(seen) => self.checked(pending, seen, |pending| State::Running { pending }),
             Input::Storage => State::Reloading { backoff: None },
+            Input::Status => State::Running {
+                pending: pending.cloned(),
+            },
             Input::Due(never) => match never {},
         }
     }
@@ -256,6 +235,10 @@ impl Reloader {
         match input {
             Input::Checked(seen) => self.checked(pending, seen, |pending| State::Retrying { retry, pending }),
             Input::Storage => State::Reloading { backoff: None },
+            Input::Status => State::Retrying {
+                retry,
+                pending: pending.cloned(),
+            },
             Input::Due(()) => State::Reloading {
                 backoff: Some(retry.delay),
             },
@@ -305,7 +288,7 @@ impl Reloader {
     /// Reports and logs how a reload ended; `retry_in` is set for a retried refusal.
     fn conclude(&mut self, reloaded: &Result<Reloaded, Refused>, retry_in: Option<Duration>) {
         Metrics::reload(reloaded.as_ref().err().map(Refused::kind));
-        let broken = self.origin.broken();
+        let broken = self.fleet.broken();
         self.report(
             reloaded
                 .as_ref()
@@ -384,15 +367,9 @@ impl Reloader {
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
-        let mut reloaded = match &mut self.origin {
-            Origin::Config(sources) => Reloaded {
-                sources: sources.apply(listed(&config.sources, loaded.broken), None),
-                ..Reloaded::default()
-            },
-            Origin::Catalog(catalog) => {
-                catalog.entries.send_replace(Arc::new(loaded.entries));
-                Reloaded::default()
-            }
+        let mut reloaded = Reloaded {
+            sources: self.fleet.apply(&config.sources, loaded.broken, loaded.entries),
+            ..Reloaded::default()
         };
         self.reconfigure(prepared, &sections, &mut reloaded);
 
@@ -452,7 +429,7 @@ impl Reloader {
                     .iter()
                     .filter_map(|source| source.privacy.as_ref())
                     .any(|privacy| !self.process.loaded(privacy))
-                    || matches!(&self.origin, Origin::Catalog(view) if view.entries.borrow().model() != loaded.entries.model()),
+                    || self.fleet.remodels(&loaded.entries),
             ),
         ];
         changes
@@ -607,13 +584,14 @@ pub(crate) mod tests {
     use tokio_util::sync::CancellationToken;
     use tracing::instrument::WithSubscriber as _;
 
-    use super::{INTERVAL, Input, Origin, RETRY_MAX, Refused, Reloaded, Reloader, Retry, Start, State, Watched};
+    use super::{INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, Start, State, Watched};
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
+    use crate::fleet::Fleet;
     use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
+    use crate::sources::Remounted;
     use crate::sources::tests::{call, http_config, keys, tools};
-    use crate::sources::{Remounted, Sources};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -648,14 +626,15 @@ pub(crate) mod tests {
             );
             let metrics = Metrics::default();
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
-            let sources = Sources::configured(
+            let fleet = Fleet::start(
+                None,
                 configured,
                 loaded.broken,
                 Arc::clone(&process),
                 server.clone(),
                 metrics.clone(),
             );
-            let sources = sources.await.expect("a source is set up");
+            let fleet = fleet.await.expect("a source is set up");
             let start = Start {
                 drafts: Drafts::new(
                     options,
@@ -674,7 +653,7 @@ pub(crate) mod tests {
                 broken: Vec::new(),
                 model: None,
             };
-            let reloader = Reloader::new(start, process, server.clone(), Origin::Config(sources));
+            let reloader = Reloader::new(start, process, server.clone(), fleet);
             Self {
                 dir,
                 server,
@@ -705,7 +684,6 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_reload_leaves_the_sources_of_a_catalog_alone_and_names_the_broken() {
         use crate::Setup;
-        use crate::follower::Follower;
         use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
 
         let dir = tempfile::tempdir().expect("temp dir");
@@ -727,17 +705,24 @@ pub(crate) mod tests {
         let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
         let mut feed = feed(fake.clone(), Setup::FirstCall);
         feed.entries = loaded.entries;
-        let mut follower = Follower::start(feed, Arc::clone(&process), server.clone(), metrics)
-            .await
-            .expect("the catalog is read");
-        let mut reloader = Reloader::new(start, process, server.clone(), Origin::Catalog(follower.view()));
+        let fleet = Fleet::start(
+            Some(feed),
+            &[],
+            Vec::new(),
+            Arc::clone(&process),
+            server.clone(),
+            metrics,
+        )
+        .await
+        .expect("the catalog is read");
+        let mut reloader = Reloader::new(start, process, server.clone(), fleet);
         let before = tools(&server).await;
         assert!(before.contains(&"one_read".to_owned()), "{before:?}");
 
         std::fs::write(&env, "NAME=new\n").expect("edit env file");
         let ended = reloader.reload().await;
         reloader.reloaded(&ended, None);
-        follower.step().await;
+        reloader.fleet_mut().step().await;
 
         assert_eq!(tools(&server).await, before);
         assert_eq!(
@@ -1464,7 +1449,9 @@ pub(crate) mod tests {
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
 
         fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
-        fixture.reloader.closed().await;
+        let closing = fixture.reloader.sources().closing();
+        closing.close();
+        closing.wait().await;
 
         // The aborted accept loop lets go of its listener when next polled.
         for _ in 0..100 {
@@ -1813,12 +1800,12 @@ pub(crate) mod tests {
         let mut ticks = ticked().await;
 
         tokio::select! {
-            input = reloader.wait(&mut ticks, true, std::future::ready(())) => {
+            input = reloader.wait(Some(&mut ticks), true, std::future::ready(())) => {
                 panic!("the retry waits for the pending change, got {input:?}");
             }
             () = tokio::time::sleep(INTERVAL / 2) => {}
         }
-        let input = reloader.wait(&mut ticks, false, std::future::ready(())).await;
+        let input = reloader.wait(Some(&mut ticks), false, std::future::ready(())).await;
 
         assert!(matches!(input, Input::Due(())), "{input:?}");
     }
@@ -1836,12 +1823,14 @@ pub(crate) mod tests {
         let mut ticks = ticked().await;
 
         tokio::select! {
-            input = reloader.wait(&mut ticks, true, std::future::pending::<()>()) => {
+            input = reloader.wait(Some(&mut ticks), true, std::future::pending::<()>()) => {
                 panic!("the storage waits for the pending change, got {input:?}");
             }
             () = tokio::time::sleep(INTERVAL / 2) => {}
         }
-        let input = reloader.wait(&mut ticks, false, std::future::pending::<()>()).await;
+        let input = reloader
+            .wait(Some(&mut ticks), false, std::future::pending::<()>())
+            .await;
 
         assert!(matches!(input, Input::Storage), "{input:?}");
     }
@@ -1859,7 +1848,9 @@ pub(crate) mod tests {
         let mut ticks = ticked().await;
 
         for _ in 0..2 {
-            let input = reloader.wait(&mut ticks, false, std::future::pending::<()>()).await;
+            let input = reloader
+                .wait(Some(&mut ticks), false, std::future::pending::<()>())
+                .await;
             assert!(matches!(input, Input::Checked(None)), "{input:?}");
         }
 

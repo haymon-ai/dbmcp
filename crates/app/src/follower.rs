@@ -34,17 +34,6 @@ pub(crate) struct Followed {
     pub(crate) broken: Vec<String>,
 }
 
-pub(crate) struct View {
-    pub(crate) followed: watch::Receiver<Followed>,
-    pub(crate) entries: watch::Sender<Arc<Entries>>,
-}
-
-impl View {
-    pub(crate) fn broken(&self) -> Vec<String> {
-        self.followed.borrow().broken.clone()
-    }
-}
-
 impl Followed {
     pub(crate) fn degraded(&self) -> bool {
         self.unreadable || !self.broken.is_empty()
@@ -90,11 +79,13 @@ impl Follower {
         Ok(follower)
     }
 
-    pub(crate) fn view(&self) -> View {
-        View {
-            followed: self.followed.subscribe(),
-            entries: self.reloaded.clone(),
-        }
+    pub(crate) fn followed(&self) -> watch::Receiver<Followed> {
+        self.followed.subscribe()
+    }
+
+    /// Replacing what it holds has the next read take the new entries.
+    pub(crate) fn entries(&self) -> watch::Sender<Arc<Entries>> {
+        self.reloaded.clone()
     }
 
     pub(crate) fn closing(&self) -> TaskTracker {
@@ -489,7 +480,7 @@ pub(crate) mod tests {
     async fn a_broken_source_fails_alone_and_recovers() {
         let mut fixture = Fixture::new(vec![sqlite("1", "one"), broken("2", "two")]).await;
         fixture.mark("one_").await;
-        let mut followed = fixture.follower.view().followed;
+        let mut followed = fixture.follower.followed();
 
         assert_eq!(fixture.ids().await, ONE);
         let refused = fixture.run("two_read", "SELECT 1").await.to_string();
@@ -667,7 +658,7 @@ pub(crate) mod tests {
         let Fixture {
             fake, follower, router, ..
         } = Fixture::new(vec![sqlite("1", "one"), sqlite("2", "two")]).await;
-        let mut followed = follower.view().followed;
+        let mut followed = follower.followed();
         fake.push(Err("store unreachable".to_owned()));
         fake.push(Err("panic".to_owned()));
         fake.push(Err("store unreachable".to_owned()));
@@ -703,7 +694,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_wake_applies_at_once_and_one_without_news_does_not_spin() {
         let Fixture { fake, follower, .. } = Fixture::new(Vec::new()).await;
-        let mut followed = follower.view().followed;
+        let mut followed = follower.followed();
         let stop = CancellationToken::new();
 
         let waking = async {

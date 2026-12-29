@@ -29,26 +29,23 @@ use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport, privacy};
 use futures_util::FutureExt as _;
-use futures_util::future::OptionFuture;
 use rmcp::model::Implementation;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, Interval};
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 use tracing::{debug, error, info, warn};
 
 use crate::answer::{Answer, Stage};
 use crate::app::Initialise;
-use crate::catalog::Readiness;
 use crate::contributions::Contributions;
 use crate::error::{Cause, ErrorKind, SourceError};
-use crate::follower::{Followed, Follower};
+use crate::fleet::Fleet;
+use crate::follower::Followed;
 use crate::metrics::Metrics;
 use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
-use crate::reload::{self, Input, Origin, Refused, Reloaded, Reloader, Start, blocking};
-use crate::sources::Sources;
+use crate::reload::{self, Input, Refused, Reloaded, Reloader, Start, blocking};
 use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -145,27 +142,21 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
     if watching || announcing || feed.is_some() {
         server = server.enable_tool_list_changed();
     }
-    let (running, mounted) = (Arc::clone(&process), server.clone());
-    let built = match feed {
-        None => {
-            let broken = std::mem::take(&mut start.broken);
-            let sources = Sources::configured(&config.sources, broken, running, mounted, metrics).await;
-            sources.map(|sources| (Origin::Config(sources), None))
-        }
-        Some(feed) => {
-            let follower = Follower::start(feed, running, mounted, metrics).await;
-            follower.map(|follower| (Origin::Catalog(follower.view()), Some(follower)))
-        }
-    };
-    let (origin, follower) = match built {
-        Ok(built) => built,
+    let broken = std::mem::take(&mut start.broken);
+    let built = Fleet::start(
+        feed,
+        &config.sources,
+        broken,
+        Arc::clone(&process),
+        server.clone(),
+        metrics,
+    );
+    let fleet = match built.await {
+        Ok(fleet) => fleet,
         Err(error) => return Err(Failed::built(error, config, telemetry)),
     };
-    let readable = match app.readiness {
-        Readiness::AnySource => None,
-        Readiness::Catalog => follower.as_ref().map(|follower| follower.view().followed),
-    };
-    let mut reloader = Reloader::new(start, process, server.clone(), origin);
+    let readable = fleet.readable(app.readiness);
+    let mut reloader = Reloader::new(start, process, server.clone(), fleet);
     reloader.started();
 
     // Installed before the transport starts, so a signal never takes the
@@ -194,9 +185,9 @@ async fn build(app: &App, mut start: Start, contributions: Contributions) -> Res
         let error = joined(transport).await.err().unwrap_or(ErrorKind::Task);
         return Err(Failed::built(error, config, telemetry));
     }
+    reloader.fleet_mut().follow(drain.clone());
     Ok(Serving {
         transport: Some(transport),
-        following: follower.map(|follower| Following::spawn(follower, drain.clone())),
         drain,
         shutdown: Some(shutdown),
         telemetry: Some(telemetry),
@@ -334,8 +325,6 @@ enum Step {
 struct Serving {
     /// `None` once it ended.
     transport: Option<JoinHandle<Served>>,
-    /// `None` without a catalog.
-    following: Option<Following>,
     /// Tells the transport to drain and the catalog to stop.
     drain: CancellationToken,
     /// `None` once the drain starts.
@@ -350,37 +339,12 @@ struct Serving {
     reloader: Reloader,
 }
 
-struct Following {
-    task: JoinHandle<()>,
-    followed: watch::Receiver<Followed>,
-    closing: TaskTracker,
-}
-
-impl Following {
-    fn spawn(follower: Follower, stop: CancellationToken) -> Self {
-        Self {
-            followed: follower.view().followed,
-            closing: follower.closing(),
-            task: tokio::spawn(follower.follow(stop)),
-        }
-    }
-
-    async fn close(self, server: &Server) {
-        // It ends abnormally only by a panic, which cannot leave a swap half done.
-        let _ = self.task.await;
-        self.closing.close();
-        tokio::join!(server.shutdown(), self.closing.wait());
-    }
-}
-
 /// What a wait of running or retrying returns; `T` is its own timer's.
 ///
 /// `Stop` ends serving: `Ok` for the stop signal, else how the transport ended.
 #[derive(Debug)]
 enum Waited<T> {
     Stop(Served),
-    /// Only the status shows it.
-    Followed,
     Input(Input<T>),
 }
 
@@ -536,7 +500,6 @@ impl Live {
                     .await
                 {
                     Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Followed => return None,
                     Waited::Input(input) => Step::Up(serving.reloader.running(pending.as_ref(), input)),
                 }
             }
@@ -546,7 +509,6 @@ impl Live {
                     .await
                 {
                     Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Followed => return None,
                     Waited::Input(input) => Step::Up(serving.reloader.retrying(*retry, pending.as_ref(), input)),
                 }
             }
@@ -611,24 +573,15 @@ impl Serving {
     async fn wait<T>(&mut self, pending: bool, due: impl Future<Output = T>) -> Waited<T> {
         let Self {
             transport,
-            following,
             shutdown,
             ticks,
             reloader,
             ..
         } = self;
-        let followed = OptionFuture::from(following.as_mut().map(|following| following.followed.changed()));
-        let input = async {
-            match ticks {
-                Some(ticks) => reloader.wait(ticks, pending, due).await,
-                None => std::future::pending().await,
-            }
-        };
         tokio::select! {
             biased;
             stopped = stopped(shutdown, transport) => Waited::Stop(stopped),
-            Some(Ok(())) = followed => Waited::Followed,
-            input = input => Waited::Input(input),
+            input = reloader.wait(ticks.as_mut(), pending, due) => Waited::Input(input),
         }
     }
 
@@ -682,18 +635,9 @@ impl Serving {
             }
         };
         let server = self.reloader.server().clone();
-        let reloader = &self.reloader;
-        let following = self.following.take();
+        let fleet = self.reloader.fleet_mut();
         let close = async {
-            let serving = async {
-                match following {
-                    Some(following) => following.close(&server).await,
-                    None => server.shutdown().await,
-                }
-            };
-            // Sources a reload replaced may still be closing.
-            let closed = async { tokio::join!(serving, reloader.closed()) };
-            if tokio::time::timeout_at(deadline, closed).await.is_ok() {
+            if tokio::time::timeout_at(deadline, fleet.close(&server)).await.is_ok() {
                 info!("All connection pools closed.");
             } else {
                 warn!("connection pools still busy {CLOSE_TIMEOUT:?} after shutdown began; leaving them");
@@ -759,7 +703,6 @@ async fn joined(transport: impl Future<Output = Result<Served, tokio::task::Join
 fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &CancellationToken) -> Box<Live> {
     Box::new(Live::up(Serving {
         transport,
-        following: None,
         drain: CancellationToken::new(),
         shutdown: Some(Box::pin(stop.clone().cancelled_owned())),
         telemetry: None,
@@ -1453,10 +1396,10 @@ mod tests {
         use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
         use crate::error::ErrorKind;
+        use crate::fleet::Fleet;
         use crate::metrics::Metrics;
         use crate::phase::Phase;
-        use crate::reload::{self, INTERVAL, Origin, Reloader, Retry};
-        use crate::sources::Sources;
+        use crate::reload::{self, INTERVAL, Reloader, Retry};
         use crate::storage::{BoxFuture, Storage};
         use crate::{Extension, ReloadOutcome};
 
@@ -1476,15 +1419,16 @@ mod tests {
             let process = Arc::new(Process::new(std::iter::empty()).expect("process builds"));
             let metrics = Metrics::default();
             let server = Server::new(Implementation::new("test", "0"), observer(metrics.clone()), Vec::new());
-            let sources = Sources::configured(
+            let fleet = Fleet::start(
+                None,
                 &config.sources,
                 Vec::new(),
                 Arc::clone(&process),
                 server.clone(),
                 metrics,
             );
-            let sources = sources.await.expect("sources are set up");
-            Reloader::new(start, process, server, Origin::Config(sources))
+            let fleet = fleet.await.expect("sources are set up");
+            Reloader::new(start, process, server, fleet)
         }
 
         /// A live process over one in-memory SQLite source with `transport`, and the token that stops it.
@@ -1504,22 +1448,31 @@ mod tests {
         #[tokio::test]
         async fn a_stop_ends_the_catalog_and_closes_what_it_replaced() {
             use crate::Setup;
-            use crate::follower::Follower;
             use crate::follower::tests::{Fake, delta, feed, sqlite as listed};
 
             let fake = Fake::new(vec![listed("1", "one")]);
             let process = Arc::new(Process::new([]).expect("process builds"));
             let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
             let feed = feed(fake.clone(), Setup::Start);
-            let follower = Follower::start(feed, Arc::clone(&process), server.clone(), Metrics::default()).await;
-            let follower = follower.expect("the catalog is read");
-            let origin = Origin::Catalog(follower.view());
-            let reloader = Reloader::new(http_start(Vec::new(), None), process, server, origin);
+            let fleet = Fleet::start(
+                Some(feed),
+                &[],
+                Vec::new(),
+                Arc::clone(&process),
+                server.clone(),
+                Metrics::default(),
+            );
+            let fleet = fleet.await.expect("the catalog is read");
+            let reloader = Reloader::new(http_start(Vec::new(), None), process, server, fleet);
             let stop = CancellationToken::new();
             let mut live = super::super::live(reloader, None, &stop);
-            let following = super::super::Following::spawn(follower, live.serving.drain.clone());
-            let (closing, mut state) = (following.closing.clone(), following.followed.clone());
-            live.serving.following = Some(following);
+            let drain = live.serving.drain.clone();
+            let fleet = live.serving.reloader.fleet_mut();
+            fleet.follow(drain);
+            let closing = fleet.closing();
+            let mut state = fleet
+                .readable(crate::Readiness::Catalog)
+                .expect("a catalog is readable");
             // The broken source tells when the change is in.
             let change = delta(vec![crate::follower::tests::broken("2", "two")], &["1"], 2);
             fake.push(Ok(change));
