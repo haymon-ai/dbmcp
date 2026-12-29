@@ -34,14 +34,7 @@ pub fn sin_can() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::sin_can;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        sin_can()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_sin_can() {
@@ -55,8 +48,6 @@ mod tests {
             ("SIN 12345678", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&sin_can(), cases);
     }
 }

@@ -31,14 +31,7 @@ pub fn nino_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::nino_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        nino_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_nino_gbr() {
@@ -62,8 +55,6 @@ mod tests {
             ("NI AB123456E", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&nino_gbr(), cases);
     }
 }

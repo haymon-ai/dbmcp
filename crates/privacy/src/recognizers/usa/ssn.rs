@@ -30,14 +30,7 @@ pub fn ssn_usa() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::ssn_usa;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        ssn_usa()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_ssn_usa() {
@@ -61,8 +54,6 @@ mod tests {
             ("111-11-1111", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&ssn_usa(), cases);
     }
 }

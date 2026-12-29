@@ -65,18 +65,7 @@ pub fn license_plate_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::license_plate_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        let mut hits: Vec<(usize, usize, f32)> = license_plate_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (r.start, r.end, r.score.as_f32()))
-            .collect();
-        // The Umlaut and ASCII patterns can match one span at different scores; keep the highest.
-        hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.total_cmp(&a.2)));
-        hits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
-        hits.into_iter().map(|(s, e, score)| (&text[s..e], score)).collect()
-    }
+    use crate::recognizers::testing::assert_resolved_cases;
 
     #[test]
     fn recognizes_license_plate_deu() {
@@ -103,8 +92,6 @@ mod tests {
             ("BXYZ AB 1234", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_resolved_cases(&license_plate_deu(), cases);
     }
 }

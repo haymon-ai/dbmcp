@@ -44,14 +44,7 @@ pub fn health_insurance_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::health_insurance_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        health_insurance_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_health_insurance_deu() {
@@ -74,8 +67,6 @@ mod tests {
             ("A1234567890", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&health_insurance_deu(), cases);
     }
 }

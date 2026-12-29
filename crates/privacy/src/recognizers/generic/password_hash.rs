@@ -34,14 +34,7 @@ pub fn password_hash() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::password_hash;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        password_hash()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_password_hash() {
@@ -73,8 +66,6 @@ mod tests {
             ("$2y$", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&password_hash(), cases);
     }
 }

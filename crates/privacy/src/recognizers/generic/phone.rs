@@ -113,14 +113,7 @@ pub fn phone_number() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::phone_number;
-
-    /// Matches after overlap resolution, as the redactor sees them.
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        crate::overlap::resolve(text, phone_number().analyze(text))
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_resolved_cases;
 
     #[test]
     fn recognizes_phone() {
@@ -176,8 +169,6 @@ mod tests {
             ("01 02 2024 1234", &[]),
             ("01 02 2024 12:34", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_resolved_cases(&phone_number(), cases);
     }
 }

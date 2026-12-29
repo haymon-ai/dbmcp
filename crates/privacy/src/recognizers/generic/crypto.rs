@@ -26,14 +26,7 @@ pub fn crypto() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::crypto;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        crypto()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_crypto() {
@@ -70,8 +63,6 @@ mod tests {
             ("", &[]),
             ("8f953371d3e85eddb89b05ed6b9e680791055315c73e1025ab5dba7bb2aee189", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&crypto(), cases);
     }
 }

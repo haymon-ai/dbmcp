@@ -23,14 +23,7 @@ pub fn email() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::email;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        email()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_email() {
@@ -46,8 +39,6 @@ mod tests {
             ("not.an.email@", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&email(), cases);
     }
 }

@@ -36,14 +36,7 @@ pub fn credit_card() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::credit_card;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        credit_card()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_credit_card() {
@@ -75,8 +68,6 @@ mod tests {
             ("36168002586008", &[]),
             ("my credit card number is 36168002586008", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&credit_card(), cases);
     }
 }

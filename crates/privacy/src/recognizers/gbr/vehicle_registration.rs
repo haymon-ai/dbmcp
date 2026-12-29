@@ -52,14 +52,7 @@ pub fn vehicle_registration_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::vehicle_registration_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        vehicle_registration_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_vehicle_registration_gbr() {
@@ -96,8 +89,6 @@ mod tests {
             ("XXXAB51ABCYYY", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&vehicle_registration_gbr(), cases);
     }
 }

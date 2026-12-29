@@ -9,6 +9,8 @@ mod generic;
 mod prelude;
 mod recognizer;
 mod registry;
+#[cfg(test)]
+mod testing;
 mod usa;
 
 pub use recognizer::Recognizer;
