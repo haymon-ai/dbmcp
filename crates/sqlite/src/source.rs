@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use dbmcp_policy::{Access, Enforced, Privacy};
+use dbmcp_source::truncate::caps;
 use dbmcp_source::{Mode, Source};
 use dbmcp_sql::Connection;
 use dbmcp_sql::support::Check;
@@ -43,6 +44,15 @@ impl SqliteSource {
             privacy,
             mode,
         }
+    }
+
+    /// An empty window under the configured caps.
+    pub(crate) fn window(&self, skip: u64, take: Option<usize>) -> Window {
+        Window::new(
+            skip,
+            take,
+            caps(self.config.max_cell_chars, self.config.max_response_chars),
+        )
     }
 
     /// Runs one query-tool statement into `window`, returning the kept rows redacted.

@@ -287,6 +287,13 @@ opt-level = 3
 [profile.dev.package.regex-syntax]
 opt-level = 3
 
+# Faster snapshot diffs, as insta recommends: https://insta.rs/docs/quickstart/#optional-faster-runs
+[profile.dev.package.insta]
+opt-level = 3
+
+[profile.dev.package.similar]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = true

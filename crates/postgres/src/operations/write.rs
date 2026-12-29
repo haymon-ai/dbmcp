@@ -1,11 +1,10 @@
 //! Logic of the `write` tool.
 
 use dbmcp_policy::{Access, Enforced};
-use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::truncate::{Finished, finish};
 use dbmcp_source::types::{WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
-use dbmcp_truncate::Window;
 use sqlparser::ast::{ObjectType, Statement};
 use sqlparser::parser::Parser;
 
@@ -32,8 +31,7 @@ impl PostgresSource {
     ) -> Result<WriteResponse, ToolError> {
         validate_write(&query, Dialect::Postgres)?;
         let database = database.as_deref();
-        let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(0, None, caps);
+        let mut window = self.window(0, None);
         let Enforced {
             rows,
             rows_affected,
@@ -44,7 +42,7 @@ impl PostgresSource {
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;
         }
-        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
+        let Finished { rows, truncation, .. } = finish(rows, &window, None);
 
         Ok(WriteResponse {
             rows,

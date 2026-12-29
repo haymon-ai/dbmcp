@@ -15,6 +15,7 @@ use std::sync::Arc;
 use dbmcp_source::types::{ExplainResponse, ListObjectsResponse, ReadResponse, WriteResponse};
 use dbmcp_source::{Mode, Source};
 use dbmcp_types::SourceId;
+use dbmcp_types::privacy::Gate;
 use futures_util::future::BoxFuture;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::parse_json_object;
@@ -101,7 +102,7 @@ pub(crate) enum Ran {
     Failed {
         outcome: Outcome,
         /// The column-rule check that refused it, for a refusal only.
-        gate: Option<String>,
+        gate: Option<Gate>,
         /// The error's message, unredacted.
         message: String,
     },
@@ -131,7 +132,7 @@ where
                 let outcome = outcome(&error);
                 Ran::Failed {
                     outcome,
-                    gate: gate(&error, outcome).map(str::to_owned),
+                    gate: gate(&error, outcome),
                     message: error.message.into_owned(),
                 }
             }
@@ -447,11 +448,12 @@ fn outcome(error: &ErrorData) -> Outcome {
         .unwrap_or(Outcome::ToolError)
 }
 
-fn gate(error: &ErrorData, outcome: Outcome) -> Option<&str> {
+fn gate(error: &ErrorData, outcome: Outcome) -> Option<Gate> {
     if outcome != Outcome::Refused {
         return None;
     }
-    error.data.as_ref()?.get("gate")?.as_str()
+    let name = error.data.as_ref()?.get("gate")?.as_str()?;
+    Gate::ALL.iter().copied().find(|gate| gate.as_str() == name)
 }
 
 #[cfg(test)]
@@ -753,7 +755,7 @@ mod tests {
             ran(&tools, "failing", serde_json::json!({})).await,
             Ran::Failed {
                 outcome: Outcome::Refused,
-                gate: Some("wildcard".into()),
+                gate: Some(Gate::Wildcard),
                 message: ERROR.into(),
             }
         );
@@ -792,7 +794,9 @@ mod tests {
             ErrorData::internal_error("denied", Some(serde_json::json!({ "kind": kind, "gate": gate })))
         };
         let rows = [
-            (marked("refused", "wildcard".into()), Some("wildcard")),
+            (marked("refused", "wildcard".into()), Some(Gate::Wildcard)),
+            (marked("refused", "spoof".into()), None),
+            (marked("refused", "Wildcard".into()), None),
             (kinded("denied", "refused"), None),
             (
                 ErrorData::invalid_params(
@@ -814,7 +818,7 @@ mod tests {
         let gated = marked_error("denied".into(), Some("refused"), Some("wildcard"));
         assert_eq!(gated.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(gated.message, "denied");
-        assert_eq!(gate(&gated, outcome(&gated)), Some("wildcard"));
+        assert_eq!(gate(&gated, outcome(&gated)), Some(Gate::Wildcard));
 
         let unmarked = marked_error("unexpected shape".into(), None, None);
         assert_eq!(unmarked.data, None);
