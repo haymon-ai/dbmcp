@@ -216,6 +216,7 @@ shared_tests!(
     test_list_views_pagination_traverses_pages,
     test_list_triggers_returns_seeded_triggers,
     test_list_triggers_empty_for_trigger_less_database,
+    test_list_functions_returns_seeded_functions,
 );
 
 search_tests!(
@@ -242,6 +243,16 @@ search_tests!(
     test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
     test_list_triggers_search_paginates_filtered_results: Trigger, Some(1), &[("before", &[])];
+    test_list_functions_search_filter_returns_only_matches: Function, None,
+        &[("calc_order", &[Lists::Exactly(&["calc_order_subtotal", "calc_order_total", "calc_order_total"])])];
+    test_list_functions_search_is_case_insensitive: Function, None,
+        &[("CALC_ORDER", &[Lists::SameAs(Some("calc_order"))])];
+    test_list_functions_search_no_match_returns_empty: Function, None, &[("nonexistent_function_xyz", NOTHING)];
+    test_list_functions_search_supports_wildcard_semantics: Function, None,
+        &[("c_lc", &[Lists::Containing("calc")])];
+    test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_functions_search_paginates_filtered_results: Function, Some(1), &[("calc_order", &[])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -1070,108 +1081,7 @@ async fn test_list_triggers_detailed_internal_triggers_excluded() {
     }
 }
 
-#[tokio::test]
-async fn test_list_functions_returns_seeded_functions() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Function, None).await;
-    assert!(
-        names.contains(&"calc_total".to_string()),
-        "expected calc_total, got {names:?}"
-    );
-    assert!(
-        names.contains(&"double_it".to_string()),
-        "expected double_it, got {names:?}"
-    );
-}
-
 // === Functions: search and detailed mode ===
-
-#[tokio::test]
-async fn test_list_functions_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Function, Some("calc_order")).await;
-    assert_eq!(
-        names,
-        vec![
-            "calc_order_subtotal".to_string(),
-            "calc_order_total".to_string(),
-            "calc_order_total".to_string(),
-        ],
-        "expected three calc_order_* matches (overload duplication)"
-    );
-}
-
-#[tokio::test]
-async fn test_list_functions_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::Function, Some("calc_order")).await;
-    let upper = names(&source, Kind::Function, Some("CALC_ORDER")).await;
-    assert_eq!(lower, upper);
-}
-
-#[tokio::test]
-async fn test_list_functions_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("nonexistent_function_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_functions_search_supports_wildcard_semantics() {
-    // `_` is the ILIKE single-char wildcard, so `c_lc` matches `calc`; taken
-    // literally it would match nothing.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Function, Some("c_lc")).await;
-    assert!(
-        !names.is_empty(),
-        "expected `_` to be honoured as wildcard; empty result implies literal-substring mode"
-    );
-    assert!(
-        names.iter().all(|n| n.contains("calc")),
-        "all wildcard matches should contain `calc`, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_functions_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Function,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_functions_search_paginates_filtered_results() {
-    let paged = source(false, true, 1);
-    let all = all_names(&paged, Kind::Function, Some("calc_order")).await;
-    let single = names(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
-        Kind::Function,
-        Some("calc_order"),
-    )
-    .await;
-    assert_eq!(all, single, "paginated traversal should equal single-page result");
-}
 
 #[tokio::test]
 async fn test_list_functions_excludes_aggregates_and_window_and_procedures() {

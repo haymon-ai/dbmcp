@@ -1124,3 +1124,16 @@ pub async fn test_list_triggers_detailed_search_narrows_payload<B: Fixture>() {
         );
     }
 }
+
+pub async fn test_list_functions_returns_seeded_functions<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&source, Kind::Function, None).await;
+    assert!(
+        names.contains(&"calc_total".to_string()),
+        "expected calc_total, got {names:?}"
+    );
+    assert!(
+        names.contains(&"double_it".to_string()),
+        "expected double_it, got {names:?}"
+    );
+}

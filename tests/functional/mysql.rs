@@ -224,6 +224,7 @@ shared_tests!(
     test_list_triggers_returns_seeded_triggers,
     test_list_triggers_empty_for_trigger_less_database,
     test_list_triggers_detailed_search_narrows_payload,
+    test_list_functions_returns_seeded_functions,
 );
 
 search_tests!(
@@ -251,6 +252,15 @@ search_tests!(
     test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING)];
     test_list_triggers_search_paginates_filtered_results: Trigger, Some(2), &[("audit", &[])];
+    test_list_functions_search_filter_returns_only_matches: Function, None,
+        &[("order", &[Lists::Exactly(&["calc_order_subtotal", "calc_order_total", "recalc_order_total_v2"])])];
+    test_list_functions_search_is_case_insensitive: Function, None, &[("ORDER", &[Lists::SameAs(Some("order"))])];
+    test_list_functions_search_no_match_returns_empty: Function, None, &[("nonexistent_function_xyz", NOTHING)];
+    test_list_functions_search_supports_wildcard_semantics: Function, None,
+        &[("%order%", &[Lists::SameAs(Some("order"))])];
+    test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING), ("'; DROP FUNCTION calc_order_total; --", NOTHING)];
+    test_list_functions_search_paginates_filtered_results: Function, Some(2), &[("order", &[])];
 );
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -1644,20 +1654,6 @@ async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
 }
 
 #[tokio::test]
-async fn test_list_functions_returns_seeded_functions() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Function, None).await;
-    assert!(
-        names.contains(&"calc_total".to_string()),
-        "expected calc_total, got {names:?}"
-    );
-    assert!(
-        names.contains(&"double_it".to_string()),
-        "expected double_it, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_procedures_returns_seeded_procedures() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = names(&source, Kind::Procedure, None).await;
@@ -2020,133 +2016,6 @@ async fn list_tables_detailed_empty_page_is_empty_object() {
 }
 
 // ----- Functions: search and detailed mode -----
-
-#[tokio::test]
-async fn test_list_functions_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Function, Some("order")).await;
-    let expected = [
-        "calc_order_subtotal".to_string(),
-        "calc_order_total".to_string(),
-        "recalc_order_total_v2".to_string(),
-    ];
-    assert_eq!(names, &expected, "got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_functions_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let upper = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("ORDER".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let lower = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("order".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_functions_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("nonexistent_function_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_functions_search_supports_wildcard_semantics() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let plain = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("order".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let with_wildcard = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("%order%".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
-}
-
-#[tokio::test]
-async fn test_list_functions_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in [
-        "'",
-        ";",
-        "--",
-        "\\",
-        "`",
-        "/* */",
-        "'; DROP FUNCTION calc_order_total; --",
-    ] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Function,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_functions_search_paginates_filtered_results() {
-    let paged = source(false, true, 2);
-    let all = all_names(&paged, Kind::Function, Some("order")).await;
-
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page list_functions");
-    assert_eq!(
-        all,
-        single.objects.as_brief().expect("brief"),
-        "paginated traversal should equal single-page result"
-    );
-}
 
 #[tokio::test]
 async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
