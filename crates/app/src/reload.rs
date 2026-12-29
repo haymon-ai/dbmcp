@@ -1,8 +1,4 @@
 //! [`Reloader`]: loads the config again and applies it; a broken source fails alone.
-//!
-//! The reloader owns its [`State`]: running, reloading or retrying.
-//! [`Reloader::advance`] waits for what the state asks for and takes one
-//! transition; the lifecycle loop only races it against the stop.
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use std::collections::BTreeSet;
@@ -193,12 +189,8 @@ impl Reloader {
 
     /// Waits for what the state asks for, then takes one transition.
     ///
-    /// Cancel-safe: the state changes only once the wait is done, with
-    /// nothing awaited after it. Dropped during a reload, it drops the reload,
-    /// which awaits nothing after its swap. No check runs during a reload: an
-    /// edit made during it is seen at the next check, and a storage change
-    /// after it. Without `ticks` (no hotreload), a wait ends only on the
-    /// fleet's status.
+    /// Cancel-safe: the state changes only after the wait, and a drop during a
+    /// reload drops the reload, which awaits nothing after its swap.
     pub(crate) async fn advance(&mut self, ticks: Option<&mut Interval>) {
         let next = match self.state {
             State::Running { ref pending } => {
@@ -274,7 +266,6 @@ impl Reloader {
         }
     }
 
-    /// The state after `input` came while running with `pending`.
     fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
         match input {
             Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
@@ -284,7 +275,6 @@ impl Reloader {
         }
     }
 
-    /// The state after `input` came while `retry` waits with `pending`.
     fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
         // A fresh change drops the backoff.
         match input {
@@ -297,7 +287,6 @@ impl Reloader {
         }
     }
 
-    /// Takes the file change that waits for a second check; `None` while reloading.
     fn take_pending(&mut self) -> Option<Watched> {
         match &mut self.state {
             State::Running { pending } | State::Retrying { pending, .. } => pending.take(),
@@ -1851,12 +1840,10 @@ pub(crate) mod tests {
         ticks
     }
 
-    /// Makes `reloader` reload at its next advance, as after a fresh change.
     pub(crate) fn reloading(reloader: &mut Reloader) {
         reloader.state = State::Reloading { backoff: None };
     }
 
-    /// Makes `reloader` retry after one interval and jitter; returns when.
     pub(crate) fn retrying(reloader: &mut Reloader) -> tokio::time::Instant {
         let retry = Retry::after(None);
         reloader.state = State::Retrying { retry, pending: None };
@@ -1865,23 +1852,18 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_edit_advances_through_two_checks_and_a_reload_back_to_running() {
-        let Fixture {
-            dir,
-            server,
-            mut reloader,
-            ..
-        } = Fixture::start(&sqlite(&["sales"])).await;
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
         let mut ticks = ticked().await;
-        std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
+        std::fs::write(fixture.dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
 
         let mut names = Vec::new();
         for _ in 0..3 {
-            reloader.advance(Some(&mut ticks)).await;
-            names.push(reloader.name());
+            fixture.reloader.advance(Some(&mut ticks)).await;
+            names.push(fixture.reloader.name());
         }
 
         assert_eq!(names, ["running", "reloading", "running"]);
-        assert!(tools(&server).await.contains(&"crm_read".to_owned()));
+        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]

@@ -2,9 +2,8 @@
 //!
 //! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
 //! [`End`]ed, and only the loop publishes the [`Status`]. A live process is
-//! in one [`Step`]: up, then draining, then closing. While up, the
-//! [`Reloader`] owns where the reload is (running, reloading or retrying), and
-//! each step races one [`Reloader::advance`] against the stop.
+//! in one [`Step`]: up (the [`Reloader`] runs, reloads or retries), then
+//! draining, then closing.
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
@@ -310,7 +309,7 @@ struct Live {
 
 #[derive(Debug)]
 enum Step {
-    /// The sources serve; the [`Reloader`] holds where the reload is.
+    /// The sources serve.
     Up,
     /// The transport drains its connections.
     Draining(Served),
@@ -459,13 +458,12 @@ impl Live {
         }
     }
 
-    /// The conditions beside the phase; a stopping process has no reload pending.
     fn conditions(&self) -> Conditions {
-        let conditions = self.serving.reloader.conditions();
+        let reloader = &self.serving.reloader;
         match self.step {
-            Step::Up => conditions,
+            Step::Up => reloader.conditions(),
             Step::Draining(_) | Step::Closing(_) => Conditions {
-                degraded: conditions.degraded,
+                degraded: reloader.degraded(),
                 ..Conditions::default()
             },
         }
@@ -524,8 +522,6 @@ impl Step {
 impl Serving {
     /// Takes one transition of the reloader, raced against a stop and the
     /// transport's end; returns how serving ended once either comes first.
-    ///
-    /// Either drops the transition, which keeps the reloader's state.
     async fn advance(&mut self) -> Option<Served> {
         let Self {
             transport,
@@ -1530,7 +1526,7 @@ mod tests {
             live.step().await;
 
             assert!(matches!(live.step, Step::Up), "{:?}", live.step);
-            assert_eq!(live.name(), "running");
+            assert!(!live.conditions().reload_pending);
             assert_eq!(live.step.phase(), Phase::Serving);
             assert!(
                 reloads.has_changed().expect("reloader lives"),
