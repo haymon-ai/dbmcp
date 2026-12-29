@@ -54,11 +54,6 @@ const UNKNOWN: &str = "unknown";
 
 const OTHER: &str = "other";
 
-/// The `error.type` values of a refused reload on `dbmcp.config.reloads`.
-///
-/// Adding one is a schema change; a kind not listed records nothing.
-pub const RELOAD_ERRORS: [&str; 4] = ["storage", "load", "restart", "extension"];
-
 /// The instruments of the running pipeline; unset while telemetry is off.
 static INSTRUMENTS: OnceLock<Instruments> = OnceLock::new();
 
@@ -90,6 +85,34 @@ impl ExitReason {
             Self::Bind => "bind",
             Self::Transport => "transport",
             Self::Other => "other",
+        }
+    }
+}
+
+/// Why a config reload was refused; the `error.type` of `dbmcp.config.reloads`.
+///
+/// Adding a variant is a schema change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadError {
+    /// The storage could not be read.
+    Storage,
+    /// The config did not load.
+    Load,
+    /// A restart-only setting changed.
+    Restart,
+    /// An extension refused its section.
+    Extension,
+}
+
+impl ReloadError {
+    /// Returns the `error.type` value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Storage => "storage",
+            Self::Load => "load",
+            Self::Restart => "restart",
+            Self::Extension => "extension",
         }
     }
 }
@@ -274,14 +297,9 @@ impl Instruments {
         self.refusals.add(1, &attributes);
     }
 
-    pub(crate) fn record_reload(&self, error: Option<&str>) {
+    pub(crate) fn record_reload(&self, error: Option<ReloadError>) {
         let mut attributes = vec![self.network.clone()];
-        if let Some(error) = error {
-            let Some(known) = RELOAD_ERRORS.iter().find(|known| **known == error) else {
-                return;
-            };
-            attributes.push(KeyValue::new("error.type", *known));
-        }
+        attributes.extend(error.map(|error| KeyValue::new("error.type", error.as_str())));
         self.reloads.add(1, &attributes);
     }
 
@@ -352,8 +370,8 @@ pub fn record_refusal(name: Cow<'static, str>, backend: Backend, gate: &str) {
 
 /// Counts one concluded config reload: `error` is its refusal kind, `None` once it applied.
 ///
-/// Records nothing for a kind outside [`RELOAD_ERRORS`]; a no-op while telemetry is off.
-pub fn record_reload(error: Option<&str>) {
+/// A no-op while telemetry is off.
+pub fn record_reload(error: Option<ReloadError>) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.record_reload(error);
     }
@@ -586,7 +604,7 @@ mod tests {
         );
         record_catalog_rounds(Backend::Postgres, 1);
         record_refusal("read".into(), Backend::Postgres, "reference");
-        record_reload(Some("storage"));
+        record_reload(Some(ReloadError::Storage));
 
         assert!(INSTRUMENTS.get().is_none());
     }
@@ -620,12 +638,16 @@ mod tests {
     fn each_reload_counts_under_its_closed_error_type() {
         let harness = Harness::new();
         harness.instruments.record_reload(None);
-        for error in RELOAD_ERRORS {
+        for error in [
+            ReloadError::Storage,
+            ReloadError::Load,
+            ReloadError::Restart,
+            ReloadError::Extension,
+        ] {
             harness.instruments.record_reload(Some(error));
         }
-        harness.instruments.record_reload(Some("a kind no release lists"));
 
-        let mut expected: Vec<Point> = RELOAD_ERRORS
+        let mut expected: Vec<Point> = ["storage", "load", "restart", "extension"]
             .into_iter()
             .map(|error| (attributes(&[("error.type", error), ("network.transport", "pipe")]), 1))
             .collect();
@@ -706,7 +728,7 @@ mod tests {
             harness
                 .instruments
                 .record_refusal("read".into(), Backend::Postgres, "reference");
-            harness.instruments.record_reload(Some("storage"));
+            harness.instruments.record_reload(Some(ReloadError::Storage));
             Exits::new(&harness.provider.meter(SCOPE), transport).count(ExitReason::Stopped);
 
             let exported = harness.export();

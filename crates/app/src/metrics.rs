@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
-use dbmcp_telemetry::Server;
+use dbmcp_telemetry::{ReloadError, Server};
 use dbmcp_types::database::Backend;
 
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
@@ -37,11 +37,7 @@ impl Metrics {
     }
 
     /// Counts one concluded hot reload: `error` is its refusal kind, `None` once it applied.
-    pub(crate) fn reload(error: Option<&'static str>) {
-        debug_assert!(
-            error.is_none_or(|error| dbmcp_telemetry::RELOAD_ERRORS.contains(&error)),
-            "refusal kind {error:?} is missing from RELOAD_ERRORS: a new kind is a telemetry schema change"
-        );
+    pub(crate) fn reload(error: Option<ReloadError>) {
         dbmcp_telemetry::record_reload(error);
     }
 }

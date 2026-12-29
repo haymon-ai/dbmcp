@@ -13,6 +13,7 @@ use std::time::Duration;
 use dbmcp_config::{Broken, Loaded, Sections};
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
+use dbmcp_telemetry::ReloadError;
 use dbmcp_types::{Config, LogLevel, http, telemetry};
 use futures_util::FutureExt as _;
 use sha2::{Digest as _, Sha256};
@@ -123,12 +124,12 @@ pub(crate) enum Refused {
 }
 
 impl Refused {
-    fn kind(&self) -> &'static str {
+    const fn kind(&self) -> ReloadError {
         match self {
-            Self::Check(CheckError::Storage(_)) => "storage",
-            Self::Check(_) => "load",
-            Self::Restart(_) => "restart",
-            Self::Extension(_) => "extension",
+            Self::Check(CheckError::Storage(_)) => ReloadError::Storage,
+            Self::Check(_) => ReloadError::Load,
+            Self::Restart(_) => ReloadError::Restart,
+            Self::Extension(_) => ReloadError::Extension,
         }
     }
 
@@ -141,7 +142,7 @@ impl Refused {
 
     fn outcome(&self) -> ReloadOutcome {
         ReloadOutcome::Refused {
-            kind: self.kind(),
+            kind: self.kind().as_str(),
             pending_restart: self.pending_restart().unwrap_or_default().to_vec(),
         }
     }
@@ -368,14 +369,14 @@ impl Reloader {
             }
             (Err(refused), Some(wait)) => warn!(
                 outcome = "refused",
-                kind = refused.kind(),
+                kind = refused.kind().as_str(),
                 retry_in_s = wait.as_secs(),
                 "config reload refused, keeping the running sources and retrying in {}s: {refused}",
                 wait.as_secs()
             ),
             (Err(refused), None) => warn!(
                 outcome = "refused",
-                kind = refused.kind(),
+                kind = refused.kind().as_str(),
                 pending_restart = refused.pending_restart().map(tracing::field::debug),
                 "config reload refused, keeping the running sources: {refused}"
             ),
@@ -622,6 +623,7 @@ pub(crate) mod tests {
     use dbmcp_config::{Configuration, Document, LoadOptions, Sections, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
+    use dbmcp_telemetry::ReloadError;
     use dbmcp_types::{Config, LogLevel};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
@@ -1096,7 +1098,7 @@ pub(crate) mod tests {
             .await
             .expect_err("the second extension refuses");
         assert_eq!(refused.to_string(), "extension: farewell: refused");
-        assert_eq!(refused.kind(), "extension");
+        assert_eq!(refused.kind(), ReloadError::Extension);
         assert!(!refused.transient(), "the same section is refused again");
         assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
 
@@ -1166,7 +1168,7 @@ pub(crate) mod tests {
             .expect_err("a restart would fail on it");
 
         assert_eq!(refused.to_string(), "invalid settings: greeting: must not be zero");
-        assert_eq!(refused.kind(), "load");
+        assert_eq!(refused.kind(), ReloadError::Load);
         assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
     }
 
@@ -1198,7 +1200,7 @@ pub(crate) mod tests {
             .await
             .expect_err("the model needs a restart");
 
-        assert_eq!(refused.kind(), "restart");
+        assert_eq!(refused.kind(), ReloadError::Restart);
         assert_eq!(refused.pending_restart(), Some(&keys(&["privacy.model"])[..]));
         assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
     }
@@ -2342,25 +2344,6 @@ pub(crate) mod tests {
         assert!(text.contains(r#"outcome="applied""#), "{text}");
         assert!(!text.contains("kind="), "{text}");
         stop.cancel();
-    }
-
-    #[test]
-    fn every_refusal_kind_is_a_published_reload_error_type() {
-        let refusals = [
-            Refused::Check(CheckError::Storage("unreachable".into())),
-            Refused::Check(CheckError::Sections {
-                problems: Vec::new(),
-                warnings: Vec::new(),
-            }),
-            Refused::Restart(vec!["transport".into()]),
-            Refused::Extension("refused".into()),
-        ];
-        let mut kinds: Vec<_> = refusals.iter().map(Refused::kind).collect();
-        kinds.sort_unstable();
-        let mut published = dbmcp_telemetry::RELOAD_ERRORS;
-        published.sort_unstable();
-
-        assert_eq!(kinds, published, "a new refusal kind is a telemetry schema change");
     }
 
     /// The waits of `attempts` retries in a row.

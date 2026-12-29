@@ -18,7 +18,7 @@ mod telemetry;
 mod throttle;
 
 pub use instruments::{
-    ExitReason, RELOAD_ERRORS, Server, connected, record_catalog_rounds, record_refusal, record_reload, tool_call,
+    ExitReason, ReloadError, Server, connected, record_catalog_rounds, record_refusal, record_reload, tool_call,
     tool_output,
 };
 pub use telemetry::{Telemetry, start};
