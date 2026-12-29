@@ -90,7 +90,7 @@ pub fn unreachable(mut command: Command) -> Command {
     command
         .env("DBMCP_DB_HOST", "127.0.0.1")
         .env("DBMCP_DB_PORT", free_port().to_string())
-        .env("DBMCP_DB_CONNECTION_TIMEOUT", "2");
+        .env("DBMCP_DB_CONNECTION_TIMEOUT", "1");
     command
 }
 
