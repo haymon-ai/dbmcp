@@ -2,11 +2,9 @@
 //!
 //! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
 //! [`End`]ed, and only the loop publishes the [`Status`]. A live process is
-//! in one [`Step`]: up (running, reloading or retrying, the
-//! [`reload::State`]), then draining, then closing. Each wait returns its own
-//! type: [`Waited`] while running or retrying, [`Raced`] while a reload runs,
-//! so a step sees only the inputs it asks for and no match needs an arm for an
-//! input that cannot come.
+//! in one [`Step`]: up, then draining, then closing. While up, the
+//! [`Reloader`] owns where the reload is (running, reloading or retrying), and
+//! each step races one [`Reloader::advance`] against the stop.
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
@@ -16,7 +14,6 @@
 //! waits for it; either drops it.
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use std::convert::Infallible;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::pin::Pin;
@@ -45,7 +42,7 @@ use crate::follower::Followed;
 use crate::metrics::Metrics;
 use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
-use crate::reload::{self, Input, Refused, Reloaded, Reloader, Start, blocking};
+use crate::reload::{self, Reloader, Start, blocking};
 use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -261,7 +258,7 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
                 // What served drops here: server before tunnels.
                 Ok(Some(served)) => State::Ended(End::from(served)),
                 Err(_) => {
-                    error!(step = live.step.name(), "a lifecycle step panicked");
+                    error!(step = live.name(), "a lifecycle step panicked");
                     live.recover()
                 }
             },
@@ -313,8 +310,8 @@ struct Live {
 
 #[derive(Debug)]
 enum Step {
-    /// The sources serve: running, reloading or retrying.
-    Up(reload::State),
+    /// The sources serve; the [`Reloader`] holds where the reload is.
+    Up,
     /// The transport drains its connections.
     Draining(Served),
     /// The pools and the extensions close beside the telemetry flush.
@@ -339,27 +336,11 @@ struct Serving {
     reloader: Reloader,
 }
 
-/// What a wait of running or retrying returns; `T` is its own timer's.
-///
-/// `Stop` ends serving: `Ok` for the stop signal, else how the transport ended.
-#[derive(Debug)]
-enum Waited<T> {
-    Stop(Served),
-    Input(Input<T>),
-}
-
-/// What a reload's wait returns.
-#[derive(Debug)]
-enum Raced {
-    Stop(Served),
-    Reloaded(Result<Reloaded, Refused>),
-}
-
 impl State {
     fn name(&self) -> &'static str {
         match self {
             Self::Starting(starting) => starting.name(),
-            Self::Live(live) => live.step.name(),
+            Self::Live(live) => live.name(),
             Self::Ended(End::Stopped) => "stopped",
             Self::Ended(End::Failed(_)) => "failed",
         }
@@ -369,10 +350,7 @@ impl State {
     fn status(&self) -> (Phase, Conditions) {
         match self {
             Self::Starting(_) => (Phase::Starting, Conditions::default()),
-            Self::Live(live) => (
-                live.step.phase(),
-                conditions(&live.step, live.serving.reloader.degraded()),
-            ),
+            Self::Live(live) => (live.step.phase(), live.conditions()),
             Self::Ended(End::Stopped) => (Phase::Stopped, Conditions::default()),
             Self::Ended(End::Failed(_)) => (Phase::Failed, Conditions::default()),
         }
@@ -464,26 +442,32 @@ impl Failed {
     }
 }
 
-/// The conditions beside the phase.
-fn conditions(step: &Step, degraded: bool) -> Conditions {
-    let (reload_pending, retry_at) = match step {
-        Step::Up(reload::State::Running { .. }) | Step::Draining(_) | Step::Closing(_) => (false, None),
-        Step::Up(reload::State::Reloading { .. }) => (true, None),
-        Step::Up(reload::State::Retrying { retry, .. }) => (true, Some(retry.at)),
-    };
-    Conditions {
-        reload_pending,
-        degraded,
-        retry_at,
-    }
-}
-
 impl Live {
-    /// Serves with no reload pending.
     fn up(serving: Serving) -> Self {
         Self {
             serving,
-            step: Step::Up(reload::State::Running { pending: None }),
+            step: Step::Up,
+        }
+    }
+
+    /// The step as logged; private names, never a contract.
+    fn name(&self) -> &'static str {
+        match self.step {
+            Step::Up => self.serving.reloader.name(),
+            Step::Draining(_) => "draining",
+            Step::Closing(_) => "closing",
+        }
+    }
+
+    /// The conditions beside the phase; a stopping process has no reload pending.
+    fn conditions(&self) -> Conditions {
+        let conditions = self.serving.reloader.conditions();
+        match self.step {
+            Step::Up => conditions,
+            Step::Draining(_) | Step::Closing(_) => Conditions {
+                degraded: conditions.degraded,
+                ..Conditions::default()
+            },
         }
     }
 
@@ -494,27 +478,9 @@ impl Live {
     async fn step(&mut self) -> Option<Served> {
         let Self { serving, step } = self;
         let next = match step {
-            Step::Up(reload::State::Running { pending }) => {
-                match serving
-                    .wait(pending.is_some(), std::future::pending::<Infallible>())
-                    .await
-                {
-                    Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Input(input) => Step::Up(serving.reloader.running(pending.as_ref(), input)),
-                }
-            }
-            Step::Up(reload::State::Retrying { retry, pending }) => {
-                match serving
-                    .wait(pending.is_some(), tokio::time::sleep_until(retry.at))
-                    .await
-                {
-                    Waited::Stop(stop) => serving.stop(stop),
-                    Waited::Input(input) => Step::Up(serving.reloader.retrying(*retry, pending.as_ref(), input)),
-                }
-            }
-            Step::Up(reload::State::Reloading { backoff }) => match serving.race().await {
-                Raced::Stop(stop) => serving.stop(stop),
-                Raced::Reloaded(reloaded) => Step::Up(serving.reloader.reloaded(&reloaded, *backoff)),
+            Step::Up => match serving.advance().await {
+                Some(stop) => serving.stop(stop),
+                None => Step::Up,
             },
             Step::Draining(served) => {
                 let ended = serving.transport_ended().await;
@@ -533,7 +499,7 @@ impl Live {
     fn recover(mut self: Box<Self>) -> State {
         let panicked = Err(ErrorKind::Panicked);
         let next = match std::mem::replace(&mut self.step, Step::Closing(Ok(()))) {
-            Step::Up(_) => {
+            Step::Up => {
                 self.serving.start_draining();
                 Step::Draining(panicked)
             }
@@ -547,30 +513,22 @@ impl Live {
 }
 
 impl Step {
-    /// The step as logged; private names, never a contract.
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Up(reload::State::Running { .. }) => "running",
-            Self::Up(reload::State::Reloading { .. }) => "reloading",
-            Self::Up(reload::State::Retrying { .. }) => "retrying",
-            Self::Draining(_) => "draining",
-            Self::Closing(_) => "closing",
-        }
-    }
-
     const fn phase(&self) -> Phase {
         match self {
-            Self::Up(_) => Phase::Serving,
+            Self::Up => Phase::Serving,
             Self::Draining(_) | Self::Closing(_) => Phase::Stopping,
         }
     }
 }
 
 impl Serving {
-    /// Waits for a stop, the transport's end, or an input of the reload: a
-    /// check, a storage change, or `due`; while a file change is `pending`,
-    /// the storage and `due` wait for it.
-    async fn wait<T>(&mut self, pending: bool, due: impl Future<Output = T>) -> Waited<T> {
+    /// Takes one transition of the reloader, raced against a stop and the
+    /// transport's end; returns how serving ended once either comes first.
+    ///
+    /// Either drops the transition, which keeps the reloader's state. No check
+    /// runs during a reload: an edit made during it is seen at the next check,
+    /// and a storage change after it.
+    async fn advance(&mut self) -> Option<Served> {
         let Self {
             transport,
             shutdown,
@@ -580,27 +538,8 @@ impl Serving {
         } = self;
         tokio::select! {
             biased;
-            stopped = stopped(shutdown, transport) => Waited::Stop(stopped),
-            input = reloader.wait(ticks.as_mut(), pending, due) => Waited::Input(input),
-        }
-    }
-
-    /// Runs a reload, raced against a stop and the transport's end; either
-    /// drops the reload, which awaits nothing after its swap.
-    ///
-    /// No check runs meanwhile: an edit made during the reload is seen at the
-    /// next check, and a storage change after it.
-    async fn race(&mut self) -> Raced {
-        let Self {
-            transport,
-            shutdown,
-            reloader,
-            ..
-        } = self;
-        tokio::select! {
-            biased;
-            stopped = stopped(shutdown, transport) => Raced::Stop(stopped),
-            reloaded = reloader.reload() => Raced::Reloaded(reloaded),
+            stopped = stopped(shutdown, transport) => Some(stopped),
+            () = reloader.advance(ticks.as_mut()) => None,
         }
     }
 
@@ -1395,7 +1334,7 @@ mod tests {
         use tokio_util::sync::CancellationToken;
         use tower::ServiceExt as _;
 
-        use super::super::{End, Live, Served, State, Step, conditions, drive};
+        use super::super::{End, Live, Served, State, Step, drive};
         use super::{http_start, no_credentials, sqlite};
         use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
@@ -1403,7 +1342,8 @@ mod tests {
         use crate::fleet::Fleet;
         use crate::metrics::Metrics;
         use crate::phase::Phase;
-        use crate::reload::{self, INTERVAL, Reloader, Retry};
+        use crate::reload::Reloader;
+        use crate::reload::tests::{reloading, retrying};
         use crate::storage::{BoxFuture, Storage};
         use crate::{Extension, ReloadOutcome};
 
@@ -1485,7 +1425,7 @@ mod tests {
                 .await
                 .expect("the catalog is followed");
             assert!(live.step().await.is_none(), "it only refreshes the status");
-            assert!(matches!(live.step, Step::Up(_)) && live.serving.reloader.degraded());
+            assert!(matches!(live.step, Step::Up) && live.serving.reloader.degraded());
 
             stop.cancel();
             let ended = async { while live.step().await.is_none() {} };
@@ -1497,10 +1437,6 @@ mod tests {
             fake.asked();
             tokio::time::sleep(Duration::from_millis(1100)).await;
             assert!(fake.asked().is_empty(), "it is no longer asked");
-        }
-
-        fn reloading() -> Step {
-            Step::Up(reload::State::Reloading { backoff: None })
         }
 
         #[tokio::test(start_paused = true)]
@@ -1556,10 +1492,7 @@ mod tests {
         #[tokio::test(start_paused = true)]
         async fn a_stop_while_retrying_drops_the_retry() {
             let (mut live, stop) = quiet(None).await;
-            live.step = Step::Up(reload::State::Retrying {
-                retry: Retry::after(None),
-                pending: None,
-            });
+            retrying(&mut live.serving.reloader);
             stop.cancel();
 
             live.step().await;
@@ -1571,7 +1504,7 @@ mod tests {
         async fn a_stop_while_reloading_wins_and_keeps_the_running_config() {
             let (mut live, stop) = quiet(None).await;
             let running = live.serving.reloader.watched();
-            live.step = reloading();
+            reloading(&mut live.serving.reloader);
             stop.cancel();
 
             live.step().await;
@@ -1583,7 +1516,7 @@ mod tests {
         #[tokio::test(start_paused = true)]
         async fn a_transport_ending_while_reloading_drains() {
             let (mut live, _stop) = quiet(Some(tokio::spawn(async { Ok(()) }))).await;
-            live.step = reloading();
+            reloading(&mut live.serving.reloader);
 
             live.step().await;
 
@@ -1594,15 +1527,12 @@ mod tests {
         async fn a_concluded_reload_runs_again() {
             let (mut live, _stop) = quiet(None).await;
             let reloads = live.serving.reloader.reloads();
-            live.step = reloading();
+            reloading(&mut live.serving.reloader);
 
             live.step().await;
 
-            assert!(
-                matches!(live.step, Step::Up(reload::State::Running { pending: None })),
-                "{:?}",
-                live.step
-            );
+            assert!(matches!(live.step, Step::Up), "{:?}", live.step);
+            assert_eq!(live.name(), "running");
             assert_eq!(live.step.phase(), Phase::Serving);
             assert!(
                 reloads.has_changed().expect("reloader lives"),
@@ -1931,54 +1861,17 @@ mod tests {
         }
 
         #[tokio::test(start_paused = true)]
-        async fn the_conditions_follow_the_step() {
-            let retry = Retry::after(None);
-            let retrying = Step::Up(reload::State::Retrying { retry, pending: None });
-            let cases = [
-                (Step::Up(reload::State::Running { pending: None }), false, None),
-                (reloading(), true, None),
-                (retrying, true, Some(retry.at)),
-                (Step::Draining(Ok(())), false, None),
-                (Step::Closing(Ok(())), false, None),
-            ];
+        async fn a_stopping_process_has_no_reload_pending() {
+            let (mut live, _stop) = quiet(None).await;
+            let at = retrying(&mut live.serving.reloader);
+            assert_eq!(live.conditions().retry_at, Some(at), "up, the reloader's");
 
-            for (step, reload_pending, retry_at) in cases {
-                let conditions = conditions(&step, false);
-                assert_eq!(conditions.reload_pending, reload_pending, "{step:?}");
-                assert_eq!(conditions.retry_at, retry_at, "{step:?}");
-                assert!(!conditions.degraded, "{step:?}");
+            for step in [Step::Draining(Ok(())), Step::Closing(Ok(()))] {
+                live.step = step;
+                let conditions = live.conditions();
+                assert!(!conditions.reload_pending, "{:?}", live.step);
+                assert_eq!(conditions.retry_at, None, "{:?}", live.step);
             }
-        }
-
-        #[tokio::test(start_paused = true)]
-        async fn an_armed_retry_waits_for_its_time() {
-            let (mut live, _stop) = live(None).await;
-            live.step = Step::Up(reload::State::Retrying {
-                retry: Retry::after(None),
-                pending: None,
-            });
-            let retrying = |step: &Step| matches!(step, Step::Up(reload::State::Retrying { .. }));
-
-            tokio::select! {
-                () = async { while retrying(&live.step) { live.step().await; } } => {
-                    panic!("the retry ran early: {:?}", live.step);
-                }
-                () = tokio::time::sleep(INTERVAL / 2) => {}
-            }
-            assert!(retrying(&live.step), "{:?}", live.step);
-            tokio::time::timeout(INTERVAL * 2, async {
-                while retrying(&live.step) {
-                    live.step().await;
-                }
-            })
-            .await
-            .expect("the retry runs once due");
-
-            assert!(
-                matches!(live.step, Step::Up(reload::State::Reloading { backoff: Some(_) })),
-                "{:?}",
-                live.step
-            );
         }
 
         /// Records, as the server drops, whether the tunnel still lives.
