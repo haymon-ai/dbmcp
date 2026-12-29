@@ -31,7 +31,6 @@ enum Kind {
 
 struct Catalogued {
     followed: watch::Receiver<Followed>,
-    /// What the catalog is read with; a reload replaces it.
     entries: watch::Sender<Arc<Entries>>,
     /// The follower's sources, replaced ones included.
     closing: TaskTracker,
@@ -42,7 +41,7 @@ struct Catalogued {
 }
 
 impl Fleet {
-    /// Serves the catalog of `feed`, else `sources` beside the `broken` entries; `server` must hold no sources yet.
+    /// `server` must hold no sources yet.
     pub(crate) async fn start(
         feed: Option<Feed>,
         sources: &[Source],
@@ -82,8 +81,7 @@ impl Fleet {
         }
     }
 
-    /// A config: serves its `sources` beside the `broken` entries in place of the running ones.
-    /// A catalog: reads it with the `entries` from its next read on.
+    /// A catalog keeps its sources and reads with `entries` from its next read on.
     pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Reloaded {
         match &mut self.0 {
             Kind::Config(running) => replace(running, listed(sources, broken)),
@@ -133,16 +131,13 @@ impl Fleet {
     ///
     /// Unbounded: the caller times it out.
     pub(crate) async fn close(&mut self, server: &Server) {
-        let closing = match &mut self.0 {
-            Kind::Config(sources) => sources.closing(),
-            Kind::Catalog(catalogued) => {
-                if let Some(task) = catalogued.task.take() {
-                    // It ends abnormally only by a panic, which cannot leave a swap half done.
-                    let _ = task.await;
-                }
-                catalogued.closing.clone()
-            }
-        };
+        if let Kind::Catalog(catalogued) = &mut self.0
+            && let Some(task) = catalogued.task.take()
+        {
+            // It ends abnormally only by a panic, which cannot leave a swap half done.
+            let _ = task.await;
+        }
+        let closing = self.closing();
         closing.close();
         tokio::join!(server.shutdown(), closing.wait());
     }
@@ -155,7 +150,6 @@ impl Fleet {
         }
     }
 
-    /// Applies the catalog's next change by hand, before [`Fleet::follow`].
     #[cfg(test)]
     pub(crate) async fn step(&mut self) -> bool {
         match &mut self.0 {
@@ -167,8 +161,6 @@ impl Fleet {
         }
     }
 
-    /// The pools that close and those that closed.
-    #[cfg(test)]
     pub(crate) fn closing(&self) -> TaskTracker {
         match &self.0 {
             Kind::Config(sources) => sources.closing(),

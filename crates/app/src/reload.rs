@@ -96,7 +96,7 @@ pub(crate) enum Input<T> {
     Checked(Option<Watched>),
     /// The storage may have changed.
     Storage,
-    /// Only the status shows it: the fleet's sources may have changed.
+    /// The fleet's status may have changed.
     Status,
     Due(T),
 }
@@ -170,11 +170,6 @@ impl Reloader {
         &self.server
     }
 
-    #[cfg(test)]
-    pub(crate) fn fleet(&self) -> &Fleet {
-        &self.fleet
-    }
-
     pub(crate) fn fleet_mut(&mut self) -> &mut Fleet {
         &mut self.fleet
     }
@@ -210,24 +205,21 @@ impl Reloader {
     /// Dropped during a check, it loses only that check's read.
     pub(crate) async fn wait<T>(
         &mut self,
-        mut ticks: Option<&mut Interval>,
+        ticks: Option<&mut Interval>,
         pending: bool,
         due: impl Future<Output = T>,
     ) -> Input<T> {
-        let watching = ticks.is_some();
-        let tick = async {
-            match ticks.as_mut() {
-                Some(ticks) => ticks.tick().await,
-                None => std::future::pending().await,
-            }
+        let Some(ticks) = ticks else {
+            self.fleet.changed().await;
+            return Input::Status;
         };
         tokio::select! {
-            _ = tick => {
+            _ = ticks.tick() => {
                 let watched = self.watched();
                 Input::Checked(blocking(move || watched.changed()).await)
             }
-            () = self.start.stored.changed(), if watching && !pending => Input::Storage,
-            due = due, if watching && !pending => Input::Due(due),
+            () = self.start.stored.changed(), if !pending => Input::Storage,
+            due = due, if !pending => Input::Due(due),
             () = self.fleet.changed() => Input::Status,
         }
     }
@@ -1714,7 +1706,7 @@ pub(crate) mod tests {
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
 
         fixture.reload(&sqlite(&["crm"])).await.expect("reload applies");
-        let closing = fixture.reloader.fleet().closing();
+        let closing = fixture.reloader.sources().closing();
         closing.close();
         closing.wait().await;
 
