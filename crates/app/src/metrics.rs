@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
-use dbmcp_telemetry::Server;
+use dbmcp_telemetry::{Server, ToolCall};
 use dbmcp_types::database::Backend;
 
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
@@ -35,15 +35,6 @@ impl Metrics {
         let (backend, check) = sources.get(id)?;
         Some((*backend, Arc::clone(check)))
     }
-
-    /// Counts one concluded hot reload: `error` is its refusal kind, `None` once it applied.
-    pub(crate) fn reload(error: Option<&'static str>) {
-        debug_assert!(
-            error.is_none_or(|error| dbmcp_telemetry::RELOAD_ERRORS.contains(&error)),
-            "refusal kind {error:?} is missing from RELOAD_ERRORS: a new kind is a telemetry schema change"
-        );
-        dbmcp_telemetry::record_reload(error);
-    }
 }
 
 fn server(check: &Check) -> Option<Server<'_>> {
@@ -66,15 +57,15 @@ impl CallObserver for Metrics {
         if let Some(chars) = record.chars {
             dbmcp_telemetry::tool_output(tool.into(), backend, chars, record.truncated);
         }
-        dbmcp_telemetry::tool_call(
-            tool.into(),
+        dbmcp_telemetry::tool_call(ToolCall {
+            name: tool.into(),
             backend,
             server,
-            record.outcome.error_type(),
-            record.client,
-            record.protocol,
-            record.duration,
-        );
+            error: record.outcome.error_type(),
+            client: record.client,
+            protocol: record.protocol,
+            duration: record.duration,
+        });
     }
 
     fn on_initialized(&self) {

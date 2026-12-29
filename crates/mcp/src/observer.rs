@@ -5,6 +5,7 @@ use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
 
+use dbmcp_types::privacy::Gate;
 use uuid::Uuid;
 
 use crate::guard::Decision;
@@ -195,8 +196,8 @@ pub struct CallRecord<'a> {
     pub protocol: Option<&'static str>,
     /// As [`Call::statement`]; set however the call ended.
     pub statement: Option<Statement<'a>>,
-    /// The column-rule gate the tool error names; unchecked.
-    pub gate: Option<&'a str>,
+    /// The column-rule gate that refused the call.
+    pub gate: Option<Gate>,
     /// The chars of a successful result's text, before the envelope.
     pub chars: Option<usize>,
     /// Whether a successful result was truncated.

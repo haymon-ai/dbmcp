@@ -22,6 +22,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
+use dbmcp_types::privacy::Gate;
 use futures_util::FutureExt as _;
 use futures_util::future::BoxFuture;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions, ProtocolVersion};
@@ -102,7 +103,7 @@ pub(crate) fn run<'a>(
             *hiding = report.verdict.as_ref().is_some_and(Decision::hidden);
             let output = (outcome == Outcome::Ok).then(|| measure(&result));
             mark_untrusted(&mut result);
-            report.send(outcome, gate.as_deref(), output);
+            report.send(outcome, gate, output);
             result
         };
         let ended = AssertUnwindSafe(call).catch_unwind().await;
@@ -163,7 +164,7 @@ async fn execute(
     redact: &dyn Redact,
     context: Option<&ErrorContext>,
     cancel: &CancellationToken,
-) -> (Outcome, Option<String>, CallToolResult) {
+) -> (Outcome, Option<Gate>, CallToolResult) {
     let ran = tokio::select! {
         ran = running => ran,
         () = cancel.cancelled() => return (Outcome::Cancelled, None, error(CANCELLED)),
@@ -209,7 +210,7 @@ struct Report<'a> {
 }
 
 impl Report<'_> {
-    fn send(&mut self, outcome: Outcome, gate: Option<&str>, output: Option<(usize, bool)>) {
+    fn send(&mut self, outcome: Outcome, gate: Option<Gate>, output: Option<(usize, bool)>) {
         if std::mem::replace(&mut self.sent, true) {
             return;
         }
@@ -432,7 +433,7 @@ mod tests {
     fn refused() -> Ran {
         Ran::Failed {
             outcome: Outcome::Refused,
-            gate: Some("wildcard".into()),
+            gate: Some(Gate::Wildcard),
             message: ERROR.into(),
         }
     }
@@ -765,7 +766,7 @@ mod tests {
         assert_eq!(error, ErrorData::internal_error(PANICKED, None));
     }
 
-    type Recorded = (Outcome, Option<String>, Option<usize>, bool);
+    type Recorded = (Outcome, Option<Gate>, Option<usize>, bool);
 
     /// Observer keeping every record it sees, with each verdict apart.
     #[derive(Clone, Default)]
@@ -789,7 +790,7 @@ mod tests {
         fn on_call(&self, record: &CallRecord<'_>) {
             self.records.lock().expect("records lock").push((
                 record.outcome,
-                record.gate.map(str::to_owned),
+                record.gate,
                 record.chars,
                 record.truncated,
             ));
@@ -818,7 +819,7 @@ mod tests {
             recorder.records(),
             [
                 (Outcome::Ok, None, Some(chars), false),
-                (Outcome::Refused, Some("wildcard".to_owned()), None, false),
+                (Outcome::Refused, Some(Gate::Wildcard), None, false),
                 (Outcome::Connection, None, None, false),
                 (Outcome::Invalid, None, None, false),
                 (Outcome::ToolError, None, None, false),
