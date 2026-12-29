@@ -2,7 +2,7 @@
 # The database suites share one seeded database, so they run one at a time.
 db = { max-threads = 1 }
 
-# The functional suites are built only with `--features dbmcp/db-tests`.
+# The functional suites are built only with `--features dbmcp/database-tests`.
 [[profile.default.overrides]]
 filter = 'binary_id(dbmcp::functional_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'

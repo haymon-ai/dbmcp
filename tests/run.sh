@@ -276,7 +276,7 @@ run_telemetry() {
         env -u ALL_PROXY -u all_proxy -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
         TELEMETRY_ENDPOINT="$TELEMETRY_ENDPOINT" TELEMETRY_CA="$TELEMETRY_TLS/ca.pem" \
         TELEMETRY_COLLECTOR="$(docker compose -f "$COMPOSE_FILE" ps -q "$service")" \
-        cargo nextest run --workspace --features dbmcp/db-tests --no-fail-fast -E "binary_id(dbmcp::functional_telemetry)" 2>&1
+        cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional_telemetry)" 2>&1
     ) || test_exit=$?
     echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
     local test_count
@@ -352,7 +352,7 @@ run_entry() {
         for bin in $test_bins; do
             test_output=$(
                 DB_PATH="$db_path" \
-                cargo nextest run --workspace --features dbmcp/db-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
+                cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
             local count
@@ -411,20 +411,20 @@ run_entry() {
                     SSHD_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q sshd)" \
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --features dbmcp/db-tests --no-fail-fast --run-ignored all \
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast --run-ignored all \
                         -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --features dbmcp/db-tests --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
                 ) || test_exit=$?
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
                     ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --features dbmcp/db-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?
             fi
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
@@ -594,7 +594,7 @@ VERSIONS="newest"
 echo "Database Functional Test Suite (versions: ${VERSIONS}, jobs: ${JOBS})"
 echo "=============================================="
 echo "Building project..."
-cargo nextest run --workspace --features dbmcp/db-tests --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
+cargo nextest run --workspace --features dbmcp/database-tests --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
 
 SELECTED=()
 for entry in "${MATRIX[@]}"; do

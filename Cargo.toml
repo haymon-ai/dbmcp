@@ -190,7 +190,7 @@ mimalloc = { workspace = true }
 
 [features]
 # Builds the functional suites, which need the databases `tests/run.sh` or CI starts.
-db-tests = []
+database-tests = []
 
 [dev-dependencies]
 dbmcp-config = { workspace = true }
@@ -231,27 +231,27 @@ path = "tests/process.rs"
 [[test]]
 name = "functional_mysql"
 path = "tests/functional/mysql.rs"
-required-features = ["db-tests"]
+required-features = ["database-tests"]
 
 [[test]]
 name = "functional_postgres"
 path = "tests/functional/postgres.rs"
-required-features = ["db-tests"]
+required-features = ["database-tests"]
 
 [[test]]
 name = "functional_sqlite"
 path = "tests/functional/sqlite.rs"
-required-features = ["db-tests"]
+required-features = ["database-tests"]
 
 [[test]]
 name = "functional_ssh"
 path = "tests/functional/ssh.rs"
-required-features = ["db-tests"]
+required-features = ["database-tests"]
 
 [[test]]
 name = "functional_telemetry"
 path = "tests/functional/telemetry.rs"
-required-features = ["db-tests"]
+required-features = ["database-tests"]
 
 [[test]]
 name = "approval_mysql"
