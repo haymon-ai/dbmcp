@@ -10,36 +10,130 @@
 mod catalog;
 mod probe;
 mod rows;
+mod shared;
 
-use dbmcp_miniglob::{Segment, parse};
+use dbmcp_miniglob::Segment;
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
-use dbmcp_policy::{Privacy, Process};
-use dbmcp_source::types::{Detail, ExplainRequest, Objects, ReadRequest, WriteRequest, WriteResponse};
-use dbmcp_source::{Mode, Timeout};
+use dbmcp_policy::Privacy;
+use dbmcp_source::Mode;
+use dbmcp_source::types::{
+    Detail, ExplainRequest, ExplainResponse, ListObjectsResponse, Objects, ReadRequest, ReadResponse, WriteRequest,
+    WriteResponse,
+};
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
+use shared::{
+    Backend, Fixture, In, Kind, Listing, PRIVACY_TEST_KEY, all_names, all_rows, built_privacy, detail_pages, details,
+    explain_ok, glob_key, is_email_token, keys, listed, name_pages, names, read_ok, rows, try_explain, try_list,
+    try_read, try_write, write_ok,
+};
 use std::assert_matches;
 use std::sync::Arc;
 
-fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
-    let process = Process::new(config).expect("process builds");
-    Privacy::new(&process, config).expect("privacy builds")
+fn objects_request(request: Listing) -> ObjectsRequest {
+    let kind = match request.kind {
+        Kind::Table => ObjectKind::Table,
+        Kind::View => ObjectKind::View,
+        Kind::Trigger => ObjectKind::Trigger,
+        Kind::Function => ObjectKind::Function,
+        Kind::Procedure => ObjectKind::Procedure,
+        Kind::Database => ObjectKind::Database,
+        Kind::MaterializedView => panic!("MySQL lists no materialized views"),
+    };
+    ObjectsRequest {
+        kind,
+        search: request.search,
+        detail: request.detail,
+        cursor: request.cursor,
+    }
 }
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
+impl Backend for In<'_, MysqlSource> {
+    async fn page(&self, request: ReadRequest) -> Result<ReadResponse, ToolError> {
+        self.0.read(request, Some(self.1.into())).await
+    }
+
+    async fn write(&self, sql: &str) -> Result<WriteResponse, ToolError> {
+        self.0
+            .write(WriteRequest { query: sql.into() }, Some(self.1.into()))
+            .await
+    }
+
+    async fn explain(&self, request: ExplainRequest) -> Result<ExplainResponse, ToolError> {
+        self.0.explain(request, Some(self.1.into())).await
+    }
+
+    async fn objects(&self, request: Listing) -> Result<ListObjectsResponse, ToolError> {
+        self.0.objects(objects_request(request), Some(self.1.into())).await
+    }
+}
+
+impl Backend for MysqlSource {
+    async fn page(&self, request: ReadRequest) -> Result<ReadResponse, ToolError> {
+        self.read(request, None).await
+    }
+
+    async fn write(&self, sql: &str) -> Result<WriteResponse, ToolError> {
+        self.write(WriteRequest { query: sql.into() }, None).await
+    }
+
+    async fn explain(&self, request: ExplainRequest) -> Result<ExplainResponse, ToolError> {
+        self.explain(request, None).await
+    }
+
+    async fn objects(&self, request: Listing) -> Result<ListObjectsResponse, ToolError> {
+        self.objects(objects_request(request), None).await
+    }
+}
+
+impl Fixture for MysqlSource {
+    /// A pinned source serves `app` and refuses any other database.
+    fn config(readonly: bool, pinned: bool) -> database::Config {
+        database::Config {
+            name: pinned.then(|| "app".into()),
+            ..base_db_config(readonly)
+        }
+    }
+
+    fn build(config: &database::Config, privacy: Privacy, mode: Mode) -> Self {
+        Self::new(config, privacy, mode, Arc::default())
+    }
+
+    fn rules() -> Vec<privacy::ColumnRule> {
+        standard_rules()
+    }
+}
+
 fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
-    let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
-        rules: privacy.ruled().is_some(),
-        masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-    };
-    MysqlSource::new(database, privacy, mode, Arc::default())
+    shared::new_source(database, privacy)
+}
+
+fn source(readonly: bool, pinned: bool, page_size: u16) -> MysqlSource {
+    shared::source(readonly, pinned, page_size)
+}
+
+fn source_with(database: &database::Config) -> MysqlSource {
+    shared::source_with(database)
+}
+
+fn source_with_redaction(redact_privacy: bool) -> MysqlSource {
+    shared::source_with_redaction(redact_privacy)
+}
+
+fn source_with_operator(operator: privacy::Operator) -> MysqlSource {
+    shared::source_with_operator(operator)
+}
+
+fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> MysqlSource {
+    shared::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
+}
+
+fn source_with_rules(page_size: u16) -> MysqlSource {
+    shared::source_with_rules(page_size)
 }
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -81,19 +175,6 @@ fn base_db_config(readonly: bool) -> database::Config {
     }
 }
 
-/// Builds a source; a pinned one serves `app` and refuses any other database.
-fn source(readonly: bool, pinned: bool, page_size: u16) -> MysqlSource {
-    source_with(&database::Config {
-        page_size,
-        name: pinned.then(|| "app".into()),
-        ..base_db_config(readonly)
-    })
-}
-
-fn source_with(source: &database::Config) -> MysqlSource {
-    new_source(source, Privacy::default())
-}
-
 /// Returns a read that runs far longer than any test timeout, tagged by `marker`.
 fn slow_sql(marker: &str) -> String {
     format!(
@@ -111,17 +192,8 @@ async fn assert_statement_gone(marker: &str) {
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        let response = observer
-            .read(
-                ReadRequest {
-                    query: sql.clone(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .expect("processlist query");
-        if response.rows[0]["n"].as_i64() == Some(0) {
+        let response = rows(&observer, &sql).await;
+        if response[0]["n"].as_i64() == Some(0) {
             return;
         }
         assert!(
@@ -137,17 +209,8 @@ async fn session_timeout(source: &MysqlSource) -> f64 {
         database::Backend::Mariadb => "max_statement_time",
         _ => "max_execution_time",
     };
-    let response = source
-        .read(
-            ReadRequest {
-                query: format!("SELECT @@SESSION.{variable} AS v"),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("session variable query");
-    let value = &response.rows[0]["v"];
+    let response = rows(source, &format!("SELECT @@SESSION.{variable} AS v")).await;
+    let value = &response[0]["v"];
     value
         .as_f64()
         .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
@@ -175,140 +238,64 @@ async fn assert_timed_out<T>(source: &MysqlSource, result: Result<T, ToolError>,
         "Expected timeout message, got: {err}"
     );
     assert_statement_gone(marker).await;
-    source
-        .read(
-            ReadRequest {
-                query: "SELECT 1 AS one".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("pool slot freed after timeout");
+    read_ok(source, "SELECT 1 AS one").await;
 }
 
 #[tokio::test]
 async fn test_write_query_insert_and_verify() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')",
+    )
+    .await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT name FROM users WHERE email = 'write@test.com'".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let arr = &rows.rows;
+    let rows = rows(&source, "SELECT name FROM users WHERE email = 'write@test.com'").await;
+    let arr = &rows;
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["name"], "WriteTest");
 
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email = 'write@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(&source, "DELETE FROM users WHERE email = 'write@test.com'").await;
 }
 
 #[tokio::test]
 async fn test_write_query_update() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')",
+    )
+    .await;
 
-    source
-        .write(
-            WriteRequest {
-                query: "UPDATE users SET name = 'After' WHERE email = 'update@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &source,
+        "UPDATE users SET name = 'After' WHERE email = 'update@test.com'",
+    )
+    .await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT name FROM users WHERE email = 'update@test.com'".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let arr = &rows.rows;
+    let rows = rows(&source, "SELECT name FROM users WHERE email = 'update@test.com'").await;
+    let arr = &rows;
     assert_eq!(arr[0]["name"], "After");
 
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email = 'update@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(&source, "DELETE FROM users WHERE email = 'update@test.com'").await;
 }
 
 #[tokio::test]
 async fn test_write_query_delete() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')",
+    )
+    .await;
 
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email = 'delete@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(&source, "DELETE FROM users WHERE email = 'delete@test.com'").await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT * FROM users WHERE email = 'delete@test.com'".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let arr = &rows.rows;
+    let rows = rows(&source, "SELECT * FROM users WHERE email = 'delete@test.com'").await;
+    let arr = &rows;
     assert!(arr.is_empty(), "Row should be deleted");
 }
 
@@ -316,17 +303,7 @@ async fn test_write_query_delete() {
 async fn test_lists_databases() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let dbs = response.objects.into_brief().expect("database names");
+    let dbs = names(&source, Kind::Database, None).await;
 
     assert!(dbs.iter().any(|db| db == "app"), "Expected 'app' in: {dbs:?}");
 }
@@ -335,10 +312,7 @@ async fn test_lists_databases() {
 async fn test_lists_tables() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(ObjectsRequest::default(), Some("app".into()))
-        .await
-        .unwrap();
+    let response = listed(&source, Listing::default()).await;
     let Objects::Brief(tables) = response.objects else {
         panic!("expected brief-mode tables");
     };
@@ -355,47 +329,17 @@ async fn test_lists_tables() {
 async fn test_executes_sql() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT * FROM users ORDER BY id".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.rows.len(), 3, "Expected 3 users, got {}", response.rows.len());
+    let response = rows(&source, "SELECT * FROM users ORDER BY id").await;
+    assert_eq!(response.len(), 3, "Expected 3 users, got {}", response.len());
 }
 
 async fn assert_nul_refused(source: &MysqlSource, query: &str) {
     let refused = SqlError::UnreadableCharacter.to_string();
-    let error = source
-        .read(
-            ReadRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("read refuses a NUL");
+    let error = try_read(source, query).await.expect_err("read refuses a NUL");
     assert_eq!(error.to_string(), refused, "read {query:?}");
-    let error = source
-        .explain(
-            ExplainRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("explain refuses a NUL");
+    let error = try_explain(source, query).await.expect_err("explain refuses a NUL");
     assert_eq!(error.to_string(), refused, "explain {query:?}");
-    let error = source
-        .write(WriteRequest { query: query.into() }, None)
-        .await
-        .expect_err("write refuses a NUL");
+    let error = try_write(source, query).await.expect_err("write refuses a NUL");
     assert_eq!(error.to_string(), refused, "write {query:?}");
 }
 
@@ -415,31 +359,11 @@ async fn nul_byte_never_leaves_the_connection_stuck() {
         }
         // The server reads the whole text, so it runs what the validator checked.
         for query in ["SELECT 1 AS a /* \0 */, 2 AS b", "SELECT 'a\0b' AS a, 2 AS b"] {
-            let rows = source
-                .read(
-                    ReadRequest {
-                        query: query.into(),
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .await
-                .expect("NUL outside a line comment runs")
-                .rows;
+            let rows = rows(&source, query).await;
             assert_eq!(rows[0]["b"], 2, "{query:?}");
         }
 
-        let rows = source
-            .read(
-                ReadRequest {
-                    query: "SELECT 7 AS ok".into(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .expect("connection is usable")
-            .rows;
+        let rows = rows(&source, "SELECT 7 AS ok").await;
         assert_eq!(rows, [serde_json::json!({ "ok": 7 })]);
     })
     .await
@@ -451,66 +375,19 @@ async fn assert_mode_refused(mode: &str, sql: &str, table: &str) {
     // A `write` session ends with its call, so the mode comes from the global
     // default; database tests run one at a time, and it is restored before asserting.
     let admin = single_connection_source(0);
-    admin
-        .write(
-            WriteRequest {
-                query: format!("DROP TABLE IF EXISTS {table}"),
-            },
-            None,
-        )
-        .await
-        .expect("drop table");
-    let global = admin
-        .read(
-            ReadRequest {
-                query: "SELECT @@GLOBAL.sql_mode AS m".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read global sql_mode")
-        .rows[0]["m"]
-        .clone();
+    write_ok(&admin, &format!("DROP TABLE IF EXISTS {table}")).await;
+    let global = rows(&admin, "SELECT @@GLOBAL.sql_mode AS m").await[0]["m"].clone();
     let global = global.as_str().expect("sql_mode is a string");
-    admin
-        .write(
-            WriteRequest {
-                query: format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
-            },
-            None,
-        )
-        .await
-        .expect("set global sql_mode");
+    write_ok(
+        &admin,
+        &format!("SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',{mode}')"),
+    )
+    .await;
 
     let source = single_connection_source(0);
-    let read = source
-        .read(
-            ReadRequest {
-                query: sql.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
-    let explain = source
-        .explain(
-            ExplainRequest {
-                query: sql.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
-    admin
-        .write(
-            WriteRequest {
-                query: format!("SET GLOBAL sql_mode = '{global}'"),
-            },
-            None,
-        )
-        .await
-        .expect("restore global sql_mode");
+    let read = try_read(&source, sql).await;
+    let explain = try_explain(&source, sql).await;
+    write_ok(&admin, &format!("SET GLOBAL sql_mode = '{global}'")).await;
 
     let refused = SqlError::ModeDependent(format!("sql_mode {mode} is set")).to_string();
     assert_eq!(read.expect_err(sql).to_string(), refused, "{sql}");
@@ -552,16 +429,7 @@ async fn read_refuses_under_a_multibyte_client_charset() {
         ..base_db_config(true)
     });
 
-    let err = source
-        .read(
-            ReadRequest {
-                query: "SELECT 1".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("read refused");
+    let err = try_read(&source, "SELECT 1").await.expect_err("read refused");
     assert_eq!(
         err.to_string(),
         SqlError::ModeDependent("client charset gbk".into()).to_string()
@@ -597,16 +465,7 @@ async fn read_refuses_unsafe_sql() {
             SqlError::IntoOutfileBlocked,
         ),
     ] {
-        let err = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some(db.into()),
-            )
-            .await
-            .expect_err(sql);
+        let err = try_read(&In(&source, db), sql).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
 }
@@ -615,10 +474,7 @@ async fn read_refuses_unsafe_sql() {
 async fn test_lists_tables_cross_database() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(ObjectsRequest::default(), Some("analytics".into()))
-        .await
-        .unwrap();
+    let response = listed(&In(&source, "analytics"), Listing::default()).await;
     let Objects::Brief(tables) = response.objects else {
         panic!("expected brief-mode tables");
     };
@@ -637,34 +493,15 @@ async fn test_lists_tables_cross_database() {
 async fn test_executes_sql_cross_database() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT * FROM events ORDER BY id".into(),
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.rows.len(), 2, "Expected 2 events, got {}", response.rows.len());
+    let response = rows(&In(&source, "analytics"), "SELECT * FROM events ORDER BY id").await;
+    assert_eq!(response.len(), 2, "Expected 2 events, got {}", response.len());
 }
 
 #[tokio::test]
 async fn test_lists_databases_includes_cross_db() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let dbs = response.objects.into_brief().expect("database names");
+    let dbs = names(&source, Kind::Database, None).await;
 
     assert!(
         dbs.iter().any(|db| db == "analytics"),
@@ -676,10 +513,7 @@ async fn test_lists_databases_includes_cross_db() {
 async fn test_uses_default_pool_for_matching_database() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(ObjectsRequest::default(), Some("app".into()))
-        .await
-        .unwrap();
+    let response = listed(&source, Listing::default()).await;
     let Objects::Brief(tables) = response.objects else {
         panic!("expected brief-mode tables");
     };
@@ -699,7 +533,7 @@ async fn test_server_timeout_mapped_under_zero() {
     let source = single_connection_source(0);
     // A write's session ends with its call: set the timeout in the same call.
     let sql = format!("SET SESSION max_statement_time = 1; {}", slow_sql("qt_mapped_zero"));
-    let result = source.write(WriteRequest { query: sql }, None).await;
+    let result = try_write(&source, &sql).await;
     assert_timed_out(&source, result, "qt_mapped_zero").await;
 }
 
@@ -815,15 +649,7 @@ async fn test_query_timeout_zero_leaves_server_defaults() {
     });
     assert!(session_timeout(&source).await.abs() < f64::EPSILON);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT 1 AS value".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
+    let response = try_read(&source, "SELECT 1 AS value").await;
     assert!(response.is_ok(), "Fast query should succeed without timeout");
 }
 
@@ -857,7 +683,7 @@ async fn test_server_timeout_stops_slow_write() {
         slow_sql("qt_server_write")
     );
     let start = std::time::Instant::now();
-    let result = source.write(WriteRequest { query: sql }, None).await;
+    let result = try_write(&source, &sql).await;
     let elapsed = start.elapsed();
     assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
     assert_timed_out(&source, result, "qt_server_write").await;
@@ -875,7 +701,7 @@ async fn test_backstop_kills_statement_outside_server_timeout() {
                information_schema.columns b, information_schema.columns c)"
         .to_owned();
     let start = std::time::Instant::now();
-    let result = source.write(WriteRequest { query: sql }, None).await;
+    let result = try_write(&source, &sql).await;
     let secs = start.elapsed().as_secs_f64();
     assert!((6.0..9.0).contains(&secs), "backstop fired after {secs:.1}s");
     assert_timed_out(&source, result, "qt_backstop_do").await;
@@ -912,17 +738,8 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
 async fn test_explain_query_select() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM users".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let plan = &response.rows;
+    let response = explain_ok(&source, "SELECT * FROM users").await;
+    let plan = &response;
     assert!(!plan.is_empty(), "Expected non-empty execution plan");
 }
 
@@ -952,10 +769,7 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
 
     // MySQL queries information_schema.TABLES — a nonexistent schema returns
     // zero rows rather than an error.
-    let response = source
-        .objects(ObjectsRequest::default(), Some("nonexistent_db_xyz".into()))
-        .await
-        .unwrap();
+    let response = listed(&In(&source, "nonexistent_db_xyz"), Listing::default()).await;
     assert!(
         response.objects.is_empty(),
         "Nonexistent database should return empty table list, got: {:?}",
@@ -967,11 +781,7 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
 async fn test_list_tables_omitted_database_falls_back_to_default() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(ObjectsRequest::default(), None)
-        .await
-        .expect("omitted db should default to --db-name");
-    let tables = response.objects.as_brief().expect("brief-mode tables");
+    let tables = names(&source, Kind::Table, None).await;
     assert!(
         tables.iter().any(|t| t == "users"),
         "expected default-database tables, got {tables:?}",
@@ -1029,15 +839,7 @@ async fn test_explain_query_plain_write_blocked() {
 async fn test_explain_query_multi_statement_blocked_readonly() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT 1; CREATE TABLE readonly_probe_explain(i int)".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let response = try_explain(&source, "SELECT 1; CREATE TABLE readonly_probe_explain(i int)").await;
     let err_msg = format!(
         "{}",
         response.expect_err("Expected multi-statement EXPLAIN to be blocked")
@@ -1047,34 +849,20 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
         "Expected multi-statement error, got: {err_msg}"
     );
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT COUNT(*) AS n FROM information_schema.tables \
-             WHERE table_schema = 'app' AND table_name = 'readonly_probe_explain'"
-                    .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["n"], 0, "Second statement must not have executed");
+    let rows = rows(
+        &source,
+        "SELECT COUNT(*) AS n FROM information_schema.tables \
+             WHERE table_schema = 'app' AND table_name = 'readonly_probe_explain'",
+    )
+    .await;
+    assert_eq!(rows[0]["n"], 0, "Second statement must not have executed");
 }
 
 #[tokio::test]
 async fn test_explain_query_invalid_query() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "NOT VALID SQL AT ALL".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let response = try_explain(&source, "NOT VALID SQL AT ALL").await;
     assert!(response.is_err(), "Expected error for invalid SQL");
 }
 
@@ -1085,15 +873,7 @@ async fn test_read_query_explain_analyze_write_blocked() {
         "EXPLAIN ANALYZE DELETE FROM users WHERE id < 0",
         "EXPLAIN DELETE FROM users WHERE id < 0",
     ] {
-        let response = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await;
+        let response = try_read(&source, sql).await;
         let err_msg = format!(
             "{}",
             response.expect_err("Expected EXPLAIN ANALYZE write to be blocked")
@@ -1109,17 +889,8 @@ async fn test_read_query_explain_analyze_write_blocked() {
 async fn test_read_query_explain_select_allowed() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "EXPLAIN SELECT * FROM users".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    assert!(!response.rows.is_empty(), "Expected a query plan");
+    let response = rows(&source, "EXPLAIN SELECT * FROM users").await;
+    assert!(!response.is_empty(), "Expected a query plan");
 }
 
 #[tokio::test]
@@ -1133,14 +904,7 @@ async fn test_read_query_show_and_describe_return_rows() {
         "SHOW CHARSET",
         "SHOW PROCESSLIST",
     ] {
-        let response = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
+        let response = try_read(&source, sql)
             .await
             .unwrap_or_else(|error| panic!("{sql} should pass readQuery: {error:?}"));
         assert!(!response.rows.is_empty(), "{sql} should return rows");
@@ -1151,55 +915,37 @@ async fn test_read_query_show_and_describe_return_rows() {
 async fn test_write_query_cross_database() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')".into(),
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &In(&source, "analytics"),
+        "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')",
+    )
+    .await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT name FROM events WHERE name = 'cross_test'".into(),
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .unwrap();
-    let arr = &rows.rows;
+    let rows = rows(
+        &In(&source, "analytics"),
+        "SELECT name FROM events WHERE name = 'cross_test'",
+    )
+    .await;
+    let arr = &rows;
     assert!(!arr.is_empty(), "Cross-database write should persist");
 
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM events WHERE name = 'cross_test'".into(),
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &In(&source, "analytics"),
+        "DELETE FROM events WHERE name = 'cross_test'",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn test_read_query_null_values() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
+    let response = rows(
+        &source,
+        "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'",
+    )
+    .await;
+    let rows = &response;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
@@ -1209,14 +955,7 @@ async fn test_read_query_use_statement_rejected() {
     // A size-1 pool: every call reuses the connection a leaked USE would taint.
     let source = single_connection_source(0);
 
-    let error = source
-        .read(
-            ReadRequest {
-                query: "USE analytics".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
+    let error = try_read(&source, "USE analytics")
         .await
         .expect_err("USE must be rejected by readQuery");
     assert!(
@@ -1224,17 +963,8 @@ async fn test_read_query_use_statement_rejected() {
         "expected USE rejection, got: {error}"
     );
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT DATABASE() AS db".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("SELECT DATABASE() runs");
-    assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
+    let response = rows(&source, "SELECT DATABASE() AS db").await;
+    assert_eq!(response[0]["db"], "app", "default database must stay `app`");
 }
 
 #[tokio::test]
@@ -1242,26 +972,10 @@ async fn test_read_query_show_warnings_rejected() {
     // A size-1 pool: `SHOW WARNINGS` would run on the connection that just warned.
     let source = single_connection_source(0);
 
-    source
-        .read(
-            ReadRequest {
-                query: "SELECT abs(ssn) AS a FROM users WHERE ssn IS NOT NULL LIMIT 1".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("a query that raises a conversion warning runs");
+    read_ok(&source, "SELECT abs(ssn) AS a FROM users WHERE ssn IS NOT NULL LIMIT 1").await;
 
     for sql in ["SHOW WARNINGS", "SHOW ERRORS", "SHOW COUNT(*) WARNINGS"] {
-        let error = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
+        let error = try_read(&source, sql)
             .await
             .expect_err("diagnostics must be rejected by readQuery");
         assert!(
@@ -1279,14 +993,7 @@ async fn test_read_query_show_warnings_rejected() {
         "SHOW --\u{a0}\nWARNINGS",
         "SHOW # \0\nWARNINGS",
     ] {
-        let error = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
+        let error = try_read(&source, sql)
             .await
             .expect_err("a comment the server reads otherwise must not hide diagnostics");
         assert!(
@@ -1304,14 +1011,7 @@ async fn test_executable_comments_rejected() {
     let smuggled = "SELECT 1 /*M!100000 ; CREATE TABLE readonly_probe_comment(i int) */";
 
     for sql in [smuggled, "SHOW /*!99999 TABLES */ WARNINGS"] {
-        let error = source
-            .read(
-                ReadRequest {
-                    query: sql.into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
+        let error = try_read(&source, sql)
             .await
             .expect_err("readQuery must reject executable comments");
         assert!(
@@ -1337,19 +1037,13 @@ async fn test_executable_comments_rejected() {
         );
     }
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT COUNT(*) AS n FROM information_schema.tables \
-             WHERE table_schema = 'app' AND table_name = 'readonly_probe_comment'"
-                    .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("count probe tables");
-    assert_eq!(rows.rows[0]["n"], 0, "smuggled statement must not have executed");
+    let rows = rows(
+        &source,
+        "SELECT COUNT(*) AS n FROM information_schema.tables \
+             WHERE table_schema = 'app' AND table_name = 'readonly_probe_comment'",
+    )
+    .await;
+    assert_eq!(rows[0]["n"], 0, "smuggled statement must not have executed");
 }
 
 #[tokio::test]
@@ -1357,13 +1051,7 @@ async fn test_write_query_use_statement_rejected() {
     // A size-1 pool: every call reuses the connection a leaked USE would taint.
     let source = single_connection_source(0);
 
-    let error = source
-        .write(
-            WriteRequest {
-                query: "USE analytics".into(),
-            },
-            Some("app".into()),
-        )
+    let error = try_write(&source, "USE analytics")
         .await
         .expect_err("USE must be rejected by writeQuery");
     assert!(
@@ -1376,8 +1064,7 @@ async fn test_write_query_use_statement_rejected() {
         "SELECT 1 --\u{a0}; USE analytics",
         "SELECT 1 /*!50000 # */ , 'x\n*/; USE analytics; -- '",
     ] {
-        let error = source
-            .write(WriteRequest { query: sql.into() }, Some("app".into()))
+        let error = try_write(&source, sql)
             .await
             .expect_err("a hidden USE must be rejected by writeQuery");
         assert!(
@@ -1390,8 +1077,7 @@ async fn test_write_query_use_statement_rejected() {
 
     // A statement the parser cannot read must not let a USE beside it through.
     for sql in ["DO 1; USE analytics", "DO 1; /*M! USE analytics */"] {
-        let error = source
-            .write(WriteRequest { query: sql.into() }, Some("app".into()))
+        let error = try_write(&source, sql)
             .await
             .expect_err("a USE beside unparseable SQL must be rejected by writeQuery");
         assert!(
@@ -1400,17 +1086,8 @@ async fn test_write_query_use_statement_rejected() {
         );
     }
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT DATABASE() AS db".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("SELECT DATABASE() runs");
-    assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
+    let response = rows(&source, "SELECT DATABASE() AS db").await;
+    assert_eq!(response[0]["db"], "app", "default database must stay `app`");
 }
 
 #[tokio::test]
@@ -1419,101 +1096,40 @@ async fn test_write_query_hidden_use_does_not_stick_to_the_connection() {
     let source = single_connection_source(0);
 
     // The parser reads one string from `'a\'` to the final `'`; the server ends it at `\'` and runs the `USE`.
-    source
-        .write(
-            WriteRequest {
-                query: r"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\'; USE analytics; -- '".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("the parser sees no USE");
+    write_ok(
+        &source,
+        r"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\'; USE analytics; -- '",
+    )
+    .await;
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT DATABASE() AS db".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("SELECT DATABASE() runs");
-    assert_eq!(response.rows[0]["db"], "app", "default database must stay `app`");
+    let response = rows(&source, "SELECT DATABASE() AS db").await;
+    assert_eq!(response[0]["db"], "app", "default database must stay `app`");
 }
 
 #[tokio::test]
 async fn test_write_session_variables_do_not_reach_later_calls() {
     let source = single_connection_source(0);
-    source
-        .write(
-            WriteRequest {
-                query: "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0".into(),
-            },
-            None,
-        )
-        .await
-        .expect("SET runs");
+    write_ok(&source, "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', autocommit = 0").await;
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT @@SESSION.autocommit AS v".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("a later read sees the default sql_mode");
-    assert_eq!(response.rows[0]["v"], 1, "autocommit must be back on");
+    let response = rows(&source, "SELECT @@SESSION.autocommit AS v").await;
+    assert_eq!(response[0]["v"], 1, "autocommit must be back on");
 }
 
 #[tokio::test]
 async fn test_write_user_variables_do_not_reach_later_calls() {
     let source = single_connection_source(0);
-    source
-        .write(
-            WriteRequest {
-                query: "SET @leak = 42".into(),
-            },
-            None,
-        )
-        .await
-        .expect("SET runs");
+    write_ok(&source, "SET @leak = 42").await;
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT @leak AS v".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("SELECT @leak runs");
-    assert_eq!(response.rows[0]["v"], Value::Null, "@leak must be unset");
+    let response = rows(&source, "SELECT @leak AS v").await;
+    assert_eq!(response[0]["v"], Value::Null, "@leak must be unset");
 }
 
 #[tokio::test]
 async fn test_write_temporary_tables_do_not_reach_later_calls() {
     let source = single_connection_source(0);
-    source
-        .write(
-            WriteRequest {
-                query: "CREATE TEMPORARY TABLE leak_probe (id INT)".into(),
-            },
-            None,
-        )
-        .await
-        .expect("CREATE TEMPORARY TABLE runs");
+    write_ok(&source, "CREATE TEMPORARY TABLE leak_probe (id INT)").await;
 
-    let error = source
-        .write(
-            WriteRequest {
-                query: "DROP TEMPORARY TABLE leak_probe".into(),
-            },
-            None,
-        )
+    let error = try_write(&source, "DROP TEMPORARY TABLE leak_probe")
         .await
         .expect_err("the temporary table must be gone");
     assert!(error.to_string().contains("leak_probe"), "{error}");
@@ -1532,15 +1148,7 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
     let session = async || ruled_read(&source, "SELECT CONNECTION_ID() AS id").await.expect("read")[0]["id"].clone();
 
     let before = session().await;
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM audit WHERE 1 = 0".into(),
-            },
-            None,
-        )
-        .await
-        .expect("ruled write runs");
+    write_ok(&source, "DELETE FROM audit WHERE 1 = 0").await;
     assert_ne!(session().await, before, "the write's session must not be reused");
 }
 
@@ -1548,17 +1156,8 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
 async fn test_explain_query_cross_database() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM events".into(),
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .unwrap();
-    let plan = &response.rows;
+    let response = explain_ok(&In(&source, "analytics"), "SELECT * FROM events").await;
+    let plan = &response;
     assert!(!plan.is_empty(), "EXPLAIN should work cross-database");
 }
 
@@ -1566,17 +1165,8 @@ async fn test_explain_query_cross_database() {
 async fn test_read_query_with_comments() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "/* fetch users */ SELECT * FROM users ORDER BY id".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
+    let response = rows(&source, "/* fetch users */ SELECT * FROM users ORDER BY id").await;
+    let rows = &response;
     assert_eq!(rows.len(), 3, "Comment-prefixed SELECT should work");
 }
 
@@ -1600,14 +1190,7 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
 async fn test_write_query_invalid_sql() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .write(
-            WriteRequest {
-                query: "NOT VALID SQL AT ALL".into(),
-            },
-            Some("app".into()),
-        )
-        .await;
+    let response = try_write(&source, "NOT VALID SQL AT ALL").await;
     assert!(response.is_err(), "Expected error for invalid SQL in write_query");
 }
 
@@ -1615,43 +1198,9 @@ async fn test_write_query_invalid_sql() {
 async fn test_read_query_with_line_comment() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "-- get users\nSELECT * FROM users ORDER BY id".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let rows = &response.rows;
+    let response = rows(&source, "-- get users\nSELECT * FROM users ORDER BY id").await;
+    let rows = &response;
     assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
-}
-
-const MY_DB: &str = "app";
-
-async fn collect_all_paged(source: &MysqlSource) -> Vec<String> {
-    let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
-    loop {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    cursor: cursor.take(),
-                    ..Default::default()
-                },
-                Some(MY_DB.into()),
-            )
-            .await
-            .expect("list page");
-        all.extend(response.objects.into_brief().expect("brief-mode page"));
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
-    }
-    all
 }
 
 #[tokio::test]
@@ -1659,14 +1208,9 @@ async fn test_list_tables_pagination_traverses_pages() {
     let source_paged = source(false, true, 2);
     let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let collected = collect_all_paged(&source_paged).await;
+    let collected = all_names(&source_paged, Kind::Table, None).await;
 
-    let single_page = source_full
-        .objects(ObjectsRequest::default(), Some(MY_DB.into()))
-        .await
-        .expect("single page");
-
-    let single_page_tables = single_page.objects.into_brief().expect("brief-mode page");
+    let single_page_tables = names(&source_full, Kind::Table, None).await;
     assert_eq!(
         collected, single_page_tables,
         "paged traversal must yield identical results (and ordering) to a single full page"
@@ -1678,10 +1222,7 @@ async fn test_list_tables_pagination_traverses_pages() {
 #[tokio::test]
 async fn test_list_tables_respects_configured_page_size() {
     let source = source(false, true, 2);
-    let first = source
-        .objects(ObjectsRequest::default(), Some(MY_DB.into()))
-        .await
-        .expect("first page");
+    let first = listed(&source, Listing::default()).await;
     assert_eq!(first.objects.len(), 2, "configured page_size=2 must cap page 1");
     assert!(
         first.next_cursor.is_some(),
@@ -1689,42 +1230,21 @@ async fn test_list_tables_respects_configured_page_size() {
     );
 }
 
-async fn collect_all_paged_databases(source: &MysqlSource) -> Vec<String> {
-    let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
-    loop {
-        let request = ObjectsRequest {
-            kind: ObjectKind::Database,
-            cursor,
-            ..Default::default()
-        };
-        let response = source.objects(request, None).await.expect("list page");
-        all.extend(response.objects.into_brief().expect("database names"));
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
-    }
-    all
-}
-
 #[tokio::test]
 async fn test_list_databases_pagination_traverses_pages() {
     let source_paged = source(false, false, 1);
     let source_full = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
-    let collected = collect_all_paged_databases(&source_paged).await;
+    let collected = all_names(&source_paged, Kind::Database, None).await;
 
-    let single_page = source_full
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("single page");
+    let single_page = listed(
+        &source_full,
+        Listing {
+            kind: Kind::Database,
+            ..Default::default()
+        },
+    )
+    .await;
 
     assert_eq!(
         collected,
@@ -1738,45 +1258,19 @@ async fn test_list_databases_pagination_traverses_pages() {
 #[tokio::test]
 async fn test_list_databases_respects_configured_page_size() {
     let source = source(false, false, 1);
-    let first = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Database,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("first page");
+    let first = listed(
+        &source,
+        Listing {
+            kind: Kind::Database,
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(first.objects.len(), 1, "page_size=1 must return one database per page");
     assert!(
         first.next_cursor.is_some(),
         "page 1 must emit nextCursor when total > page_size"
     );
-}
-
-async fn collect_all_paged_read_query(source: &MysqlSource, query: &str) -> Vec<Value> {
-    let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
-    loop {
-        let response = source
-            .read(
-                ReadRequest {
-                    query: query.into(),
-                    cursor: cursor.take(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("read_query page");
-        all.extend(response.rows);
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
-    }
-    all
 }
 
 #[tokio::test]
@@ -1785,18 +1279,9 @@ async fn test_read_query_pagination_traverses_pages() {
     let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let query = "SELECT id FROM users ORDER BY id";
 
-    let collected = collect_all_paged_read_query(&source_paged, query).await;
+    let collected = all_rows(&source_paged, query).await;
 
-    let single = source_full
-        .read(
-            ReadRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single page");
+    let single = read_ok(&source_full, query).await;
     assert_eq!(
         collected, single.rows,
         "paged traversal must yield identical rows (and ordering) to a single full page"
@@ -1811,16 +1296,7 @@ async fn test_read_query_pagination_traverses_pages() {
 #[tokio::test]
 async fn test_read_query_pagination_empty_result_no_next_cursor() {
     let source = source(false, true, 2);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT id FROM users WHERE id = -1".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    let response = read_ok(&source, "SELECT id FROM users WHERE id = -1").await;
     assert!(&response.rows.is_empty());
     assert!(response.next_cursor.is_none());
 }
@@ -1828,16 +1304,7 @@ async fn test_read_query_pagination_empty_result_no_next_cursor() {
 #[tokio::test]
 async fn test_read_query_pagination_preserves_inner_limit() {
     let source = source(false, true, 2);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    let response = read_ok(&source, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1").await;
     let rows = &response.rows;
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -1853,16 +1320,7 @@ async fn test_read_query_non_select_show_tables_single_page() {
     use dbmcp_source::listing::Cursor;
     let source = source(false, true, 2);
 
-    let without_cursor = source
-        .read(
-            ReadRequest {
-                query: "SHOW TABLES".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("SHOW TABLES without cursor should succeed");
+    let without_cursor = read_ok(&source, "SHOW TABLES").await;
 
     let with_cursor = source
         .read(
@@ -1891,16 +1349,7 @@ async fn test_read_query_non_select_describe_users_single_page() {
     // DESCRIBE is classified as Statement::ExplainTable → NonSelect.
     let source = source(false, true, 2);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "DESCRIBE users".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("DESCRIBE users should succeed");
+    let response = read_ok(&source, "DESCRIBE users").await;
 
     assert!(response.next_cursor.is_none(), "DESCRIBE must not paginate");
     // `users` has more columns than one page holds.
@@ -1918,18 +1367,13 @@ async fn test_read_query_returns_non_null_temporal_columns() {
     // TIMESTAMPTZ; DATE, TIME, and DATETIME are naive (no offset).
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT `date`, `time`, `datetime`, `timestamp` FROM temporal WHERE id = 1".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("temporal SELECT should succeed");
+    let response = rows(
+        &source,
+        "SELECT `date`, `time`, `datetime`, `timestamp` FROM temporal WHERE id = 1",
+    )
+    .await;
 
-    let arr = &response.rows;
+    let arr = &response;
     assert_eq!(arr.len(), 1, "temporal seeds exactly one row");
     assert_eq!(arr[0]["date"], "2026-04-20", "DATE → YYYY-MM-DD");
     assert_eq!(arr[0]["time"], "14:30:00", "TIME → HH:MM:SS");
@@ -1941,21 +1385,15 @@ async fn test_read_query_returns_non_null_temporal_columns() {
 async fn test_read_query_temporal_values_out_of_range_keep_server_text() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT `date`, `time`, `datetime`, `timestamp`, SEC_TO_TIME(-3600) AS negative, \
+    let response = rows(
+        &source,
+        "SELECT `date`, `time`, `datetime`, `timestamp`, SEC_TO_TIME(-3600) AS negative, \
                 TIMEDIFF('2026-01-03 00:00:00', '2026-01-01 00:00:00') AS two_days \
-                FROM temporal WHERE id = 2"
-                    .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("temporal SELECT should succeed");
+                FROM temporal WHERE id = 2",
+    )
+    .await;
 
-    let row = &response.rows[0];
+    let row = &response[0];
     assert_eq!(row["date"], "0000-00-00");
     assert_eq!(row["time"], "838:59:59");
     assert_eq!(row["datetime"], "0000-00-00 00:00:00");
@@ -1972,18 +1410,13 @@ async fn test_read_query_blob_is_base64_varbinary_is_text() {
     // BLOB, but it is text and must stay text.
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT `blob`, `varbinary`, `text_bin`, `point` FROM binary_samples WHERE id = 1".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("binary SELECT should succeed");
+    let response = rows(
+        &source,
+        "SELECT `blob`, `varbinary`, `text_bin`, `point` FROM binary_samples WHERE id = 1",
+    )
+    .await;
 
-    let arr = &response.rows;
+    let arr = &response;
     assert_eq!(arr.len(), 1, "binary_samples seeds exactly one row");
     assert_eq!(arr[0]["blob"], "aGVsbG8=", "BLOB → base64");
     assert_eq!(arr[0]["varbinary"], "hello", "VARBINARY → UTF-8 text");
@@ -2065,19 +1498,9 @@ async fn test_read_query_describe_types_are_text() {
     // DESCRIBE's `Type` column is `_bin`-collated text that sqlx names BLOB.
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .read(
-            ReadRequest {
-                query: "DESCRIBE users".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("DESCRIBE users should succeed");
+    let response = rows(&source, "DESCRIBE users").await;
 
     let id = response
-        .rows
         .iter()
         .find(|row| row["Field"] == "id")
         .expect("users has an id column");
@@ -2092,18 +1515,7 @@ async fn test_read_query_describe_types_are_text() {
 async fn test_list_views_returns_seeded_views() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_views");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&source, Kind::View, None).await;
     assert!(
         names.contains(&"active_users".to_string()),
         "expected seeded active_users view in {names:?}"
@@ -2117,18 +1529,7 @@ async fn test_list_views_returns_seeded_views() {
 #[tokio::test]
 async fn test_list_views_excludes_base_tables() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_views");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&source, Kind::View, None).await;
     assert!(
         !names.contains(&"users".to_string()),
         "base table `users` must not appear in listViews, got {names:?}"
@@ -2142,16 +1543,14 @@ async fn test_list_views_excludes_base_tables() {
 #[tokio::test]
 async fn test_list_views_empty_for_view_less_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .expect("list_views");
+    let response = listed(
+        &In(&source, "analytics"),
+        Listing {
+            kind: Kind::View,
+            ..Default::default()
+        },
+    )
+    .await;
 
     assert!(
         response.objects.as_brief().expect("brief").is_empty(),
@@ -2163,16 +1562,14 @@ async fn test_list_views_empty_for_view_less_database() {
 #[tokio::test]
 async fn test_list_views_omitted_database_falls_back_to_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("omitted db should default to --db-name");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::View,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(
         !response.objects.as_brief().expect("brief").is_empty(),
         "default db has seeded views, got {:?}",
@@ -2185,38 +1582,16 @@ async fn test_list_views_pagination_traverses_pages() {
     let source_paged = source(false, true, 1);
     let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let mut all = Vec::new();
-    let mut cursor: Option<dbmcp_source::listing::Cursor> = None;
-    loop {
-        let response = source_paged
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::View,
-                    cursor: cursor.take(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("paged list_views");
-        all.extend(response.objects.as_brief().expect("brief").iter().cloned());
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
-    }
+    let all = all_names(&source_paged, Kind::View, None).await;
 
-    let single = source_full
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                cursor: cursor.take(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page list_views");
+    let single = listed(
+        &source_full,
+        Listing {
+            kind: Kind::View,
+            ..Default::default()
+        },
+    )
+    .await;
 
     let single_names = single.objects.as_brief().expect("brief").to_vec();
     assert_eq!(all, single_names, "paginated traversal should equal single page");
@@ -2225,18 +1600,7 @@ async fn test_list_views_pagination_traverses_pages() {
 #[tokio::test]
 async fn test_list_triggers_returns_seeded_triggers() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&source, Kind::Trigger, None).await;
     assert!(
         names.contains(&"users_before_insert".to_string()),
         "expected seeded users_before_insert trigger, got {names:?}"
@@ -2250,34 +1614,21 @@ async fn test_list_triggers_returns_seeded_triggers() {
 #[tokio::test]
 async fn test_list_triggers_empty_for_trigger_less_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&In(&source, "analytics"), Kind::Trigger, None).await;
     assert!(names.is_empty(), "analytics has no triggers, got {names:?}");
 }
 
 #[tokio::test]
 async fn test_list_triggers_omitted_database_falls_back_to_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("omitted db should default to --db-name");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(
         !response.objects.is_empty(),
         "default db has seeded triggers, got {:?}",
@@ -2288,19 +1639,7 @@ async fn test_list_triggers_omitted_database_falls_back_to_default() {
 #[tokio::test]
 async fn test_list_triggers_search_filter_returns_only_matches() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&source, Kind::Trigger, Some("audit")).await;
     let expected = [
         "posts_audit_after_delete".to_string(),
         "posts_audit_after_insert".to_string(),
@@ -2313,45 +1652,39 @@ async fn test_list_triggers_search_filter_returns_only_matches() {
 #[tokio::test]
 async fn test_list_triggers_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let upper = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("AUDIT".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("upper");
-    let lower = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("lower");
+    let upper = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("AUDIT".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let lower = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("audit".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
 }
 
 #[tokio::test]
 async fn test_list_triggers_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("nonexistent_trigger_xyz".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("nonexistent_trigger_xyz".into()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     assert!(response.objects.as_brief().expect("brief").is_empty());
     assert!(response.next_cursor.is_none());
@@ -2361,28 +1694,24 @@ async fn test_list_triggers_search_no_match_returns_empty() {
 async fn test_list_triggers_search_supports_wildcard_semantics() {
     // The search is already wrapped in `%…%`, and its own `%` stays a wildcard.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let plain = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("plain");
-    let with_wildcard = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("%audit%".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("wildcard");
+    let plain = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("audit".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let with_wildcard = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("%audit%".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
 }
 
@@ -2390,17 +1719,16 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
 async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "\\", "`", "/* */"] {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Trigger,
-                    search: Some(payload.into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
+        let response = try_list(
+            &source,
+            Listing {
+                kind: Kind::Trigger,
+                search: Some(payload.into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
         let names = response.objects.as_brief().expect("brief mode");
         assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
@@ -2409,28 +1737,7 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
 #[tokio::test]
 async fn test_list_triggers_search_paginates_filtered_results() {
     let paged = source(false, true, 2);
-    let mut all = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = paged
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Trigger,
-                    cursor: cursor.take(),
-                    search: Some("audit".into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("list_triggers paginated");
-        let names = response.objects.as_brief().expect("brief").to_vec();
-        all.extend(names);
-        cursor = response.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    let all = all_names(&paged, Kind::Trigger, Some("audit")).await;
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
@@ -2456,16 +1763,15 @@ async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() 
     // only name a schema that does not exist.
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
     for bound in ["shop;DROP", "shop'", "shop\"", "shop`"] {
-        let result = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Trigger,
-                    ..Default::default()
-                },
-                Some(bound.into()),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("expected bound-literal handling, got error: {e:?} for {bound:?}"));
+        let result = try_list(
+            &In(&source, bound),
+            Listing {
+                kind: Kind::Trigger,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("expected bound-literal handling, got error: {e:?} for {bound:?}"));
         assert!(
             result.objects.as_brief().expect("brief").is_empty(),
             "non-existent schema {bound:?} should return empty list, got {:?}",
@@ -2477,20 +1783,7 @@ async fn test_list_triggers_arbitrary_database_identifier_is_bound_as_literal() 
 #[tokio::test]
 async fn test_list_triggers_detailed_returns_keyed_object_with_all_fields() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("posts_audit_after_insert".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("posts_audit_after_insert")).await;
     assert_eq!(objects.len(), 1, "expected one match, got {objects:?}");
     let entry = objects
         .get("posts_audit_after_insert")
@@ -2542,20 +1835,7 @@ async fn test_list_triggers_detailed_returns_keyed_object_with_all_fields() {
 #[tokio::test]
 async fn test_list_triggers_detailed_definition_uses_canonical_definer_form() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("posts_audit_after_insert".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("posts_audit_after_insert")).await;
     let entry = objects.get("posts_audit_after_insert").expect("entry present");
     let definition = entry
         .get("definition")
@@ -2587,19 +1867,7 @@ async fn test_list_triggers_detailed_definition_matches_canonical_create_trigger
     // `FOR EACH ROW`, MySQL 9 does neither. The definition follows MySQL's form,
     // which both engines accept.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("posts_audit_after_insert".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("posts_audit_after_insert")).await;
     let definition = objects
         .get("posts_audit_after_insert")
         .and_then(|e| e.get("definition"))
@@ -2625,20 +1893,7 @@ async fn test_list_triggers_detailed_definition_matches_canonical_create_trigger
 #[tokio::test]
 async fn test_list_triggers_detailed_per_event_returns_single_element_events_array() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("posts_audit_after".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("posts_audit_after")).await;
     let cases = [
         ("posts_audit_after_delete", "DELETE"),
         ("posts_audit_after_insert", "INSERT"),
@@ -2666,22 +1921,20 @@ async fn test_list_triggers_detailed_splits_multiple_events() {
         return;
     }
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("multi_event_before_write".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("multi_event_before_write".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let trigger = &response.objects.as_detailed().expect("detailed mode")["multi_event_before_write"];
     assert_eq!(trigger["events"], serde_json::json!(["INSERT", "UPDATE", "DELETE"]));
 
-    let tables = detailed_objects(&source, "multi_event").await;
+    let tables = details(&source, Kind::Table, Some("multi_event")).await;
     for definition in [
         &trigger["definition"],
         &tables["multi_event"]["triggers"][0]["definition"],
@@ -2697,21 +1950,19 @@ async fn test_list_triggers_detailed_splits_multiple_events() {
 /// Checks that both detailed listings define `trigger` with `event`.
 async fn assert_trigger_event(trigger: &str, event: &str) {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some(trigger.into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some(trigger.into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let listed = &response.objects.as_detailed().expect("detailed mode")[trigger];
 
-    let tables = detailed_objects(&source, "multi_event").await;
+    let tables = details(&source, Kind::Table, Some("multi_event")).await;
     let triggers = tables["multi_event"]["triggers"].as_array().expect("triggers array");
     let nested = triggers
         .iter()
@@ -2747,20 +1998,7 @@ async fn test_detailed_trigger_definitions_keep_update_columns_of_multiple_event
 #[tokio::test]
 async fn test_list_triggers_detailed_session_context_fields_are_populated() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("audit")).await;
     assert!(!objects.is_empty(), "expected at least one audit trigger");
     for (name, entry) in objects {
         for field in [
@@ -2782,20 +2020,7 @@ async fn test_list_triggers_detailed_session_context_fields_are_populated() {
 async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
     // The seeded body holds a string literal with a newline in it.
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("users_audit_after_insert".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Trigger, Some("users_audit_after_insert")).await;
     let definition = objects
         .get("users_audit_after_insert")
         .and_then(|e| e.get("definition"))
@@ -2819,20 +2044,7 @@ async fn test_list_triggers_detailed_definition_round_trips_multiline_body() {
 #[tokio::test]
 async fn test_list_triggers_detailed_search_narrows_payload() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&In(&source, "app"), Kind::Trigger, Some("audit")).await;
     for name in objects.keys() {
         assert!(
             name.contains("audit"),
@@ -2850,29 +2062,11 @@ async fn test_list_triggers_detailed_search_narrows_payload() {
 #[tokio::test]
 async fn test_list_triggers_detailed_paginates() {
     let paged = source(false, true, 2);
-    let mut all = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = paged
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Trigger,
-                    cursor: cursor.take(),
-                    search: Some("audit".into()),
-                    detail: Detail::Full,
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("list_triggers paginated");
-        let objects = response.objects.as_detailed().expect("detailed");
-        assert!(objects.len() <= 2, "page exceeds page_size: {}", objects.len());
-        all.extend(objects.keys().cloned());
-        cursor = response.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
+    let chunks = detail_pages(&paged, Kind::Trigger, Some("audit")).await;
+    for chunk in &chunks {
+        assert!(chunk.len() <= 2, "page exceeds the page size: {chunk:?}");
     }
+    let all = chunks.concat();
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
@@ -2906,17 +2100,15 @@ async fn test_list_triggers_detailed_sort_is_deterministic() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let mut calls = Vec::new();
     for _ in 0..3 {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Trigger,
-                    detail: Detail::Full,
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("list_triggers");
+        let response = listed(
+            &source,
+            Listing {
+                kind: Kind::Trigger,
+                detail: Detail::Full,
+                ..Default::default()
+            },
+        )
+        .await;
         let keys: Vec<String> = response
             .objects
             .as_detailed()
@@ -2935,19 +2127,7 @@ async fn test_list_triggers_detailed_sort_is_deterministic() {
 #[tokio::test]
 async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                search: Some("posts".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_tables");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     let posts = objects.get("posts").expect("posts table present");
     let triggers = posts.get("triggers").and_then(Value::as_array).expect("triggers array");
     assert!(!triggers.is_empty(), "posts has at least one seeded trigger");
@@ -2971,18 +2151,7 @@ async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
 #[tokio::test]
 async fn test_list_functions_returns_seeded_functions() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
+    let names = names(&source, Kind::Function, None).await;
     assert!(
         names.contains(&"calc_total".to_string()),
         "expected calc_total, got {names:?}"
@@ -2996,18 +2165,7 @@ async fn test_list_functions_returns_seeded_functions() {
 #[tokio::test]
 async fn test_list_procedures_returns_seeded_procedures() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_procedures");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
+    let names = names(&source, Kind::Procedure, None).await;
     assert!(
         names.contains(&"archive_user".to_string()),
         "expected seeded archive_user procedure, got {names:?}"
@@ -3021,18 +2179,7 @@ async fn test_list_procedures_returns_seeded_procedures() {
 #[tokio::test]
 async fn test_list_procedures_excludes_functions() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_procedures");
-
-    let names = response.objects.as_brief().expect("brief mode").to_vec();
+    let names = names(&source, Kind::Procedure, None).await;
     for func_name in ["calc_total", "double_it"] {
         assert!(
             !names.contains(&func_name.to_string()),
@@ -3044,32 +2191,28 @@ async fn test_list_procedures_excludes_functions() {
 #[tokio::test]
 async fn test_list_routines_empty_for_empty_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let functions = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .expect("list_functions");
+    let functions = listed(
+        &In(&source, "analytics"),
+        Listing {
+            kind: Kind::Function,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(
         functions.objects.is_empty(),
         "analytics has no functions, got {:?}",
         functions.objects
     );
 
-    let procedures = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                ..Default::default()
-            },
-            Some("analytics".into()),
-        )
-        .await
-        .expect("list_procedures");
+    let procedures = listed(
+        &In(&source, "analytics"),
+        Listing {
+            kind: Kind::Procedure,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(
         procedures.objects.is_empty(),
         "analytics has no procedures, got {:?}",
@@ -3079,39 +2222,10 @@ async fn test_list_routines_empty_for_empty_database() {
 
 // ----- Tables: search and detailed mode -----
 
-async fn brief_tables(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                search: search.map(str::to_owned),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("brief list_tables");
-    response.objects.into_brief().expect("brief mode")
-}
-
-async fn detailed_objects(source: &MysqlSource, search: &str) -> indexmap::IndexMap<String, Value> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                search: Some(search.into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("detailed list_tables");
-    response.objects.as_detailed().expect("detailed mode").clone()
-}
-
 #[tokio::test]
 async fn list_tables_brief_excludes_views() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = brief_tables(&source, None).await;
+    let names = names(&source, Kind::Table, None).await;
     for view in ["active_users", "published_posts"] {
         assert!(
             !names.contains(&view.to_string()),
@@ -3127,9 +2241,9 @@ async fn list_tables_brief_excludes_views() {
 #[tokio::test]
 async fn list_tables_brief_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = brief_tables(&source, Some("post")).await;
-    let upper = brief_tables(&source, Some("POST")).await;
-    let mixed = brief_tables(&source, Some("Post")).await;
+    let lower = names(&source, Kind::Table, Some("post")).await;
+    let upper = names(&source, Kind::Table, Some("POST")).await;
+    let mixed = names(&source, Kind::Table, Some("Post")).await;
     assert_eq!(lower, upper, "case-insensitive: lower vs upper");
     assert_eq!(lower, mixed, "case-insensitive: lower vs mixed");
     assert!(
@@ -3143,14 +2257,14 @@ async fn list_tables_brief_search_wildcards() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     // The search is wrapped in `%…%`, so `post_` matches any name with one more
     // character after `post`.
-    let underscore = brief_tables(&source, Some("post_")).await;
+    let underscore = names(&source, Kind::Table, Some("post_")).await;
     assert!(
         underscore.iter().any(|n| n == "post_tags" || n == "posts_audit"),
         "underscore wildcard should match `post_tags` or `posts_audit`: {underscore:?}",
     );
 
     // `%` is not escaped, so `%post%` matches what `post` does.
-    let pct = brief_tables(&source, Some("%post%")).await;
+    let pct = names(&source, Kind::Table, Some("%post%")).await;
     assert!(
         pct.iter().any(|n| n == "posts"),
         "percent wildcard should match `posts`: {pct:?}",
@@ -3160,28 +2274,11 @@ async fn list_tables_brief_search_wildcards() {
 #[tokio::test]
 async fn list_tables_brief_pagination_under_search() {
     let source = source(false, true, 1);
-    let mut collected = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    cursor: cursor.take(),
-                    search: Some("post".into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("paged brief search");
-        let page = response.objects.into_brief().expect("brief mode");
-        assert!(page.len() <= 1, "page_size=1 caps to 1 per page");
-        collected.extend(page);
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
+    let chunks = name_pages(&source, Kind::Table, Some("post")).await;
+    for chunk in &chunks {
+        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
     }
+    let collected = chunks.concat();
     assert!(
         collected.iter().all(|n| n.to_lowercase().contains("post")),
         "paged search must apply filter consistently: {collected:?}",
@@ -3206,7 +2303,7 @@ async fn list_tables_brief_pagination_under_search() {
 #[tokio::test]
 async fn list_tables_detailed_returns_keyed_object() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "posts").await;
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     assert!(objects.contains_key("posts"), "expected `posts` key: {objects:?}");
     for (name, value) in &objects {
         assert!(value.is_object(), "value for `{name}` must be a JSON object: {value}");
@@ -3216,7 +2313,7 @@ async fn list_tables_detailed_returns_keyed_object() {
 #[tokio::test]
 async fn list_tables_detailed_includes_check_constraint() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "posts").await;
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     let posts = objects.get("posts").expect("posts entry");
     let constraints = posts["constraints"].as_array().expect("constraints array");
     let check = constraints
@@ -3234,11 +2331,11 @@ async fn list_tables_detailed_includes_check_constraint() {
 #[tokio::test]
 async fn list_tables_detailed_marks_partitioned_table() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "events_by_year").await;
+    let objects = details(&source, Kind::Table, Some("events_by_year")).await;
     let events = objects.get("events_by_year").expect("events_by_year entry");
     assert_eq!(events["kind"], "PARTITIONED_TABLE");
 
-    let plain = detailed_objects(&source, "tags").await;
+    let plain = details(&source, Kind::Table, Some("tags")).await;
     let tags = plain.get("tags").expect("tags entry");
     assert_eq!(tags["kind"], "TABLE", "non-partitioned table stays kind=TABLE");
 }
@@ -3246,7 +2343,7 @@ async fn list_tables_detailed_marks_partitioned_table() {
 #[tokio::test]
 async fn list_tables_detailed_synthesises_index_definitions() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "posts").await;
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     let posts = objects.get("posts").expect("posts entry");
     let indexes = posts["indexes"].as_array().expect("indexes array");
 
@@ -3297,7 +2394,7 @@ async fn list_tables_detailed_defines_expression_indexes() {
         return;
     }
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "expression_indexes").await;
+    let objects = details(&source, Kind::Table, Some("expression_indexes")).await;
     let indexes = objects["expression_indexes"]["indexes"]
         .as_array()
         .expect("indexes array");
@@ -3334,7 +2431,7 @@ async fn list_tables_detailed_defines_expression_indexes() {
 #[tokio::test]
 async fn list_tables_detailed_escapes_key_column_names() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "escaped_names").await;
+    let objects = details(&source, Kind::Table, Some("escaped_names")).await;
     let table = &objects["escaped_names"];
 
     for list in ["constraints", "indexes"] {
@@ -3360,7 +2457,7 @@ fn long_names(prefix: &str) -> Vec<String> {
 #[tokio::test]
 async fn list_tables_detailed_keeps_every_long_key_column_name() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "long_names").await;
+    let objects = details(&source, Kind::Table, Some("long_names")).await;
     let index = &objects["long_names"]["indexes"][0];
     let names = long_names("c");
 
@@ -3373,7 +2470,7 @@ async fn list_tables_detailed_keeps_every_long_key_column_name() {
 #[tokio::test]
 async fn list_tables_detailed_generated_column_expression_in_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "users").await;
+    let objects = details(&source, Kind::Table, Some("users")).await;
     let users = objects.get("users").expect("users entry");
     let columns = users["columns"].as_array().expect("columns array");
     let display = columns
@@ -3394,7 +2491,7 @@ async fn list_tables_detailed_generated_column_expression_in_default() {
 #[tokio::test]
 async fn list_tables_detailed_triggers_reconstruct_create_trigger() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "posts").await;
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     let posts = objects.get("posts").expect("posts entry");
     let triggers = posts["triggers"].as_array().expect("triggers array");
     let trigger = triggers
@@ -3425,7 +2522,7 @@ async fn list_tables_detailed_triggers_reconstruct_create_trigger() {
 async fn list_tables_detailed_comments_trimmed_to_null_when_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let objects = detailed_objects(&source, "posts").await;
+    let objects = details(&source, Kind::Table, Some("posts")).await;
     let posts = objects.get("posts").expect("posts entry");
     assert_eq!(
         posts["comment"],
@@ -3440,7 +2537,7 @@ async fn list_tables_detailed_comments_trimmed_to_null_when_empty() {
         "seeded COLUMN COMMENT must surface verbatim",
     );
 
-    let plain = detailed_objects(&source, "tags").await;
+    let plain = details(&source, Kind::Table, Some("tags")).await;
     let tags = plain.get("tags").expect("tags entry");
     assert!(
         tags["comment"].is_null(),
@@ -3457,29 +2554,11 @@ async fn list_tables_detailed_comments_trimmed_to_null_when_empty() {
 #[tokio::test]
 async fn list_tables_detailed_search_preserves_filter_across_pages() {
     let source = source(false, true, 1);
-    let mut collected = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    cursor: cursor.take(),
-                    search: Some("post".into()),
-                    detail: Detail::Full,
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("paged detailed search");
-        let page = response.objects.as_detailed().expect("detailed mode");
-        assert!(page.len() <= 1, "page_size=1 caps to 1 per page");
-        collected.extend(page.keys().cloned());
-        match response.next_cursor {
-            Some(c) => cursor = Some(c),
-            None => break,
-        }
+    let chunks = detail_pages(&source, Kind::Table, Some("post")).await;
+    for chunk in &chunks {
+        assert!(chunk.len() <= 1, "page exceeds the page size: {chunk:?}");
     }
+    let collected = chunks.concat();
     assert!(
         collected.iter().all(|n| n.to_lowercase().contains("post")),
         "detailed pagination must apply the filter on every page: {collected:?}",
@@ -3493,24 +2572,14 @@ async fn list_tables_detailed_search_preserves_filter_across_pages() {
 #[tokio::test]
 async fn list_tables_detailed_omits_system_views() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("information_schema".into()),
-        )
-        .await
-        .expect("information_schema is identifier-valid");
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&In(&source, "information_schema"), Kind::Table, None).await;
     assert!(objects.is_empty(), "system views must not be listed: {objects:?}");
 }
 
 #[tokio::test]
 async fn list_tables_detailed_omits_inner_name_field() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "post").await;
+    let objects = details(&source, Kind::Table, Some("post")).await;
     assert!(!objects.is_empty(), "fixture must yield at least one match");
     for (key, value) in &objects {
         assert!(
@@ -3523,8 +2592,8 @@ async fn list_tables_detailed_omits_inner_name_field() {
 #[tokio::test]
 async fn list_tables_detailed_iteration_order_matches_brief_sort() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let brief = brief_tables(&source, Some("post")).await;
-    let detailed = detailed_objects(&source, "post").await;
+    let brief = names(&source, Kind::Table, Some("post")).await;
+    let detailed = details(&source, Kind::Table, Some("post")).await;
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief, detailed_keys,
@@ -3535,7 +2604,7 @@ async fn list_tables_detailed_iteration_order_matches_brief_sort() {
 #[tokio::test]
 async fn list_tables_detailed_empty_page_is_empty_object() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_objects(&source, "zzznosuchprefix").await;
+    let objects = details(&source, Kind::Table, Some("zzznosuchprefix")).await;
     assert!(
         objects.is_empty(),
         "no-match search must yield empty map (serialises as `{{}}`): {objects:?}",
@@ -3547,19 +2616,7 @@ async fn list_tables_detailed_empty_page_is_empty_object() {
 #[tokio::test]
 async fn test_list_functions_search_filter_returns_only_matches() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief mode");
+    let names = names(&source, Kind::Function, Some("order")).await;
     let expected = [
         "calc_order_subtotal".to_string(),
         "calc_order_total".to_string(),
@@ -3571,45 +2628,39 @@ async fn test_list_functions_search_filter_returns_only_matches() {
 #[tokio::test]
 async fn test_list_functions_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let upper = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("ORDER".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("upper");
-    let lower = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("lower");
+    let upper = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("ORDER".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let lower = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("order".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(upper.objects.as_brief(), lower.objects.as_brief());
 }
 
 #[tokio::test]
 async fn test_list_functions_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("nonexistent_function_xyz".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("nonexistent_function_xyz".into()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     assert!(response.objects.as_brief().expect("brief").is_empty());
     assert!(response.next_cursor.is_none());
@@ -3618,28 +2669,24 @@ async fn test_list_functions_search_no_match_returns_empty() {
 #[tokio::test]
 async fn test_list_functions_search_supports_wildcard_semantics() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let plain = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("plain");
-    let with_wildcard = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("%order%".into()),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("wildcard");
+    let plain = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("order".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let with_wildcard = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("%order%".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(plain.objects.as_brief(), with_wildcard.objects.as_brief());
 }
 
@@ -3655,17 +2702,16 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
         "/* */",
         "'; DROP FUNCTION calc_order_total; --",
     ] {
-        let response = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Function,
-                    search: Some(payload.into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
+        let response = try_list(
+            &source,
+            Listing {
+                kind: Kind::Function,
+                search: Some(payload.into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
         let names = response.objects.as_brief().expect("brief mode");
         assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
@@ -3674,28 +2720,7 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
 #[tokio::test]
 async fn test_list_functions_search_paginates_filtered_results() {
     let paged = source(false, true, 2);
-    let mut all = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = paged
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Function,
-                    cursor: cursor.take(),
-                    search: Some("order".into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("list_functions paginated");
-        let names = response.objects.as_brief().expect("brief").to_vec();
-        all.extend(names);
-        cursor = response.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    let all = all_names(&paged, Kind::Function, Some("order")).await;
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
@@ -3718,20 +2743,7 @@ async fn test_list_functions_search_paginates_filtered_results() {
 #[tokio::test]
 async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("calc_order_total".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let objects = response.objects.as_detailed().expect("detailed mode");
+    let objects = details(&source, Kind::Function, Some("calc_order_total")).await;
     // The search also matches `recalc_order_total_v2`.
     let entry = objects.get("calc_order_total").expect("calc_order_total key present");
 
@@ -3781,20 +2793,7 @@ async fn test_list_functions_detailed_returns_keyed_object_with_all_fields() {
 #[tokio::test]
 async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("calc_order_total".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let objects = response.objects.as_detailed().expect("detailed");
+    let objects = details(&source, Kind::Function, Some("calc_order_total")).await;
     let definition = objects
         .get("calc_order_total")
         .and_then(|e| e.get("definition"))
@@ -3835,18 +2834,16 @@ async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
 async fn test_list_functions_detailed_two_field_safety_split() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("recalc_order_total_v2".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("recalc_order_total_v2".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -3861,18 +2858,16 @@ async fn test_list_functions_detailed_two_field_safety_split() {
     );
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("DEFINER"));
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("current_pricing_version".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("current_pricing_version".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -3885,18 +2880,16 @@ async fn test_list_functions_detailed_two_field_safety_split() {
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("INVOKER"));
 
     // `CONTAINS SQL` is the default for a declaration without an access clause.
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("double_it".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("double_it".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -3911,18 +2904,16 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("calc_order_subtotal".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("calc_order_subtotal".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -3951,18 +2942,16 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
         "arguments must be ordered by ORDINAL_POSITION; got {arguments:?}"
     );
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("current_pricing_version".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("current_pricing_version".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -3982,18 +2971,16 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
 async fn test_list_functions_detailed_description_null_coercion() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("double_it".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("double_it".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -4007,18 +2994,16 @@ async fn test_list_functions_detailed_description_null_coercion() {
         entry.get("description")
     );
 
-    let resp = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("calc_order_total".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let resp = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("calc_order_total".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let entry = resp
         .objects
         .as_detailed()
@@ -4035,20 +3020,7 @@ async fn test_list_functions_detailed_description_null_coercion() {
 #[tokio::test]
 async fn test_list_functions_detailed_session_context_fields_are_populated() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let objects = response.objects.as_detailed().expect("detailed");
+    let objects = details(&source, Kind::Function, Some("order")).await;
     assert!(!objects.is_empty(), "expected order matches");
     for (name, value) in objects {
         for key in [
@@ -4069,18 +3041,16 @@ async fn test_list_functions_detailed_session_context_fields_are_populated() {
 #[tokio::test]
 async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("format_audit_note".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("format_audit_note".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
 
     let definition = response
         .objects
@@ -4101,18 +3071,16 @@ async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
 #[tokio::test]
 async fn test_list_functions_detailed_search_narrows_payload() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                search: Some("order".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
+    let response = listed(
+        &source,
+        Listing {
+            kind: Kind::Function,
+            search: Some("order".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
 
     let keys: Vec<String> = response
         .objects
@@ -4140,29 +3108,11 @@ async fn test_list_functions_detailed_search_narrows_payload() {
 #[tokio::test]
 async fn test_list_functions_detailed_paginates() {
     let paged = source(false, true, 2);
-    let mut all_keys = Vec::new();
-    let mut cursor = None;
-    loop {
-        let response = paged
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Function,
-                    cursor: cursor.take(),
-                    detail: Detail::Full,
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await
-            .expect("list_functions paginated");
-        let objects = response.objects.as_detailed().expect("detailed");
-        assert!(objects.len() <= 2, "page exceeded page_size: {objects:?}");
-        all_keys.extend(objects.keys().cloned());
-        cursor = response.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
+    let chunks = detail_pages(&paged, Kind::Function, None).await;
+    for chunk in &chunks {
+        assert!(chunk.len() <= 2, "page exceeds the page size: {chunk:?}");
     }
+    let all_keys = chunks.concat();
 
     let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .objects(
@@ -4188,18 +3138,7 @@ async fn test_list_functions_detailed_paginates() {
 #[tokio::test]
 async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_functions");
-
-    let names = response.objects.as_brief().expect("brief").to_vec();
+    let names = names(&source, Kind::Function, None).await;
     for proc_name in ["archive_user", "touch_post"] {
         assert!(
             !names.contains(&proc_name.to_string()),
@@ -4212,18 +3151,16 @@ async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
 async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let triggers = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("posts_audit_after_insert".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_triggers detailed");
+    let triggers = listed(
+        &source,
+        Listing {
+            kind: Kind::Trigger,
+            search: Some("posts_audit_after_insert".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let trigger_def = triggers
         .objects
         .as_detailed()
@@ -4241,17 +3178,15 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
         "legacy single-quoted DEFINER leaked in triggers: {trigger_def:?}"
     );
 
-    let tables = source
-        .objects(
-            ObjectsRequest {
-                search: Some("posts".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("list_tables detailed");
+    let tables = listed(
+        &source,
+        Listing {
+            search: Some("posts".into()),
+            detail: Detail::Full,
+            ..Default::default()
+        },
+    )
+    .await;
     let posts = tables
         .objects
         .as_detailed()
@@ -4276,41 +3211,10 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
 
 // ----- Procedures: search and detailed mode -----
 
-async fn brief_procedures(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                search: search.map(str::to_owned),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("brief list_procedures");
-    response.objects.into_brief().expect("brief mode")
-}
-
-async fn detailed_procedure_objects(source: &MysqlSource, search: &str) -> indexmap::IndexMap<String, Value> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Procedure,
-                search: Some(search.into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("detailed list_procedures");
-    response.objects.as_detailed().expect("detailed mode").clone()
-}
-
 #[tokio::test]
 async fn test_list_procedures_search_filters_by_substring() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = brief_procedures(&source, Some("archive")).await;
+    let names = names(&source, Kind::Procedure, Some("archive")).await;
     let expected = [
         "archive_order".to_string(),
         "archive_order_history".to_string(),
@@ -4323,28 +3227,28 @@ async fn test_list_procedures_search_filters_by_substring() {
 #[tokio::test]
 async fn test_list_procedures_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = brief_procedures(&source, Some("archive")).await;
-    let upper = brief_procedures(&source, Some("ArChIvE")).await;
+    let lower = names(&source, Kind::Procedure, Some("archive")).await;
+    let upper = names(&source, Kind::Procedure, Some("ArChIvE")).await;
     assert_eq!(lower, upper);
 }
 
 #[tokio::test]
 async fn test_list_procedures_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = brief_procedures(&source, Some("nonexistent_proc_xyz")).await;
+    let names = names(&source, Kind::Procedure, Some("nonexistent_proc_xyz")).await;
     assert!(names.is_empty(), "expected empty list, got {names:?}");
 }
 
 #[tokio::test]
 async fn test_list_procedures_search_keeps_like_wildcards() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let underscore = brief_procedures(&source, Some("archive_user")).await;
+    let underscore = names(&source, Kind::Procedure, Some("archive_user")).await;
     assert!(
         underscore.contains(&"archive_user".to_string()),
         "underscore wildcard should match archive_user: {underscore:?}"
     );
-    let pct = brief_procedures(&source, Some("%")).await;
-    let unfiltered = brief_procedures(&source, None).await;
+    let pct = names(&source, Kind::Procedure, Some("%")).await;
+    let unfiltered = names(&source, Kind::Procedure, None).await;
     assert_eq!(pct, unfiltered, "% must match every procedure");
 }
 
@@ -4352,16 +3256,15 @@ async fn test_list_procedures_search_keeps_like_wildcards() {
 async fn test_list_procedures_search_resists_sql_meta_chars() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "`", "\\", "archive'; DROP PROCEDURE bad; --"] {
-        let result = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::Procedure,
-                    search: Some(payload.into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await;
+        let result = try_list(
+            &source,
+            Listing {
+                kind: Kind::Procedure,
+                search: Some(payload.into()),
+                ..Default::default()
+            },
+        )
+        .await;
         assert!(
             result.is_ok(),
             "adversarial payload {payload:?} must not error: {:?}",
@@ -4373,7 +3276,7 @@ async fn test_list_procedures_search_resists_sql_meta_chars() {
 #[tokio::test]
 async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "archive_order").await;
+    let objects = details(&source, Kind::Procedure, Some("archive_order")).await;
     // The search also matches `archive_order_history`.
     let entry = objects.get("archive_order").expect("archive_order key present");
 
@@ -4425,7 +3328,7 @@ async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
 #[tokio::test]
 async fn test_list_procedures_detailed_renders_in_out_inout_modes_in_arguments() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "compute_user_metrics").await;
+    let objects = details(&source, Kind::Procedure, Some("compute_user_metrics")).await;
     let arguments = objects
         .get("compute_user_metrics")
         .and_then(|e| e.get("arguments"))
@@ -4454,7 +3357,7 @@ async fn test_list_procedures_detailed_renders_in_out_inout_modes_in_arguments()
 #[tokio::test]
 async fn list_procedures_detailed_keeps_every_long_parameter() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "long_parameters").await;
+    let objects = details(&source, Kind::Procedure, Some("long_parameters")).await;
     let procedure = &objects["long_parameters"];
     let names = long_names("p");
     let list = |quote: &str| {
@@ -4480,7 +3383,7 @@ async fn list_procedures_detailed_keeps_every_long_parameter() {
 #[tokio::test]
 async fn test_list_procedures_detailed_omits_returntype_field() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "archive_order").await;
+    let objects = details(&source, Kind::Procedure, Some("archive_order")).await;
     let entry = objects.get("archive_order").expect("archive_order");
     let obj = entry.as_object().expect("object");
     assert!(
@@ -4492,7 +3395,7 @@ async fn test_list_procedures_detailed_omits_returntype_field() {
 #[tokio::test]
 async fn test_list_procedures_detailed_definition_omits_returns_clause() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "archive_order").await;
+    let objects = details(&source, Kind::Procedure, Some("archive_order")).await;
     let definition = objects
         .get("archive_order")
         .and_then(|e| e.get("definition"))
@@ -4516,7 +3419,7 @@ async fn test_list_procedures_detailed_definition_omits_returns_clause() {
 #[tokio::test]
 async fn test_list_procedures_detailed_zero_parameter_arguments_is_empty_string() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "no_arg_proc").await;
+    let objects = details(&source, Kind::Procedure, Some("no_arg_proc")).await;
     let entry = objects.get("no_arg_proc").expect("no_arg_proc");
     assert_eq!(
         entry.get("arguments").and_then(Value::as_str),
@@ -4533,7 +3436,7 @@ async fn test_list_procedures_detailed_zero_parameter_arguments_is_empty_string(
 #[tokio::test]
 async fn test_list_procedures_detailed_security_definer_reports_definer() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "compute_user_metrics").await;
+    let objects = details(&source, Kind::Procedure, Some("compute_user_metrics")).await;
     let security = objects
         .get("compute_user_metrics")
         .and_then(|e| e.get("security"))
@@ -4541,7 +3444,7 @@ async fn test_list_procedures_detailed_security_definer_reports_definer() {
         .expect("security");
     assert_eq!(security, "DEFINER", "got {security:?}");
 
-    let objects_invoker = detailed_procedure_objects(&source, "archive_order").await;
+    let objects_invoker = details(&source, Kind::Procedure, Some("archive_order")).await;
     let security_invoker = objects_invoker
         .get("archive_order")
         .and_then(|e| e.get("security"))
@@ -4553,7 +3456,7 @@ async fn test_list_procedures_detailed_security_definer_reports_definer() {
 #[tokio::test]
 async fn test_list_procedures_detailed_no_comment_yields_null_description() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "purge_order_archive").await;
+    let objects = details(&source, Kind::Procedure, Some("purge_order_archive")).await;
     let description = objects
         .get("purge_order_archive")
         .and_then(|e| e.get("description"))
@@ -4567,8 +3470,8 @@ async fn test_list_procedures_detailed_no_comment_yields_null_description() {
 #[tokio::test]
 async fn test_list_procedures_detailed_combined_with_search_filters_before_metadata() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let detailed = detailed_procedure_objects(&source, "archive").await;
-    let brief = brief_procedures(&source, Some("archive")).await;
+    let detailed = details(&source, Kind::Procedure, Some("archive")).await;
+    let brief = names(&source, Kind::Procedure, Some("archive")).await;
 
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(detailed_keys, brief, "detailed key set must equal brief filtered set");
@@ -4583,8 +3486,8 @@ async fn test_list_procedures_detailed_combined_with_search_filters_before_metad
 #[tokio::test]
 async fn test_list_procedures_detailed_iteration_order_matches_brief_sort() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let brief = brief_procedures(&source, Some("archive")).await;
-    let detailed = detailed_procedure_objects(&source, "archive").await;
+    let brief = names(&source, Kind::Procedure, Some("archive")).await;
+    let detailed = details(&source, Kind::Procedure, Some("archive")).await;
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(
         brief, detailed_keys,
@@ -4595,7 +3498,7 @@ async fn test_list_procedures_detailed_iteration_order_matches_brief_sort() {
 #[tokio::test]
 async fn test_list_procedures_detailed_session_context_fields_populated() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "archive_order").await;
+    let objects = details(&source, Kind::Procedure, Some("archive_order")).await;
     let entry = objects.get("archive_order").expect("archive_order");
     for key in [
         "sqlMode",
@@ -4614,7 +3517,7 @@ async fn test_list_procedures_detailed_session_context_fields_populated() {
 #[tokio::test]
 async fn test_list_procedures_detailed_round_trips_body_with_quotes_and_newlines() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "no_arg_proc").await;
+    let objects = details(&source, Kind::Procedure, Some("no_arg_proc")).await;
     let definition = objects
         .get("no_arg_proc")
         .and_then(|e| e.get("definition"))
@@ -4646,7 +3549,7 @@ async fn test_list_procedures_detailed_round_trips_body_with_quotes_and_newlines
 #[tokio::test]
 async fn test_list_procedures_detailed_definition_uses_canonical_definer_form() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_procedure_objects(&source, "archive_order").await;
+    let objects = details(&source, Kind::Procedure, Some("archive_order")).await;
     let definition = objects
         .get("archive_order")
         .and_then(|e| e.get("definition"))
@@ -4664,41 +3567,10 @@ async fn test_list_procedures_detailed_definition_uses_canonical_definer_form() 
 
 // ----- Views: search and detailed mode -----
 
-async fn brief_views(source: &MysqlSource, search: Option<&str>) -> Vec<String> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                search: search.map(str::to_owned),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("brief list_views");
-    response.objects.into_brief().expect("brief mode")
-}
-
-async fn detailed_view_objects(source: &MysqlSource, search: &str) -> indexmap::IndexMap<String, Value> {
-    let response = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::View,
-                search: Some(search.into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("detailed list_views");
-    response.objects.as_detailed().expect("detailed mode").clone()
-}
-
 #[tokio::test]
 async fn test_list_views_search_filters_by_substring() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = brief_views(&source, Some("active")).await;
+    let names = names(&source, Kind::View, Some("active")).await;
     let expected = [
         "active_orders".to_string(),
         "active_users".to_string(),
@@ -4712,15 +3584,15 @@ async fn test_list_views_search_filters_by_substring() {
 #[tokio::test]
 async fn test_list_views_search_is_case_insensitive() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = brief_views(&source, Some("active")).await;
-    let upper = brief_views(&source, Some("ActIvE")).await;
+    let lower = names(&source, Kind::View, Some("active")).await;
+    let upper = names(&source, Kind::View, Some("ActIvE")).await;
     assert_eq!(lower, upper);
 }
 
 #[tokio::test]
 async fn test_list_views_search_keeps_like_wildcards() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let pct = brief_views(&source, Some("%users%")).await;
+    let pct = names(&source, Kind::View, Some("%users%")).await;
     assert!(
         pct.contains(&"active_users".to_string()),
         "wildcard `%users%` must match `active_users`, got {pct:?}"
@@ -4731,7 +3603,7 @@ async fn test_list_views_search_keeps_like_wildcards() {
     );
 
     // `\_` is a literal underscore.
-    let underscore = brief_views(&source, Some("active\\_%")).await;
+    let underscore = names(&source, Kind::View, Some("active\\_%")).await;
     assert!(
         !underscore.is_empty(),
         "wildcard `active\\_%` must match seeded views, got {underscore:?}"
@@ -4745,7 +3617,7 @@ async fn test_list_views_search_keeps_like_wildcards() {
 #[tokio::test]
 async fn test_list_views_search_no_match_returns_empty() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = brief_views(&source, Some("nonexistent_view_xyz")).await;
+    let names = names(&source, Kind::View, Some("nonexistent_view_xyz")).await;
     assert!(names.is_empty(), "expected empty list, got {names:?}");
 }
 
@@ -4753,16 +3625,15 @@ async fn test_list_views_search_no_match_returns_empty() {
 async fn test_list_views_search_resists_sql_meta_chars() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     for payload in ["'", ";", "--", "`", "\\", "active'; DROP VIEW bad; --"] {
-        let result = source
-            .objects(
-                ObjectsRequest {
-                    kind: ObjectKind::View,
-                    search: Some(payload.into()),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await;
+        let result = try_list(
+            &source,
+            Listing {
+                kind: Kind::View,
+                search: Some(payload.into()),
+                ..Default::default()
+            },
+        )
+        .await;
         assert!(
             result.is_ok(),
             "adversarial payload {payload:?} must not error: {:?}",
@@ -4774,7 +3645,7 @@ async fn test_list_views_search_resists_sql_meta_chars() {
 #[tokio::test]
 async fn test_list_views_detailed_returns_keyed_object_with_all_fields() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active_users").await;
+    let objects = details(&source, Kind::View, Some("active_users")).await;
     let entry = objects.get("active_users").expect("active_users key present");
 
     for key in [
@@ -4815,7 +3686,7 @@ async fn test_list_views_detailed_returns_keyed_object_with_all_fields() {
 #[tokio::test]
 async fn test_list_views_detailed_check_option_none_for_plain_view() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active_users").await;
+    let objects = details(&source, Kind::View, Some("active_users")).await;
     let entry = objects.get("active_users").expect("active_users present");
     assert_eq!(
         entry.get("checkOption").and_then(Value::as_str),
@@ -4827,13 +3698,13 @@ async fn test_list_views_detailed_check_option_none_for_plain_view() {
 #[tokio::test]
 async fn test_list_views_detailed_check_option_cascaded_and_local() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let cascaded_objects = detailed_view_objects(&source, "active_users_with_check_cascaded").await;
+    let cascaded_objects = details(&source, Kind::View, Some("active_users_with_check_cascaded")).await;
     let cascaded = cascaded_objects
         .get("active_users_with_check_cascaded")
         .expect("cascaded view present");
     assert_eq!(cascaded.get("checkOption").and_then(Value::as_str), Some("CASCADED"));
 
-    let local_objects = detailed_view_objects(&source, "active_users_with_check_local").await;
+    let local_objects = details(&source, Kind::View, Some("active_users_with_check_local")).await;
     let local = local_objects
         .get("active_users_with_check_local")
         .expect("local view present");
@@ -4843,7 +3714,7 @@ async fn test_list_views_detailed_check_option_cascaded_and_local() {
 #[tokio::test]
 async fn test_list_views_detailed_updatable_boolean() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active").await;
+    let objects = details(&source, Kind::View, Some("active")).await;
 
     assert_eq!(
         objects
@@ -4869,7 +3740,7 @@ async fn test_list_views_detailed_updatable_boolean() {
 #[tokio::test]
 async fn test_list_views_detailed_security_modes() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "archived").await;
+    let objects = details(&source, Kind::View, Some("archived")).await;
 
     let definer = objects.get("archived_users").expect("archived_users present");
     assert_eq!(definer.get("security").and_then(Value::as_str), Some("DEFINER"));
@@ -4888,7 +3759,7 @@ async fn test_list_views_detailed_security_modes() {
 #[tokio::test]
 async fn test_list_views_detailed_definition_is_raw_select_body() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active_users").await;
+    let objects = details(&source, Kind::View, Some("active_users")).await;
     let entry = objects.get("active_users").expect("active_users present");
     let definition = entry
         .get("definition")
@@ -4913,7 +3784,7 @@ async fn test_list_views_detailed_definition_is_raw_select_body() {
 #[tokio::test]
 async fn test_list_views_detailed_combined_with_search_filters_before_metadata() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active").await;
+    let objects = details(&source, Kind::View, Some("active")).await;
     assert!(!objects.is_empty(), "search=active must match seeded views");
     for (name, value) in &objects {
         assert!(
@@ -4930,7 +3801,7 @@ async fn test_list_views_detailed_combined_with_search_filters_before_metadata()
 #[tokio::test]
 async fn test_list_views_detailed_round_trips_body_with_subquery() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "user_metrics_cte").await;
+    let objects = details(&source, Kind::View, Some("user_metrics_cte")).await;
     let entry = objects.get("user_metrics_cte").expect("user_metrics_cte present");
     let definition = entry
         .get("definition")
@@ -4951,7 +3822,7 @@ async fn test_list_views_detailed_round_trips_body_with_subquery() {
 #[tokio::test]
 async fn test_list_views_detailed_session_context_fields_populated() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let objects = detailed_view_objects(&source, "active").await;
+    let objects = details(&source, Kind::View, Some("active")).await;
     assert!(!objects.is_empty(), "seeded views must be present");
     for (name, value) in &objects {
         let charset = value
@@ -4973,91 +3844,32 @@ async fn test_list_views_detailed_session_context_fields_populated() {
     }
 }
 
-fn replace_privacy(on: bool) -> Option<privacy::Config> {
-    on.then(|| privacy::Config {
-        operator: privacy::Operator::Replace,
-        ..privacy::Config::default()
-    })
-}
-
-fn source_with_redaction(redact_privacy: bool) -> MysqlSource {
-    new_source(
-        &base_db_config(false),
-        built_privacy(replace_privacy(redact_privacy).as_ref()),
-    )
-}
-
-/// HMAC key for the `hash` operator, at the 32-byte minimum.
-const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
-
-fn source_with_operator(operator: privacy::Operator) -> MysqlSource {
-    new_source(
-        &base_db_config(false),
-        built_privacy(Some(&privacy::Config {
-            operator,
-            key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
-            ..privacy::Config::default()
-        })),
-    )
-}
-
 #[tokio::test]
 async fn read_query_redacts_email_when_enabled() {
     let source = source_with_redaction(true);
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows.rows.len(), 1);
-    assert_eq!(rows.rows[0]["msg"], "ping me at <EMAIL_ADDRESS>");
+    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["msg"], "ping me at <EMAIL_ADDRESS>");
 }
 
 #[tokio::test]
 async fn read_query_unchanged_when_disabled() {
     let source = source_with_redaction(false);
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["msg"], "ping me at jane.doe@example.com");
+    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
+    assert_eq!(rows[0]["msg"], "ping me at jane.doe@example.com");
 }
 
 #[tokio::test]
 async fn write_query_redacts_when_enabled() {
     let source = source_with_redaction(true);
-    source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')".into(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')",
+    )
+    .await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT email FROM users WHERE name = 'PIIWrite'".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["email"], "<EMAIL_ADDRESS>");
+    let rows = rows(&source, "SELECT email FROM users WHERE name = 'PIIWrite'").await;
+    assert_eq!(rows[0]["email"], "<EMAIL_ADDRESS>");
 
     source_with_redaction(false)
         .write(
@@ -5073,17 +3885,8 @@ async fn write_query_redacts_when_enabled() {
 #[tokio::test]
 async fn explain_query_redacts_when_enabled() {
     let source = source_with_redaction(true);
-    let rows = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT 'ping me at jane.doe@example.com' AS msg".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let serialized = serde_json::to_string(&rows.rows).unwrap();
+    let rows = explain_ok(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
+    let serialized = serde_json::to_string(&rows).unwrap();
     assert!(
         !serialized.contains("jane.doe@example.com"),
         "raw email leaked into EXPLAIN plan: {serialized}"
@@ -5144,42 +3947,22 @@ async fn read_query_applies_each_operator() {
         (privacy::Operator::Hash, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>".into()),
     ] {
         let source = source_with_operator(operator);
-        let rows = source
-            .read(
-                ReadRequest {
-                    query: format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b"),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .expect("read");
-        assert_eq!(rows.rows[0]["a"], expected.as_str(), "{operator:?}");
-        assert_eq!(
-            rows.rows[0]["b"], rows.rows[0]["a"],
-            "{operator:?}: same text, same output"
-        );
+        let rows = rows(&source, &format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b")).await;
+        assert_eq!(rows[0]["a"], expected.as_str(), "{operator:?}");
+        assert_eq!(rows[0]["b"], rows[0]["a"], "{operator:?}: same text, same output");
     }
 }
 
 #[tokio::test]
 async fn test_read_numeric_columns_round_trip() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let rows = source
-        .read(
-            ReadRequest {
-                query:
-                    "SELECT label, d_small, d_int, d_overflow, f, dbl, u_tiny, u_small, u_medium, u_int, u_big, yr, \
-                bits, flag, uflag FROM numeric_samples ORDER BY id"
-                        .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    let rows = rows(
+        &source,
+        "SELECT label, d_small, d_int, d_overflow, f, dbl, u_tiny, u_small, u_medium, u_int, u_big, yr, \
+                bits, flag, uflag FROM numeric_samples ORDER BY id",
+    )
+    .await;
     let by_label: std::collections::HashMap<&str, &Value> = rows
-        .rows
         .iter()
         .map(|r| (r["label"].as_str().expect("label is a string"), r))
         .collect();
@@ -5245,13 +4028,13 @@ async fn test_read_numeric_columns_round_trip() {
 #[tokio::test]
 async fn test_read_decimal_aggregation_exact_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let rows = source
-        .read(ReadRequest { query: "SELECT SUM(d_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')"
-                .into(), ..Default::default() }, Some("app".into()))
-        .await
-        .unwrap();
+    let rows = rows(
+        &source,
+        "SELECT SUM(d_small) AS total FROM numeric_samples WHERE label IN ('basic', 'trailing_zero', 'overflow')",
+    )
+    .await;
     // 123.45 + 1.20 + 0.01
-    assert_eq!(rows.rows[0]["total"], serde_json::json!(124.66));
+    assert_eq!(rows[0]["total"], serde_json::json!(124.66));
 }
 
 // AVG over DECIMAL adds four scale digits (`26.0000`), which must not turn the
@@ -5259,20 +4042,14 @@ async fn test_read_decimal_aggregation_exact_precision() {
 #[tokio::test]
 async fn test_read_decimal_avg_preserves_precision() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT AVG(d_int) AS avg_int FROM numeric_samples \
-                WHERE label IN ('basic', 'trailing_zero')"
-                    .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
+    let rows = rows(
+        &source,
+        "SELECT AVG(d_int) AS avg_int FROM numeric_samples \
+                WHERE label IN ('basic', 'trailing_zero')",
+    )
+    .await;
     // (42 + 10) / 2
-    assert_eq!(rows.rows[0]["avg_int"], serde_json::json!(26));
+    assert_eq!(rows[0]["avg_int"], serde_json::json!(26));
 }
 
 // MySQL cannot store NaN or infinity in FLOAT/DOUBLE and returns NULL, not NaN,
@@ -5280,43 +4057,25 @@ async fn test_read_decimal_avg_preserves_precision() {
 #[tokio::test]
 async fn test_read_float_invalid_math_emits_null() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT 0.0 / 0.0 AS div_zero, \
+    let rows = rows(
+        &source,
+        "SELECT 0.0 / 0.0 AS div_zero, \
                        LOG(-1) AS log_neg, \
-                       SQRT(-1) AS sqrt_neg"
-                    .into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows.rows[0]["div_zero"], Value::Null);
-    assert_eq!(rows.rows[0]["log_neg"], Value::Null);
-    assert_eq!(rows.rows[0]["sqrt_neg"], Value::Null);
+                       SQRT(-1) AS sqrt_neg",
+    )
+    .await;
+    assert_eq!(rows[0]["div_zero"], Value::Null);
+    assert_eq!(rows[0]["log_neg"], Value::Null);
+    assert_eq!(rows[0]["sqrt_neg"], Value::Null);
 }
 
 // Regression: every FLOAT value once came back as null.
 #[tokio::test]
 async fn test_read_float_column_full_range() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT label, f FROM numeric_samples ORDER BY id".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .unwrap();
-    let by_label: std::collections::HashMap<&str, &Value> = rows
-        .rows
-        .iter()
-        .map(|r| (r["label"].as_str().expect("label"), r))
-        .collect();
+    let rows = rows(&source, "SELECT label, f FROM numeric_samples ORDER BY id").await;
+    let by_label: std::collections::HashMap<&str, &Value> =
+        rows.iter().map(|r| (r["label"].as_str().expect("label"), r)).collect();
     assert_matches!(by_label["basic"]["f"], Value::Number(_), "FLOAT must not be Null");
     assert_matches!(by_label["negative"]["f"], Value::Number(_));
     assert_matches!(by_label["overflow"]["f"], Value::Number(_));
@@ -5332,34 +4091,17 @@ async fn test_readonly_rejects_side_effecting_functions() {
         "CREATE FUNCTION ro_probe_writer() RETURNS INT DETERMINISTIC MODIFIES SQL DATA \
          BEGIN INSERT INTO ro_probe VALUES (1); RETURN 1; END",
     ] {
-        writer
-            .write(WriteRequest { query: query.into() }, Some("app".into()))
+        try_write(&writer, query)
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
 
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT ro_probe_writer()".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let response = try_read(&source, "SELECT ro_probe_writer()").await;
     assert!(response.is_err(), "readQuery must reject a writing function");
 
     // MariaDB evaluates functions while planning, so plain EXPLAIN can run them too.
-    let _ = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let _ = try_explain(&source, "SELECT * FROM users WHERE id = ro_probe_writer()").await;
     // ANALYZE runs the statement; with read-only mode off, only the read-only transaction stops the write.
     let _ = writer
         .explain(
@@ -5372,21 +4114,11 @@ async fn test_readonly_rejects_side_effecting_functions() {
         )
         .await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT COUNT(*) AS n FROM ro_probe".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("count ro_probe");
-    assert_eq!(rows.rows[0]["n"], 0, "no row may be written");
+    let rows = rows(&source, "SELECT COUNT(*) AS n FROM ro_probe").await;
+    assert_eq!(rows[0]["n"], 0, "no row may be written");
 
     for query in ["DROP FUNCTION ro_probe_writer", "DROP TABLE ro_probe"] {
-        writer
-            .write(WriteRequest { query: query.into() }, Some("app".into()))
+        try_write(&writer, query)
             .await
             .unwrap_or_else(|e| panic!("{query}: {e:?}"));
     }
@@ -5402,16 +4134,12 @@ async fn test_readonly_session_per_connection() {
     for (readonly, expected) in [(true, 1), (false, 0)] {
         let source = source(readonly, false, database::Config::DEFAULT_PAGE_SIZE);
         for database in ["app", "analytics"] {
-            let rows = source
-                .read(
-                    ReadRequest {
-                        query: format!("SELECT CAST(@@SESSION.{variable} AS SIGNED) AS ro"),
-                        ..Default::default()
-                    },
-                    Some(database.into()),
-                )
-                .await
-                .unwrap_or_else(|e| panic!("read {variable}: {e:?}"));
+            let rows = try_read(
+                &In(&source, database),
+                &format!("SELECT CAST(@@SESSION.{variable} AS SIGNED) AS ro"),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("read {variable}: {e:?}"));
             assert_eq!(
                 rows.rows[0]["ro"], expected,
                 "session read-only on {database} (readonly={readonly})"
@@ -5506,30 +4234,10 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     assert_eq!(delete.last_insert_id, None);
 }
 
-fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> MysqlSource {
-    new_source(
-        &database::Config {
-            max_cell_chars,
-            max_response_chars,
-            ..base_db_config(false)
-        },
-        built_privacy(replace_privacy(redact_privacy).as_ref()),
-    )
-}
-
 #[tokio::test]
 async fn read_query_cuts_long_cells_and_reports_truncation() {
     let source = source_with_caps(4, 0, false);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT 'abcdefghij' AS s".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("read_query");
+    let response = read_ok(&source, "SELECT 'abcdefghij' AS s").await;
     assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
     assert!(response.truncation.truncated);
     assert_eq!(response.truncation.hint, Some(dbmcp_source::truncate::HINT));
@@ -5541,21 +4249,12 @@ async fn read_query_response_cap_defers_dropped_rows_to_the_next_page() {
     let source = source_with_caps(0, 12, false);
     let query = "SELECT id FROM users ORDER BY id";
 
-    let first = source
-        .read(
-            ReadRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("read_query");
+    let first = read_ok(&source, query).await;
     assert_eq!(first.rows.len(), 1);
     assert!(first.truncation.truncated);
     assert!(first.next_cursor.is_some());
 
-    let collected = collect_all_paged_read_query(&source, query).await;
+    let collected = all_rows(&source, query).await;
     let ids: Vec<i64> = collected.iter().map(|row| row["id"].as_i64().expect("id")).collect();
     assert_eq!(ids, vec![1, 2, 3], "capped pages must not lose rows");
 }
@@ -5564,16 +4263,7 @@ async fn read_query_response_cap_defers_dropped_rows_to_the_next_page() {
 async fn read_query_response_cap_counts_unpaged_rows_it_drops() {
     // A non-`SELECT` cannot resume, so dropped rows are counted instead.
     let source = source_with_caps(0, 12, false);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "DESCRIBE users".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("read_query");
+    let response = read_ok(&source, "DESCRIBE users").await;
     assert_eq!(response.rows.len(), 1);
     assert!(response.truncation.truncated);
     assert!(response.next_cursor.is_none());
@@ -5587,27 +4277,15 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
         return;
     }
     let source = source_with_caps(0, 12, false);
-    let response = source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES \
+    let response = try_write(
+        &source,
+        "INSERT INTO users (name, email) VALUES \
              ('CapReturn', 'capreturn1@test.com'), \
              ('CapReturn', 'capreturn2@test.com'), \
-             ('CapReturn', 'capreturn3@test.com') RETURNING id"
-                    .into(),
-            },
-            Some("app".into()),
-        )
-        .await;
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email LIKE 'capreturn_@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("cleanup");
+             ('CapReturn', 'capreturn3@test.com') RETURNING id",
+    )
+    .await;
+    write_ok(&source, "DELETE FROM users WHERE email LIKE 'capreturn_@test.com'").await;
     let response = response.expect("write_query");
     assert_eq!(response.rows_affected, 3);
     assert_eq!(response.rows.len(), 1);
@@ -5618,33 +4296,15 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
 #[tokio::test]
 async fn read_query_redacts_before_cutting() {
     let source = source_with_caps(14, 0, true);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT 'contact jane.doe@example.com now' AS msg".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("read_query");
-    let msg = response.rows[0]["msg"].as_str().expect("msg is text");
+    let response = rows(&source, "SELECT 'contact jane.doe@example.com now' AS msg").await;
+    let msg = response[0]["msg"].as_str().expect("msg is text");
     assert_eq!(msg, "contact <EMAIL…[truncated, 27 chars total]");
 }
 
 #[tokio::test]
 async fn read_query_default_caps_leave_small_results_unchanged() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .read(
-            ReadRequest {
-                query: "SELECT 'abc' AS s".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("read_query");
+    let response = read_ok(&source, "SELECT 'abc' AS s").await;
     assert_eq!(response.rows[0]["s"], "abc");
     assert!(!response.truncation.truncated);
     assert!(response.truncation.hint.is_none());
@@ -5653,7 +4313,7 @@ async fn read_query_default_caps_leave_small_results_unchanged() {
 /// Collected ids of `query` paged two rows at a time.
 async fn collect_paged_ids(query: &str) -> Vec<i64> {
     let source = source(false, true, 2);
-    collect_all_paged_read_query(&source, query)
+    all_rows(&source, query)
         .await
         .iter()
         .map(|row| row["id"].as_i64().expect("id is integer"))
@@ -5676,7 +4336,7 @@ async fn test_read_query_pagination_keeps_order_by_desc_when_skipped() {
 /// Pages through `query`, whose two output columns are both named `id`.
 async fn assert_duplicate_names_page(query: &str) {
     let source = source(false, true, 2);
-    let rows = collect_all_paged_read_query(&source, query).await;
+    let rows = all_rows(&source, query).await;
     assert_eq!(rows.len(), 3, "input = {query:?}");
     for row in &rows {
         let keys: Vec<&String> = row.as_object().expect("row is an object").keys().collect();
@@ -5700,31 +4360,14 @@ const LATE_ERROR: &str = "SELECT n, (SELECT 1 FROM (SELECT 1 AS x UNION ALL SELE
 #[tokio::test]
 async fn test_read_query_pagination_late_error_fails_skipped_page() {
     let source = source(false, true, 2);
-    let result = source
-        .read(
-            ReadRequest {
-                query: format!("{LATE_ERROR} LIMIT 18446744073709551615"),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let result = try_read(&source, &format!("{LATE_ERROR} LIMIT 18446744073709551615")).await;
     assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
 }
 
 #[tokio::test]
 async fn test_read_query_pagination_late_error_spares_merged_first_page() {
     let source = source(false, true, 2);
-    let response = source
-        .read(
-            ReadRequest {
-                query: format!("{LATE_ERROR} LIMIT 100"),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("a merged first page stops before the failing row");
+    let response = read_ok(&source, &format!("{LATE_ERROR} LIMIT 100")).await;
     assert_eq!(response.rows.len(), 2);
     assert!(response.next_cursor.is_some());
 }
@@ -5739,15 +4382,6 @@ fn column_rule(table: &str, column: &str, entity: &'static str, operator: privac
         entity: entity.parse().expect("known entity"),
         operator,
     }
-}
-
-/// Parses a `catalog.schema.table.column` key that may hold `*`.
-fn glob_key(text: &str) -> [Segment; 4] {
-    parse(text, '.')
-        .expect("valid key")
-        .remove(0)
-        .try_into()
-        .expect("four segments")
 }
 
 fn standard_rules() -> Vec<privacy::ColumnRule> {
@@ -5816,16 +4450,7 @@ fn ruled_source(user: Option<&str>, page_size: u16) -> MysqlSource {
 }
 
 async fn ruled_read(source: &MysqlSource, query: &str) -> Result<Vec<Value>, ToolError> {
-    source
-        .read(
-            ReadRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .map(|response| response.rows)
+    try_read(source, query).await.map(|response| response.rows)
 }
 
 async fn ruled_refusal(source: &MysqlSource, query: &str) -> String {
@@ -5833,24 +4458,16 @@ async fn ruled_refusal(source: &MysqlSource, query: &str) -> String {
 }
 
 async fn ruled_write_refusal(source: &MysqlSource, query: &str) -> String {
-    source
-        .write(WriteRequest { query: query.into() }, None)
-        .await
-        .expect_err(query)
-        .to_string()
+    try_write(source, query).await.expect_err(query).to_string()
 }
 
 async fn ruled_insert_id(source: &MysqlSource, query: &str) -> Option<u64> {
-    source
-        .write(WriteRequest { query: query.into() }, None)
-        .await
-        .expect(query)
-        .last_insert_id
+    try_write(source, query).await.expect(query).last_insert_id
 }
 
 #[tokio::test]
 async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "INSERT INTO policy_ruled_id (name) VALUES ('single')",
         "INSERT INTO policy_ruled_id (name) VALUES ('first'), ('second')",
@@ -5878,10 +4495,7 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
         "DELETE FROM policy_ruled_id_copy",
         "DELETE FROM policy_unruled_id",
     ] {
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        try_write(&source, query).await.expect(query);
     }
 }
 
@@ -5913,13 +4527,9 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
     assert!(message.contains("wildcard"), "{message}");
 }
 
-fn is_email_token(value: &Value) -> bool {
-    value.as_str().is_some_and(|v| v.starts_with("<EMAIL_ADDRESS_"))
-}
-
 #[tokio::test]
 async fn column_rules_rewrite_each_operator_whole() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(
         &source,
         "SELECT name, email, phone, ssn, credit_card FROM users WHERE id = 1",
@@ -5936,7 +4546,7 @@ async fn column_rules_rewrite_each_operator_whole() {
 
 #[tokio::test]
 async fn column_rules_keys_follow_select_order() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "SELECT phone, name, email FROM users WHERE id = 1")
         .await
         .expect("read");
@@ -5945,7 +4555,7 @@ async fn column_rules_keys_follow_select_order() {
 
 #[tokio::test]
 async fn column_rules_apply_to_star_and_keep_nulls() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "SELECT * FROM users WHERE id = 2")
         .await
         .expect("read");
@@ -5956,7 +4566,7 @@ async fn column_rules_apply_to_star_and_keep_nulls() {
 #[tokio::test]
 async fn column_rules_follow_star_order_over_right_using_and_natural_joins() {
     // MySQL and MariaDB put the right side first for a RIGHT join with USING or NATURAL.
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let users = "(SELECT name, credit_card, id FROM users WHERE id = 1) u";
     let orders = "(SELECT id, user_id FROM orders WHERE id = 1) o";
     let keys_first = || {
@@ -6031,7 +4641,7 @@ async fn column_rules_follow_star_order_over_right_using_and_natural_joins() {
 
 #[tokio::test]
 async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let users = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
         .await
         .expect("users");
@@ -6044,7 +4654,7 @@ async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
 
 #[tokio::test]
 async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "SELECT doc FROM policy_json ORDER BY id")
         .await
         .expect("policy_json");
@@ -6053,7 +4663,7 @@ async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
 
 #[tokio::test]
 async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
         .await
         .expect("stored")[0]["email"]
@@ -6069,7 +4679,7 @@ async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detecti
 
 #[tokio::test]
 async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
         .await
         .expect("stored")[0]["email"]
@@ -6088,7 +4698,7 @@ async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
 
 #[tokio::test]
 async fn column_rules_read_min_and_max_as_the_placeholder() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users")
         .await
         .expect("aggregates");
@@ -6098,7 +4708,7 @@ async fn column_rules_read_min_and_max_as_the_placeholder() {
 
 #[tokio::test]
 async fn column_rules_read_select_list_conditions_as_the_placeholder() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (expression, placeholder) in [
         ("IF(email LIKE '%@example.com', NULL, 1)", "<EMAIL_ADDRESS>"),
         ("IF(ssn LIKE '078%', NULL, 1)", "<US_SSN>"),
@@ -6122,7 +4732,7 @@ async fn column_rules_read_select_list_conditions_as_the_placeholder() {
 
 #[tokio::test]
 async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (query, role) in [
         (
             "SELECT ssn FROM users WHERE id = 1 UNION SELECT '078-05-1123'",
@@ -6146,7 +4756,7 @@ async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values() 
 
 #[tokio::test]
 async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
         .await
         .expect("stored")[0]["email"]
@@ -6168,7 +4778,7 @@ async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions() 
 
 #[tokio::test]
 async fn column_rules_follow_views_and_refuse_ruled_view_bodies() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "SELECT email FROM active_users WHERE id = 1")
         .await
         .expect("view");
@@ -6187,7 +4797,7 @@ async fn column_rules_refuse_views_whose_body_the_user_cannot_read() {
 
 #[tokio::test]
 async fn column_rules_refuse_ruled_columns_outside_the_output() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "SELECT id FROM users WHERE email = 'alice@example.com'",
         "SELECT u.id FROM users u JOIN orders o ON o.customer_email = u.email",
@@ -6201,14 +4811,14 @@ async fn column_rules_refuse_ruled_columns_outside_the_output() {
 
 #[tokio::test]
 async fn column_rules_refuse_conflicting_rules_in_one_column() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let refusal = ruled_refusal(&source, "SELECT CONCAT(email, phone) AS contact FROM users").await;
     assert!(refusal.contains("conflicting"), "{refusal}");
 }
 
 #[tokio::test]
 async fn column_rules_name_withheld_built_ins() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (query, name, reason) in [
         (
             "SELECT LAST_INSERT_ID() AS v",
@@ -6236,7 +4846,7 @@ async fn column_rules_name_withheld_built_ins() {
 
 #[tokio::test]
 async fn column_rules_allow_session_information_built_ins() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let mut calls = vec![
         "VERSION()",
         "DATABASE()",
@@ -6261,7 +4871,7 @@ async fn column_rules_allow_session_information_built_ins() {
 
 #[tokio::test]
 async fn column_rules_refuse_quoted_session_information_names() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for name in ["user", "database", "current_user"] {
         let query = format!("SELECT `{name}`() AS v");
         let refusal = ruled_refusal(&source, &query).await;
@@ -6272,7 +4882,7 @@ async fn column_rules_refuse_quoted_session_information_names() {
 
 #[tokio::test]
 async fn column_rules_refuse_unknown_functions_and_denied_relations() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (query, reason) in [
         (
             "SELECT no_such_function(name) FROM users",
@@ -6294,7 +4904,7 @@ async fn column_rules_refuse_unknown_functions_and_denied_relations() {
 
 #[tokio::test]
 async fn column_rules_refuse_work_counters_and_checksums() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "SHOW SESSION STATUS LIKE 'Handler_read_rnd_next'",
         "SHOW GLOBAL STATUS",
@@ -6343,7 +4953,7 @@ async fn column_rules_refuse_work_counters_and_checksums() {
 
 #[tokio::test]
 async fn column_rules_refuse_index_and_optimizer_hints() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "SELECT id FROM users FORCE INDEX (PRIMARY)",
         "SELECT id FROM users USE INDEX FOR ORDER BY (PRIMARY)",
@@ -6374,18 +4984,9 @@ async fn column_rules_deny_relations_the_user_cannot_see() {
 
 #[tokio::test]
 async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
-    let source = ruled_source(None, 100);
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT email FROM users WHERE id = 1".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("ruled explain");
-    let plan = explain_plan(&response.rows);
+    let source = source_with_rules(100);
+    let response = explain_ok(&source, "SELECT email FROM users WHERE id = 1").await;
+    let plan = explain_plan(&response);
     assert!(plan.get("query_block").is_some(), "{plan}");
     assert!(plan.to_string().contains("\"users\""), "{plan}");
     assert!(!has_key(&plan, "attached_condition"), "{plan}");
@@ -6393,7 +4994,7 @@ async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
 
 #[tokio::test]
 async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let error = source
         .explain(
             ExplainRequest {
@@ -6420,7 +5021,7 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
 
 #[tokio::test]
 async fn column_rules_analyze_of_unruled_relations_per_flavour() {
-    let result = ruled_source(None, 100)
+    let result = source_with_rules(100)
         .explain(
             ExplainRequest {
                 query: "SELECT id FROM tags".into(),
@@ -6447,7 +5048,7 @@ async fn column_rules_analyze_of_unruled_relations_per_flavour() {
 
 #[tokio::test]
 async fn column_rules_refuse_read_query_explain_of_ruled_relations_in_other_forms() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "EXPLAIN SELECT email FROM users",
         "EXPLAIN FORMAT=TREE SELECT email FROM users",
@@ -6461,7 +5062,7 @@ async fn column_rules_refuse_read_query_explain_of_ruled_relations_in_other_form
 
 #[tokio::test]
 async fn column_rules_read_query_json_explain_of_ruled_relations_returns_pruned_plan() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(&source, "EXPLAIN FORMAT=JSON SELECT email FROM users WHERE id = 1")
         .await
         .expect("ruled explain");
@@ -6485,43 +5086,18 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
         })),
     );
     let unruled = async |source: &MysqlSource| {
-        let response = source
-            .explain(
-                ExplainRequest {
-                    query: "SELECT note FROM audit".into(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .expect("unruled explain");
-        explain_plan(&response.rows).get("query_block").is_some()
+        let response = explain_ok(source, "SELECT note FROM audit").await;
+        explain_plan(&response).get("query_block").is_some()
     };
     let before = unruled(&source).await;
-    source
-        .explain(
-            ExplainRequest {
-                query: "SELECT email FROM users".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("ruled explain");
+    explain_ok(&source, "SELECT email FROM users").await;
     assert_eq!(unruled(&source).await, before, "the server's format version is back");
 }
 
 #[tokio::test]
 async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
-    let source = ruled_source(None, 100);
-    let error = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT id FROM users WHERE email = 'x'".into(),
-                ..Default::default()
-            },
-            None,
-        )
+    let source = source_with_rules(100);
+    let error = try_explain(&source, "SELECT id FROM users WHERE email = 'x'")
         .await
         .expect_err("ruled condition");
     assert!(error.to_string().contains("column policy"), "{error}");
@@ -6530,19 +5106,10 @@ async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
 
 #[tokio::test]
 async fn column_rules_leave_unruled_explain_plans_whole() {
-    let source = ruled_source(None, 100);
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT note FROM audit WHERE note = 'x'".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("unruled explain");
+    let source = source_with_rules(100);
+    let response = explain_ok(&source, "SELECT note FROM audit WHERE note = 'x'").await;
     // Unpruned plans keep the server's format version: `MySQL` 9.5+ defaults to 2.
-    let plan = explain_plan(&response.rows);
+    let plan = explain_plan(&response);
     assert!(plan.to_string().contains("'x'"), "{plan}");
 }
 
@@ -6563,7 +5130,7 @@ fn has_key(value: &Value, key: &str) -> bool {
 
 #[tokio::test]
 async fn column_rules_refuse_laundering_writes() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let refusal = ruled_write_refusal(&source, "INSERT INTO audit (note) SELECT email FROM users").await;
     assert!(refusal.contains("column policy"), "{refusal}");
     let rows = ruled_read(&source, "SELECT count(*) AS n FROM audit")
@@ -6574,16 +5141,13 @@ async fn column_rules_refuse_laundering_writes() {
 
 #[tokio::test]
 async fn column_rules_redact_returning_rows() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let insert = "INSERT INTO policy_hashed (id, email) SELECT 90, email FROM policy_hashed WHERE id = 1 \
                   RETURNING id, email";
     let delete = "DELETE FROM policy_hashed WHERE id = 90 RETURNING email";
     if database_backend() == database::Backend::Mariadb {
         for query in [insert, delete] {
-            let response = source
-                .write(WriteRequest { query: query.into() }, None)
-                .await
-                .expect(query);
+            let response = try_write(&source, query).await.expect(query);
             assert_eq!((response.rows.len(), response.rows_affected), (1, 1), "{query}");
             assert!(
                 is_email_token(&response.rows[0]["email"]),
@@ -6611,7 +5175,7 @@ async fn stored_token(source: &MysqlSource, table: &str, id: i64) -> Value {
 
 #[tokio::test]
 async fn column_rules_refuse_chosen_values_in_hashed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let before = stored_token(&source, "policy_hashed", 1).await;
     for query in [
         "INSERT INTO policy_hashed (id, email) VALUES (900, 'x@example.com')",
@@ -6634,7 +5198,7 @@ async fn column_rules_refuse_chosen_values_in_hashed_columns() {
 
 #[tokio::test]
 async fn column_rules_refuse_derived_copies_into_hashed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
     let refusal = ruled_write_refusal(&source, query).await;
     assert!(
@@ -6652,7 +5216,7 @@ async fn masked_rows(source: &MysqlSource, table: &str, column: &str) -> Vec<Val
 
 #[tokio::test]
 async fn column_rules_refuse_derived_writes_into_same_ruled_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let notes = masked_rows(&source, "policy_masked", "note").await;
     for query in [
         "INSERT INTO policy_masked_copy (id, phone) SELECT id + 900, IF(phone LIKE '+1%', NULL, '1') FROM policy_masked",
@@ -6669,32 +5233,18 @@ async fn column_rules_refuse_derived_writes_into_same_ruled_columns() {
     assert_eq!(masked_rows(&source, "policy_masked", "note").await, notes);
 
     let query = "INSERT INTO policy_masked_copy (id, phone) SELECT id + 910, phone FROM policy_masked";
-    assert_eq!(
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query)
-            .rows_affected,
-        2
-    );
+    assert_eq!(try_write(&source, query).await.expect(query).rows_affected, 2);
     assert_eq!(
         masked_rows(&source, "policy_masked_copy", "phone").await,
         masked_rows(&source, "policy_masked", "phone").await
     );
     let query = "DELETE FROM policy_masked_copy WHERE id > 900";
-    assert_eq!(
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query)
-            .rows_affected,
-        2
-    );
+    assert_eq!(try_write(&source, query).await.expect(query).rows_affected, 2);
 }
 
 #[tokio::test]
 async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (table, query) in [
         (
             "policy_hashed_default",
@@ -6739,7 +5289,7 @@ async fn count_parent(source: &MysqlSource, k: &str) -> Value {
 
 #[tokio::test]
 async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let query = "SELECT k FROM policy_cascade_child WHERE id = 1";
     let child = ruled_read(&source, query).await.expect(query)[0]["k"].clone();
     assert!(is_email_token(&child), "{child}");
@@ -6763,7 +5313,7 @@ async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed
 
 #[tokio::test]
 async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "INSERT INTO policy_hashed_copy (id, email) SELECT 910, email FROM policy_hashed WHERE id = 1",
         "INSERT INTO policy_hashed (id, email) VALUES (911, NULL)",
@@ -6771,10 +5321,7 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
         "INSERT INTO policy_hashed (id) VALUES (912)",
         "INSERT INTO policy_hashed (id, email) VALUES (913, DEFAULT)",
     ] {
-        let response = source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        let response = try_write(&source, query).await.expect(query);
         assert_eq!(response.rows_affected, 1, "{query}");
     }
     let copied = stored_token(&source, "policy_hashed_copy", 910).await;
@@ -6789,27 +5336,15 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
         "DELETE FROM policy_hashed_copy WHERE id = 910",
         "DELETE FROM policy_hashed WHERE id IN (911, 912, 913)",
     ] {
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        try_write(&source, query).await.expect(query);
     }
 }
 
 #[tokio::test]
 async fn column_rules_keep_positions_across_pages() {
-    let source = ruled_source(None, 2);
+    let source = source_with_rules(2);
     let query = "SELECT id, email FROM users ORDER BY id";
-    let first = source
-        .read(
-            ReadRequest {
-                query: query.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("first page");
+    let first = read_ok(&source, query).await;
     assert_eq!(first.rows.len(), 2);
     assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
     let second = source
@@ -6830,7 +5365,7 @@ async fn column_rules_keep_positions_across_pages() {
 
 #[tokio::test]
 async fn column_rules_withhold_value_echoing_errors() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     // 1366 quotes the rejected value.
     let refusal = ruled_write_refusal(&source, "UPDATE orders SET user_id = 'leak-me' WHERE id = 1").await;
     assert!(refusal.contains("withheld"), "{refusal}");
@@ -6866,22 +5401,19 @@ async fn column_rules_withhold_value_echoing_errors() {
 
 #[tokio::test]
 async fn column_rules_replace_and_drop_views() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for query in [
         "CREATE VIEW policy_audit_view AS SELECT id FROM audit",
         "CREATE OR REPLACE VIEW policy_audit_view AS SELECT id, note FROM audit",
         "DROP VIEW policy_audit_view",
     ] {
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        try_write(&source, query).await.expect(query);
     }
 }
 
 #[tokio::test]
 async fn column_rules_refuse_multi_statement_writes_and_executable_comments() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     for (query, expected) in [
         (
             "UPDATE audit SET note = 'a' WHERE id = 1; UPDATE audit SET note = 'ok' WHERE id = 1",
@@ -6918,7 +5450,7 @@ async fn session_only_variables() -> Vec<String> {
         }
     };
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    collect_all_paged_read_query(&source, query)
+    all_rows(&source, query)
         .await
         .iter()
         .map(|row| row["n"].as_str().expect("variable name is text").to_lowercase())
@@ -6927,7 +5459,7 @@ async fn session_only_variables() -> Vec<String> {
 
 #[tokio::test]
 async fn column_rules_refuse_variables() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let refusal = ruled_write_refusal(&source, "UPDATE audit SET note = @x WHERE id = 2").await;
     assert!(
         refusal.contains(
@@ -6965,7 +5497,7 @@ async fn column_rules_refuse_variables() {
 
 #[tokio::test]
 async fn column_rules_pass_other_system_variables() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let rows = ruled_read(
         &source,
         "SELECT @@version AS v, VERSION() AS w, @@GLOBAL.max_connections AS c, @@session /* c */ . time_zone AS z",
@@ -6986,7 +5518,7 @@ async fn column_rules_pass_other_system_variables() {
 
 #[tokio::test]
 async fn column_rules_follow_renamed_columns() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let derived_list = "SELECT * FROM (SELECT email, name FROM users WHERE id = 1) AS t(a, b)";
     // MariaDB parses a derived column list (`AS t(a, b)`) from 11.7 on.
     let derived_lists = database_backend() != database::Backend::Mariadb || server_version().await >= Line::new(11, 7);
@@ -7009,7 +5541,7 @@ async fn column_rules_follow_renamed_columns() {
 
 #[tokio::test]
 async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
-    let source = ruled_source(None, 100);
+    let source = source_with_rules(100);
     let refusal = ruled_write_refusal(&source, "CREATE TABLE policy_ctas AS SELECT id, name FROM active_users").await;
     assert!(refusal.contains("roll back"), "{refusal}");
     for query in [
@@ -7018,10 +5550,7 @@ async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
         "CREATE TABLE policy_myisam (id INT, name VARCHAR(100)) ENGINE=MyISAM",
         "INSERT INTO policy_myisam (id, name) SELECT id, name FROM users",
     ] {
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        try_write(&source, query).await.expect(query);
     }
     let refusal = ruled_write_refusal(
         &source,
@@ -7030,19 +5559,8 @@ async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
     .await;
     assert!(refusal.contains("roll back"), "{refusal}");
     for query in ["DROP TABLE policy_copy", "DROP TABLE policy_myisam"] {
-        source
-            .write(WriteRequest { query: query.into() }, None)
-            .await
-            .expect(query);
+        try_write(&source, query).await.expect(query);
     }
-}
-
-fn keys(row: &Value) -> Vec<&str> {
-    row.as_object()
-        .expect("row object")
-        .keys()
-        .map(String::as_str)
-        .collect()
 }
 
 #[tokio::test]
@@ -7078,25 +5596,12 @@ async fn write_query_returning_keys_follow_returning_order() {
         return;
     }
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = source
-        .write(
-            WriteRequest {
-                query: "INSERT INTO users (name, email) VALUES ('Order', 'order@test.com') RETURNING name, id, email"
-                    .into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("insert");
-    source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email = 'order@test.com'".into(),
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("clean up");
+    let response = write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Order', 'order@test.com') RETURNING name, id, email",
+    )
+    .await;
+    write_ok(&source, "DELETE FROM users WHERE email = 'order@test.com'").await;
     assert_eq!(keys(&response.rows[0]), ["name", "id", "email"]);
 }
 
@@ -7107,11 +5612,7 @@ async fn write_query_returning_reports_rows_affected() {
         return;
     }
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let write = async |query: &str| {
-        source
-            .write(WriteRequest { query: query.into() }, Some("app".into()))
-            .await
-    };
+    let write = async |query: &str| try_write(&source, query).await;
     let insert = write(
         "INSERT INTO users (name, email) VALUES ('Ret', 'returning1@test.com'), ('Ret', 'returning2@test.com') \
          RETURNING id",
@@ -7183,73 +5684,17 @@ async fn test_write_drop_database_evicts_its_pool() {
         ..base_db_config(false)
     });
     let db = "dbmcp_evict_pool";
-    let _ = source
-        .write(
-            WriteRequest {
-                query: format!("DROP DATABASE IF EXISTS {db}"),
-            },
-            None,
-        )
-        .await;
-    source
-        .write(
-            WriteRequest {
-                query: format!("CREATE DATABASE {db}"),
-            },
-            None,
-        )
-        .await
-        .expect("create");
+    let _ = try_write(&source, &format!("DROP DATABASE IF EXISTS {db}")).await;
+    write_ok(&source, &format!("CREATE DATABASE {db}")).await;
 
-    source
-        .write(
-            WriteRequest {
-                query: format!("DROP DATABASE {db}"),
-            },
-            Some(db.into()),
-        )
-        .await
-        .expect("drop");
-    source
-        .write(
-            WriteRequest {
-                query: format!("CREATE DATABASE {db}"),
-            },
-            None,
-        )
-        .await
-        .expect("recreate");
-    source
-        .write(
-            WriteRequest {
-                query: "CREATE TABLE t (id INT)".into(),
-            },
-            Some(db.into()),
-        )
-        .await
-        .expect("a fresh pool selects the recreated database");
+    write_ok(&In(&source, db), &format!("DROP DATABASE {db}")).await;
+    write_ok(&source, &format!("CREATE DATABASE {db}")).await;
+    write_ok(&In(&source, db), "CREATE TABLE t (id INT)").await;
 
-    let rows = source
-        .read(
-            ReadRequest {
-                query: "SELECT COUNT(*) AS n FROM t".into(),
-                ..Default::default()
-            },
-            Some(db.into()),
-        )
-        .await
-        .expect("read from the recreated database");
-    assert_eq!(rows.rows[0]["n"], 0);
+    let rows = rows(&In(&source, db), "SELECT COUNT(*) AS n FROM t").await;
+    assert_eq!(rows[0]["n"], 0);
 
-    source
-        .write(
-            WriteRequest {
-                query: format!("DROP DATABASE {db}"),
-            },
-            None,
-        )
-        .await
-        .expect("cleanup");
+    write_ok(&source, &format!("DROP DATABASE {db}")).await;
 }
 
 #[tokio::test]

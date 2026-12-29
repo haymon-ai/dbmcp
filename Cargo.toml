@@ -193,6 +193,7 @@ mimalloc = { workspace = true }
 database-tests = []
 
 [dev-dependencies]
+dbmcp-backend = { workspace = true }
 dbmcp-config = { workspace = true }
 dbmcp-mcp = { workspace = true }
 dbmcp-miniglob = { workspace = true }
