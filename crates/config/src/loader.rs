@@ -2364,10 +2364,10 @@ pub(crate) mod tests {
             error,
             format!(
                 "invalid settings:\n  \
-                 - {file}:3:27: http.allowed_origins: YAML tag !reset is not supported\n  \
-                 - {file}:4:18: http.allowed_hosts: item 1: YAML tag !override is not supported\n  \
+                 - {file}:3:27: http.allowed_origins: YAML tag; quote text that starts with !\n  \
+                 - {file}:4:18: http.allowed_hosts: item 1: YAML tag; quote text that starts with !\n  \
                  - {file}:5:9: http.port: expected non-negative integer, found string\n  \
-                 - {file}:6:12: ssh: YAML tag !reset is not supported"
+                 - {file}:6:12: ssh: YAML tag; quote text that starts with !"
             )
         );
     }
@@ -2560,7 +2560,7 @@ pub(crate) mod tests {
             ),
             (
                 "    emails: !reset {}\n".into(),
-                "emails: YAML tag !reset is not supported",
+                "emails: YAML tag; quote text that starts with !",
             ),
         ];
         for (body, reason) in cases {

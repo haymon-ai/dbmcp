@@ -101,12 +101,23 @@ pub fn parse_yaml(text: &str) -> Result<serde_json::Value, String> {
 /// Renders `error` as `line:column: reason`, without a value.
 pub(crate) fn problem(error: &Error) -> String {
     let place = error.location().map_or_default(place);
-    let message = match error {
+    let mut inner = error;
+    while let Error::AliasError { error, .. } | Error::WithSnippet { error, .. } = inner {
+        inner = error;
+    }
+    let message = match inner {
         // The library quotes the number.
         Error::NonFiniteFloat { .. } => "number out of range".into(),
         _ => UserMessageFormatter.format_message(error),
     };
-    format!("{place}{}", message.lines().next().unwrap_or_default())
+    let reason = message.lines().next().unwrap_or_default();
+    // The scanner quotes the character, which can be part of a value.
+    let reason = if reason.starts_with("unexpected character") {
+        "unexpected character"
+    } else {
+        reason
+    };
+    format!("{place}{reason}")
 }
 
 fn place(at: Location) -> String {
@@ -416,6 +427,10 @@ mod tests {
             ("a: -98765432109876543210\n", "1:4: integer out of range"),
             ("a: 9876e9999\n", "1:4: number out of range"),
             ("a: .inf\n", "1:4: number out of range"),
+            ("&x 9876e9999: 1\nb: *x\n", "2:4: number out of range"),
+            ("&x .inf: 1\nb: *x\n", "2:4: number out of range"),
+            ("a: @s3cret\n", "1:4: unexpected character"),
+            ("a: b\0\n", "1:5: unexpected character"),
             ("a: !s3cret\n", "1:11: YAML tag; quote text that starts with !"),
             ("a: !x s3cret\n", "1:7: YAML tag; quote text that starts with !"),
             ("- 1\n- !x s3cret\n", "2:6: YAML tag; quote text that starts with !"),
