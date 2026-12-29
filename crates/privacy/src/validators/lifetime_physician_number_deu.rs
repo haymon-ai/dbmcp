@@ -14,15 +14,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let expected = (10 - sum % 10) % 10;
     ValidationOutcome::from_bool(digits[6] == expected)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn wrong_length_rejected() {
-        assert_eq!(validate("12345660"), ValidationOutcome::Invalid);
-        assert_eq!(validate("1234566010"), ValidationOutcome::Invalid);
-    }
-}

@@ -29,14 +29,7 @@ pub fn passport_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::passport_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        passport_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_passport_gbr() {
@@ -58,8 +51,6 @@ mod tests {
             ("12345 6789", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&passport_gbr(), cases);
     }
 }

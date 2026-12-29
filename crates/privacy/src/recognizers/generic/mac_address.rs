@@ -23,14 +23,7 @@ pub fn mac_address() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::mac_address;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        mac_address()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_mac_address() {
@@ -47,8 +40,6 @@ mod tests {
             ("01:23:45:AB:CD:GG", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&mac_address(), cases);
     }
 }

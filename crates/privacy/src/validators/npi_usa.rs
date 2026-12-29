@@ -21,20 +21,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let full = NPI_PREFIX.iter().chain(digits.iter()).copied();
     ValidationOutcome::from_bool(luhn_passes(full))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn bad_checksum_rejected() {
-        assert_eq!(validate("1234567890"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn wrong_length_rejected() {
-        assert_eq!(validate("12345"), ValidationOutcome::Invalid);
-        assert_eq!(validate("12345678901"), ValidationOutcome::Invalid);
-    }
-}

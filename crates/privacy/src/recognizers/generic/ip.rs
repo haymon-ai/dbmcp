@@ -30,14 +30,7 @@ pub fn ip_address() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::ip_address;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        ip_address()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_ip_address() {
@@ -66,8 +59,6 @@ mod tests {
             ("Connect to [2001:db8::1]:8080", &[("2001:db8::1", 1.0)]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&ip_address(), cases);
     }
 }

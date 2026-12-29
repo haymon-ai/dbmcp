@@ -48,14 +48,7 @@ pub fn tax_id_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::tax_id_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        tax_id_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_tax_id_deu() {
@@ -82,8 +75,6 @@ mod tests {
             ("12222234567", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&tax_id_deu(), cases);
     }
 }

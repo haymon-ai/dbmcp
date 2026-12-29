@@ -21,6 +21,7 @@ pub fn private_key() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::private_key;
+    use crate::recognizers::testing::assert_cases;
 
     const RSA: &str = "-----BEGIN RSA PRIVATE KEY-----\n\
                        MIIEowIBAAKCAQEAfake==\n\
@@ -32,14 +33,6 @@ mod tests {
     const CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----\nbase64\n-----END CERTIFICATE-----";
     const MISMATCHED: &str = "-----BEGIN RSA PRIVATE KEY-----\nbase64\n-----END EC PRIVATE KEY-----";
 
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        private_key()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
-
     #[test]
     fn recognizes_private_key() {
         let cases: &[(&str, &[(&str, f32)])] = &[
@@ -49,8 +42,6 @@ mod tests {
             (CERTIFICATE, &[]),
             (MISMATCHED, &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&private_key(), cases);
     }
 }

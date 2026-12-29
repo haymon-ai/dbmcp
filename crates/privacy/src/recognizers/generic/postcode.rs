@@ -60,14 +60,7 @@ pub fn postcode() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::postcode;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        postcode()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_postcode() {
@@ -94,8 +87,6 @@ mod tests {
             ("7500", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&postcode(), cases);
     }
 }

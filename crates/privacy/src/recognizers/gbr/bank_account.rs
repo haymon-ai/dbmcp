@@ -22,14 +22,7 @@ pub fn bank_account_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::bank_account_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        bank_account_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_bank_account_gbr() {
@@ -43,8 +36,6 @@ mod tests {
             ("account 1234567", &[]),
             ("123456", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&bank_account_gbr(), cases);
     }
 }

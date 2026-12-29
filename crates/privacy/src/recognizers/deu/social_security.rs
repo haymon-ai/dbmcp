@@ -46,18 +46,7 @@ pub fn social_security_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::social_security_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        let mut hits: Vec<(usize, usize, f32)> = social_security_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (r.start, r.end, r.score.as_f32()))
-            .collect();
-        // The strict and relaxed patterns can match one span at different scores; keep the highest.
-        hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.total_cmp(&a.2)));
-        hits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
-        hits.into_iter().map(|(s, e, score)| (&text[s..e], score)).collect()
-    }
+    use crate::recognizers::testing::assert_resolved_cases;
 
     #[test]
     fn recognizes_social_security_deu() {
@@ -81,8 +70,6 @@ mod tests {
             ("15070649C1030", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_resolved_cases(&social_security_deu(), cases);
     }
 }

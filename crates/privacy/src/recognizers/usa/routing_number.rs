@@ -42,15 +42,7 @@ pub fn bank_code_usa() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::{bank_code_usa, routing_number_usa};
-    use crate::recognizers::Recognizer;
-
-    fn results(recognizer: &Recognizer, text: &'static str) -> Vec<(&'static str, f32)> {
-        recognizer
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_routing_number_usa() {
@@ -64,13 +56,7 @@ mod tests {
             ("bank routing 12345678", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(
-                results(&routing_number_usa(), input),
-                expected.to_vec(),
-                "input {input:?}"
-            );
-        }
+        assert_cases(&routing_number_usa(), cases);
     }
 
     #[test]
@@ -83,8 +69,6 @@ mod tests {
             ("bank routing 1234567890", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(&bank_code_usa(), input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&bank_code_usa(), cases);
     }
 }

@@ -50,14 +50,7 @@ pub fn cvv() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::cvv;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        cvv()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_cvv() {
@@ -67,8 +60,6 @@ mod tests {
             ("CSC=789", &[("789", 0.3)]),
             ("cvv 12", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&cvv(), cases);
     }
 }

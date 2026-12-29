@@ -39,15 +39,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     }
     ValidationOutcome::from_bool(total % 10 == check)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn wrong_length_rejected() {
-        assert_eq!(validate("A12345678"), ValidationOutcome::Invalid);
-        assert_eq!(validate("A1234567890"), ValidationOutcome::Invalid);
-    }
-}

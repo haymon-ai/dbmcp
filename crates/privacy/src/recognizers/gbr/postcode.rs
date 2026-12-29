@@ -33,14 +33,7 @@ pub fn postcode_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::postcode_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        postcode_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_postcode_gbr() {
@@ -68,8 +61,6 @@ mod tests {
             ("ABCM11AADEF", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&postcode_gbr(), cases);
     }
 }

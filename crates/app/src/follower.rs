@@ -201,7 +201,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::late::tests::{fixture_key, free, tunnelled as configured_tunnel};
     use crate::reload::tests::{Log, free_port};
-    use crate::sources::tests::{call, configured, http_config, sqlite_memory};
+    use crate::sources::tests::{call, configured, http_config, listed_tools, sqlite_memory, tools};
     use crate::storage::BoxFuture;
 
     #[derive(Clone, Default)]
@@ -288,7 +288,7 @@ pub(crate) mod tests {
 
     /// Writable and in memory, so a table it holds tells whether it was replaced.
     pub(crate) fn sqlite(key: &str, id: &str) -> Listed {
-        let mut source = configured(sqlite_memory(), None, None);
+        let mut source = configured(Source::DEFAULT_ID, sqlite_memory(), None, None);
         source.database.readonly = false;
         listed(key, id, source)
     }
@@ -350,7 +350,7 @@ pub(crate) mod tests {
             let process = Arc::new(Process::new([]).expect("process builds"));
             let follower = Follower::start(feed(fake.clone(), setup), process, server.clone(), metrics).await?;
             let mounted = server.clone();
-            let router = crate::http::router(move || mounted.clone(), &http_config(), &CancellationToken::new());
+            let router = crate::http::router(move || mounted.clone(), &http_config(0), &CancellationToken::new());
             Ok(Self {
                 fake,
                 follower,
@@ -368,17 +368,8 @@ pub(crate) mod tests {
             settled.remove(0).broken
         }
 
-        async fn tools(&self) -> Vec<String> {
-            let listed = call(&self.router, "tools/list", "{}").await;
-            let tools = listed["tools"].as_array().expect("tools").iter();
-            tools
-                .map(|tool| tool["name"].as_str().expect("name").to_owned())
-                .collect()
-        }
-
         async fn ids(&self) -> Vec<String> {
-            let mut ids: Vec<String> = self
-                .tools()
+            let mut ids: Vec<String> = listed_tools(&self.server)
                 .await
                 .iter()
                 .filter_map(|name| Some(name.split_once('_')?.0.to_owned()))
@@ -414,8 +405,8 @@ pub(crate) mod tests {
         let none = Fixture::new(Vec::new()).await;
 
         assert_eq!(two.ids().await, ["zebra", "ant"]);
-        assert!(one.tools().await.contains(&"read".to_owned()));
-        assert_eq!(none.tools().await, Vec::<String>::new());
+        assert!(tools(&one.server).await.contains(&"read".to_owned()));
+        assert_eq!(tools(&none.server).await, Vec::<String>::new());
         assert_eq!(
             two.fake.settled(),
             [Applied {
@@ -597,7 +588,7 @@ pub(crate) mod tests {
             model: Some("other.onnx".into()),
             ..privacy::Config::default()
         };
-        let source = configured(sqlite_memory(), Some(model), None);
+        let source = configured(Source::DEFAULT_ID, sqlite_memory(), Some(model), None);
         let fixture = Fixture::new(vec![sqlite("1", "one"), listed("2", "two", source)]).await;
 
         assert!(fixture.fake.settled()[0].broken["2"].starts_with("privacy.model"));
@@ -670,7 +661,7 @@ pub(crate) mod tests {
         let log = Log::default();
         let _logging = log.install();
         let Fixture {
-            fake, follower, router, ..
+            fake, follower, server, ..
         } = Fixture::new(vec![sqlite("1", "one"), sqlite("2", "two")]).await;
         let mut followed = follower.followed();
         fake.push(Err("store unreachable".to_owned()));
@@ -682,12 +673,8 @@ pub(crate) mod tests {
 
         let following = async {
             followed.wait_for(|now| now.unreadable).await.expect("follower lives");
-            let listed = call(&router, "tools/list", "{}").await;
-            assert_eq!(
-                listed["tools"].as_array().map(Vec::len),
-                Some(8),
-                "both serve: {listed}"
-            );
+            let listed = tools(&server).await;
+            assert_eq!(listed.len(), 8, "both serve: {listed:?}");
             followed.wait_for(|now| !now.unreadable).await.expect("follower lives");
             tokio::time::sleep(INTERVAL * 2).await;
             stop.cancel();

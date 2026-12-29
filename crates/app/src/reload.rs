@@ -619,10 +619,10 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
+    use dbmcp_config::{Configuration, Document, LoadOptions, Sections, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
-    use dbmcp_types::Config;
+    use dbmcp_types::{Config, LogLevel};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -648,6 +648,26 @@ pub(crate) mod tests {
         pending_restart: Vec::new(),
         broken: Vec::new(),
     };
+
+    impl Start {
+        /// A start serving `config`, with no extension, watched file, storage or feed.
+        pub(crate) fn for_test(config: Config) -> Self {
+            Self {
+                drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
+                live: watch::Sender::new(Arc::new(config)),
+                reloads: watch::Sender::new(None),
+                tool_changes: watch::Sender::new(()).subscribe(),
+                log_level: LogLevel::default(),
+                sections: Sections::default(),
+                extensions: Vec::new(),
+                watched: Watched::new(&[]),
+                stored: Stored::new(None, Vec::new()),
+                feed: None,
+                broken: Vec::new(),
+                model: None,
+            }
+        }
+    }
 
     struct Fixture {
         dir: TempDir,
@@ -692,16 +712,10 @@ pub(crate) mod tests {
                     extensions.iter().map(|extension| extension.checker()).collect(),
                 ),
                 watched: Watched::new(&loaded.files),
-                live: watch::Sender::new(Arc::new(loaded.config)),
-                reloads: watch::Sender::new(None),
-                tool_changes: watch::Sender::new(()).subscribe(),
                 log_level: loaded.log_level,
                 sections,
                 extensions,
-                stored: Stored::new(None, Vec::new()),
-                feed: None,
-                broken: Vec::new(),
-                model: None,
+                ..Start::for_test(loaded.config)
             };
             let reloader = Reloader::new(start, process, server.clone(), fleet);
             Self {
@@ -719,13 +733,9 @@ pub(crate) mod tests {
             self.reloader.reload().await
         }
 
-        async fn tools(&self) -> Vec<String> {
-            tools(&self.server).await
-        }
-
         async fn read(&self, tool: &str) -> Value {
             let server = self.server.clone();
-            let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+            let router = crate::http::router(move || server.clone(), &http_config(0), &CancellationToken::new());
             let params = serde_json::json!({ "name": tool, "arguments": { "query": "SELECT 1" } });
             call(&router, "tools/call", &params.to_string()).await
         }
@@ -832,7 +842,7 @@ pub(crate) mod tests {
                 ..Reloaded::default()
             }
         );
-        assert!(fixture.tools().await.contains(&"hr_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"hr_read".to_owned()));
     }
 
     #[tokio::test]
@@ -844,13 +854,13 @@ pub(crate) mod tests {
             .await
             .expect_err("a broken file is refused");
         assert!(matches!(refused, Refused::Check(CheckError::Load(_))), "{refused:?}");
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
 
         fixture
             .reload(&sqlite(&["sales", "crm"]))
             .await
             .expect("the fixed file applies");
-        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
     }
 
     #[tokio::test]
@@ -913,7 +923,11 @@ pub(crate) mod tests {
                 matches!(&refused, Refused::Restart(changed) if *changed == keys),
                 "{refused:?}"
             );
-            assert_eq!(fixture.tools().await, ["explain", "objects", "read"], "{setting}");
+            assert_eq!(
+                tools(&fixture.server).await,
+                ["explain", "objects", "read"],
+                "{setting}"
+            );
         }
     }
 
@@ -948,7 +962,7 @@ pub(crate) mod tests {
             .expect("the sources apply");
         assert_eq!(edited.sources.added, keys(&["crm"]));
         assert_eq!(edited.pending_restart, ["greeting"]);
-        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
 
         let later = fixture
             .reload(&greeting(2, &["sales", "crm", "hr"]))
@@ -1084,7 +1098,7 @@ pub(crate) mod tests {
         assert_eq!(refused.to_string(), "extension: farewell: refused");
         assert_eq!(refused.kind(), "extension");
         assert!(!refused.transient(), "the same section is refused again");
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
 
         assert!(taken.lock().expect("taken lock").is_empty());
 
@@ -1111,7 +1125,11 @@ pub(crate) mod tests {
                 .expect_err(&message);
 
             assert_eq!(refused.to_string(), message);
-            assert_eq!(fixture.tools().await, ["explain", "objects", "read"], "{message}");
+            assert_eq!(
+                tools(&fixture.server).await,
+                ["explain", "objects", "read"],
+                "{message}"
+            );
         }
     }
 
@@ -1126,7 +1144,7 @@ pub(crate) mod tests {
 
         assert_eq!(reloaded.pending_restart, ["greeting"]);
         assert!(reloaded.reconfigured.is_empty(), "{reloaded:?}");
-        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
 
         let reverted = fixture.reload(&sqlite(&["sales"])).await.expect("the revert applies");
         assert_eq!(
@@ -1149,7 +1167,7 @@ pub(crate) mod tests {
 
         assert_eq!(refused.to_string(), "invalid settings: greeting: must not be zero");
         assert_eq!(refused.kind(), "load");
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
     }
 
     #[tokio::test]
@@ -1182,7 +1200,7 @@ pub(crate) mod tests {
 
         assert_eq!(refused.kind(), "restart");
         assert_eq!(refused.pending_restart(), Some(&keys(&["privacy.model"])[..]));
-        assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
+        assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
     }
 
     /// `yaml` with the database of its first source at `path`.
@@ -1215,7 +1233,7 @@ pub(crate) mod tests {
         assert_eq!(reloaded.sources.kept, keys(&["crm"]));
         logs(&log, "did not answer").await;
         assert_eq!(log.text().matches("did not answer").count(), 1);
-        assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"sales_read".to_owned()));
         assert!(!fixture.reloader.degraded(), "only its database is down");
 
         std::fs::write(&path, "").expect("the database is back");
@@ -1241,9 +1259,9 @@ pub(crate) mod tests {
         assert_eq!(reloaded.sources.changed, keys(&["hr"]));
         let (_, kept) = fixture.metrics.source("sales").expect("metered");
         assert!(Arc::ptr_eq(&running, &kept), "it was not touched");
-        let tools = fixture.tools().await;
-        assert!(tools.contains(&"crm_read".to_owned()), "{tools:?}");
-        assert!(!tools.iter().any(|tool| tool.starts_with("hr_")), "{tools:?}");
+        let listed = tools(&fixture.server).await;
+        assert!(listed.contains(&"crm_read".to_owned()), "{listed:?}");
+        assert!(!listed.iter().any(|tool| tool.starts_with("hr_")), "{listed:?}");
         let refused = fixture.read("hr_read").await.to_string();
         assert!(
             refused.contains("not serving") && !refused.contains("port"),
@@ -1263,7 +1281,7 @@ pub(crate) mod tests {
             .reload(&sqlite(&["sales", "hr"]))
             .await
             .expect("the fix applies");
-        assert!(fixture.tools().await.contains(&"hr_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"hr_read".to_owned()));
         assert!(!fixture.reloader.degraded());
     }
 
@@ -1276,7 +1294,10 @@ pub(crate) mod tests {
             .await
             .expect("applies");
 
-        assert_eq!(fixture.tools().await, ["sales_explain", "sales_objects", "sales_read"]);
+        assert_eq!(
+            tools(&fixture.server).await,
+            ["sales_explain", "sales_objects", "sales_read"]
+        );
     }
 
     #[tokio::test]
@@ -1288,7 +1309,7 @@ pub(crate) mod tests {
             .await
             .expect("the server keeps running");
 
-        assert_eq!(fixture.tools().await, Vec::<String>::new());
+        assert_eq!(tools(&fixture.server).await, Vec::<String>::new());
         assert!(fixture.reloader.start.live.borrow().sources.is_empty());
         assert!(!fixture.server.ping().await);
     }
@@ -1300,7 +1321,7 @@ pub(crate) mod tests {
         for root in ["privacy:\n  key: short\n", "database:\n  port: abc\n"] {
             let refused = fixture.reload(&format!("{root}{}", sqlite(&["sales"]))).await;
             assert!(matches!(refused, Err(Refused::Check(_))), "{root}: {refused:?}");
-            assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+            assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
         }
     }
 
@@ -1863,7 +1884,7 @@ pub(crate) mod tests {
         }
 
         assert_eq!(names, ["running", "reloading", "running"]);
-        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+        assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]

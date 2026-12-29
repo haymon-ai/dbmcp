@@ -38,14 +38,7 @@ pub fn lifetime_physician_number_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::lifetime_physician_number_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        lifetime_physician_number_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_lifetime_physician_number_deu() {
@@ -65,8 +58,6 @@ mod tests {
             ("1234566010", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&lifetime_physician_number_deu(), cases);
     }
 }

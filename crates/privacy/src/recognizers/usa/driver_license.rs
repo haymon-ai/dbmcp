@@ -60,14 +60,7 @@ pub fn driver_license_usa() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::driver_license_usa;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        driver_license_usa()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_driver_license_usa() {
@@ -80,8 +73,6 @@ mod tests {
             ("order A1234567", &[("A1234567", 0.3)]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&driver_license_usa(), cases);
     }
 }

@@ -114,3 +114,37 @@ impl Validator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Validator;
+    use crate::ValidationOutcome;
+
+    #[test]
+    fn a_wrong_length_or_checksum_is_invalid() {
+        let cases = [
+            (Validator::HealthInsuranceDeu, "A12345678"),
+            (Validator::HealthInsuranceDeu, "A1234567890"),
+            (Validator::SocialSecurityDeu, "15070649C10"),
+            (Validator::LifetimePhysicianNumberDeu, "12345660"),
+            (Validator::LifetimePhysicianNumberDeu, "1234566010"),
+            (Validator::MedicalPracticeIdDeu, "02123456"),
+            (Validator::MedicalPracticeIdDeu, "0212345689"),
+            (Validator::TaxIdDeu, "02345678903"),
+            (Validator::TaxIdDeu, "1234567890"),
+            (Validator::TaxIdDeu, "123456789030"),
+            (Validator::NpiUsa, "1234567890"),
+            (Validator::NpiUsa, "12345"),
+            (Validator::NpiUsa, "12345678901"),
+            (Validator::MedicalLicenseUsaDea, "AB"),
+            (Validator::MedicalLicenseUsaDea, "AB12345"),
+        ];
+        for (validator, candidate) in cases {
+            assert_eq!(
+                validator.validate(candidate),
+                ValidationOutcome::Invalid,
+                "{validator:?} {candidate:?}"
+            );
+        }
+    }
+}

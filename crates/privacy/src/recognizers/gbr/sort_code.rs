@@ -23,14 +23,7 @@ pub fn sort_code_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::sort_code_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        sort_code_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_sort_code_gbr() {
@@ -44,8 +37,6 @@ mod tests {
             ("1234567", &[]),
             ("1234567890", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&sort_code_gbr(), cases);
     }
 }

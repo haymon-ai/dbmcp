@@ -43,14 +43,7 @@ pub fn commercial_register_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::commercial_register_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        commercial_register_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_commercial_register_deu() {
@@ -70,8 +63,6 @@ mod tests {
             ("HRB 1234567", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&commercial_register_deu(), cases);
     }
 }

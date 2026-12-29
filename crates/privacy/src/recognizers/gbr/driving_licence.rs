@@ -34,14 +34,7 @@ pub fn driving_licence_gbr() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::driving_licence_gbr;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        driving_licence_gbr()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_driving_licence_gbr() {
@@ -69,8 +62,6 @@ mod tests {
             ("MO9G9657054SM9IJ", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&driving_licence_gbr(), cases);
     }
 }

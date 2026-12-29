@@ -1072,6 +1072,15 @@ mod tests {
         format!("{}\n", known_hosts::entry(&name, key).expect("encode"))
     }
 
+    fn known_hosts(seed: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("known_hosts");
+        if let Some(seed) = seed {
+            std::fs::write(&path, seed).expect("seed");
+        }
+        (dir, path)
+    }
+
     /// Opens the tunnel's SSH session directly, surfacing its error.
     async fn open_session(config: &ssh::Config) -> Result<(), SshError> {
         let tunnel = Tunnel::start(config, "127.0.0.1", 5432).await.expect("tunnel starts");
@@ -1081,8 +1090,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_unknown_host_under_yes() {
         let (ssh, server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
+        let (_dir, path) = known_hosts(None);
 
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes))
             .await
@@ -1136,11 +1144,9 @@ mod tests {
     #[tokio::test]
     async fn changed_host_key_fails_unless_mode_no() {
         let (ssh, _server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
         let other = load_public_key(fixture("openssh_ed25519.pub")).expect("other key");
         let recorded = format!("# header\n{}", known_hosts_line(ssh, &other));
-        std::fs::write(&path, &recorded).expect("seed");
+        let (_dir, path) = known_hosts(Some(&recorded));
 
         for mode in [ssh::StrictHostKeyChecking::Yes, ssh::StrictHostKeyChecking::AcceptNew] {
             let err = open_session(&verifying_config(ssh, &path, mode))
@@ -1164,10 +1170,8 @@ mod tests {
     #[tokio::test]
     async fn changed_host_key_under_no_withholds_password() {
         let (ssh, server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
         let other = load_public_key(fixture("openssh_ed25519.pub")).expect("other key");
-        std::fs::write(&path, known_hosts_line(ssh, &other)).expect("seed");
+        let (_dir, path) = known_hosts(Some(&known_hosts_line(ssh, &other)));
 
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::No))
             .await
@@ -1242,13 +1246,10 @@ mod tests {
     #[tokio::test]
     async fn revoked_host_key_fails_in_every_mode() {
         let (ssh, _server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
-        std::fs::write(
-            &path,
-            format!("@revoked {}", known_hosts_line(ssh, host_key().public_key())),
-        )
-        .expect("seed");
+        let (_dir, path) = known_hosts(Some(&format!(
+            "@revoked {}",
+            known_hosts_line(ssh, host_key().public_key())
+        )));
 
         for mode in [
             ssh::StrictHostKeyChecking::Yes,
@@ -1265,11 +1266,9 @@ mod tests {
     #[tokio::test]
     async fn accept_new_rejects_key_of_unrecorded_type_for_known_host() {
         let (ssh, _server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
         let recorded = load_secret_key(fixture("openssh_ecdsa"), None).expect("ecdsa key");
         let seeded = known_hosts_line(ssh, recorded.public_key());
-        std::fs::write(&path, &seeded).expect("seed");
+        let (_dir, path) = known_hosts(Some(&seeded));
 
         let err = open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::AcceptNew))
             .await
@@ -1285,9 +1284,7 @@ mod tests {
             let recorded = load_secret_key(fixture(name), None).expect("host key");
             let (ssh, _server) =
                 start_ssh_server_with(vec![host_key(), recorded.clone()], Duration::from_millis(10)).await;
-            let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join("known_hosts");
-            std::fs::write(&path, known_hosts_line(ssh, recorded.public_key())).expect("seed");
+            let (_dir, path) = known_hosts(Some(&known_hosts_line(ssh, recorded.public_key())));
 
             open_session(&verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes))
                 .await
@@ -1330,8 +1327,7 @@ mod tests {
     #[tokio::test]
     async fn known_hosts_is_reread_on_every_connect() {
         let (ssh, _server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
+        let (_dir, path) = known_hosts(None);
         let config = verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes);
         let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
 
@@ -1448,8 +1444,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_connect_is_dialled_again_once_its_backoff_ends() {
         let (ssh, server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
+        let (_dir, path) = known_hosts(None);
         let config = verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes);
         let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
         let dials = || server.sessions.load(Ordering::SeqCst);
@@ -1495,8 +1490,7 @@ mod tests {
     #[tokio::test]
     async fn last_error_is_set_on_failure_and_cleared_on_connect() {
         let (ssh, _server) = start_ssh_server().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("known_hosts");
+        let (_dir, path) = known_hosts(None);
         let config = verifying_config(ssh, &path, ssh::StrictHostKeyChecking::Yes);
         let tunnel = Tunnel::start(&config, "127.0.0.1", 5432).await.expect("tunnel starts");
         assert_eq!(tunnel.last_error().get(), None, "unset before any connect");

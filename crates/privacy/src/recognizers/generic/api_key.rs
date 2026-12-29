@@ -61,22 +61,7 @@ pub fn api_key_aws_secret() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::{api_key_aws_secret, api_key_strong};
-
-    fn results_strong(text: &str) -> Vec<(&str, f32)> {
-        api_key_strong()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
-
-    fn results_secret(text: &str) -> Vec<(&str, f32)> {
-        api_key_aws_secret()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_api_key_strong() {
@@ -107,9 +92,7 @@ mod tests {
             ("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results_strong(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&api_key_strong(), cases);
     }
 
     #[test]
@@ -134,8 +117,6 @@ mod tests {
             ("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results_secret(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&api_key_aws_secret(), cases);
     }
 }

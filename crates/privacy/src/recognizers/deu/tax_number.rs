@@ -61,18 +61,7 @@ pub fn tax_number_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::tax_number_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        let mut hits: Vec<(usize, usize, f32)> = tax_number_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (r.start, r.end, r.score.as_f32()))
-            .collect();
-        // The slash formats overlap (3/3/5 vs general) on one span at different scores; keep the highest.
-        hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.total_cmp(&a.2)));
-        hits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
-        hits.into_iter().map(|(s, e, score)| (&text[s..e], score)).collect()
-    }
+    use crate::recognizers::testing::assert_resolved_cases;
 
     #[test]
     fn recognizes_tax_number_deu() {
@@ -98,8 +87,6 @@ mod tests {
             ("028150815012", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_resolved_cases(&tax_number_deu(), cases);
     }
 }

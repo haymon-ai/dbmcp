@@ -23,20 +23,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     }
     ValidationOutcome::from_bool(mod11_10_check_digit(&digits[..10]) == digits[10])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn leading_zero_rejected() {
-        assert_eq!(validate("02345678903"), ValidationOutcome::Invalid);
-    }
-
-    #[test]
-    fn wrong_length_rejected() {
-        assert_eq!(validate("1234567890"), ValidationOutcome::Invalid);
-        assert_eq!(validate("123456789030"), ValidationOutcome::Invalid);
-    }
-}

@@ -14,15 +14,3 @@ pub(super) fn validate(candidate: &str) -> ValidationOutcome {
     let computed = (2 * (digits[1] + digits[3] + digits[5]) + (digits[0] + digits[2] + digits[4])) % 10;
     ValidationOutcome::from_bool(computed == check)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use crate::ValidationOutcome;
-
-    #[test]
-    fn too_short_rejected() {
-        assert_eq!(validate("AB"), ValidationOutcome::Invalid);
-        assert_eq!(validate("AB12345"), ValidationOutcome::Invalid);
-    }
-}

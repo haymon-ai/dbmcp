@@ -46,14 +46,7 @@ pub fn vat_number_eur() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::vat_number_eur;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        vat_number_eur()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_vat_number_eur() {
@@ -72,8 +65,6 @@ mod tests {
             ("VAT ATU12345678", &[("ATU12345678", 1.0)]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&vat_number_eur(), cases);
     }
 }

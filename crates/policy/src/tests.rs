@@ -855,32 +855,18 @@ const ROLES: [(Role, &str); 5] = [
 #[test]
 fn ruled_reference_rejects_in_every_role() {
     let config = config(vec![ssn("shop.public.users.ssn")]);
-    for (role, written) in ROLES {
-        let lineage = referencing(col("users", "ssn"), role, Origin::Query);
-        assert_eq!(
-            pg(&lineage, &config),
-            Err(Rejection::Reference {
-                column: "public.users.ssn".into(),
-                role: written,
-                view: None,
-            })
-        );
-    }
-}
-
-#[test]
-fn ruled_reference_in_view_body_rejects_in_every_role() {
-    let config = config(vec![ssn("shop.public.users.ssn")]);
-    for (role, written) in ROLES {
-        let lineage = referencing(col("users", "ssn"), role, Origin::View(table("v")));
-        assert_eq!(
-            pg(&lineage, &config),
-            Err(Rejection::Reference {
-                column: "public.users.ssn".into(),
-                role: written,
-                view: Some("public.v".into()),
-            })
-        );
+    for (origin, view) in [(Origin::Query, None), (Origin::View(table("v")), Some("public.v"))] {
+        for (role, written) in ROLES {
+            let lineage = referencing(col("users", "ssn"), role, origin.clone());
+            assert_eq!(
+                pg(&lineage, &config),
+                Err(Rejection::Reference {
+                    column: "public.users.ssn".into(),
+                    role: written,
+                    view: view.map(Into::into),
+                })
+            );
+        }
     }
 }
 

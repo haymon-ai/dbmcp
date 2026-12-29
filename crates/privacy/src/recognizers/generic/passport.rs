@@ -21,14 +21,7 @@ pub fn passport() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::passport;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        passport()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_passport() {
@@ -48,8 +41,6 @@ mod tests {
             ("XYZAB1234567QRS", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&passport(), cases);
     }
 }

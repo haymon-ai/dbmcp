@@ -29,14 +29,7 @@ pub fn mbi_usa() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::mbi_usa;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        mbi_usa()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_mbi_usa() {
@@ -48,8 +41,6 @@ mod tests {
             ("MBI 1A23D45FG6", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&mbi_usa(), cases);
     }
 }

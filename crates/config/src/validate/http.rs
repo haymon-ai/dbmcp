@@ -80,15 +80,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn validate_rejects_empty_host() {
-        let errors = super::http(&config_with_host("")).expect_err("empty host must fail");
-        assert!(errors.iter().any(|e| matches!(&e.error, ConfigError::EmptyHttpHost)));
-    }
-
-    #[test]
-    fn validate_rejects_whitespace_only_host() {
-        let errors = super::http(&config_with_host("   ")).expect_err("whitespace host must fail");
-        assert!(errors.iter().any(|e| matches!(&e.error, ConfigError::EmptyHttpHost)));
+    fn validate_rejects_empty_or_whitespace_only_host() {
+        for host in ["", "   "] {
+            let errors = super::http(&config_with_host(host)).expect_err("blank host must fail");
+            assert!(
+                errors.iter().any(|e| matches!(&e.error, ConfigError::EmptyHttpHost)),
+                "{host:?}"
+            );
+        }
     }
 
     #[test]

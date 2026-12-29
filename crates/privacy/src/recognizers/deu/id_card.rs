@@ -52,14 +52,7 @@ pub fn id_card_deu() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::id_card_deu;
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        id_card_deu()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
+    use crate::recognizers::testing::assert_cases;
 
     #[test]
     fn recognizes_id_card_deu() {
@@ -82,8 +75,6 @@ mod tests {
             ("L01X00T47A", &[]),
             ("", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&id_card_deu(), cases);
     }
 }

@@ -21,16 +21,9 @@ pub fn jwt_token() -> Recognizer {
 #[cfg(test)]
 mod tests {
     use super::jwt_token;
+    use crate::recognizers::testing::assert_cases;
 
     const JWT: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature";
-
-    fn results(text: &str) -> Vec<(&str, f32)> {
-        jwt_token()
-            .analyze(text)
-            .into_iter()
-            .map(|r| (&text[r.start..r.end], r.score.as_f32()))
-            .collect()
-    }
 
     #[test]
     fn recognizes_jwt_token() {
@@ -41,8 +34,6 @@ mod tests {
             ("eyJhbGciOiJIUzI1NiJ9.payload", &[]),
             ("eyJ0eXAiOiJKV1QifQ.payload.sig", &[]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(results(input), expected.to_vec(), "input {input:?}");
-        }
+        assert_cases(&jwt_token(), cases);
     }
 }
