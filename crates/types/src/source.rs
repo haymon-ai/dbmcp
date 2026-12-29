@@ -79,6 +79,18 @@ impl SourceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The id and `_`, which start this source's tool names beside other sources.
+    #[must_use]
+    pub fn tool_prefix(&self) -> String {
+        format!("{self}_")
+    }
+
+    /// Splits a prefixed tool name into an unchecked source id and the bare tool name.
+    #[must_use]
+    pub fn split_tool(name: &str) -> Option<(&str, &str)> {
+        name.split_once('_')
+    }
 }
 
 impl Default for SourceId {
@@ -149,5 +161,13 @@ mod tests {
     #[test]
     fn default_is_the_default_source_id() {
         assert_eq!(SourceId::default(), Source::DEFAULT_ID);
+    }
+
+    #[test]
+    fn split_tool_undoes_tool_prefix() {
+        let id = SourceId::parse("crm-2").expect("valid id");
+        let name = format!("{}read", id.tool_prefix());
+        assert_eq!(SourceId::split_tool(&name), Some(("crm-2", "read")));
+        assert_eq!(SourceId::split_tool("read"), None);
     }
 }

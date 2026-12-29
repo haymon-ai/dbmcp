@@ -745,15 +745,21 @@ impl StdioSession {
     }
 }
 
-/// Asserts the last `log` preview in `stderr` carries `dbmcp.tool.calls`.
+/// Asserts the last `log` preview in `stderr` is the exit one and some preview carries `dbmcp.tool.calls`.
+///
+/// The tool call's early flush may already have taken it, so the exit preview need not hold it.
 #[cfg(unix)]
 fn assert_exit_preview_with_tool_calls(stderr: &str) {
     let (_, last) = stderr
         .rsplit_once("telemetry: POST ")
         .unwrap_or_else(|| panic!("no exit preview:\n{stderr}"));
     assert!(
-        last.contains("\"dbmcp.tool.calls\""),
-        "the exit preview lacks dbmcp.tool.calls:\n{stderr}"
+        last.contains("\"dbmcp.process.exits\""),
+        "the last preview is not the exit one:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("\"dbmcp.tool.calls\""),
+        "no preview carries dbmcp.tool.calls:\n{stderr}"
     );
 }
 
