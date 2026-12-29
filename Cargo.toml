@@ -221,6 +221,10 @@ name = "sources"
 path = "tests/sources.rs"
 
 [[test]]
+name = "process"
+path = "tests/process.rs"
+
+[[test]]
 name = "functional_mysql"
 path = "tests/functional/mysql.rs"
 

@@ -20,6 +20,7 @@ filter = '''
   | (binary_id(ureq-eyeballs) & test(/^tests::race_outcome_/))
   | (binary_id(dbmcp-telemetry) & test(/^export::tests::(close_|exit_export_)/))
   | (binary_id(dbmcp::sources) & test(/_readiness$/))
+  | (binary_id(dbmcp::process) & test(/^(log_mode_counts_reloads_by_outcome|stalled_http_client_does_not_hold_shutdown|signal_during_an_endless_query_still_shuts_down_in_time)$/))
   | (binary_id(dbmcp-app) & test(/^lifecycle::tests::an_app_whose_catalog_is_empty_/))
 '''
 priority = 100
