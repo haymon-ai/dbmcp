@@ -1190,6 +1190,10 @@ mod tests {
     #[tokio::test]
     async fn an_app_whose_catalog_is_empty_serves_and_is_ready_once_it_can_be_read() {
         assert_eq!(readiness(crate::Readiness::Catalog).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn an_app_whose_catalog_is_empty_is_not_ready_when_it_needs_a_source() {
         assert_eq!(readiness(crate::Readiness::AnySource).await, [false, false]);
     }
 

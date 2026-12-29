@@ -590,41 +590,58 @@ mod tests {
         v
     }
 
-    #[test]
-    fn coverage_invariant_holds_for_every_layout() {
-        let text = "ab cd ef gh ij";
-        // Types × (detector, score): same/different type and detector, lower/equal/higher score.
+    const LAYOUT_TEXT: &str = "ab cd ef gh ij";
+
+    /// Types × (detector, score): same/different type and detector, lower/equal/higher score.
+    fn layout_kinds() -> Vec<(Entity, Detector, f32)> {
         let mut kinds = Vec::new();
         for et in [Entity::EmailAddress, Entity::CreditCard, Entity::Person] {
             for (d, sc) in [(Detector::Pattern, 0.5), (Detector::Ner, 0.5), (Detector::Ner, 0.9)] {
                 kinds.push((et, d, sc));
             }
         }
-        let make = |(s, e): (usize, usize), (et, d, sc): (Entity, Detector, f32)| rr(et, s, e, sc, d);
+        kinds
+    }
 
-        // Pairs: every extent over the first nine bytes covers all two-span layouts.
+    fn layout_span((s, e): (usize, usize), (et, d, sc): (Entity, Detector, f32)) -> RecognizerResult {
+        rr(et, s, e, sc, d)
+    }
+
+    #[test]
+    fn coverage_invariant_holds_for_every_layout_of_pairs() {
+        let kinds = layout_kinds();
+        // Every extent over the first nine bytes covers all two-span layouts.
         let all: Vec<usize> = (0..=9).collect();
         let pair_extents = extents(&all);
         for &a in &pair_extents {
             for &b in &pair_extents {
                 for &ka in &kinds {
                     for &kb in &kinds {
-                        assert_invariants(text, &[make(a, ka), make(b, kb)]);
+                        assert_invariants(LAYOUT_TEXT, &[layout_span(a, ka), layout_span(b, kb)]);
                     }
                 }
             }
         }
+    }
 
-        // Triples: coarser bounds and two types keep the loop small but hit every layout.
+    #[test]
+    fn coverage_invariant_holds_for_every_layout_of_triples() {
+        // Coarser bounds and two types keep the loop small but hit every layout.
         let triple_extents = extents(&[0, 2, 3, 5, 8]);
-        let triple_kinds: Vec<_> = kinds.iter().copied().filter(|k| k.0 != Entity::CreditCard).collect();
+        let triple_kinds: Vec<_> = layout_kinds()
+            .into_iter()
+            .filter(|k| k.0 != Entity::CreditCard)
+            .collect();
         for &a in &triple_extents {
             for &b in &triple_extents {
                 for &c in &triple_extents {
                     for &ka in &triple_kinds {
                         for &kb in &triple_kinds {
                             for &kc in &triple_kinds {
-                                assert_invariants(text, &[make(a, ka), make(b, kb), make(c, kc)]);
+                                assert_invariants(
+                                    LAYOUT_TEXT,
+                                    &[layout_span(a, ka), layout_span(b, kb), layout_span(c, kc)],
+                                );
                             }
                         }
                     }

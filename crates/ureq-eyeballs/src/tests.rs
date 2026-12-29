@@ -184,55 +184,109 @@ fn within(elapsed: Duration, low: u64, high: u64) {
     );
 }
 
-/// Case, addresses, deadline ms, outcome, least elapsed ms, attempts.
+const SLACK_MS: u64 = 2000;
+
+/// Races `addrs` and checks the outcome, the least elapsed ms, and the attempt count.
 ///
 /// The ceiling is the floor plus [`SLACK_MS`], since a loaded runner
 /// oversleeps; fixtures make a regressed race overshoot the slack.
-type Case<'a> = (
-    &'a str,
-    &'a [SocketAddr],
-    Option<u64>,
-    Result<SocketAddr, io::ErrorKind>,
-    u64,
-    usize,
-);
-
-const SLACK_MS: u64 = 2000;
+fn race_outcome(
+    addrs: &[SocketAddr],
+    deadline: Option<u64>,
+    expected: Result<SocketAddr, io::ErrorKind>,
+    low: u64,
+    count: usize,
+) {
+    let (result, elapsed, attempts) = simulate(addrs, deadline.map(ms));
+    match (result, expected) {
+        (Ok(won), Ok(want)) => assert_eq!(won, want),
+        (Err(error), Err(want)) => assert_eq!(error.kind(), want),
+        (result, _) => panic!("{result:?}"),
+    }
+    assert!(
+        elapsed >= ms(low) && elapsed <= ms(low + SLACK_MS),
+        "elapsed {elapsed:?}"
+    );
+    assert_eq!(attempts.len(), count);
+}
 
 #[test]
-fn race_outcomes() {
-    use io::ErrorKind::{ConnectionRefused, TimedOut};
-    let staggered = interleave(&[v6(3, 0), v6(3, 0), v4(1, 10)]);
-    let refusals_then_ok: Vec<_> = [refused(5); 11].into_iter().chain([ok(10)]).collect();
-    #[rustfmt::skip]
-    let cases: [Case<'_>; 13] = [
-        ("single fast address", &[ok(10)], Some(3000), Ok(ok(10)), 10, 1),
-        ("answer before the delay", &[ok(100), ok(10)], Some(3000), Ok(ok(100)), 100, 1),
-        ("slow first, staggered second", &[ok(9000), ok(10)], Some(3000), Ok(ok(10)), 255, 2),
-        ("first to finish wins", &[ok(700), ok(600)], Some(3000), Ok(ok(700)), 695, 2),
-        ("failure starts the next", &refusals_then_ok, Some(3000), Ok(ok(10)), 65, 12),
-        ("older failure starts the next", &[refused(400), hang(), ok(10)], Some(3000), Ok(ok(10)), 405, 3),
-        ("two dead, then good", &[hang(), hang(), ok(10)], Some(3000), Ok(ok(10)), 505, 3),
-        ("dead v6 interleaved before v4", &staggered, Some(3000), Ok(v4(1, 10)), 255, 2),
-        ("all refused", &[refused(5); 12], Some(3000), Err(ConnectionRefused), 60, 12),
-        ("all refused, no deadline", &[refused(5), refused(5)], None, Err(ConnectionRefused), 10, 2),
-        ("all dead", &[hang(), hang()], Some(600), Err(TimedOut), 595, 2),
-        ("success after the deadline", &[ok(9000)], Some(500), Err(TimedOut), 495, 1),
-        ("no address", &[], Some(1000), Err(ConnectionRefused), 0, 0),
-    ];
-    for (case, addrs, deadline, expected, low, count) in cases {
-        let (result, elapsed, attempts) = simulate(addrs, deadline.map(ms));
-        match (result, expected) {
-            (Ok(won), Ok(want)) => assert_eq!(won, want, "{case}"),
-            (Err(error), Err(want)) => assert_eq!(error.kind(), want, "{case}"),
-            (result, _) => panic!("{case}: {result:?}"),
-        }
-        assert!(
-            elapsed >= ms(low) && elapsed <= ms(low + SLACK_MS),
-            "{case}: elapsed {elapsed:?}"
-        );
-        assert_eq!(attempts.len(), count, "{case}");
-    }
+fn race_outcome_single_fast_address() {
+    race_outcome(&[ok(10)], Some(3000), Ok(ok(10)), 10, 1);
+}
+
+#[test]
+fn race_outcome_answer_before_the_delay() {
+    race_outcome(&[ok(100), ok(10)], Some(3000), Ok(ok(100)), 100, 1);
+}
+
+#[test]
+fn race_outcome_slow_first_staggered_second() {
+    race_outcome(&[ok(9000), ok(10)], Some(3000), Ok(ok(10)), 255, 2);
+}
+
+#[test]
+fn race_outcome_first_to_finish_wins() {
+    race_outcome(&[ok(700), ok(600)], Some(3000), Ok(ok(700)), 695, 2);
+}
+
+#[test]
+fn race_outcome_failure_starts_the_next() {
+    let addrs: Vec<_> = [refused(5); 11].into_iter().chain([ok(10)]).collect();
+    race_outcome(&addrs, Some(3000), Ok(ok(10)), 65, 12);
+}
+
+#[test]
+fn race_outcome_older_failure_starts_the_next() {
+    race_outcome(&[refused(400), hang(), ok(10)], Some(3000), Ok(ok(10)), 405, 3);
+}
+
+#[test]
+fn race_outcome_two_dead_then_good() {
+    race_outcome(&[hang(), hang(), ok(10)], Some(3000), Ok(ok(10)), 505, 3);
+}
+
+#[test]
+fn race_outcome_dead_v6_interleaved_before_v4() {
+    let addrs = interleave(&[v6(3, 0), v6(3, 0), v4(1, 10)]);
+    race_outcome(&addrs, Some(3000), Ok(v4(1, 10)), 255, 2);
+}
+
+#[test]
+fn race_outcome_all_refused() {
+    race_outcome(
+        &[refused(5); 12],
+        Some(3000),
+        Err(io::ErrorKind::ConnectionRefused),
+        60,
+        12,
+    );
+}
+
+#[test]
+fn race_outcome_all_refused_no_deadline() {
+    race_outcome(
+        &[refused(5), refused(5)],
+        None,
+        Err(io::ErrorKind::ConnectionRefused),
+        10,
+        2,
+    );
+}
+
+#[test]
+fn race_outcome_all_dead() {
+    race_outcome(&[hang(), hang()], Some(600), Err(io::ErrorKind::TimedOut), 595, 2);
+}
+
+#[test]
+fn race_outcome_success_after_the_deadline() {
+    race_outcome(&[ok(9000)], Some(500), Err(io::ErrorKind::TimedOut), 495, 1);
+}
+
+#[test]
+fn race_outcome_no_address() {
+    race_outcome(&[], Some(1000), Err(io::ErrorKind::ConnectionRefused), 0, 0);
 }
 
 /// Asserts attempts start at least one delay apart, never past `deadline`.
