@@ -44,6 +44,12 @@ impl Window {
         }
     }
 
+    /// The caps this window estimates with, for [`fit`](crate::fit) to apply.
+    #[must_use]
+    pub const fn caps(&self) -> Caps {
+        self.caps
+    }
+
     /// Skips, keeps, or counts the next item.
     ///
     /// The estimate counts `item` as [`fit`](crate::fit) will cut it; the kept

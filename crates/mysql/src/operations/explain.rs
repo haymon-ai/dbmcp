@@ -2,10 +2,9 @@
 
 use dbmcp_mcp::validate::resolve_timeout;
 use dbmcp_policy::{Access, RuleBlocked};
-use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::truncate::finish;
 use dbmcp_source::types::{ExplainRequest, ExplainResponse};
 use dbmcp_sql::validation::validate_explain;
-use dbmcp_truncate::Window;
 use dbmcp_types::{database, privacy};
 
 use crate::MysqlSource;
@@ -72,14 +71,11 @@ impl MysqlSource {
         let explain_sql = queries::explain::statement(&query, analyze, self.config.backend);
 
         // ANALYZE executes the statement, and planning alone can run user functions.
-        let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(0, None, caps);
+        let mut window = self.window(0, None);
         let rows = self
             .execute(&explain_sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
-        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
-
-        Ok(ExplainResponse { rows, truncation })
+        Ok(finish(rows, &window, None).into())
     }
 }
