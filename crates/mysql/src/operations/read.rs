@@ -2,11 +2,10 @@
 
 use dbmcp_mcp::validate::resolve_timeout;
 use dbmcp_policy::Access;
-use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::truncate::finish;
 use dbmcp_source::types::{ReadRequest, ReadResponse};
 use dbmcp_sql::pagination::{Fetch, paginate};
 use dbmcp_sql::validation::validate_read;
-use dbmcp_truncate::Window;
 
 use crate::MysqlSource;
 use crate::ToolError;
@@ -50,21 +49,11 @@ impl MysqlSource {
 
         let start = cursor.map_or_default(|c| c.offset);
         let Fetch { sql, skip, take, page } = paginate(&query, self.dialect, kind, self.config.page_size, start);
-        let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(skip, take, caps);
+        let mut window = self.window(skip, take);
         let rows = self
             .execute(&sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
-        let Finished {
-            rows,
-            next_cursor,
-            truncation,
-        } = finish(rows, &window, caps, page);
-        Ok(ReadResponse {
-            rows,
-            next_cursor,
-            truncation,
-        })
+        Ok(finish(rows, &window, page).into())
     }
 }

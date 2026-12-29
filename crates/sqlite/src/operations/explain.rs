@@ -1,11 +1,10 @@
 //! Logic of the `explain` tool.
 
 use dbmcp_policy::Access;
-use dbmcp_source::truncate::{Finished, caps, finish};
+use dbmcp_source::truncate::finish;
 use dbmcp_source::types::ExplainResponse;
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_explain;
-use dbmcp_truncate::Window;
 
 use crate::SqliteSource;
 use crate::ToolError;
@@ -36,14 +35,11 @@ impl SqliteSource {
 
         let explain_sql = queries::explain::statement(&query);
 
-        let caps = caps(self.config.max_cell_chars, self.config.max_response_chars);
-        let mut window = Window::new(0, None, caps);
+        let mut window = self.window(0, None);
         let rows = self
             .execute(&explain_sql, Access::Read, self.config.query_timeout, &mut window)
             .await?
             .rows;
-        let Finished { rows, truncation, .. } = finish(rows, &window, caps, None);
-
-        Ok(ExplainResponse { rows, truncation })
+        Ok(finish(rows, &window, None).into())
     }
 }
