@@ -5,10 +5,10 @@ db = { max-threads = 1 }
 [profile.default]
 # The database suites need ./tests/run.sh or a CI service; select them with
 # --ignore-default-filter -E 'binary_id(...)'.
-default-filter = 'not (binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*))'
+default-filter = 'not binary_id(dbmcp::functional_*)'
 
 [[profile.default.overrides]]
-filter = 'binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*) | (kind(lib) & test(/::tests::db::/))'
+filter = 'binary_id(dbmcp::functional_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
 
 # The slowest tests start first, so none of them starts last and sets the wall time.

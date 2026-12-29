@@ -32,9 +32,6 @@ runs:
           echo "DBMCP_DB_HOST=127.0.0.1"
           echo "DBMCP_DB_PORT=$port"
         } >> "$GITHUB_ENV"
-    - name: Approval tests
-      shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::approval_$DB_FAMILY)"
     - name: Functional tests
       shell: bash
       run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional_$DB_FAMILY)"

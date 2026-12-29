@@ -366,10 +366,6 @@ jobs:
       - uses: ./.github/actions/nextest-archive
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
-      - name: Approval tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::approval_sqlite)'
-        env:
-          DB_PATH: /tmp/app.db
       - name: Functional tests
         run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_sqlite)'
         env:

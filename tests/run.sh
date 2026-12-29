@@ -31,7 +31,6 @@ COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
 COMPOSE_PROJECT_NAME="${TESTS_PROJECT:-dbmcp-tests-$(printf '%s' "$SCRIPT_DIR" | sha256sum | cut -c1-8)}"
 export COMPOSE_PROJECT_NAME
 TIMEOUT="${TIMEOUT:-30}"
-TEST_TYPE="${TEST_TYPE:-all}"
 JOBS="${TESTS_JOBS:-3}"
 
 # Matrix: service_name:db_type:container_port:newest
@@ -43,9 +42,9 @@ JOBS="${TESTS_JOBS:-3}"
 #
 # The versions are edited by hand together with compose.yml and ci.yml.
 #
-# Test binary names are derived by convention:
+# Test binary names are derived by convention (the approval tests need no
+# database and run in the plain `cargo nextest run`):
 #   functional → functional_$type (e.g. "functional_mysql", "functional_sqlite")
-#   approval   → approval_$type   (e.g. "approval_mysql", "approval_sqlite")
 #   ssh        → functional_ssh for mysql/postgres, run through the sshd service
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
@@ -107,7 +106,6 @@ Run functional tests against database containers.
 Options:
   --all-versions       Run every Supported version, not just the newest
   --filter <pattern>   Run only services matching pattern (substring match)
-  --type <type>        Test type: functional, approval, or all (default: all)
   --jobs <n>           Matrix entries run at once (default: 3)
   --help               Show this help message
 
@@ -119,8 +117,6 @@ Examples:
   ./tests/run.sh --all-versions --filter mariadb_10_11   # One specific service
   ./tests/run.sh --filter sqlite                         # SQLite only
   ./tests/run.sh --filter telemetry                      # HTTPS telemetry collector only
-  ./tests/run.sh --type functional                       # Functional tests only
-  ./tests/run.sh --type approval                         # Approval/snapshot tests only
   ./tests/run.sh --jobs 1                                # One entry at a time
 
 Environment:
@@ -245,12 +241,7 @@ run_telemetry() {
     start_time=$(date +%s)
 
     echo ""
-    echo "=== Testing ${service} (${TEST_TYPE}) ==="
-    if [ "$TEST_TYPE" = "approval" ]; then
-        echo "  No approval tests; skipped."
-        RESULTS+=("${service}|SKIP|0|0")
-        return
-    fi
+    echo "=== Testing ${service} ==="
     if ! command -v openssl &>/dev/null || ! command -v curl &>/dev/null; then
         echo "  openssl and curl are required"
         skip_telemetry "$service" "$start_time"; return
@@ -309,15 +300,9 @@ run_telemetry() {
 # Returns space-separated list of test binaries for a given db_type
 test_bins_for() {
     local db_type="$1"
-    local bins=""
-    if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "functional" ]; then
-        bins="functional_${db_type}"
-        if [ "$db_type" != "sqlite" ]; then
-            bins="$bins functional_ssh policy_${db_type}"
-        fi
-    fi
-    if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "approval" ]; then
-        bins="${bins:+$bins }approval_${db_type}"
+    local bins="functional_${db_type}"
+    if [ "$db_type" != "sqlite" ]; then
+        bins="$bins functional_ssh policy_${db_type}"
     fi
     echo "$bins"
 }
@@ -336,7 +321,7 @@ run_entry() {
     test_bins=$(test_bins_for "$db_type")
 
     echo ""
-    echo "=== Testing ${service} (${TEST_TYPE}) ==="
+    echo "=== Testing ${service} ==="
     local start_time
     start_time=$(date +%s)
 
@@ -392,10 +377,9 @@ run_entry() {
 
         echo "  Running cargo nextest..."
         for bin in $test_bins; do
-            # Parallel entries take turns on suites with shared state: one sshd,
-            # which the SSH suite restarts, and each approval binary's snapshots.
+            # Parallel entries take turns on the one sshd, which the SSH suite restarts.
             local serial=()
-            if [ -n "$ENTRY_DIR" ] && [[ "$bin" == functional_ssh || "$bin" == approval_* ]]; then
+            if [ -n "$ENTRY_DIR" ] && [ "$bin" = functional_ssh ]; then
                 serial=(flock "$ENTRY_DIR/$bin.lock")
             fi
             if [ "$bin" = "functional_ssh" ]; then
@@ -586,17 +570,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --all-versions) ALL_VERSIONS=true; shift ;;
         --filter) FILTER="$2"; shift 2 ;;
-        --type) TEST_TYPE="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
     esac
 done
-
-case "$TEST_TYPE" in
-    functional|approval|all) ;;
-    *) echo "ERROR: --type must be one of: functional, approval, all"; exit 1 ;;
-esac
 
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: --jobs must be a positive integer"; exit 1
@@ -613,7 +591,7 @@ check_nextest
 
 VERSIONS="newest"
 [ "$ALL_VERSIONS" = true ] && VERSIONS="all"
-echo "Database Functional Test Suite (type: ${TEST_TYPE}, versions: ${VERSIONS}, jobs: ${JOBS})"
+echo "Database Functional Test Suite (versions: ${VERSIONS}, jobs: ${JOBS})"
 echo "=============================================="
 echo "Building project..."
 cargo nextest run --workspace --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
