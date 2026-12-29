@@ -13,22 +13,20 @@ use std::time::Duration;
 use dbmcp_config::{Broken, Loaded, Sections};
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
-use dbmcp_types::{Config, LogLevel, Source, database, http, ssh, telemetry};
+use dbmcp_types::{Config, LogLevel, http, telemetry};
 use futures_util::FutureExt as _;
-use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::{info, warn};
 
-use crate::catalog::Listed;
 use crate::check::{CheckError, Drafts};
 use crate::extension::{Plugged, Reconfigure};
 use crate::fleet::Fleet;
 use crate::follower::Feed;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
-use crate::sources::Sources;
+use crate::sources::{Remounted, digest};
 use crate::storage::Stored;
 
 /// How often the lifecycle loop reads the config and env files.
@@ -101,13 +99,10 @@ pub(crate) enum Input<T> {
     Due(T),
 }
 
-/// Source ids per outcome, in config order.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reloaded {
-    added: Vec<String>,
-    changed: Vec<String>,
-    kept: Vec<String>,
-    removed: Vec<String>,
+    /// Empty for a catalog.
+    sources: Remounted,
     /// Extension sections taken live, in plug-in order.
     reconfigured: Vec<String>,
     /// Extension sections that differ from the ones the extensions run on.
@@ -187,7 +182,7 @@ impl Reloader {
     }
 
     #[cfg(test)]
-    pub(crate) fn sources(&self) -> &Sources {
+    pub(crate) fn sources(&self) -> &crate::sources::Sources {
         self.fleet.sources()
     }
 
@@ -306,9 +301,9 @@ impl Reloader {
             (Ok(reloaded), _) => {
                 info!(
                     outcome = "applied",
-                    added = ?reloaded.added,
-                    changed = ?reloaded.changed,
-                    removed = ?reloaded.removed,
+                    added = ?reloaded.sources.added,
+                    changed = ?reloaded.sources.changed,
+                    removed = ?reloaded.sources.removed,
                     broken = (!broken.is_empty()).then(|| tracing::field::debug(&broken)),
                     reconfigured = (!reloaded.reconfigured.is_empty())
                         .then(|| tracing::field::debug(&reloaded.reconfigured)),
@@ -372,7 +367,10 @@ impl Reloader {
         // Await nothing after the swap, so a stop cannot leave it half applied.
         let (watched, files) = (self.start.watched.clone(), loaded.files.clone());
         let watched = blocking(move || watched.follow(&files)).await;
-        let mut reloaded = self.fleet.apply(&config.sources, loaded.broken, loaded.entries);
+        let mut reloaded = Reloaded {
+            sources: self.fleet.apply(&config.sources, loaded.broken, loaded.entries),
+            ..Reloaded::default()
+        };
         self.reconfigure(prepared, &sections, &mut reloaded);
 
         self.start.watched = watched;
@@ -482,26 +480,6 @@ async fn prepare(
     Ok(prepared)
 }
 
-/// Serves `listed` in place of what `sources` holds; tells what changed.
-pub(crate) fn replace(sources: &mut Sources, listed: Vec<Listed>) -> Reloaded {
-    let running = sources.fingerprints();
-    let fresh = sources.update(listed, None);
-    sources.follow_up(fresh);
-    let now = sources.fingerprints();
-    let mut reloaded = Reloaded::default();
-    for (id, fingerprint) in &now {
-        let ids = match running.iter().find(|(old, _)| old == id) {
-            None => &mut reloaded.added,
-            Some((_, old)) if old == fingerprint => &mut reloaded.kept,
-            Some(_) => &mut reloaded.changed,
-        };
-        ids.push(id.clone());
-    }
-    let removed = running.into_iter().map(|(id, _)| id);
-    reloaded.removed = removed.filter(|id| now.iter().all(|(new, _)| new != id)).collect();
-    reloaded
-}
-
 /// A transient refusal's next attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Retry {
@@ -586,74 +564,6 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
     std::fs::read(path).ok().map(|bytes| Sha256::digest(bytes).into())
 }
 
-/// SHA-256 over what `configured`'s connect depends on: its SSH tunnel and every
-/// database setting but pool, timeout, mode and result limits.
-pub(crate) fn connection(configured: &Source) -> [u8; 32] {
-    let database::Config {
-        backend,
-        host,
-        port,
-        tunnel: _,
-        user,
-        password,
-        name,
-        charset,
-        ssl,
-        ssl_ca,
-        ssl_cert,
-        ssl_key,
-        ssl_verify_cert,
-        ssl_verify_identity,
-        readonly: _,
-        max_pool_size: _,
-        connection_timeout: _,
-        query_timeout: _,
-        max_query_timeout: _,
-        page_size: _,
-        max_cell_chars: _,
-        max_response_chars: _,
-    } = &configured.database;
-    let ssh = &configured.ssh;
-    let secrets = std::iter::once(password.as_ref()).chain(ssh.iter().flat_map(ssh::Config::secrets));
-    digest(
-        &(
-            ssh,
-            backend,
-            host,
-            port,
-            user,
-            name,
-            charset,
-            (ssl, ssl_verify_cert, ssl_verify_identity),
-            ssl_ca,
-            ssl_cert,
-            ssl_key,
-        ),
-        secrets,
-    )
-}
-
-/// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
-pub(crate) fn tunnel(configured: &Source) -> Option<[u8; 32]> {
-    let ssh = configured.ssh.as_ref()?;
-    let database = &configured.database;
-    Some(digest(&(ssh, &database.host, database.port), ssh.secrets()))
-}
-
-/// SHA-256 over `value`'s `Debug`, which hides secrets, plus the `secrets`.
-pub(crate) fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a SecretString>>) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(format!("{value:?}"));
-    for secret in secrets {
-        // Length-prefixed, so no two secret lists hash the same bytes.
-        let bytes = secret.map_or(&[][..], |secret| secret.expose_secret().as_bytes());
-        hasher.update([u8::from(secret.is_some())]);
-        hasher.update(bytes.len().to_le_bytes());
-        hasher.update(bytes);
-    }
-    hasher.finalize().into()
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io;
@@ -663,7 +573,7 @@ pub(crate) mod tests {
     use dbmcp_config::{Configuration, Document, LoadOptions, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
-    use dbmcp_types::{Config, Source, database, privacy, ssh};
+    use dbmcp_types::Config;
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -674,15 +584,14 @@ pub(crate) mod tests {
     use tokio_util::sync::CancellationToken;
     use tracing::instrument::WithSubscriber as _;
 
-    use super::{
-        INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, Start, State, Watched, connection, digest,
-    };
+    use super::{INTERVAL, Input, RETRY_MAX, Refused, Reloaded, Reloader, Retry, Start, State, Watched};
     use crate::check::{CheckError, Drafts};
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::fleet::Fleet;
     use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
-    use crate::sources::tests::{call, configured, http_config, sqlite_memory};
+    use crate::sources::Remounted;
+    use crate::sources::tests::{call, http_config, keys, tools};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -695,10 +604,6 @@ pub(crate) mod tests {
         server: Server,
         reloader: Reloader,
         metrics: Metrics,
-    }
-
-    fn fingerprint(source: &Source) -> [u8; 32] {
-        digest(source, source.secrets())
     }
 
     impl Fixture {
@@ -848,20 +753,6 @@ pub(crate) mod tests {
         super::blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await;
     }
 
-    async fn tools(server: &Server) -> Vec<String> {
-        let server = server.clone();
-        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
-        let reply = call(&router, "tools/list", "{}").await;
-        let mut names: Vec<String> = reply["tools"]
-            .as_array()
-            .expect("tools")
-            .iter()
-            .map(|tool| tool["name"].as_str().expect("tool name").to_owned())
-            .collect();
-        names.sort_unstable();
-        names
-    }
-
     fn sqlite(ids: &[&str]) -> String {
         let entries = ids
             .iter()
@@ -871,108 +762,8 @@ pub(crate) mod tests {
         format!("sources:\n{entries}")
     }
 
-    fn ids(list: &[&str]) -> Vec<String> {
-        list.iter().map(|&id| id.to_owned()).collect()
-    }
-
-    /// A source carrying every secret, each set to `value`.
-    fn secrets(value: &str) -> [Source; 4] {
-        let secret = || Some(value.to_owned().into());
-        let bastion = || ssh::Config {
-            host: "bastion".into(),
-            port: ssh::Config::DEFAULT_PORT,
-            user: "ops".into(),
-            password: None,
-            key: None,
-            key_passphrase: None,
-            known_hosts: None,
-            strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
-            keepalive_interval: std::time::Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-            local_port: None,
-        };
-        let mut database = sqlite_memory();
-        database.password = secret();
-        let password = configured(database, None, None);
-        let ssh_password = configured(
-            sqlite_memory(),
-            None,
-            Some(ssh::Config {
-                password: secret(),
-                ..bastion()
-            }),
-        );
-        let passphrase = configured(
-            sqlite_memory(),
-            None,
-            Some(ssh::Config {
-                key_passphrase: secret(),
-                ..bastion()
-            }),
-        );
-        let key = configured(
-            sqlite_memory(),
-            Some(privacy::Config {
-                key: secret(),
-                ..privacy::Config::default()
-            }),
-            None,
-        );
-        [password, ssh_password, passphrase, key]
-    }
-
-    #[test]
-    fn a_changed_secret_changes_the_fingerprint() {
-        for (old, new) in secrets("old-secret").iter().zip(&secrets("new-secret")) {
-            assert_eq!(format!("{old:?}"), format!("{new:?}"), "secrets never show in Debug");
-            assert_ne!(fingerprint(old), fingerprint(new), "{old:?}");
-        }
-    }
-
-    #[test]
-    fn credentials_count_as_how_a_source_connects_and_pool_settings_do_not() {
-        let running = configured(sqlite_memory(), None, None);
-        let edited = |edit: fn(&mut database::Config)| {
-            let mut database = sqlite_memory();
-            edit(&mut database);
-            connection(&configured(database, None, None))
-        };
-
-        assert_ne!(connection(&running), edited(|db| db.user = "other".into()));
-        assert_ne!(
-            connection(&running),
-            edited(|db| db.password = Some("new".to_owned().into()))
-        );
-        assert_ne!(connection(&running), edited(|db| db.ssl = true));
-        assert_ne!(connection(&running), edited(|db| db.ssl_verify_identity = false));
-        assert_eq!(connection(&running), edited(|db| db.max_pool_size = 2));
-        assert_eq!(connection(&running), edited(|db| db.connection_timeout = Some(1)));
-    }
-
-    #[test]
-    fn a_config_loaded_twice_has_the_same_fingerprints() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let rules = (0..16)
-            .map(|n| format!("    r{n}:\n      columns: [main.main.t.c{n}]\n      entity: EMAIL_ADDRESS\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        std::fs::write(
-            dir.path().join("dbmcp.yaml"),
-            format!("database:\n  backend: sqlite\n  name: ':memory:'\nprivacy:\n  rules:\n{rules}"),
-        )
-        .expect("write config");
-        let config = || {
-            let mut options = LoadOptions::default();
-            options.config_files = vec!["dbmcp.yaml".into()];
-            options.working_dir = dir.path().to_path_buf();
-            load(&options).expect("config loads").config
-        };
-        let (first, second) = (config(), config());
-
-        assert_eq!(fingerprint(&first.sources[0]), fingerprint(&second.sources[0]));
-    }
-
     #[tokio::test]
-    async fn an_added_source_is_mounted_beside_the_kept_ones() {
+    async fn a_reload_reports_how_the_sources_were_remounted() {
         let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
 
         let reloaded = fixture
@@ -983,63 +774,15 @@ pub(crate) mod tests {
         assert_eq!(
             reloaded,
             Reloaded {
-                added: ids(&["hr"]),
-                kept: ids(&["sales", "crm"]),
+                sources: Remounted {
+                    added: keys(&["hr"]),
+                    kept: keys(&["sales", "crm"]),
+                    ..Remounted::default()
+                },
                 ..Reloaded::default()
             }
         );
         assert!(fixture.tools().await.contains(&"hr_read".to_owned()));
-    }
-
-    #[tokio::test]
-    async fn a_removed_source_is_unmounted_and_unmetered() {
-        let mut fixture = Fixture::start(&sqlite(&["sales", "crm", "hr"])).await;
-
-        let reloaded = fixture
-            .reload(&sqlite(&["sales", "crm"]))
-            .await
-            .expect("reload applies");
-
-        assert_eq!(reloaded.removed, ids(&["hr"]));
-        assert!(!fixture.tools().await.contains(&"hr_read".to_owned()));
-        assert!(fixture.metrics.source("hr").is_none());
-        assert!(fixture.metrics.source("sales").is_some());
-    }
-
-    #[tokio::test]
-    async fn only_the_changed_source_is_rebuilt() {
-        let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
-        let edited = sqlite(&["sales", "crm"]).replacen("':memory:'\n", "':memory:'\n      readonly: false\n", 1);
-
-        let reloaded = fixture.reload(&edited).await.expect("reload applies");
-
-        assert_eq!(
-            reloaded,
-            Reloaded {
-                changed: ids(&["sales"]),
-                kept: ids(&["crm"]),
-                ..Reloaded::default()
-            }
-        );
-        assert!(fixture.tools().await.contains(&"sales_write".to_owned()));
-    }
-
-    #[tokio::test]
-    async fn a_second_source_renames_the_first_ones_tools() {
-        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
-        assert!(fixture.tools().await.contains(&"read".to_owned()));
-
-        let reloaded = fixture
-            .reload(&sqlite(&["sales", "crm"]))
-            .await
-            .expect("reload applies");
-
-        assert_eq!(reloaded.kept, ids(&["sales"]), "a new name keeps its connections");
-        let tools = fixture.tools().await;
-        assert!(
-            tools.contains(&"sales_read".to_owned()) && tools.contains(&"crm_read".to_owned()),
-            "{tools:?}"
-        );
     }
 
     #[tokio::test]
@@ -1083,7 +826,7 @@ pub(crate) mod tests {
             .iter()
             .map(|source| source.id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(ids_seen, ids(&["sales", "crm"]));
+        assert_eq!(ids_seen, keys(&["sales", "crm"]));
 
         fixture
             .reload(&needs_model)
@@ -1153,7 +896,7 @@ pub(crate) mod tests {
             .reload(&greeting(2, &["sales", "crm"]))
             .await
             .expect("the sources apply");
-        assert_eq!(edited.added, ids(&["crm"]));
+        assert_eq!(edited.sources.added, keys(&["crm"]));
         assert_eq!(edited.pending_restart, ["greeting"]);
         assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
 
@@ -1161,7 +904,7 @@ pub(crate) mod tests {
             .reload(&greeting(2, &["sales", "crm", "hr"]))
             .await
             .expect("a later source edit applies");
-        assert_eq!(later.added, ids(&["hr"]));
+        assert_eq!(later.sources.added, keys(&["hr"]));
         assert_eq!(later.pending_restart, ["greeting"], "still not live");
 
         let reverted = fixture
@@ -1248,7 +991,7 @@ pub(crate) mod tests {
             .await
             .expect("the sources apply");
         assert_eq!(waiting.pending_restart, ["greeting"]);
-        assert_eq!(waiting.added, ids(&["crm"]));
+        assert_eq!(waiting.sources.added, keys(&["crm"]));
 
         let live = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
         assert_eq!(live.reconfigured, ["greeting"]);
@@ -1368,7 +1111,7 @@ pub(crate) mod tests {
             .await
             .expect_err("log_level needs a restart");
 
-        assert_eq!(refused.pending_restart(), Some(&ids(&["log_level", "greeting"])[..]));
+        assert_eq!(refused.pending_restart(), Some(&keys(&["log_level", "greeting"])[..]));
     }
 
     #[tokio::test]
@@ -1388,7 +1131,7 @@ pub(crate) mod tests {
             .expect_err("the model needs a restart");
 
         assert_eq!(refused.kind(), "restart");
-        assert_eq!(refused.pending_restart(), Some(&ids(&["privacy.model"])[..]));
+        assert_eq!(refused.pending_restart(), Some(&keys(&["privacy.model"])[..]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
@@ -1418,8 +1161,8 @@ pub(crate) mod tests {
         let moved = moved(&sqlite(&["sales", "crm"]), &path.display().to_string());
         let reloaded = fixture.reload(&moved).await.expect("applies");
 
-        assert_eq!(reloaded.changed, ids(&["sales"]));
-        assert_eq!(reloaded.kept, ids(&["crm"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
+        assert_eq!(reloaded.sources.kept, keys(&["crm"]));
         logs(&log, "did not answer").await;
         assert_eq!(log.text().matches("did not answer").count(), 1);
         assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
@@ -1444,8 +1187,8 @@ pub(crate) mod tests {
         fixture.reloader.reloaded(&reloaded, None);
 
         let reloaded = reloaded.expect("the rest applies");
-        assert_eq!(reloaded.added, ids(&["crm"]));
-        assert_eq!(reloaded.changed, ids(&["hr"]));
+        assert_eq!(reloaded.sources.added, keys(&["crm"]));
+        assert_eq!(reloaded.sources.changed, keys(&["hr"]));
         let (_, kept) = fixture.metrics.source("sales").expect("metered");
         assert!(Arc::ptr_eq(&running, &kept), "it was not touched");
         let tools = fixture.tools().await;
@@ -1459,7 +1202,7 @@ pub(crate) mod tests {
         assert!(fixture.reloader.degraded());
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
-            broken: ids(&["hr"]),
+            broken: keys(&["hr"]),
         };
         assert_eq!(*fixture.reloader.reloads().borrow(), Some(applied));
         let text = log.text();
@@ -1525,7 +1268,7 @@ pub(crate) mod tests {
             .await
             .expect("the source is rebuilt");
 
-        assert_eq!(reloaded.changed, ids(&["sales"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
         assert!(
             fixture.reloader.start.live.borrow().sources[0].privacy.is_some(),
             "redaction is on at once"
@@ -1641,7 +1384,7 @@ pub(crate) mod tests {
         let edited = yaml.replacen("connection_timeout: 1", "connection_timeout: 2", 1);
         let reloaded = fixture.reload(&edited).await.expect("reload applies");
 
-        assert_eq!(reloaded.changed, ids(&["sales"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
         assert!(
             Arc::ptr_eq(&running, &tunnel_of(&fixture, "sales")),
             "the tunnel is reused, not bound again"
@@ -2033,7 +1776,7 @@ pub(crate) mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let backoff = Some(INTERVAL);
 
-        let refused = reloader.reloaded(&Err(Refused::Restart(ids(&["log_level"]))), backoff);
+        let refused = reloader.reloaded(&Err(Refused::Restart(keys(&["log_level"]))), backoff);
         let applied = reloader.reloaded(&Ok(Reloaded::default()), backoff);
 
         assert_eq!(refused, State::Running { pending: None });
@@ -2401,7 +2144,7 @@ pub(crate) mod tests {
         ticks_until(3, || reloads.borrow().is_some()).await;
 
         let pending = ReloadOutcome::Applied {
-            pending_restart: ids(&["greeting"]),
+            pending_restart: keys(&["greeting"]),
             broken: Vec::new(),
         };
         assert_eq!(*reloads.borrow(), Some(pending));

@@ -1,6 +1,7 @@
 //! [`Sources`]: what the server serves, each source set up and failing on its own.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,8 +11,10 @@ use dbmcp_mcp::{Facts, Mount, Server, Slot, valid_id};
 use dbmcp_policy::Process;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
-use dbmcp_types::{Source, privacy};
+use dbmcp_types::{Source, database, privacy, ssh};
 use futures_util::{StreamExt as _, stream};
+use secrecy::{ExposeSecret as _, SecretString};
+use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::warn;
@@ -20,7 +23,6 @@ use crate::catalog::{Listed, Setup};
 use crate::error::{Cause, ErrorKind, Unserved};
 use crate::late::{self, Opener, SharedTunnel};
 use crate::metrics::Metrics;
-use crate::reload::{connection, digest, tunnel};
 
 /// How long a pinged database may take to answer without `database.connection_timeout`.
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,7 +58,34 @@ struct Mounted {
     tunnel: Option<([u8; 32], SharedTunnel)>,
 }
 
-pub(crate) struct Fresh {
+/// Source keys per outcome of [`Sources::apply`], in listed order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Remounted {
+    pub(crate) added: Vec<String>,
+    pub(crate) changed: Vec<String>,
+    pub(crate) kept: Vec<String>,
+    pub(crate) removed: Vec<String>,
+}
+
+impl Remounted {
+    fn between(before: &[(String, [u8; 32])], after: &[(String, [u8; 32])]) -> Self {
+        let mut remounted = Self::default();
+        let mut left: HashMap<&str, &[u8; 32]> = before.iter().map(|(key, old)| (&**key, old)).collect();
+        for (key, fingerprint) in after {
+            let keys = match left.remove(&**key) {
+                None => &mut remounted.added,
+                Some(old) if old == fingerprint => &mut remounted.kept,
+                Some(_) => &mut remounted.changed,
+            };
+            keys.push(key.clone());
+        }
+        let removed = before.iter().map(|(key, _)| key);
+        remounted.removed = removed.filter(|key| left.contains_key(key.as_str())).cloned().collect();
+        remounted
+    }
+}
+
+struct Fresh {
     id: String,
     /// It binds a fixed port, which a replaced source may still hold.
     binds: bool,
@@ -100,8 +129,7 @@ impl Sources {
         metrics: Metrics,
     ) -> Result<Self, ErrorKind> {
         let mut configured = Self::new(Setup::Start, process, server, metrics);
-        let fresh = configured.update(listed(sources, broken), None);
-        let Err(mut reasons) = configured.start(fresh).await else {
+        let Err(mut reasons) = configured.first(listed(sources, broken)).await else {
             return Ok(configured);
         };
         Err(match reasons.pop() {
@@ -120,36 +148,10 @@ impl Sources {
         })
     }
 
-    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`; returns what to set up.
-    pub(crate) fn update(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
-        match gone {
-            Some(gone) => {
-                let gone: HashSet<String> = gone.into_iter().collect();
-                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
-            }
-            None => self.listed.clear(),
-        }
-        let listed = self.listed.iter().enumerate();
-        let mut places: HashMap<String, usize> =
-            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
-        for listed in changed {
-            let listed = self.taken(listed);
-            if let Some(place) = places.get(&listed.0.key) {
-                self.listed[*place] = listed;
-            } else {
-                places.insert(listed.0.key.clone(), self.listed.len());
-                self.listed.push(listed);
-            }
-        }
-        self.apply()
-    }
-
-    pub(crate) fn count(&self) -> usize {
-        self.listed.len()
-    }
-
-    /// Sets up each `fresh` source; fails with every reason if there are sources and none serves.
-    pub(crate) async fn start(&self, fresh: Vec<Fresh>) -> Result<(), Vec<Unserved>> {
+    /// Serves `listed` and sets up each source, before any [`apply`](Self::apply); fails with
+    /// every reason if there are sources and none serves.
+    pub(crate) async fn first(&mut self, listed: Vec<Listed>) -> Result<(), Vec<Unserved>> {
+        let fresh = self.update(listed, None);
         if self.setup == Setup::FirstCall || self.listed.is_empty() {
             return Ok(());
         }
@@ -183,34 +185,64 @@ impl Sources {
         Err(reasons)
     }
 
-    /// Sets up each `fresh` source in the background; a failure is only logged.
-    pub(crate) fn follow_up(&self, fresh: Vec<Fresh>) {
-        if self.setup == Setup::FirstCall {
-            return;
+    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`;
+    /// sets up each new one in the background, where a failure is only logged.
+    pub(crate) fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Remounted {
+        let before = self.fingerprints();
+        let fresh = self.update(changed, gone);
+        if self.setup != Setup::FirstCall {
+            for Fresh {
+                id,
+                binds,
+                probes,
+                opener,
+            } in fresh
+            {
+                let closed = self.closed.clone();
+                tokio::spawn(async move {
+                    if binds {
+                        closed.cancelled().await;
+                    }
+                    if probes {
+                        opener.probe().await;
+                    } else if let Err(error) = opener.set_up().await {
+                        late::unopened(&id, &error);
+                    }
+                });
+            }
         }
-        for Fresh {
-            id,
-            binds,
-            probes,
-            opener,
-        } in fresh
-        {
-            let closed = self.closed.clone();
-            tokio::spawn(async move {
-                if binds {
-                    closed.cancelled().await;
-                }
-                if probes {
-                    opener.probe().await;
-                } else if let Err(error) = opener.set_up().await {
-                    late::unopened(&id, &error);
-                }
-            });
-        }
+        Remounted::between(&before, &self.fingerprints())
     }
 
-    /// Each source's key and the fingerprint of its settings, in order.
-    pub(crate) fn fingerprints(&self) -> Vec<(String, [u8; 32])> {
+    /// Like [`apply`](Self::apply); returns what to set up.
+    fn update(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
+        match gone {
+            Some(gone) => {
+                let gone: HashSet<String> = gone.into_iter().collect();
+                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
+            }
+            None => self.listed.clear(),
+        }
+        let listed = self.listed.iter().enumerate();
+        let mut places: HashMap<String, usize> =
+            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
+        for listed in changed {
+            let listed = self.taken(listed);
+            if let Some(place) = places.get(&listed.0.key) {
+                self.listed[*place] = listed;
+            } else {
+                places.insert(listed.0.key.clone(), self.listed.len());
+                self.listed.push(listed);
+            }
+        }
+        self.remount()
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.listed.len()
+    }
+
+    fn fingerprints(&self) -> Vec<(String, [u8; 32])> {
         self.listed
             .iter()
             .map(|(listed, fingerprint)| (listed.key.clone(), *fingerprint))
@@ -263,7 +295,7 @@ impl Sources {
     }
 
     /// Serves what is listed; a source that did not change keeps its connections.
-    fn apply(&mut self) -> Vec<Fresh> {
+    fn remount(&mut self) -> Vec<Fresh> {
         let mut slots = Vec::with_capacity(self.listed.len());
         let mut mounted = HashMap::with_capacity(self.listed.len());
         let (mut fresh, mut metered) = (Vec::new(), Vec::new());
@@ -434,6 +466,74 @@ pub(crate) fn listed(sources: &[Source], broken: Vec<Broken>) -> Vec<Listed> {
     sources.chain(broken).collect()
 }
 
+/// SHA-256 over what `configured`'s connect depends on: its SSH tunnel and every
+/// database setting but pool, timeout, mode and result limits.
+fn connection(configured: &Source) -> [u8; 32] {
+    let database::Config {
+        backend,
+        host,
+        port,
+        tunnel: _,
+        user,
+        password,
+        name,
+        charset,
+        ssl,
+        ssl_ca,
+        ssl_cert,
+        ssl_key,
+        ssl_verify_cert,
+        ssl_verify_identity,
+        readonly: _,
+        max_pool_size: _,
+        connection_timeout: _,
+        query_timeout: _,
+        max_query_timeout: _,
+        page_size: _,
+        max_cell_chars: _,
+        max_response_chars: _,
+    } = &configured.database;
+    let ssh = &configured.ssh;
+    let secrets = std::iter::once(password.as_ref()).chain(ssh.iter().flat_map(ssh::Config::secrets));
+    digest(
+        &(
+            ssh,
+            backend,
+            host,
+            port,
+            user,
+            name,
+            charset,
+            (ssl, ssl_verify_cert, ssl_verify_identity),
+            ssl_ca,
+            ssl_cert,
+            ssl_key,
+        ),
+        secrets,
+    )
+}
+
+/// SHA-256 over what `configured`'s SSH tunnel starts from; `None` without SSH.
+fn tunnel(configured: &Source) -> Option<[u8; 32]> {
+    let ssh = configured.ssh.as_ref()?;
+    let database = &configured.database;
+    Some(digest(&(ssh, &database.host, database.port), ssh.secrets()))
+}
+
+/// SHA-256 over `value`'s `Debug`, which hides secrets, plus the `secrets`.
+pub(crate) fn digest<'a>(value: &impl Debug, secrets: impl IntoIterator<Item = Option<&'a SecretString>>) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("{value:?}"));
+    for secret in secrets {
+        // Length-prefixed, so no two secret lists hash the same bytes.
+        let bytes = secret.map_or(&[][..], |secret| secret.expose_secret().as_bytes());
+        hasher.update([u8::from(secret.is_some())]);
+        hasher.update(bytes.len().to_le_bytes());
+        hasher.update(bytes);
+    }
+    hasher.finalize().into()
+}
+
 fn port(source: &Source) -> Option<u16> {
     source.ssh.as_ref()?.local_port
 }
@@ -481,7 +581,7 @@ pub(crate) mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, header};
     use dbmcp_config::{Document, LoadOptions};
-    use dbmcp_types::{database, http, ssh};
+    use dbmcp_types::http;
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tower::ServiceExt as _;
@@ -489,6 +589,7 @@ pub(crate) mod tests {
     use dbmcp_policy::Privacy;
 
     use super::*;
+    use crate::probe::tests::bastion;
 
     pub(crate) fn configured(
         database: database::Config,
@@ -612,5 +713,229 @@ pub(crate) mod tests {
             .collect();
         names.sort_unstable();
         assert_eq!(names, ["explain", "objects", "read"]);
+    }
+
+    fn fingerprint(source: &Source) -> [u8; 32] {
+        digest(source, source.secrets())
+    }
+
+    /// A source carrying every secret, each set to `value`.
+    fn secrets(value: &str) -> [Source; 4] {
+        let secret = || Some(value.to_owned().into());
+        let mut database = sqlite_memory();
+        database.password = secret();
+        let password = configured(database, None, None);
+        let ssh_password = configured(
+            sqlite_memory(),
+            None,
+            Some(ssh::Config {
+                password: secret(),
+                ..bastion(None, None)
+            }),
+        );
+        let passphrase = configured(
+            sqlite_memory(),
+            None,
+            Some(ssh::Config {
+                key_passphrase: secret(),
+                ..bastion(None, None)
+            }),
+        );
+        let key = configured(
+            sqlite_memory(),
+            Some(privacy::Config {
+                key: secret(),
+                ..privacy::Config::default()
+            }),
+            None,
+        );
+        [password, ssh_password, passphrase, key]
+    }
+
+    pub(crate) async fn tools(server: &Server) -> Vec<String> {
+        let server = server.clone();
+        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+        let reply = call(&router, "tools/list", "{}").await;
+        let mut names: Vec<String> = reply["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("tool name").to_owned())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn a_changed_secret_changes_the_fingerprint() {
+        for (old, new) in secrets("old-secret").iter().zip(&secrets("new-secret")) {
+            assert_eq!(format!("{old:?}"), format!("{new:?}"), "secrets never show in Debug");
+            assert_ne!(fingerprint(old), fingerprint(new), "{old:?}");
+        }
+    }
+
+    #[test]
+    fn credentials_count_as_how_a_source_connects_and_pool_settings_do_not() {
+        let running = configured(sqlite_memory(), None, None);
+        let edited = |edit: fn(&mut database::Config)| {
+            let mut database = sqlite_memory();
+            edit(&mut database);
+            connection(&configured(database, None, None))
+        };
+
+        assert_ne!(connection(&running), edited(|db| db.user = "other".into()));
+        assert_ne!(
+            connection(&running),
+            edited(|db| db.password = Some("new".to_owned().into()))
+        );
+        assert_ne!(connection(&running), edited(|db| db.ssl = true));
+        assert_ne!(connection(&running), edited(|db| db.ssl_verify_identity = false));
+        assert_eq!(connection(&running), edited(|db| db.max_pool_size = 2));
+        assert_eq!(connection(&running), edited(|db| db.connection_timeout = Some(1)));
+    }
+
+    #[test]
+    fn a_remount_tells_each_outcome_in_listed_order() {
+        let list = |entries: &[(&str, u8)]| -> Vec<(String, [u8; 32])> {
+            entries
+                .iter()
+                .map(|&(key, print)| (key.to_owned(), [print; 32]))
+                .collect()
+        };
+        let before = list(&[("e", 1), ("d", 1), ("c", 1), ("b", 1), ("a", 1)]);
+        let after = list(&[("z", 1), ("b", 1), ("d", 2), ("y", 1), ("a", 1)]);
+
+        assert_eq!(
+            Remounted::between(&before, &after),
+            Remounted {
+                added: keys(&["z", "y"]),
+                changed: keys(&["d"]),
+                kept: keys(&["b", "a"]),
+                removed: keys(&["e", "c"]),
+            }
+        );
+    }
+
+    #[test]
+    fn a_config_loaded_twice_has_the_same_fingerprints() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let rules = (0..16)
+            .map(|n| format!("    r{n}:\n      columns: [main.main.t.c{n}]\n      entity: EMAIL_ADDRESS\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        std::fs::write(
+            dir.path().join("dbmcp.yaml"),
+            format!("database:\n  backend: sqlite\n  name: ':memory:'\nprivacy:\n  rules:\n{rules}"),
+        )
+        .expect("write config");
+        let config = || {
+            let mut options = LoadOptions::default();
+            options.config_files = vec!["dbmcp.yaml".into()];
+            options.working_dir = dir.path().to_path_buf();
+            dbmcp_config::load(&options).expect("config loads").config
+        };
+        let (first, second) = (config(), config());
+
+        assert_eq!(fingerprint(&first.sources[0]), fingerprint(&second.sources[0]));
+    }
+
+    fn sqlite(id: &str) -> Source {
+        Source {
+            id: id.to_owned(),
+            ..configured(sqlite_memory(), None, None)
+        }
+    }
+
+    pub(crate) fn keys(list: &[&str]) -> Vec<String> {
+        list.iter().map(|&key| key.to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn an_added_source_is_mounted_beside_the_kept_ones() {
+        let (mut sources, server, _) = served(&[sqlite("sales"), sqlite("crm")]).await;
+
+        let remounted = sources.apply(
+            listed(&[sqlite("sales"), sqlite("crm"), sqlite("hr")], Vec::new()),
+            None,
+        );
+
+        assert_eq!(
+            remounted,
+            Remounted {
+                added: keys(&["hr"]),
+                kept: keys(&["sales", "crm"]),
+                ..Remounted::default()
+            }
+        );
+        assert!(tools(&server).await.contains(&"hr_read".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_removed_source_is_unmounted_and_unmetered() {
+        let (mut sources, server, metrics) = served(&[sqlite("sales"), sqlite("crm"), sqlite("hr")]).await;
+
+        let remounted = sources.apply(listed(&[sqlite("sales"), sqlite("crm")], Vec::new()), None);
+
+        assert_eq!(remounted.removed, keys(&["hr"]));
+        assert!(!tools(&server).await.contains(&"hr_read".to_owned()));
+        assert!(metrics.source("hr").is_none());
+        assert!(metrics.source("sales").is_some());
+    }
+
+    #[tokio::test]
+    async fn only_the_changed_source_is_rebuilt() {
+        let (mut sources, server, _) = served(&[sqlite("sales"), sqlite("crm")]).await;
+        let mut writable = sqlite("sales");
+        writable.database.readonly = false;
+
+        let remounted = sources.apply(listed(&[writable, sqlite("crm")], Vec::new()), None);
+
+        assert_eq!(
+            remounted,
+            Remounted {
+                changed: keys(&["sales"]),
+                kept: keys(&["crm"]),
+                ..Remounted::default()
+            }
+        );
+        assert!(tools(&server).await.contains(&"sales_write".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_second_source_renames_the_first_ones_tools() {
+        let (mut sources, server, _) = served(&[sqlite("sales")]).await;
+        assert!(tools(&server).await.contains(&"read".to_owned()));
+
+        let remounted = sources.apply(listed(&[sqlite("sales"), sqlite("crm")], Vec::new()), None);
+
+        assert_eq!(remounted.kept, keys(&["sales"]), "a new name keeps its connections");
+        let tools = tools(&server).await;
+        assert!(
+            tools.contains(&"sales_read".to_owned()) && tools.contains(&"crm_read".to_owned()),
+            "{tools:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delta_leaves_the_sources_it_does_not_name() {
+        let (mut sources, server, _) = served(&[sqlite("sales"), sqlite("crm"), sqlite("hr")]).await;
+        let mut writable = sqlite("crm");
+        writable.database.readonly = false;
+
+        let remounted = sources.apply(listed(&[writable], Vec::new()), Some(keys(&["hr"])));
+
+        assert_eq!(
+            remounted,
+            Remounted {
+                changed: keys(&["crm"]),
+                kept: keys(&["sales"]),
+                removed: keys(&["hr"]),
+                ..Remounted::default()
+            }
+        );
+        let tools = tools(&server).await;
+        assert!(tools.contains(&"sales_read".to_owned()), "{tools:?}");
+        assert!(tools.contains(&"crm_write".to_owned()), "{tools:?}");
+        assert!(!tools.contains(&"hr_read".to_owned()), "{tools:?}");
     }
 }

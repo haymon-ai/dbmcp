@@ -17,8 +17,7 @@ use crate::catalog::Readiness;
 use crate::error::ErrorKind;
 use crate::follower::{Feed, Followed, Follower};
 use crate::metrics::Metrics;
-use crate::reload::{Reloaded, replace};
-use crate::sources::{Sources, listed};
+use crate::sources::{Remounted, Sources, listed};
 
 pub(crate) struct Fleet(Kind);
 
@@ -82,12 +81,12 @@ impl Fleet {
     }
 
     /// A catalog keeps its sources and reads with `entries` from its next read on.
-    pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Reloaded {
+    pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Remounted {
         match &mut self.0 {
-            Kind::Config(running) => replace(running, listed(sources, broken)),
+            Kind::Config(running) => running.apply(listed(sources, broken), None),
             Kind::Catalog(catalogued) => {
                 catalogued.entries.send_replace(Arc::new(entries));
-                Reloaded::default()
+                Remounted::default()
             }
         }
     }
