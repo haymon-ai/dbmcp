@@ -15,7 +15,7 @@ mod rows;
 use common::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
     assert_timed_out, built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key,
-    is_email_token, keys, listed, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
+    is_email_token, keys, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
     ruled_write_refusal, search_tests, shared_tests, stored_token, try_analyze, try_explain, try_list, try_read,
     try_write, write_ok,
 };
@@ -25,8 +25,7 @@ use dbmcp_mysql::{MysqlSource, ToolError};
 use dbmcp_policy::Privacy;
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
-    Detail, ExplainRequest, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest,
-    WriteResponse,
+    ExplainRequest, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest, WriteResponse,
 };
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
@@ -93,7 +92,6 @@ impl Backend for MysqlSource {
 }
 
 impl Fixture for MysqlSource {
-    /// A pinned source serves `app` and refuses any other database.
     fn config(readonly: bool, pinned: bool) -> database::Config {
         database::Config {
             name: pinned.then(|| "app".into()),
@@ -817,11 +815,10 @@ async fn test_list_tables_nonexistent_database_returns_empty() {
 
     // MySQL queries information_schema.TABLES — a nonexistent schema returns
     // zero rows rather than an error.
-    let response = listed(&In(&source, "nonexistent_db_xyz"), Listing::default()).await;
+    let tables = names(&In(&source, "nonexistent_db_xyz"), Kind::Table, None).await;
     assert!(
-        response.objects.is_empty(),
-        "Nonexistent database should return empty table list, got: {:?}",
-        response.objects
+        tables.is_empty(),
+        "Nonexistent database should return empty table list, got: {tables:?}"
     );
 }
 
@@ -1318,37 +1315,15 @@ async fn test_read_query_describe_types_are_text() {
 #[tokio::test]
 async fn test_list_views_omitted_database_falls_back_to_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(
-        !response.objects.as_brief().expect("brief").is_empty(),
-        "default db has seeded views, got {:?}",
-        response.objects
-    );
+    let views = names(&source, Kind::View, None).await;
+    assert!(!views.is_empty(), "default db has seeded views, got {views:?}");
 }
 
 #[tokio::test]
 async fn test_list_triggers_omitted_database_falls_back_to_default() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(
-        !response.objects.is_empty(),
-        "default db has seeded triggers, got {:?}",
-        response.objects
-    );
+    let triggers = names(&source, Kind::Trigger, None).await;
+    assert!(!triggers.is_empty(), "default db has seeded triggers, got {triggers:?}");
 }
 
 #[tokio::test]
@@ -1515,17 +1490,8 @@ async fn test_list_triggers_detailed_splits_multiple_events() {
         return;
     }
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("multi_event_before_write".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let trigger = &response.objects.as_detailed().expect("detailed mode")["multi_event_before_write"];
+    let triggers = details(&source, Kind::Trigger, Some("multi_event_before_write")).await;
+    let trigger = &triggers["multi_event_before_write"];
     assert_eq!(trigger["events"], serde_json::json!(["INSERT", "UPDATE", "DELETE"]));
 
     let tables = details(&source, Kind::Table, Some("multi_event")).await;
@@ -1544,17 +1510,8 @@ async fn test_list_triggers_detailed_splits_multiple_events() {
 /// Checks that both detailed listings define `trigger` with `event`.
 async fn assert_trigger_event(trigger: &str, event: &str) {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some(trigger.into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let listed = &response.objects.as_detailed().expect("detailed mode")[trigger];
+    let listing = details(&source, Kind::Trigger, Some(trigger)).await;
+    let listed = &listing[trigger];
 
     let tables = details(&source, Kind::Table, Some("multi_event")).await;
     let triggers = tables["multi_event"]["triggers"].as_array().expect("triggers array");
@@ -1662,22 +1619,7 @@ async fn test_list_triggers_detailed_sort_is_deterministic() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let mut calls = Vec::new();
     for _ in 0..3 {
-        let response = listed(
-            &source,
-            Listing {
-                kind: Kind::Trigger,
-                detail: Detail::Full,
-                ..Default::default()
-            },
-        )
-        .await;
-        let keys: Vec<String> = response
-            .objects
-            .as_detailed()
-            .expect("detailed")
-            .keys()
-            .cloned()
-            .collect();
+        let keys: Vec<String> = details(&source, Kind::Trigger, None).await.into_keys().collect();
         calls.push(keys);
     }
     assert!(
@@ -1725,33 +1667,11 @@ async fn test_list_procedures_excludes_functions() {
 #[tokio::test]
 async fn test_list_routines_empty_for_empty_database() {
     let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let functions = listed(
-        &In(&source, "analytics"),
-        Listing {
-            kind: Kind::Function,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(
-        functions.objects.is_empty(),
-        "analytics has no functions, got {:?}",
-        functions.objects
-    );
+    let functions = names(&In(&source, "analytics"), Kind::Function, None).await;
+    assert!(functions.is_empty(), "analytics has no functions, got {functions:?}");
 
-    let procedures = listed(
-        &In(&source, "analytics"),
-        Listing {
-            kind: Kind::Procedure,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(
-        procedures.objects.is_empty(),
-        "analytics has no procedures, got {:?}",
-        procedures.objects
-    );
+    let procedures = names(&In(&source, "analytics"), Kind::Procedure, None).await;
+    assert!(procedures.is_empty(), "analytics has no procedures, got {procedures:?}");
 }
 
 // ----- Tables: search and detailed mode -----
@@ -2154,23 +2074,7 @@ async fn test_list_functions_detailed_definition_uses_canonical_definer_form() {
 async fn test_list_functions_detailed_two_field_safety_split() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("recalc_order_total_v2".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("recalc_order_total_v2")
-        .expect("entry")
-        .clone();
+    let entry = details(&source, Kind::Function, Some("recalc_order_total_v2")).await["recalc_order_total_v2"].clone();
     assert_eq!(entry.get("deterministic").and_then(Value::as_bool), Some(false));
     assert_eq!(
         entry.get("sqlDataAccess").and_then(Value::as_str),
@@ -2178,45 +2082,14 @@ async fn test_list_functions_detailed_two_field_safety_split() {
     );
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("DEFINER"));
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("current_pricing_version".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("current_pricing_version")
-        .expect("entry")
-        .clone();
+    let entry =
+        details(&source, Kind::Function, Some("current_pricing_version")).await["current_pricing_version"].clone();
     assert_eq!(entry.get("deterministic").and_then(Value::as_bool), Some(true));
     assert_eq!(entry.get("sqlDataAccess").and_then(Value::as_str), Some("NO_SQL"));
     assert_eq!(entry.get("security").and_then(Value::as_str), Some("INVOKER"));
 
     // `CONTAINS SQL` is the default for a declaration without an access clause.
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("double_it".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("double_it")
-        .expect("entry")
-        .clone();
+    let entry = details(&source, Kind::Function, Some("double_it")).await["double_it"].clone();
     assert_eq!(entry.get("sqlDataAccess").and_then(Value::as_str), Some("CONTAINS_SQL"));
 }
 
@@ -2224,23 +2097,7 @@ async fn test_list_functions_detailed_two_field_safety_split() {
 async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("calc_order_subtotal".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("calc_order_subtotal")
-        .expect("entry")
-        .clone();
+    let entry = details(&source, Kind::Function, Some("calc_order_subtotal")).await["calc_order_subtotal"].clone();
     let arguments = entry
         .get("arguments")
         .and_then(Value::as_str)
@@ -2262,23 +2119,8 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
         "arguments must be ordered by ORDINAL_POSITION; got {arguments:?}"
     );
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("current_pricing_version".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("current_pricing_version")
-        .expect("entry")
-        .clone();
+    let entry =
+        details(&source, Kind::Function, Some("current_pricing_version")).await["current_pricing_version"].clone();
     assert_eq!(
         entry.get("arguments").and_then(Value::as_str),
         Some(""),
@@ -2291,46 +2133,14 @@ async fn test_list_functions_detailed_arguments_field_round_trips_dtd() {
 async fn test_list_functions_detailed_description_null_coercion() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("double_it".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("double_it")
-        .expect("entry")
-        .clone();
+    let entry = details(&source, Kind::Function, Some("double_it")).await["double_it"].clone();
     assert!(
         entry.get("description").is_some_and(Value::is_null),
         "expected description=null for no-comment function, got {:?}",
         entry.get("description")
     );
 
-    let resp = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("calc_order_total".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let entry = resp
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("calc_order_total")
-        .expect("entry")
-        .clone();
+    let entry = details(&source, Kind::Function, Some("calc_order_total")).await["calc_order_total"].clone();
     assert_eq!(
         entry.get("description").and_then(Value::as_str),
         Some("Sums line items for an order")
@@ -2361,21 +2171,9 @@ async fn test_list_functions_detailed_session_context_fields_are_populated() {
 #[tokio::test]
 async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("format_audit_note".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
+    let objects = details(&source, Kind::Function, Some("format_audit_note")).await;
 
-    let definition = response
-        .objects
-        .as_detailed()
-        .expect("detailed")
+    let definition = objects
         .get("format_audit_note")
         .and_then(|e| e.get("definition"))
         .and_then(Value::as_str)
@@ -2391,23 +2189,9 @@ async fn test_list_functions_detailed_definition_round_trips_multiline_body() {
 #[tokio::test]
 async fn test_list_functions_detailed_search_narrows_payload() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Function,
-            search: Some("order".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let keys: Vec<String> = response
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .keys()
-        .cloned()
+    let keys: Vec<String> = details(&source, Kind::Function, Some("order"))
+        .await
+        .into_keys()
         .collect();
     let expected = vec![
         "calc_order_subtotal".to_string(),
@@ -2455,20 +2239,8 @@ async fn test_list_functions_excludes_loadable_udfs_and_procedures() {
 async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let triggers = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("posts_audit_after_insert".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
+    let triggers = details(&source, Kind::Trigger, Some("posts_audit_after_insert")).await;
     let trigger_def = triggers
-        .objects
-        .as_detailed()
-        .expect("detailed")
         .get("posts_audit_after_insert")
         .and_then(|e| e.get("definition"))
         .and_then(Value::as_str)
@@ -2482,22 +2254,8 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
         "legacy single-quoted DEFINER leaked in triggers: {trigger_def:?}"
     );
 
-    let tables = listed(
-        &source,
-        Listing {
-            search: Some("posts".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let posts = tables
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .get("posts")
-        .expect("posts entry")
-        .clone();
+    let tables = details(&source, Kind::Table, Some("posts")).await;
+    let posts = tables.get("posts").expect("posts entry").clone();
     let trigger_objects = posts.get("triggers").and_then(Value::as_array).expect("triggers array");
     assert!(!trigger_objects.is_empty(), "expected at least one trigger on posts");
     for tr in trigger_objects {

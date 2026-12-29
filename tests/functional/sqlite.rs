@@ -12,7 +12,7 @@ mod rows;
 
 use common::{
     Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,
-    detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, masked_rows, names, read_ok, rows,
+    detail_pages, details, explain_ok, glob_key, is_email_token, keys, masked_rows, names, read_ok, rows,
     ruled_insert_id, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
     try_explain, try_read, try_write, write_ok,
 };
@@ -20,7 +20,7 @@ use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
 use dbmcp_source::Mode;
 use dbmcp_source::types::{
-    Detail, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest, WriteResponse,
+    ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest, WriteResponse,
 };
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{ExplainRequest, ObjectKind, ObjectsRequest};
@@ -68,9 +68,6 @@ impl Fixture for SqliteSource {
         Self::new(config, privacy, mode, Arc::default())
     }
 
-    /// Hash e-mails (`users`, `orders`, the `policy_hashed*` tables, the
-    /// `policy_cascade_*` children's `k`), mask phones, redact SSNs and the
-    /// `policy_ruled_id*` ids, and replace card numbers.
     fn rules() -> Vec<privacy::ColumnRule> {
         vec![
             column_rule("users", "email", "EMAIL_ADDRESS", privacy::Operator::Hash),
@@ -861,33 +858,14 @@ async fn test_list_triggers_detailed_omits_null_sql_rows_brief_lists_them() {
     .await;
     write_ok(&source, "PRAGMA writable_schema = OFF").await;
 
-    let brief = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("orphan".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let names = brief.objects.as_brief().expect("brief").to_vec();
+    let names = names(&source, Kind::Trigger, Some("orphan")).await;
     assert_eq!(
         names,
         vec!["orphan_trigger"],
         "brief mode lists NULL-sql triggers by name"
     );
 
-    let detailed = listed(
-        &source,
-        Listing {
-            kind: Kind::Trigger,
-            search: Some("orphan".into()),
-            detail: Detail::Full,
-            ..Default::default()
-        },
-    )
-    .await;
-    let keyed = detailed.objects.as_detailed().expect("detailed");
+    let keyed = details(&source, Kind::Trigger, Some("orphan")).await;
     assert!(
         keyed.is_empty(),
         "detailed mode silently omits NULL-sql triggers: {keyed:?}"

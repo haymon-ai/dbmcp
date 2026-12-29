@@ -1,7 +1,4 @@
 //! Calls, fixtures and checks the backend suites share, written once against [`Backend`].
-//!
-//! A check is a generic `async fn` named as the test it backs; [`shared_tests`]
-//! gives each suite one `#[tokio::test]` per check.
 #![allow(dead_code, reason = "each suite runs a part of the checks")]
 
 use dbmcp_backend::ToolError;
@@ -18,7 +15,7 @@ use serde_json::Value;
 
 pub const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
-/// The object kinds of every backend; a suite lists only the ones its backend has.
+/// Object kinds across every backend.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     #[default]
@@ -40,7 +37,7 @@ pub struct Listing {
     pub cursor: Option<Cursor>,
 }
 
-/// The tools of a source, called in its default database.
+/// The four tools of a source.
 pub trait Backend {
     async fn page(&self, request: ReadRequest) -> Result<ReadResponse, ToolError>;
 
@@ -60,7 +57,7 @@ pub trait Backend {
     }
 }
 
-/// A source whose calls name the database `.1`; for the backends that have several.
+/// A source whose calls name the database `.1`.
 #[derive(Debug)]
 pub struct In<'a, S>(pub &'a S, pub &'a str);
 
@@ -211,21 +208,12 @@ pub async fn read_ok(source: &impl Backend, sql: &str) -> ReadResponse {
     read.unwrap_or_else(|error| panic!("{sql}: {error}"))
 }
 
-/// The first page of `sql`.
 pub async fn rows(source: &impl Backend, sql: &str) -> Vec<Value> {
     read_ok(source, sql).await.rows
 }
 
 pub async fn try_read(source: &impl Backend, sql: &str) -> Result<ReadResponse, ToolError> {
     source.read(sql).await
-}
-
-/// The message `read` refuses `sql` with.
-pub async fn read_err(source: &impl Backend, sql: &str) -> String {
-    match source.read(sql).await {
-        Ok(response) => panic!("{sql}: expected an error, got {:?}", response.rows),
-        Err(error) => error.to_string(),
-    }
 }
 
 pub async fn write_ok(source: &impl Backend, sql: &str) -> WriteResponse {
@@ -235,14 +223,6 @@ pub async fn write_ok(source: &impl Backend, sql: &str) -> WriteResponse {
 
 pub async fn try_write(source: &impl Backend, sql: &str) -> Result<WriteResponse, ToolError> {
     source.write(sql).await
-}
-
-/// The message `write` refuses `sql` with.
-pub async fn write_err(source: &impl Backend, sql: &str) -> String {
-    match source.write(sql).await {
-        Ok(response) => panic!("{sql}: expected an error, got {response:?}"),
-        Err(error) => error.to_string(),
-    }
 }
 
 /// The plan rows of a plain `explain`.
@@ -308,7 +288,7 @@ pub async fn details(source: &impl Backend, kind: Kind, search: Option<&str>) ->
     objects.as_detailed().expect("metadata").clone()
 }
 
-/// Collects every page; `page` returns the items of the page at the cursor and the next cursor.
+/// Collects every page, following the cursor.
 pub async fn paginate<T, P>(mut page: impl FnMut(Option<Cursor>) -> P) -> Vec<T>
 where
     P: Future<Output = (Vec<T>, Option<Cursor>)>,
@@ -325,7 +305,6 @@ where
     }
 }
 
-/// The rows of every page of `sql`.
 pub async fn all_rows(source: &impl Backend, sql: &str) -> Vec<Value> {
     paginate(async |cursor| {
         let request = ReadRequest {
@@ -340,7 +319,7 @@ pub async fn all_rows(source: &impl Backend, sql: &str) -> Vec<Value> {
     .await
 }
 
-/// The names on each page, in page order.
+/// The names on each page.
 pub async fn name_pages(source: &impl Backend, kind: Kind, search: Option<&str>) -> Vec<Vec<String>> {
     paginate(async |cursor| {
         let request = Listing {
@@ -355,12 +334,11 @@ pub async fn name_pages(source: &impl Backend, kind: Kind, search: Option<&str>)
     .await
 }
 
-/// The names on every page.
 pub async fn all_names(source: &impl Backend, kind: Kind, search: Option<&str>) -> Vec<String> {
     name_pages(source, kind, search).await.concat()
 }
 
-/// The names that key the metadata on each page, in page order.
+/// The names that key the metadata on each page.
 pub async fn detail_pages(source: &impl Backend, kind: Kind, search: Option<&str>) -> Vec<Vec<String>> {
     paginate(async |cursor| {
         let request = Listing {
@@ -420,7 +398,7 @@ pub async fn ruled_write_refusal(source: &impl Backend, query: &str) -> String {
 }
 
 pub async fn ruled_insert_id(source: &impl Backend, query: &str) -> Option<u64> {
-    try_write(source, query).await.expect(query).last_insert_id
+    write_ok(source, query).await.last_insert_id
 }
 
 pub async fn ruled_write(source: &impl Backend, query: &str) -> Result<u64, ToolError> {
@@ -429,28 +407,28 @@ pub async fn ruled_write(source: &impl Backend, query: &str) -> Result<u64, Tool
 
 pub async fn count_id(source: &impl Backend, table: &str, id: i64) -> Value {
     let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
+    rows(source, &query).await[0]["n"].clone()
 }
 
 pub async fn stored_token(source: &impl Backend, table: &str, id: i64) -> Value {
     let query = format!("SELECT email FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
+    rows(source, &query).await[0]["email"].clone()
 }
 
 pub async fn masked_rows(source: &impl Backend, table: &str, column: &str) -> Vec<Value> {
     let query = format!("SELECT {column} FROM {table} ORDER BY id");
-    let rows = ruled_read(source, &query).await.expect(&query);
+    let rows = rows(source, &query).await;
     rows.into_iter().map(|row| row[column].clone()).collect()
 }
 
 pub async fn count_parent(source: &impl Backend, k: &str) -> Value {
     let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
+    rows(source, &query).await[0]["n"].clone()
 }
 
 pub async fn stored_k(source: &impl Backend, table: &str) -> Value {
     let query = format!("SELECT k FROM {table} WHERE id = 1");
-    let token = ruled_read(source, &query).await.expect(&query)[0]["k"].clone();
+    let token = rows(source, &query).await[0]["k"].clone();
     assert!(is_email_token(&token), "{token}");
     token
 }
@@ -493,10 +471,9 @@ pub enum Lists {
     Distinct,
 }
 
-/// No name.
 pub const NOTHING: &[Lists] = &[Lists::Exactly(&[])];
 
-/// Generates one `#[tokio::test]` per row; each row is a call of [`search`].
+/// One `#[tokio::test]` per row of [`search`].
 macro_rules! search_tests {
     ($backend:ty, $(($name:ident, $kind:expr, $page_size:expr, $rows:expr $(,)?)),* $(,)?) => {$(
         #[tokio::test]
@@ -507,11 +484,10 @@ macro_rules! search_tests {
 }
 pub(crate) use search_tests;
 
-/// Lists the objects of one kind for each search and compares the names with the row.
-///
-/// With a page size, the pages of that size must also join to the names of the single page.
+/// Lists one kind per search and checks the names; with a page size, the pages must join to the single page.
 pub async fn search<B: Fixture>(kind: Kind, page_size: Option<u16>, rows: &[(&str, &[Lists])]) {
     let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let paged = page_size.map(|size| (size, self::source::<B>(false, true, size)));
     for &(search, expected) in rows {
         let request = Listing {
             kind,
@@ -525,8 +501,9 @@ pub async fn search<B: Fixture>(kind: Kind, page_size: Option<u16>, rows: &[(&st
         if listed.is_empty() {
             assert!(response.next_cursor.is_none(), "search {search:?} lists nothing");
         }
-        if let Some(size) = page_size {
-            let chunks = name_pages(&self::source::<B>(false, true, size), kind, Some(search)).await;
+        if let Some((size, paged)) = &paged {
+            let size = *size;
+            let chunks = name_pages(paged, kind, Some(search)).await;
             for chunk in &chunks {
                 assert!(
                     chunk.len() <= usize::from(size),
@@ -609,9 +586,8 @@ pub async fn test_write_query_insert_and_verify<B: Fixture>() {
     .await;
 
     let rows = rows(&source, "SELECT name FROM users WHERE email = 'write@test.com'").await;
-    let arr = &rows;
-    assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["name"], "WriteTest");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "WriteTest");
 
     write_ok(&source, "DELETE FROM users WHERE email = 'write@test.com'").await;
 }
@@ -635,8 +611,7 @@ pub async fn test_write_query_delete<B: Fixture>() {
     write_ok(&source, "DELETE FROM users WHERE email = 'delete@test.com'").await;
 
     let rows = rows(&source, "SELECT * FROM users WHERE email = 'delete@test.com'").await;
-    let arr = &rows;
-    assert!(arr.is_empty(), "Row should be deleted");
+    assert!(rows.is_empty(), "Row should be deleted");
 }
 
 pub async fn write_query_redacts_when_enabled<B: Fixture>() {
@@ -686,8 +661,7 @@ pub async fn test_write_query_update<B: Fixture>() {
     .await;
 
     let rows = rows(&source, "SELECT name FROM users WHERE email = 'update@test.com'").await;
-    let arr = &rows;
-    assert_eq!(arr[0]["name"], "After");
+    assert_eq!(rows[0]["name"], "After");
 
     write_ok(&source, "DELETE FROM users WHERE email = 'update@test.com'").await;
 }
@@ -696,8 +670,7 @@ pub async fn test_explain_query_select<B: Fixture>() {
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = explain_ok(&source, "SELECT * FROM users").await;
-    let plan = &response;
-    assert!(!plan.is_empty(), "Expected non-empty execution plan");
+    assert!(!response.is_empty(), "Expected non-empty execution plan");
 }
 
 pub async fn test_executes_sql<B: Fixture>() {
@@ -710,16 +683,14 @@ pub async fn test_executes_sql<B: Fixture>() {
 pub async fn test_read_query_with_comments<B: Fixture>() {
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = rows(&source, "/* fetch users */ SELECT * FROM users ORDER BY id").await;
-    let rows = &response;
+    let rows = rows(&source, "/* fetch users */ SELECT * FROM users ORDER BY id").await;
     assert_eq!(rows.len(), 3, "Comment-prefixed SELECT should work");
 }
 
 pub async fn test_read_query_with_line_comment<B: Fixture>() {
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = rows(&source, "-- get users\nSELECT * FROM users ORDER BY id").await;
-    let rows = &response;
+    let rows = rows(&source, "-- get users\nSELECT * FROM users ORDER BY id").await;
     assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
 }
 
@@ -811,8 +782,7 @@ where
         "SELECT name FROM events WHERE name = 'cross_test'",
     )
     .await;
-    let arr = &rows;
-    assert!(!arr.is_empty(), "Cross-database write should persist");
+    assert!(!rows.is_empty(), "Cross-database write should persist");
 
     write_ok(
         &In(&source, "analytics"),
@@ -824,12 +794,11 @@ where
 pub async fn test_read_query_null_values<B: Fixture>() {
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = rows(
+    let rows = rows(
         &source,
         "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'",
     )
     .await;
-    let rows = &response;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
@@ -841,8 +810,7 @@ where
     let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
     let response = explain_ok(&In(&source, "analytics"), "SELECT * FROM events").await;
-    let plan = &response;
-    assert!(!plan.is_empty(), "EXPLAIN should work cross-database");
+    assert!(!response.is_empty(), "EXPLAIN should work cross-database");
 }
 
 pub async fn test_read_query_pagination_traverses_pages<B: Fixture>() {
@@ -867,7 +835,7 @@ pub async fn test_read_query_pagination_traverses_pages<B: Fixture>() {
 pub async fn test_read_query_pagination_empty_result_no_next_cursor<B: Fixture>() {
     let source = source::<B>(false, true, 2);
     let response = read_ok(&source, "SELECT id FROM users WHERE id = -1").await;
-    assert!(&response.rows.is_empty());
+    assert!(response.rows.is_empty());
     assert!(response.next_cursor.is_none());
 }
 
@@ -953,12 +921,11 @@ pub async fn test_read_query_pagination_late_error_spares_merged_first_page<B: F
 }
 
 pub async fn read_query_keys_follow_select_order<B: Fixture>() {
-    let rows = ruled_read(
+    let rows = rows(
         &source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE),
         "SELECT 3 AS c, 1 AS a, 2 AS b",
     )
-    .await
-    .expect("read");
+    .await;
     assert_eq!(keys(&rows[0]), ["c", "a", "b"]);
 }
 
@@ -1104,20 +1071,8 @@ where
     for<'a> In<'a, B>: Backend,
 {
     let source = source::<B>(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &In(&source, "analytics"),
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert!(
-        response.objects.as_brief().expect("brief").is_empty(),
-        "analytics has no views, got {:?}",
-        response.objects
-    );
+    let names = names(&In(&source, "analytics"), Kind::View, None).await;
+    assert!(names.is_empty(), "analytics has no views, got {names:?}");
 }
 
 pub async fn test_list_views_pagination_traverses_pages<B: Fixture>() {
@@ -1126,17 +1081,8 @@ pub async fn test_list_views_pagination_traverses_pages<B: Fixture>() {
 
     let all = all_names(&source_paged, Kind::View, None).await;
 
-    let single = listed(
-        &source_full,
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let single_names = single.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(all, single_names, "paginated traversal should equal single page");
+    let single = names(&source_full, Kind::View, None).await;
+    assert_eq!(all, single, "paginated traversal should equal single page");
 }
 
 pub async fn test_list_triggers_returns_seeded_triggers<B: Fixture>() {
@@ -1229,18 +1175,9 @@ pub async fn test_list_databases_pagination_traverses_pages<B: Fixture>() {
 
     let collected = all_names(&source_paged, Kind::Database, None).await;
 
-    let single_page = listed(
-        &source_full,
-        Listing {
-            kind: Kind::Database,
-            ..Default::default()
-        },
-    )
-    .await;
-
     assert_eq!(
         collected,
-        single_page.objects.into_brief().expect("database names"),
+        names(&source_full, Kind::Database, None).await,
         "paged traversal must yield identical results (and ordering) to a single full page"
     );
     let unique: std::collections::HashSet<&String> = collected.iter().collect();
@@ -1346,12 +1283,11 @@ pub async fn read_query_response_cap_counts_unpaged_rows_it_drops<B: Fixture>(qu
 
 pub async fn column_rules_rewrite_each_operator_whole<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(
+    let rows = rows(
         &source,
         "SELECT name, email, phone, ssn, credit_card FROM users WHERE id = 1",
     )
-    .await
-    .expect("read");
+    .await;
     let row = &rows[0];
     assert_eq!(row["name"], "Alice Johnson");
     assert!(is_email_token(&row["email"]), "{row}");
@@ -1362,39 +1298,27 @@ pub async fn column_rules_rewrite_each_operator_whole<B: Fixture>() {
 
 pub async fn column_rules_keys_follow_select_order<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(&source, "SELECT phone, name, email FROM users WHERE id = 1")
-        .await
-        .expect("read");
+    let rows = rows(&source, "SELECT phone, name, email FROM users WHERE id = 1").await;
     assert_eq!(keys(&rows[0]), ["phone", "name", "email"]);
 }
 
 pub async fn column_rules_apply_to_star_and_keep_nulls<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(&source, "SELECT * FROM users WHERE id = 2")
-        .await
-        .expect("read");
+    let rows = rows(&source, "SELECT * FROM users WHERE id = 2").await;
     assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
     assert_eq!(rows[0]["ssn"], Value::Null);
 }
 
 pub async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(&source, "SELECT doc FROM policy_json ORDER BY id")
-        .await
-        .expect("policy_json");
+    let rows = rows(&source, "SELECT doc FROM policy_json ORDER BY id").await;
     crate::rows::assert_json_doc_tokens(&rows);
 }
 
 pub async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
-    let guess = ruled_read(&source, "SELECT 'alice@example.com' AS g")
-        .await
-        .expect("guess")[0]["g"]
-        .clone();
+    let stored = rows(&source, "SELECT email FROM users WHERE id = 1").await[0]["email"].clone();
+    let guess = rows(&source, "SELECT 'alice@example.com' AS g").await[0]["g"].clone();
     assert!(is_email_token(&stored), "{stored}");
     assert!(is_email_token(&guess), "{guess}");
     assert_ne!(stored, guess, "a chosen literal must not reproduce a rule token");
@@ -1402,9 +1326,7 @@ pub async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_det
 
 pub async fn column_rules_read_min_and_max_as_the_placeholder<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users")
-        .await
-        .expect("aggregates");
+    let rows = rows(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users").await;
     assert_eq!(rows[0]["lo"], "<EMAIL_ADDRESS>", "{}", rows[0]);
     assert_eq!(rows[0]["hi"], "<EMAIL_ADDRESS>", "{}", rows[0]);
 }
@@ -1435,9 +1357,7 @@ pub async fn column_rules_refuse_laundering_writes<B: Fixture>() {
         .await
         .expect_err("laundering");
     assert!(error.to_string().contains("column policy"), "{error}");
-    let rows = ruled_read(&source, "SELECT count(*) AS n FROM audit")
-        .await
-        .expect("count");
+    let rows = rows(&source, "SELECT count(*) AS n FROM audit").await;
     assert_eq!(rows[0]["n"], 2);
 }
 
@@ -1493,25 +1413,22 @@ pub async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_value
         );
     }
     let query = "SELECT DISTINCT name FROM users WHERE id = 1 UNION SELECT 'x'";
-    assert_eq!(ruled_read(&source, query).await.expect(query).len(), 2);
+    assert_eq!(rows(&source, query).await.len(), 2);
 }
 
 pub async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
+    let stored = rows(&source, "SELECT email FROM users WHERE id = 1").await[0]["email"].clone();
     assert!(is_email_token(&stored), "{stored}");
     for query in [
         "SELECT email FROM active_users WHERE id = 1",
         "WITH c AS (SELECT id, email FROM users) SELECT email FROM c WHERE id = 1",
     ] {
-        let rows = ruled_read(&source, query).await.expect(query);
+        let rows = rows(&source, query).await;
         assert_eq!(rows[0]["email"], stored, "{query}");
     }
     let query = "SELECT email FROM users WHERE id = 1 UNION ALL SELECT NULL";
-    let rows = ruled_read(&source, query).await.expect(query);
+    let rows = rows(&source, query).await;
     let mut emails: Vec<&Value> = rows.iter().map(|row| &row["email"]).collect();
     emails.sort_by_key(|email| email.is_null());
     assert_eq!(emails, [&stored, &Value::Null], "{query}");
@@ -1532,9 +1449,7 @@ pub async fn column_rules_refuse_ruled_columns_outside_the_output<B: Fixture>() 
 
 pub async fn column_rules_follow_views_and_refuse_ruled_view_bodies<B: Fixture>() {
     let source = source_with_rules::<B>(100);
-    let rows = ruled_read(&source, "SELECT email FROM active_users WHERE id = 1")
-        .await
-        .expect("view");
+    let rows = rows(&source, "SELECT email FROM active_users WHERE id = 1").await;
     assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
     let refusal = ruled_refusal(&source, "SELECT id FROM users_with_ssn").await;
     assert!(refusal.contains("users_with_ssn"), "{refusal}");

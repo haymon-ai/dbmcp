@@ -35,7 +35,7 @@ macro_rules! snapshot_tests {
 }
 pub(crate) use snapshot_tests;
 
-/// Generates the snapshot tests of a server backend: one server per `(readonly, pinned)` and a mixed pair.
+/// Snapshot tests of a server backend: one server per `(readonly, pinned)` plus `mixed`.
 #[allow(unused_macros, reason = "used by the server backends only")]
 macro_rules! server_backend_tests {
     ($source:ty, $backend:expr) => {
@@ -47,19 +47,9 @@ macro_rules! server_backend_tests {
                 readonly,
                 ..dbmcp_types::database::Config::default()
             };
-            let mode = dbmcp_source::Mode {
-                readonly,
-                pinned,
-                rules: false,
-                masking: false,
-                timeout: dbmcp_source::Timeout::offered(config.query_timeout, config.max_query_timeout),
-            };
-            <$source>::new(
-                &config,
-                dbmcp_policy::Privacy::default(),
-                mode,
-                std::sync::Arc::default(),
-            )
+            let privacy = dbmcp_policy::Privacy::default();
+            let mode = $crate::common::mode(&config, &privacy);
+            <$source>::new(&config, privacy, mode, std::sync::Arc::default())
         }
 
         fn server(readonly: bool, pinned: bool) -> dbmcp_mcp::Server {
@@ -132,17 +122,23 @@ pub fn sqlite_local() -> Mount {
         readonly: false,
         ..database::Config::default()
     };
-    let mode = Mode {
-        readonly: false,
-        pinned: true,
-        rules: false,
-        masking: false,
-        timeout: Timeout::offered(config.query_timeout, config.max_query_timeout),
-    };
+    let privacy = Privacy::default();
+    let mode = mode(&config, &privacy);
     Mount::new(
         SourceId::parse("local").expect("valid id"),
-        SqliteSource::new(&config, Privacy::default(), mode, Arc::default()),
+        SqliteSource::new(&config, privacy, mode, Arc::default()),
     )
+}
+
+/// The mode `serve` derives from `database` and `privacy`.
+pub fn mode(database: &database::Config, privacy: &Privacy) -> Mode {
+    Mode {
+        readonly: database.readonly,
+        pinned: database.name.is_some(),
+        rules: privacy.ruled().is_some(),
+        masking: privacy.masks(),
+        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
+    }
 }
 
 /// Runs `f` against a client connected to `server` over a duplex transport.

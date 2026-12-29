@@ -7,7 +7,6 @@ mod common;
 
 use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::{Privacy, Process};
-use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_types::{SourceId, database, privacy};
 use rmcp::RoleClient;
@@ -24,15 +23,8 @@ fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
     Privacy::new(&process, config).expect("privacy builds")
 }
 
-/// Builds the source with the mode `serve` derives from `database` and `privacy`.
 fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
-    let mode = Mode {
-        readonly: database.readonly,
-        pinned: database.name.is_some(),
-        rules: privacy.ruled().is_some(),
-        masking: privacy.masks(),
-        timeout: Timeout::offered(database.query_timeout, database.max_query_timeout),
-    };
+    let mode = common::mode(database, &privacy);
     SqliteSource::new(database, privacy, mode, Arc::default())
 }
 

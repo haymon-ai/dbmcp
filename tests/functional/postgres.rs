@@ -87,7 +87,6 @@ impl Backend for PostgresSource {
 }
 
 impl Fixture for PostgresSource {
-    /// A pinned source serves `app` and refuses any other database.
     fn config(readonly: bool, pinned: bool) -> database::Config {
         database::Config {
             name: pinned.then(|| "app".into()),
