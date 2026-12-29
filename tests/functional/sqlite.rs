@@ -1328,7 +1328,7 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
             })
             .await
             .unwrap_or_else(|e| panic!("payload {payload:?} must not error: {e:?}"));
-        let names = response.objects.as_brief().expect("brief");
+        let names = response.objects.as_brief().expect("brief mode");
         assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
     let follow_up = source

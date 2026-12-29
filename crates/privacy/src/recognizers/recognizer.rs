@@ -251,18 +251,12 @@ mod tests {
 
     #[test]
     fn with_context_replaces_the_keywords_in_order() {
-        const TWO: &[&str] = &["foo", "bar"];
-        const THREE: &[&str] = &["alpha", "beta", "gamma"];
-        const A: &[&str] = &["foo"];
-        const B: &[&str] = &["bar"];
-
+        const CTX: &[&str] = &["alpha", "beta", "gamma"];
         assert!(dummy_recognizer().context().is_empty());
-        assert_eq!(dummy_recognizer().with_context(TWO).context(), TWO);
         assert_eq!(
-            dummy_recognizer().with_context(THREE).context(),
-            &["alpha", "beta", "gamma"]
+            dummy_recognizer().with_context(&["foo"]).with_context(CTX).context(),
+            CTX
         );
-        assert_eq!(dummy_recognizer().with_context(A).with_context(B).context(), B);
     }
 
     #[test]

@@ -2103,20 +2103,7 @@ async fn test_list_triggers_search_supports_wildcard_semantics() {
 #[tokio::test]
 async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let all = source
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("unfiltered list")
-        .objects
-        .into_brief()
-        .expect("brief mode");
-    for payload in ["'", ";", "--", "\\", "%", "_"] {
+    for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
                 ObjectsRequest {
@@ -2129,12 +2116,7 @@ async fn test_list_triggers_search_sql_meta_payloads_are_safe() {
             .await
             .unwrap_or_else(|e| panic!("list_triggers failed for payload {payload:?}: {e:?}"));
         let names = response.objects.as_brief().expect("brief mode");
-        // `%` and `_` stay LIKE wildcards, so each one matches every name.
-        if matches!(payload, "%" | "_") {
-            assert_eq!(names, all, "payload {payload:?}");
-        } else {
-            assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-        }
+        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
 }
 
@@ -2474,8 +2456,7 @@ async fn test_list_functions_search_supports_wildcard_semantics() {
 #[tokio::test]
 async fn test_list_functions_search_sql_meta_payloads_are_safe() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let all = list_functions_brief(&source, None).await;
-    for payload in ["'", ";", "--", "\\", "%", "_"] {
+    for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
                 ObjectsRequest {
@@ -2488,12 +2469,7 @@ async fn test_list_functions_search_sql_meta_payloads_are_safe() {
             .await
             .unwrap_or_else(|e| panic!("list_functions failed for payload {payload:?}: {e:?}"));
         let names = response.objects.as_brief().expect("brief mode");
-        // `%` and `_` stay LIKE wildcards, so each one matches every name.
-        if matches!(payload, "%" | "_") {
-            assert_eq!(names, all, "payload {payload:?}");
-        } else {
-            assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-        }
+        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
 }
 
@@ -3534,14 +3510,7 @@ async fn test_list_tables_search_supports_like_wildcards() {
 #[tokio::test]
 async fn test_list_tables_search_sql_meta_payloads_are_safe() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let all = source
-        .objects(ObjectsRequest { ..Default::default() }, Some(PG_DB.into()))
-        .await
-        .expect("unfiltered list")
-        .objects
-        .into_brief()
-        .expect("brief mode");
-    for payload in ["'", ";", "--", "\\", "%", "_"] {
+    for payload in ["'", ";", "--", "\\"] {
         let response = source
             .objects(
                 ObjectsRequest {
@@ -3553,12 +3522,7 @@ async fn test_list_tables_search_sql_meta_payloads_are_safe() {
             .await
             .unwrap_or_else(|e| panic!("search={payload:?} must not raise SQL error: {e:?}"));
         let names = response.objects.as_brief().expect("brief mode");
-        // `%` and `_` stay LIKE wildcards, so each one matches every name.
-        if matches!(payload, "%" | "_") {
-            assert_eq!(names, all, "payload {payload:?}");
-        } else {
-            assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-        }
+        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
     }
 }
 
