@@ -145,8 +145,7 @@ impl Follower {
         true
     }
 
-    /// The changed sources and the gone keys (`None`: all others); `None` if nothing changed.
-    /// Awaits only the catalog and applies nothing, so a dropped read leaves no trace.
+    /// What to [apply](Sources::apply); `None` if nothing changed. Applies nothing, so a dropped read leaves no trace.
     async fn read(&mut self, since: Option<i64>) -> Result<Option<(Vec<Listed>, Option<Vec<String>>)>, String> {
         let entries = &self.entries.borrow_and_update().clone();
         let catalog = &self.catalog;

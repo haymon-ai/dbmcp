@@ -58,13 +58,11 @@ struct Mounted {
     tunnel: Option<([u8; 32], SharedTunnel)>,
 }
 
-/// How each source fared in one [remount](Sources::apply): keys in the order the tools are listed.
+/// Source keys per outcome of [`Sources::apply`], in listed order.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Remounted {
     pub(crate) added: Vec<String>,
-    /// Its settings differ, so it is set up again.
     pub(crate) changed: Vec<String>,
-    /// The same settings, so it keeps its connections.
     pub(crate) kept: Vec<String>,
     pub(crate) removed: Vec<String>,
 }
@@ -82,7 +80,7 @@ impl Remounted {
             keys.push(key.clone());
         }
         let removed = before.iter().map(|(key, _)| key);
-        remounted.removed = removed.filter(|key| left.contains_key(&***key)).cloned().collect();
+        remounted.removed = removed.filter(|key| left.contains_key(key.as_str())).cloned().collect();
         remounted
     }
 }
@@ -150,52 +148,10 @@ impl Sources {
         })
     }
 
-    /// Serves `listed` in place of what it holds and sets up each source; fails with every
-    /// reason if there are sources and none serves. Called once, before [`apply`](Self::apply).
+    /// Serves `listed` and sets up each source, before any [`apply`](Self::apply); fails with
+    /// every reason if there are sources and none serves.
     pub(crate) async fn first(&mut self, listed: Vec<Listed>) -> Result<(), Vec<Unserved>> {
         let fresh = self.update(listed, None);
-        self.start(fresh).await
-    }
-
-    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`;
-    /// sets up each new one in the background, where a failure is only logged.
-    pub(crate) fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Remounted {
-        let before = self.fingerprints();
-        let fresh = self.update(changed, gone);
-        self.follow_up(fresh);
-        Remounted::between(&before, &self.fingerprints())
-    }
-
-    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`; returns what to set up.
-    fn update(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
-        match gone {
-            Some(gone) => {
-                let gone: HashSet<String> = gone.into_iter().collect();
-                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
-            }
-            None => self.listed.clear(),
-        }
-        let listed = self.listed.iter().enumerate();
-        let mut places: HashMap<String, usize> =
-            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
-        for listed in changed {
-            let listed = self.taken(listed);
-            if let Some(place) = places.get(&listed.0.key) {
-                self.listed[*place] = listed;
-            } else {
-                places.insert(listed.0.key.clone(), self.listed.len());
-                self.listed.push(listed);
-            }
-        }
-        self.remount()
-    }
-
-    pub(crate) fn count(&self) -> usize {
-        self.listed.len()
-    }
-
-    /// Sets up each `fresh` source; fails with every reason if there are sources and none serves.
-    async fn start(&self, fresh: Vec<Fresh>) -> Result<(), Vec<Unserved>> {
         if self.setup == Setup::FirstCall || self.listed.is_empty() {
             return Ok(());
         }
@@ -229,33 +185,63 @@ impl Sources {
         Err(reasons)
     }
 
-    /// Sets up each `fresh` source in the background; a failure is only logged.
-    fn follow_up(&self, fresh: Vec<Fresh>) {
-        if self.setup == Setup::FirstCall {
-            return;
+    /// Applies the `changed` sources and drops the `gone` keys, or all others if `None`;
+    /// sets up each new one in the background, where a failure is only logged.
+    pub(crate) fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Remounted {
+        let before = self.fingerprints();
+        let fresh = self.update(changed, gone);
+        if self.setup != Setup::FirstCall {
+            for Fresh {
+                id,
+                binds,
+                probes,
+                opener,
+            } in fresh
+            {
+                let closed = self.closed.clone();
+                tokio::spawn(async move {
+                    if binds {
+                        closed.cancelled().await;
+                    }
+                    if probes {
+                        opener.probe().await;
+                    } else if let Err(error) = opener.set_up().await {
+                        late::unopened(&id, &error);
+                    }
+                });
+            }
         }
-        for Fresh {
-            id,
-            binds,
-            probes,
-            opener,
-        } in fresh
-        {
-            let closed = self.closed.clone();
-            tokio::spawn(async move {
-                if binds {
-                    closed.cancelled().await;
-                }
-                if probes {
-                    opener.probe().await;
-                } else if let Err(error) = opener.set_up().await {
-                    late::unopened(&id, &error);
-                }
-            });
-        }
+        Remounted::between(&before, &self.fingerprints())
     }
 
-    /// Each source's key and the fingerprint of its settings, in order.
+    /// Like [`apply`](Self::apply); returns what to set up.
+    fn update(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
+        match gone {
+            Some(gone) => {
+                let gone: HashSet<String> = gone.into_iter().collect();
+                self.listed.retain(|(listed, _)| !gone.contains(&listed.key));
+            }
+            None => self.listed.clear(),
+        }
+        let listed = self.listed.iter().enumerate();
+        let mut places: HashMap<String, usize> =
+            listed.map(|(place, (listed, _))| (listed.key.clone(), place)).collect();
+        for listed in changed {
+            let listed = self.taken(listed);
+            if let Some(place) = places.get(&listed.0.key) {
+                self.listed[*place] = listed;
+            } else {
+                places.insert(listed.0.key.clone(), self.listed.len());
+                self.listed.push(listed);
+            }
+        }
+        self.remount()
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.listed.len()
+    }
+
     fn fingerprints(&self) -> Vec<(String, [u8; 32])> {
         self.listed
             .iter()
@@ -603,6 +589,7 @@ pub(crate) mod tests {
     use dbmcp_policy::Privacy;
 
     use super::*;
+    use crate::probe::tests::bastion;
 
     pub(crate) fn configured(
         database: database::Config,
@@ -735,18 +722,6 @@ pub(crate) mod tests {
     /// A source carrying every secret, each set to `value`.
     fn secrets(value: &str) -> [Source; 4] {
         let secret = || Some(value.to_owned().into());
-        let bastion = || ssh::Config {
-            host: "bastion".into(),
-            port: ssh::Config::DEFAULT_PORT,
-            user: "ops".into(),
-            password: None,
-            key: None,
-            key_passphrase: None,
-            known_hosts: None,
-            strict_host_key_checking: ssh::StrictHostKeyChecking::Yes,
-            keepalive_interval: std::time::Duration::from_secs(ssh::Config::DEFAULT_KEEPALIVE_INTERVAL_SECS),
-            local_port: None,
-        };
         let mut database = sqlite_memory();
         database.password = secret();
         let password = configured(database, None, None);
@@ -755,7 +730,7 @@ pub(crate) mod tests {
             None,
             Some(ssh::Config {
                 password: secret(),
-                ..bastion()
+                ..bastion(None, None)
             }),
         );
         let passphrase = configured(
@@ -763,7 +738,7 @@ pub(crate) mod tests {
             None,
             Some(ssh::Config {
                 key_passphrase: secret(),
-                ..bastion()
+                ..bastion(None, None)
             }),
         );
         let key = configured(
@@ -830,14 +805,13 @@ pub(crate) mod tests {
         let before = list(&[("e", 1), ("d", 1), ("c", 1), ("b", 1), ("a", 1)]);
         let after = list(&[("z", 1), ("b", 1), ("d", 2), ("y", 1), ("a", 1)]);
 
-        let keys = |keys: [&str; 2]| keys.map(str::to_owned).to_vec();
         assert_eq!(
             Remounted::between(&before, &after),
             Remounted {
-                added: keys(["z", "y"]),
-                changed: vec!["d".to_owned()],
-                kept: keys(["b", "a"]),
-                removed: keys(["e", "c"]),
+                added: keys(&["z", "y"]),
+                changed: keys(&["d"]),
+                kept: keys(&["b", "a"]),
+                removed: keys(&["e", "c"]),
             }
         );
     }
@@ -872,7 +846,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn keys(list: &[&str]) -> Vec<String> {
+    pub(crate) fn keys(list: &[&str]) -> Vec<String> {
         list.iter().map(|&key| key.to_owned()).collect()
     }
 

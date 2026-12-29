@@ -123,7 +123,7 @@ pub(crate) enum Input<T> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reloaded {
-    /// Source ids per outcome, in config order; empty for a catalog.
+    /// Empty for a catalog.
     sources: Remounted,
     /// Extension sections taken live, in plug-in order.
     reconfigured: Vec<String>,
@@ -612,7 +612,7 @@ pub(crate) mod tests {
     use crate::extension::{Extension, Plugged, Reconfigure, plug};
     use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
-    use crate::sources::tests::{call, http_config, tools};
+    use crate::sources::tests::{call, http_config, keys, tools};
     use crate::sources::{Remounted, Sources};
     use crate::storage::{BoxFuture, Storage, Stored};
 
@@ -777,10 +777,6 @@ pub(crate) mod tests {
         format!("sources:\n{entries}")
     }
 
-    fn ids(list: &[&str]) -> Vec<String> {
-        list.iter().map(|&id| id.to_owned()).collect()
-    }
-
     #[tokio::test]
     async fn a_reload_reports_how_the_sources_were_remounted() {
         let mut fixture = Fixture::start(&sqlite(&["sales", "crm"])).await;
@@ -794,8 +790,8 @@ pub(crate) mod tests {
             reloaded,
             Reloaded {
                 sources: Remounted {
-                    added: ids(&["hr"]),
-                    kept: ids(&["sales", "crm"]),
+                    added: keys(&["hr"]),
+                    kept: keys(&["sales", "crm"]),
                     ..Remounted::default()
                 },
                 ..Reloaded::default()
@@ -845,7 +841,7 @@ pub(crate) mod tests {
             .iter()
             .map(|source| source.id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(ids_seen, ids(&["sales", "crm"]));
+        assert_eq!(ids_seen, keys(&["sales", "crm"]));
 
         fixture
             .reload(&needs_model)
@@ -915,7 +911,7 @@ pub(crate) mod tests {
             .reload(&greeting(2, &["sales", "crm"]))
             .await
             .expect("the sources apply");
-        assert_eq!(edited.sources.added, ids(&["crm"]));
+        assert_eq!(edited.sources.added, keys(&["crm"]));
         assert_eq!(edited.pending_restart, ["greeting"]);
         assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
 
@@ -923,7 +919,7 @@ pub(crate) mod tests {
             .reload(&greeting(2, &["sales", "crm", "hr"]))
             .await
             .expect("a later source edit applies");
-        assert_eq!(later.sources.added, ids(&["hr"]));
+        assert_eq!(later.sources.added, keys(&["hr"]));
         assert_eq!(later.pending_restart, ["greeting"], "still not live");
 
         let reverted = fixture
@@ -1010,7 +1006,7 @@ pub(crate) mod tests {
             .await
             .expect("the sources apply");
         assert_eq!(waiting.pending_restart, ["greeting"]);
-        assert_eq!(waiting.sources.added, ids(&["crm"]));
+        assert_eq!(waiting.sources.added, keys(&["crm"]));
 
         let live = fixture.reload(&greeting(2, &["sales"])).await.expect("applies");
         assert_eq!(live.reconfigured, ["greeting"]);
@@ -1130,7 +1126,7 @@ pub(crate) mod tests {
             .await
             .expect_err("log_level needs a restart");
 
-        assert_eq!(refused.pending_restart(), Some(&ids(&["log_level", "greeting"])[..]));
+        assert_eq!(refused.pending_restart(), Some(&keys(&["log_level", "greeting"])[..]));
     }
 
     #[tokio::test]
@@ -1150,7 +1146,7 @@ pub(crate) mod tests {
             .expect_err("the model needs a restart");
 
         assert_eq!(refused.kind(), "restart");
-        assert_eq!(refused.pending_restart(), Some(&ids(&["privacy.model"])[..]));
+        assert_eq!(refused.pending_restart(), Some(&keys(&["privacy.model"])[..]));
         assert_eq!(fixture.tools().await, ["explain", "objects", "read"]);
     }
 
@@ -1180,8 +1176,8 @@ pub(crate) mod tests {
         let moved = moved(&sqlite(&["sales", "crm"]), &path.display().to_string());
         let reloaded = fixture.reload(&moved).await.expect("applies");
 
-        assert_eq!(reloaded.sources.changed, ids(&["sales"]));
-        assert_eq!(reloaded.sources.kept, ids(&["crm"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
+        assert_eq!(reloaded.sources.kept, keys(&["crm"]));
         logs(&log, "did not answer").await;
         assert_eq!(log.text().matches("did not answer").count(), 1);
         assert!(fixture.tools().await.contains(&"sales_read".to_owned()));
@@ -1206,8 +1202,8 @@ pub(crate) mod tests {
         fixture.reloader.reloaded(&reloaded, None);
 
         let reloaded = reloaded.expect("the rest applies");
-        assert_eq!(reloaded.sources.added, ids(&["crm"]));
-        assert_eq!(reloaded.sources.changed, ids(&["hr"]));
+        assert_eq!(reloaded.sources.added, keys(&["crm"]));
+        assert_eq!(reloaded.sources.changed, keys(&["hr"]));
         let (_, kept) = fixture.metrics.source("sales").expect("metered");
         assert!(Arc::ptr_eq(&running, &kept), "it was not touched");
         let tools = fixture.tools().await;
@@ -1221,7 +1217,7 @@ pub(crate) mod tests {
         assert!(fixture.reloader.degraded());
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
-            broken: ids(&["hr"]),
+            broken: keys(&["hr"]),
         };
         assert_eq!(*fixture.reloader.reloads().borrow(), Some(applied));
         let text = log.text();
@@ -1287,7 +1283,7 @@ pub(crate) mod tests {
             .await
             .expect("the source is rebuilt");
 
-        assert_eq!(reloaded.sources.changed, ids(&["sales"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
         assert!(
             fixture.reloader.start.live.borrow().sources[0].privacy.is_some(),
             "redaction is on at once"
@@ -1403,7 +1399,7 @@ pub(crate) mod tests {
         let edited = yaml.replacen("connection_timeout: 1", "connection_timeout: 2", 1);
         let reloaded = fixture.reload(&edited).await.expect("reload applies");
 
-        assert_eq!(reloaded.sources.changed, ids(&["sales"]));
+        assert_eq!(reloaded.sources.changed, keys(&["sales"]));
         assert!(
             Arc::ptr_eq(&running, &tunnel_of(&fixture, "sales")),
             "the tunnel is reused, not bound again"
@@ -1793,7 +1789,7 @@ pub(crate) mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let backoff = Some(INTERVAL);
 
-        let refused = reloader.reloaded(&Err(Refused::Restart(ids(&["log_level"]))), backoff);
+        let refused = reloader.reloaded(&Err(Refused::Restart(keys(&["log_level"]))), backoff);
         let applied = reloader.reloaded(&Ok(Reloaded::default()), backoff);
 
         assert_eq!(refused, State::Running { pending: None });
@@ -2157,7 +2153,7 @@ pub(crate) mod tests {
         ticks_until(3, || reloads.borrow().is_some()).await;
 
         let pending = ReloadOutcome::Applied {
-            pending_restart: ids(&["greeting"]),
+            pending_restart: keys(&["greeting"]),
             broken: Vec::new(),
         };
         assert_eq!(*reloads.borrow(), Some(pending));
