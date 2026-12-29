@@ -639,7 +639,7 @@ mod tests {
         // Outside the items, the generic texts stay.
         assert_eq!(
             columns(&Node::Unsupported("!x".into())).expect_err("tagged list"),
-            "YAML tag !x is not supported"
+            "YAML tag; quote text that starts with !"
         );
     }
 

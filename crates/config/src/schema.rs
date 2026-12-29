@@ -624,11 +624,11 @@ pub(crate) mod tests {
     fn tagged_root_and_sections_are_rejected() {
         assert_eq!(
             check("!x\na: 1\n"),
-            ["f.yaml:2:1: <root>: YAML tag !x is not supported"]
+            ["f.yaml:2:1: <root>: YAML tag; quote text that starts with !"]
         );
         assert_eq!(
             check("database: !reset\n  host: a\nhttp:\n  allowed_origins: !reset []\n"),
-            ["f.yaml:2:3: database: YAML tag !reset is not supported"]
+            ["f.yaml:2:3: database: YAML tag; quote text that starts with !"]
         );
     }
 

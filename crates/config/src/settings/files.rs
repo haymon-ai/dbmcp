@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use dbmcp_env::Lookup;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use serde_saphyr::{Location, MessageFormatter, UserMessageFormatter};
+use serde_saphyr::Location;
 
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
@@ -48,17 +48,9 @@ impl ConfigFiles {
         let mut broken: IndexMap<String, Vec<String>> = IndexMap::new();
         for file in files {
             let (path, text) = file?;
-            let mut tree = node::parse(&text).map_err(|error| {
-                let location = error
-                    .location()
-                    .filter(|l| l.line() > 0)
-                    .map_or_default(|l| format!("{}:{}: ", l.line(), l.column()));
-                let message = UserMessageFormatter.format_message(&error);
-                let message = message.lines().next().unwrap_or_default();
-                LoadErrorKind::Parse {
-                    errors: vec![format!("{}:{location}{message}", path.display())],
-                    path: path.clone(),
-                }
+            let mut tree = node::parse(&text).map_err(|error| LoadErrorKind::Parse {
+                errors: vec![format!("{}:{}", path.display(), node::problem(&error))],
+                path: path.clone(),
             })?;
             let in_file = |messages: &[String]| -> Vec<String> {
                 messages.iter().map(|m| format!("{}:{m}", path.display())).collect()

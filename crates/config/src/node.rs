@@ -7,7 +7,9 @@ use std::fmt;
 
 use indexmap::IndexMap;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_saphyr::{Location, Spanned, Tagged};
+use serde_saphyr::{Error, Location, MessageFormatter as _, Spanned, Tagged, UserMessageFormatter};
+
+use crate::schema::to_json;
 
 /// A YAML value whose children carry their source location.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,7 +71,7 @@ pub(crate) fn leaf<'a>(root: &'a SpannedNode, path: &str) -> Option<&'a SpannedN
 /// # Errors
 ///
 /// Returns the `serde-saphyr` error, rendered without a source snippet.
-pub(crate) fn parse(text: &str) -> Result<SpannedNode, serde_saphyr::Error> {
+pub(crate) fn parse(text: &str) -> Result<SpannedNode, Error> {
     if text.trim().is_empty() {
         return Ok(unlocated(Node::Null));
     }
@@ -78,6 +80,51 @@ pub(crate) fn parse(text: &str) -> Result<SpannedNode, serde_saphyr::Error> {
         with_snippet: false,
     };
     serde_saphyr::from_str_with_options(text, options).map(untag)
+}
+
+/// Reads YAML `text` as a config file is read; an empty document is null.
+///
+/// `${}` stays as written; [`Entries::check`](crate::Entries::check) reads it.
+///
+/// # Errors
+///
+/// Returns `line:column: reason`. It can name a key, never a value.
+pub fn parse_yaml(text: &str) -> Result<serde_json::Value, String> {
+    let root = parse(text).map_err(|error| problem(&error))?;
+    match tagged(&root) {
+        // The tag can be an unquoted value, so it is not named.
+        Some(at) => Err(format!("{}YAML tag; quote text that starts with !", place(at))),
+        None => Ok(to_json(&root.value)),
+    }
+}
+
+/// Renders `error` as `line:column: reason`, without a value.
+pub(crate) fn problem(error: &Error) -> String {
+    let message = UserMessageFormatter.format_message(error);
+    let reason = match (error.original_error(), message.lines().next().unwrap_or_default()) {
+        // The library quotes the number.
+        (Error::NonFiniteFloat { .. }, _) => "number out of range",
+        // The scanner quotes the character, which can be part of a value.
+        (_, line) if line.starts_with("unexpected character") => "unexpected character",
+        (_, line) => line,
+    };
+    format!("{}{reason}", error.location().map_or_default(place))
+}
+
+fn place(at: Location) -> String {
+    if at.line() == 0 {
+        return String::new();
+    }
+    format!("{}:{}: ", at.line(), at.column())
+}
+
+fn tagged(node: &SpannedNode) -> Option<Location> {
+    match &node.value {
+        Node::Unsupported(_) => Some(node.referenced),
+        Node::Seq(items) => items.iter().find_map(tagged),
+        Node::Map(entries) => entries.values().find_map(|(_, value)| tagged(value)),
+        _ => None,
+    }
 }
 
 /// The YAML 1.2 core schema tags, as `!!str`, `!!int`, … resolve.
@@ -151,6 +198,15 @@ impl<'de> Visitor<'de> for NodeVisitor {
         Ok(i64::try_from(v).map_or(Node::UInt(v), Node::Int))
     }
 
+    // Serde's own message for these quotes the number.
+    fn visit_i128<E: de::Error>(self, _: i128) -> Result<Node, E> {
+        Err(E::custom("integer out of range"))
+    }
+
+    fn visit_u128<E: de::Error>(self, _: u128) -> Result<Node, E> {
+        Err(E::custom("integer out of range"))
+    }
+
     fn visit_f64<E: de::Error>(self, v: f64) -> Result<Node, E> {
         Ok(Node::Float(v))
     }
@@ -189,6 +245,8 @@ impl<'de> Visitor<'de> for NodeVisitor {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn map(node: &SpannedNode) -> IndexMap<&str, &SpannedNode> {
@@ -332,5 +390,44 @@ mod tests {
     fn syntax_error_has_location() {
         let error = parse("a: [1, 2\n").expect_err("unterminated flow sequence");
         assert!(error.location().is_some());
+    }
+
+    #[test]
+    fn parse_yaml_gives_the_values_of_a_config_file() {
+        let text = "database:\n  port: 5432\n  user: ${USER}\n  ssl: no\nlist: [1.5, true, ~, !!str 7]\n";
+        assert_eq!(
+            parse_yaml(text),
+            Ok(json!({
+                "database": { "port": 5432, "user": "${USER}", "ssl": "no" },
+                "list": [1.5, true, null, "7"],
+            }))
+        );
+        assert_eq!(parse_yaml("# only a comment\n"), Ok(json!(null)));
+    }
+
+    #[test]
+    fn a_parse_yaml_error_has_a_location_and_no_value() {
+        for (text, expected) in [
+            ("a: 1\nb: [s3cret, 2\n", "2:4: unclosed bracket '['"),
+            (
+                "a: 1\na: s3cret\n",
+                "2:1: duplicate mapping key `a` is not allowed here",
+            ),
+            ("a: 98765432109876543210\n", "1:4: integer out of range"),
+            ("a: -98765432109876543210\n", "1:4: integer out of range"),
+            ("a: 9876e9999\n", "1:4: number out of range"),
+            ("a: .inf\n", "1:4: number out of range"),
+            ("&x 9876e9999: 1\nb: *x\n", "2:4: number out of range"),
+            ("&x .inf: 1\nb: *x\n", "2:4: number out of range"),
+            ("a: @s3cret\n", "1:4: unexpected character"),
+            ("a: b\0\n", "1:5: unexpected character"),
+            ("a: !s3cret\n", "1:11: YAML tag; quote text that starts with !"),
+            ("a: !x s3cret\n", "1:7: YAML tag; quote text that starts with !"),
+            ("- 1\n- !x s3cret\n", "2:6: YAML tag; quote text that starts with !"),
+            ("!s3cret a: 1\n", "1:9: YAML tag; quote text that starts with !"),
+            ("!x\na: s3cret\n", "2:1: YAML tag; quote text that starts with !"),
+        ] {
+            assert_eq!(parse_yaml(text), Err(expected.to_owned()), "{text:?}");
+        }
     }
 }

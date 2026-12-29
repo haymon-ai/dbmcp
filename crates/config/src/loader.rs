@@ -1831,6 +1831,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_number_out_of_range_is_not_quoted() {
+        for number in ["98765432109876543210", "9876e9999"] {
+            let error = Fixture::new()
+                .config("a.yaml", &format!("database:\n  password: {number}\n"))
+                .err();
+            assert!(error.contains("a.yaml:2:"), "{error}");
+            assert!(error.contains("out of range"), "{error}");
+            assert!(!error.contains("9876"), "{error}");
+        }
+    }
+
+    #[test]
     fn anchors_do_not_cross_config_files() {
         let fixture = Fixture::new()
             .config("a.yaml", "database:\n  host: &h a\n")
@@ -2352,10 +2364,10 @@ pub(crate) mod tests {
             error,
             format!(
                 "invalid settings:\n  \
-                 - {file}:3:27: http.allowed_origins: YAML tag !reset is not supported\n  \
-                 - {file}:4:18: http.allowed_hosts: item 1: YAML tag !override is not supported\n  \
+                 - {file}:3:27: http.allowed_origins: YAML tag; quote text that starts with !\n  \
+                 - {file}:4:18: http.allowed_hosts: item 1: YAML tag; quote text that starts with !\n  \
                  - {file}:5:9: http.port: expected non-negative integer, found string\n  \
-                 - {file}:6:12: ssh: YAML tag !reset is not supported"
+                 - {file}:6:12: ssh: YAML tag; quote text that starts with !"
             )
         );
     }
@@ -2548,7 +2560,7 @@ pub(crate) mod tests {
             ),
             (
                 "    emails: !reset {}\n".into(),
-                "emails: YAML tag !reset is not supported",
+                "emails: YAML tag; quote text that starts with !",
             ),
         ];
         for (body, reason) in cases {

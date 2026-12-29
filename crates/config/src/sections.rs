@@ -499,10 +499,13 @@ mod tests {
             .expect_err("tags are refused")
             .to_string();
         assert!(
-            error.contains("auth.issuer: YAML tag !reset is not supported"),
+            error.contains("auth.issuer: YAML tag; quote text that starts with !"),
             "{error}"
         );
-        assert!(error.contains("auth.groups.0: YAML tag !x is not supported"), "{error}");
+        assert!(
+            error.contains("auth.groups.0: YAML tag; quote text that starts with !"),
+            "{error}"
+        );
     }
 
     #[test]

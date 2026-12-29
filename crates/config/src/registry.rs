@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde_saphyr::{Location, Spanned};
 
 use crate::choices;
-use crate::node::Node;
+use crate::node::{Node, is_type_tag};
 use crate::rules::{self, Rule};
 use dbmcp_types::database;
 
@@ -288,8 +288,14 @@ fn choose(choices: &'static [&'static str], text: &str) -> Result<&'static str, 
 }
 
 /// Renders the value-free reason for a node tagged outside the YAML core schema.
+///
+/// Only a YAML type tag is named: any other tag can be an unquoted value.
 pub(crate) fn unsupported_tag(tag: &str) -> String {
-    format!("YAML tag {tag} is not supported")
+    if is_type_tag(tag) {
+        format!("YAML tag {tag} is not supported")
+    } else {
+        "YAML tag; quote text that starts with !".into()
+    }
 }
 
 /// What an integer setting expects; errors append `, found <type>`.
@@ -735,7 +741,7 @@ mod tests {
         assert_eq!(yaml(Kind::Rules, "''"), Err("expected mapping, found string".into()));
         assert_eq!(
             yaml(Kind::Rules, "!reset {}"),
-            Err("YAML tag !reset is not supported".into())
+            Err("YAML tag; quote text that starts with !".into())
         );
     }
     fn map(pairs: &[(&str, &str)]) -> Value {
@@ -784,7 +790,7 @@ mod tests {
             ),
             (
                 yaml(Kind::Map, "{a: !x secret}"),
-                "item 0: YAML tag !x is not supported",
+                "item 0: YAML tag; quote text that starts with !",
             ),
         ];
         for (result, reason) in cases {

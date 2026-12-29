@@ -21,9 +21,9 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post, put};
 use dbmcp_app::{
     Announcer, App, Applied, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Catalog, Changes,
-    Check, Config, Configuration, Decision, Document, Entries, Extension, ExtensionInit, Hub, Listed, LoadOptions,
-    Readiness, Reconfigure, Refusal, ReloadOutcome, Setup, Snapshot, Source, Statement, Storage, Transport, Verdict,
-    probe_source,
+    Check, Config, Configuration, Decision, Document, Entries, ExposeSecret as _, Extension, ExtensionInit, Hub,
+    Listed, LoadOptions, Readiness, Reconfigure, Refusal, ReloadOutcome, SecretString, Setup, Snapshot, Source,
+    Statement, Storage, Transport, Verdict, parse_yaml, probe_source,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -400,6 +400,8 @@ fn spell(outcome: &ReloadOutcome) -> String {
 
 struct Shelf {
     entries: Vec<(String, Value)>,
+    /// By setting path.
+    secrets: BTreeMap<String, SecretString>,
     applied: Mutex<Option<Applied>>,
 }
 
@@ -410,7 +412,7 @@ impl Shelf {
             id: id.clone(),
             labels: BTreeMap::from([("team".to_owned(), "sales".to_owned())]),
             source: entries
-                .check(id, entry, &BTreeMap::new())
+                .check(id, entry, &self.secrets)
                 .map(|(source, _): (Source, _)| source),
         };
         self.entries.iter().map(list).collect()
@@ -438,14 +440,15 @@ impl Catalog for Shelf {
 
 /// Compiles the seam; serves nothing.
 fn assert_checks_shelf() {
-    let shelf = |entry: Value| Shelf {
-        entries: vec![("sales".to_owned(), entry)],
+    let shelf = |yaml: &str| Shelf {
+        entries: vec![("sales".to_owned(), parse_yaml(yaml).expect("valid YAML"))],
+        secrets: BTreeMap::from([("database.password".to_owned(), SecretString::from("a${B}"))]),
         applied: Mutex::default(),
     };
-    let good = shelf(json!({ "database": { "backend": "sqlite", "name": ":memory:" } }));
-    let bad = shelf(json!({ "database": { "backend": "oracle" } }));
+    let good = shelf("database:\n  backend: postgres\n  name: crm\n");
+    let bad = shelf("database:\n  backend: oracle\n");
     let app = App::new("downstream", "1.2.3")
-        .catalog(shelf(json!({})), Setup::FirstCall)
+        .catalog(shelf(""), Setup::FirstCall)
         .readiness(Readiness::Catalog);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -454,7 +457,10 @@ fn assert_checks_shelf() {
         .block_on(app.entries(LoadOptions::default()))
         .expect("the config is valid");
 
-    assert!(good.listed(&entries)[0].source.is_ok());
+    let listed = good.listed(&entries);
+    let source = listed[0].source.as_ref().expect("the entry is valid");
+    let password = source.database.password.as_ref().expect("the secret is set");
+    assert_eq!(password.expose_secret(), "a${B}");
     assert!(bad.listed(&entries)[0].source.is_err());
 }
 
