@@ -16,7 +16,7 @@ use tracing::{info, warn};
 use crate::catalog::{Applied, Catalog, Changes, Listed, Setup, Snapshot};
 use crate::error::ErrorKind;
 use crate::metrics::Metrics;
-use crate::sources::{Fresh, Sources};
+use crate::sources::Sources;
 
 /// How often the catalog is asked for changes nothing announced.
 const INTERVAL: Duration = Duration::from_secs(1);
@@ -79,8 +79,12 @@ impl Follower {
             upto: 0,
             followed: watch::Sender::default(),
         };
-        let fresh = follower.read(None).await.map_err(ErrorKind::Catalog)?;
-        let started = follower.sources.start(fresh.unwrap_or_default()).await;
+        let read = follower.read(None).await.map_err(ErrorKind::Catalog)?;
+        let started = follower
+            .sources
+            .first(read.map_or_default(|(changed, _)| changed))
+            .await;
+        follower.applied();
         started.map_err(|reasons| ErrorKind::Unserved { catalog: true, reasons })?;
         follower.settle();
         Ok(follower)
@@ -132,16 +136,18 @@ impl Follower {
         if was != read.is_err() {
             self.followed.send_modify(|followed| followed.unreadable = !was);
         }
-        let Ok(Some(fresh)) = read else {
+        let Ok(Some((changed, gone))) = read else {
             return false;
         };
-        self.sources.follow_up(fresh);
+        self.sources.apply(changed, gone);
+        self.applied();
         self.settle();
         true
     }
 
-    /// `None` if nothing changed. Awaits only the catalog, so a dropped read applied nothing.
-    async fn read(&mut self, since: Option<i64>) -> Result<Option<Vec<Fresh>>, String> {
+    /// The changed sources and the gone keys (`None`: all others); `None` if nothing changed.
+    /// Awaits only the catalog and applies nothing, so a dropped read leaves no trace.
+    async fn read(&mut self, since: Option<i64>) -> Result<Option<(Vec<Listed>, Option<Vec<String>>)>, String> {
         let entries = &self.entries.borrow_and_update().clone();
         let catalog = &self.catalog;
         let reading = async {
@@ -164,11 +170,11 @@ impl Follower {
             return Ok(None);
         };
         self.upto = upto;
-        Ok(Some(self.apply(changed, gone)))
+        Ok(Some((changed, gone)))
     }
 
-    fn apply(&mut self, changed: Vec<Listed>, gone: Option<Vec<String>>) -> Vec<Fresh> {
-        let fresh = self.sources.update(changed, gone);
+    /// Logs and publishes what the sources hold now.
+    fn applied(&self) {
         let ids = self.sources.broken_ids();
         info!(sources = self.sources.count(), broken = ids.len(), "Catalog applied.");
         self.followed.send_if_modified(|followed| {
@@ -176,7 +182,6 @@ impl Follower {
             followed.broken = ids;
             changed
         });
-        fresh
     }
 
     fn settle(&self) {
