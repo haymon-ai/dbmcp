@@ -1,6 +1,8 @@
 //! Entity families through the redactor: a country cue picks the country label,
 //! no cue gives the neutral label, and `hash` gives one suffix per family.
 
+use std::sync::LazyLock;
+
 use dbmcp_privacy::Process;
 use dbmcp_privacy::redact::Redactor;
 use dbmcp_types::privacy;
@@ -83,8 +85,10 @@ fn redactor(operator: privacy::Operator) -> Redactor {
 }
 
 fn replace(row: Value) -> Value {
+    // Built once per process: each build compiles every recognizer's patterns.
+    static REPLACER: LazyLock<Redactor> = LazyLock::new(|| redactor(privacy::Operator::Replace));
     let mut rows = [row];
-    redactor(privacy::Operator::Replace).apply(&mut rows).expect("redacts");
+    REPLACER.apply(&mut rows).expect("redacts");
     let [row] = rows;
     row
 }

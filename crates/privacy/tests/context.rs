@@ -1,5 +1,7 @@
 //! Context-required recognizers through the redactor: business numbers stay, real ones go.
 
+use std::sync::LazyLock;
+
 use dbmcp_privacy::Process;
 use dbmcp_privacy::redact::Redactor;
 use dbmcp_types::privacy;
@@ -175,14 +177,21 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("reisepassnummer", "L01X00T47", "PASSPORT_DE"),
 ];
 
+/// Built once per process: each build compiles every recognizer's patterns.
+fn replacer() -> &'static Redactor {
+    static REPLACER: LazyLock<Redactor> = LazyLock::new(|| {
+        let config = privacy::Config {
+            operator: privacy::Operator::Replace,
+            ..privacy::Config::default()
+        };
+        let process = Process::new([&config]).expect("process builds");
+        Redactor::new(&process, &config).expect("redactor builds")
+    });
+    &REPLACER
+}
+
 async fn redact(column: &str, value: &str) -> String {
-    let config = privacy::Config {
-        operator: privacy::Operator::Replace,
-        ..privacy::Config::default()
-    };
-    let process = Process::new([&config]).expect("process builds");
-    let redactor = Redactor::new(&process, &config).expect("redactor builds");
-    let rows = redactor
+    let rows = replacer()
         .redact_rows(vec![json!({ column: value })])
         .await
         .expect("redacts");
@@ -219,15 +228,6 @@ async fn national_phone_number_in_a_longer_digit_run_is_redacted_whole() {
     for (value, expected) in cases {
         assert_eq!(redact("notes", value).await, expected, "{value}");
     }
-}
-
-fn replacer() -> Redactor {
-    let config = privacy::Config {
-        operator: privacy::Operator::Replace,
-        ..privacy::Config::default()
-    };
-    let process = Process::new([&config]).expect("process builds");
-    Redactor::new(&process, &config).expect("redactor builds")
 }
 
 #[test]
