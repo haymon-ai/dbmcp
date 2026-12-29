@@ -297,12 +297,12 @@ mod tests {
 
     #[test]
     fn privacy_failures_get_a_fixed_reason() {
-        use dbmcp_types::{Source, Transport, database, privacy, telemetry};
+        use dbmcp_types::{Source, SourceId, Transport, database, privacy, telemetry};
 
         let config = |model: Option<&str>| Config {
             transport: Transport::Stdio,
             sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
+                id: SourceId::default(),
                 database: database::Config::default(),
                 privacy: Some(privacy::Config {
                     model: model.map(Into::into),

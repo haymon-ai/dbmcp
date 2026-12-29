@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::{Lookup, substitute};
-use dbmcp_types::Source;
+use dbmcp_types::{Source, SourceId};
 use indexmap::IndexMap;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -118,6 +118,7 @@ impl Entries {
             set(&mut entry, path, Node::Str(secret.expose_secret().to_owned()));
         }
 
+        let id = &SourceId::parse(id).map_err(|error| error.to_string())?;
         let home = self.home.as_deref();
         let settings = settings::entry(id, entry, &self.working_dir, home, self.model.clone())
             .map_err(|reasons| reasons.join("\n"))?;

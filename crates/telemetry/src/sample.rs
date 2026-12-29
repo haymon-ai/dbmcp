@@ -127,7 +127,7 @@ mod tests {
 
     use dbmcp_miniglob::Segment;
     use dbmcp_types::privacy::{self, ColumnRule, Entity};
-    use dbmcp_types::{Transport, database, http, ssh, telemetry};
+    use dbmcp_types::{SourceId, Transport, database, http, ssh, telemetry};
     use secrecy::SecretString;
 
     use super::*;
@@ -136,7 +136,7 @@ mod tests {
         Config {
             transport: Transport::Stdio,
             sources: vec![Source {
-                id: Source::DEFAULT_ID.to_owned(),
+                id: SourceId::default(),
                 database: database::Config {
                     ssl,
                     readonly,
@@ -323,11 +323,11 @@ mod tests {
 
     fn three_sources(mut config: Config) -> Config {
         let mut sqlite = config.sources[0].clone();
-        sqlite.id = "files".to_owned();
+        sqlite.id = SourceId::parse("files").expect("valid id");
         sqlite.database.backend = Backend::Sqlite;
         sqlite.database.readonly = false;
         let mut postgres = config.sources[0].clone();
-        postgres.id = "warehouse".to_owned();
+        postgres.id = SourceId::parse("warehouse").expect("valid id");
         postgres.database.backend = Backend::Postgres;
         postgres.ssh = self::config(None, true, false, true).sources[0].ssh.clone();
         config.sources.extend([sqlite, postgres]);

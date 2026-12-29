@@ -7,11 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_config::Broken;
-use dbmcp_mcp::{Facts, Mount, Server, Slot, valid_id};
+use dbmcp_mcp::{Facts, Mount, Server, Slot};
 use dbmcp_policy::Process;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sql::support::Check;
-use dbmcp_types::{Source, database, privacy, ssh};
+use dbmcp_types::{Source, SourceId, SourceIdError, database, privacy, ssh};
 use futures_util::{StreamExt as _, stream};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
@@ -48,7 +48,7 @@ pub(crate) struct Sources {
 
 #[derive(Clone)]
 struct Mounted {
-    id: String,
+    id: SourceId,
     fingerprint: [u8; 32],
     /// The digest of how it connects; `None` if broken.
     connection: Option<[u8; 32]>,
@@ -95,9 +95,9 @@ struct Fresh {
 }
 
 enum Fate<'a> {
-    Serves(&'a Source),
+    Serves(SourceId, &'a Source),
     /// Its tools are not listed; a call is refused.
-    Broken(String),
+    Broken(SourceId, String),
     /// Its id cannot be mounted.
     Left(String),
 }
@@ -280,7 +280,9 @@ impl Sources {
     /// Broken if it needs a model this process did not load.
     fn taken(&self, mut listed: Listed) -> (Listed, [u8; 32]) {
         if let Ok(source) = &mut listed.source {
-            source.id.clone_from(&listed.id);
+            if let Ok(id) = SourceId::parse(&listed.id) {
+                source.id = id;
+            }
             if source
                 .privacy
                 .as_ref()
@@ -302,12 +304,12 @@ impl Sources {
         let (mut broken, mut new) = (BTreeMap::new(), Vec::new());
         let mut kept = 0;
         for ((listed, fingerprint), fate) in self.listed.iter().zip(self.fates()) {
-            let Listed { key, id, labels, .. } = listed;
-            let serving = match fate {
-                Fate::Serves(source) => Some(source),
-                Fate::Broken(reason) => {
+            let Listed { key, labels, .. } = listed;
+            let (id, serving) = match fate {
+                Fate::Serves(id, source) => (id, Some(source)),
+                Fate::Broken(id, reason) => {
                     broken.insert(key.clone(), reason);
-                    None
+                    (id, None)
                 }
                 Fate::Left(reason) => {
                     broken.insert(key.clone(), reason);
@@ -344,13 +346,13 @@ impl Sources {
             let mount = match serving {
                 None => Mount::broken(id),
                 Some(source) => {
-                    let check = self.check(id, connected);
+                    let check = self.check(&id, connected);
                     let tunnel = next.tunnel.as_ref().map_or_default(|(_, tunnel)| Arc::clone(tunnel));
                     let process = Arc::clone(&self.process);
                     let (mount, opener) = late::mount(source.clone(), process, Arc::clone(&check), tunnel);
-                    metered.push((id.clone(), source.database.backend, check));
+                    metered.push((id.to_string(), source.database.backend, check));
                     fresh.push(Fresh {
-                        id: id.clone(),
+                        id: id.to_string(),
                         binds,
                         probes: !connected,
                         opener,
@@ -407,7 +409,12 @@ impl Sources {
 
     fn fates(&self) -> Vec<Fate<'_>> {
         let held = |at: usize| self.mounted.get(&self.listed[at].0.key);
-        let id = |at: usize| Some(&*self.listed[at].0.id).filter(|id| valid_id(id));
+        let parsed: Vec<Option<SourceId>> = self
+            .listed
+            .iter()
+            .map(|(listed, _)| SourceId::parse(&listed.id).ok())
+            .collect();
+        let id = |at: usize| parsed[at].as_deref();
         let all = 0..self.listed.len();
         let ids = claim(all.clone(), id, |at, id| held(at).is_some_and(|old| old.id == id));
         let port = |at: usize| self.listed[at].0.source.as_ref().ok().and_then(port);
@@ -418,21 +425,22 @@ impl Sources {
         );
         all.map(|at| {
             let Some(id) = id(at) else {
-                return Fate::Left("id: must be 1 to 32 letters, digits or dashes".to_owned());
+                return Fate::Left(SourceIdError.to_string());
             };
             if ids[id] != at {
                 return Fate::Left("id: also used by another source".to_owned());
             }
+            let id = parsed[at].clone().expect("checked above");
             let source = match &self.listed[at].0.source {
                 Ok(source) => source,
-                Err(reason) => return Fate::Broken(reason.clone()),
+                Err(reason) => return Fate::Broken(id, reason.clone()),
             };
             match port(at).map(|port| ports[&port]) {
-                Some(holder) if holder != at => Fate::Broken(format!(
-                    "ssh.local_port: also used by source `{}`",
-                    self.listed[holder].0.id
-                )),
-                _ => Fate::Serves(source),
+                Some(holder) if holder != at => Fate::Broken(
+                    id,
+                    format!("ssh.local_port: also used by source `{}`", self.listed[holder].0.id),
+                ),
+                _ => Fate::Serves(id, source),
             }
         })
         .collect()
@@ -459,7 +467,9 @@ pub(crate) fn listed(sources: &[Source], broken: Vec<Broken>) -> Vec<Listed> {
         labels: BTreeMap::new(),
         source,
     };
-    let sources = sources.iter().map(|source| list(source.id.clone(), Ok(source.clone())));
+    let sources = sources
+        .iter()
+        .map(|source| list(source.id.to_string(), Ok(source.clone())));
     let broken = broken
         .into_iter()
         .map(|entry| list(entry.id, Err(entry.problems.join("; "))));
@@ -597,7 +607,7 @@ pub(crate) mod tests {
         ssh: Option<ssh::Config>,
     ) -> Source {
         Source {
-            id: Source::DEFAULT_ID.to_owned(),
+            id: SourceId::default(),
             database,
             privacy,
             ssh,
@@ -677,7 +687,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn each_source_settles_its_own_version_check() {
         let mut replica = configured(sqlite_memory(), None, None);
-        replica.id = "replica".to_owned();
+        replica.id = SourceId::parse("replica").expect("valid id");
         let (_, server, metrics) = served(&[configured(sqlite_memory(), None, None), replica]).await;
         let settled = || {
             let check = |id| metrics.source(id).expect("metered").1.settled();
@@ -841,7 +851,7 @@ pub(crate) mod tests {
 
     fn sqlite(id: &str) -> Source {
         Source {
-            id: id.to_owned(),
+            id: SourceId::parse(id).expect("valid id"),
             ..configured(sqlite_memory(), None, None)
         }
     }

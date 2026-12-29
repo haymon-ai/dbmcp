@@ -13,10 +13,12 @@ pub mod database;
 pub mod http;
 mod logging;
 pub mod privacy;
+mod source;
 pub mod ssh;
 pub mod telemetry;
 mod transport;
 
-pub use config::{Config, Source};
+pub use config::Config;
 pub use logging::LogLevel;
+pub use source::{Source, SourceId, SourceIdError};
 pub use transport::Transport;

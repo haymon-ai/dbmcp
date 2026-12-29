@@ -8,7 +8,7 @@ use dbmcp_mcp::{Mount, Server};
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::{Mode, Timeout};
-use dbmcp_types::database;
+use dbmcp_types::{SourceId, database};
 use std::sync::Arc;
 
 /// Builds the source with the mode `serve` derives from `database` and `privacy`.
@@ -45,7 +45,10 @@ fn job(readonly: bool, pinned: bool) -> database::Config {
 /// Serves the job database unpinned as `app` beside an in-memory SQLite `local`.
 fn mixed() -> Server {
     common::serve_mounts(vec![
-        Mount::new("app", new_source(&job(true, false), Privacy::default())),
+        Mount::new(
+            SourceId::parse("app").expect("valid id"),
+            new_source(&job(true, false), Privacy::default()),
+        ),
         common::sqlite_local(),
     ])
 }

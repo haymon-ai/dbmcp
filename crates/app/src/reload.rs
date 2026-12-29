@@ -824,7 +824,7 @@ pub(crate) mod tests {
             .borrow_and_update()
             .sources
             .iter()
-            .map(|source| source.id.clone())
+            .map(|source| source.id.to_string())
             .collect::<Vec<_>>();
         assert_eq!(ids_seen, keys(&["sales", "crm"]));
 

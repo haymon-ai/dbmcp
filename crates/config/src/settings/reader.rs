@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::{EnvFile, Layers};
-use dbmcp_types::Transport;
+use dbmcp_types::{SourceId, Transport};
 use indexmap::IndexMap;
 
 use super::files::ConfigFiles;
@@ -47,7 +47,7 @@ pub(crate) struct Settings {
     values: HashMap<&'static str, Value>,
     sources: HashMap<&'static str, Source>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
-    entries: Vec<(String, Settings)>,
+    entries: Vec<(SourceId, Settings)>,
     /// Why each entry left out of `entries` is invalid, by id; empty unless isolating.
     broken: IndexMap<String, Vec<String>>,
 }
@@ -65,7 +65,7 @@ impl Settings {
         &self.sources
     }
 
-    pub(crate) fn entries(&self) -> &[(String, Self)] {
+    pub(crate) fn entries(&self) -> &[(SourceId, Self)] {
         &self.entries
     }
 
@@ -304,24 +304,25 @@ fn check(
         settings.take(path, path, kind, candidates, home, &mut errors);
     }
     for (id, key) in files.entries() {
-        if !valid_id(id) {
-            ids_valid = false;
-            errors.push(InputError {
-                from: key,
-                path: format!("sources.{id}"),
-                reason: "source id must be 1 to 32 characters of a-z, 0-9 and -, \
-                         starting and ending with a letter or digit"
-                    .into(),
-            });
-            continue;
-        }
+        let id = match SourceId::parse(id) {
+            Ok(id) => id,
+            Err(error) => {
+                ids_valid = false;
+                errors.push(InputError {
+                    from: key,
+                    path: format!("sources.{id}"),
+                    reason: error.to_string(),
+                });
+                continue;
+            }
+        };
         let mut entry = Settings::default();
         for &Setting { path, kind, .. } in SETTINGS.iter().filter(|setting| setting.per_source()) {
             let shown = format!("sources.{id}.{path}");
             let candidates = files.candidates(&shown).map(|(raw, source)| (raw, source, true));
             entry.take(path, &shown, kind, candidates, home, &mut errors);
         }
-        settings.entries.push((id.to_owned(), entry));
+        settings.entries.push((id, entry));
     }
     errors.sort_by(|a, b| a.order(files, layers).cmp(&b.order(files, layers)));
     if isolates && ids_valid && !files.ambiguous() && errors.iter().all(|error| entry_of(&error.path).is_some()) {
@@ -335,7 +336,7 @@ fn check(
             }
         }
         let Settings { entries, broken, .. } = &mut settings;
-        entries.retain(|(id, _)| !broken.contains_key(id));
+        entries.retain(|(id, _)| !broken.contains_key(id.as_str()));
     }
     if errors.is_empty() {
         return Ok(settings);
@@ -346,19 +347,7 @@ fn check(
 /// The valid id of the `sources:` entry that the key `path` is in.
 pub(super) fn entry_of(path: &str) -> Option<&str> {
     let id = path.strip_prefix("sources.")?.split(['.', '[']).next()?;
-    valid_id(id).then_some(id)
-}
-
-/// Returns whether `id` matches `^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`.
-///
-/// Tool names join the id with `_`, so it never holds one.
-fn valid_id(id: &str) -> bool {
-    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    let bytes = id.as_bytes();
-    (1..=32).contains(&bytes.len())
-        && bytes.first().is_some_and(|byte| alphanumeric(*byte))
-        && bytes.last().is_some_and(|byte| alphanumeric(*byte))
-        && bytes.iter().all(|byte| alphanumeric(*byte) || *byte == b'-')
+    SourceId::parse(id).is_ok().then_some(id)
 }
 
 #[cfg(test)]

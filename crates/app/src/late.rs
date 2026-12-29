@@ -89,7 +89,7 @@ impl<S: Features> Late<S> {
     fn mount(self) -> (Mount, Arc<dyn Opener>) {
         let late = Arc::new(self);
         let opener = Arc::clone(&late);
-        let mount = Mount::late(&late.configured.id, Arc::clone(&late));
+        let mount = Mount::late(late.configured.id.clone(), Arc::clone(&late));
         let mount = mount.with_error_context(ErrorContext::new(move |outcome| {
             if outcome != Outcome::Connection {
                 return None;
@@ -198,7 +198,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use dbmcp_mcp::Server;
-    use dbmcp_types::{privacy, ssh};
+    use dbmcp_types::{SourceId, privacy, ssh};
     use futures_util::FutureExt as _;
     use rmcp::model::Implementation;
     use serde_json::Value;
@@ -336,7 +336,7 @@ pub(crate) mod tests {
             .0
         };
         let mut answering = configured(sqlite_memory(), None, None);
-        answering.id = "local".to_owned();
+        answering.id = SourceId::parse("local").expect("valid id");
         let (_, stalled) = serve(vec![silent()]);
         let (both, _) = serve(vec![
             silent(),

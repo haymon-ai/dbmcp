@@ -1016,6 +1016,7 @@ name = "dbmcp-mcp"
 version = "0.27.0"
 dependencies = [
  "dbmcp-source",
+ "dbmcp-types",
  "futures-util",
  "http",
  "rmcp",

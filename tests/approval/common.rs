@@ -4,14 +4,14 @@ use dbmcp_mcp::{Features, Mount, Server};
 use dbmcp_policy::Privacy;
 use dbmcp_source::{Mode, Timeout};
 use dbmcp_sqlite::SqliteSource;
-use dbmcp_types::{Source, database};
+use dbmcp_types::{SourceId, database};
 use rmcp::model::Implementation;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt, Peer, RunningService, ServiceExt};
 use std::sync::Arc;
 
 /// Serves `source` under the default id with this package's Cargo metadata.
 pub fn new_server<S: Features>(source: S) -> Server {
-    serve_mounts(vec![Mount::new(Source::DEFAULT_ID, source)])
+    serve_mounts(vec![Mount::new(SourceId::default(), source)])
 }
 
 /// Serves `mounts`, in order, with this package's Cargo metadata.
@@ -39,7 +39,7 @@ pub fn sqlite_local() -> Mount {
         timeout: Timeout::offered(config.query_timeout, config.max_query_timeout),
     };
     Mount::new(
-        "local",
+        SourceId::parse("local").expect("valid id"),
         SqliteSource::new(&config, Privacy::default(), mode, Arc::default()),
     )
 }
