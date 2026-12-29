@@ -41,7 +41,7 @@ pub use dbmcp_mcp::{
     Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Facts, Outcome, Refusal, Statement,
     Verdict,
 };
-pub use dbmcp_types::{Config, Source, Transport, database, privacy, ssh, telemetry};
+pub use dbmcp_types::{Config, Source, SourceId, SourceIdError, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit, Reconfigure};
 pub use hub::Hub;
 pub use outcome::ReloadOutcome;

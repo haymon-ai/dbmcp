@@ -69,7 +69,7 @@ pub struct Listed {
     pub key: String,
     /// Names the source to clients, in place of [`Source::id`].
     ///
-    /// An id that is no [`SourceId`](dbmcp_types::SourceId), or one another source has,
+    /// An id that is no [`SourceId`](crate::SourceId), or one another source has,
     /// makes this source broken until that changes.
     pub id: String,
     /// For guards and observers; may be empty. Never sent to a client.

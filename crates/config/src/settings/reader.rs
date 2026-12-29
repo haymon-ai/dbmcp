@@ -254,7 +254,7 @@ fn misplaced(files: &ConfigFiles) -> Vec<InputError> {
         .collect()
 }
 
-/// Checks one `sources:` entry, which inherits only `model`.
+/// Checks one `sources:` entry, which inherits only `model`, and returns it with its id.
 ///
 /// Errors are `path: reason`, the path inside the entry.
 pub(crate) fn entry(
@@ -263,7 +263,7 @@ pub(crate) fn entry(
     dir: &Path,
     home: Option<&Path>,
     model: Option<Value>,
-) -> Result<Settings, Vec<String>> {
+) -> Result<(SourceId, Settings), Vec<String>> {
     let files = ConfigFiles::entry(id, entry, dir.join("entry"));
     let mut settings = check(&files, &Layers::new(&HashMap::new()), home, false).map_err(|(errors, _)| {
         let prefix = format!("sources.{id}.");
@@ -276,9 +276,9 @@ pub(crate) fn entry(
             })
             .collect::<Vec<_>>()
     })?;
-    let (_, mut entry) = settings.entries.pop().expect("a valid id gives its entry");
+    let (id, mut entry) = settings.entries.pop().expect("a valid id gives its entry");
     entry.values.extend(model.map(|model| (PRIVACY_MODEL.path, model)));
-    Ok(entry)
+    Ok((id, entry))
 }
 
 /// Checks every source's values and returns each setting's winner.
