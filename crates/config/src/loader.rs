@@ -1831,6 +1831,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_number_out_of_range_is_not_quoted() {
+        for number in ["98765432109876543210", "9876e9999"] {
+            let error = Fixture::new()
+                .config("a.yaml", &format!("database:\n  password: {number}\n"))
+                .err();
+            assert!(error.contains("a.yaml:2:"), "{error}");
+            assert!(error.contains("out of range"), "{error}");
+            assert!(!error.contains("9876"), "{error}");
+        }
+    }
+
+    #[test]
     fn anchors_do_not_cross_config_files() {
         let fixture = Fixture::new()
             .config("a.yaml", "database:\n  host: &h a\n")
