@@ -25,7 +25,7 @@ use crate::guard::{CallGuard, Guards};
 use crate::observer::{CallObserver, Facts};
 use crate::outcome::Outcome;
 use crate::pipe::{self, Caller, Redact, Routed, known, not_found};
-use crate::tool::{ErrorContext, Features, Ran, ToolManager};
+use crate::tool::{ErrorContext, Features, Ran, TOOLS, ToolManager};
 
 /// Cloneable MCP server over its mounted sources; clones see every [`Server::remount`].
 #[derive(Clone)]
@@ -329,19 +329,17 @@ struct Snapshot {
 impl Snapshot {
     /// The snapshot `slots`, passed by [`check`], make of `running`, and the running routes it drops.
     fn build(slots: Vec<Slot>, running: &[Route]) -> (Self, Vec<Route>) {
-        let mut left: HashMap<Arc<str>, Route> = running
-            .iter()
-            .map(|route| (Arc::clone(&route.id), route.clone()))
-            .collect();
+        let mut left: HashMap<SourceId, Route> =
+            running.iter().map(|route| (route.id.clone(), route.clone())).collect();
         let prefixed = slots.len() > 1;
         let renamed = prefixed != (running.len() > 1);
         let routes: Box<[Route]> = slots
             .into_iter()
             .map(|slot| match slot {
                 Slot::Keep(id) => {
-                    let mut route = left.remove(&*id).expect("check found every kept id");
+                    let mut route = left.remove(&id).expect("check found every kept id");
                     if renamed {
-                        route.source = route.source.rename(prefixed.then_some(&*route.id));
+                        route.source = route.source.rename(prefixed.then_some(&route.id));
                     }
                     route
                 }
@@ -409,12 +407,12 @@ impl Snapshot {
 
     /// The route tool `name` belongs to, whether or not it offers that tool.
     ///
-    /// That is the only route, else the one whose id precedes the name's first `_`.
+    /// That is the only route, else the one whose id [`SourceId::split_tool`] finds.
     fn route(&self, name: &str) -> Option<&Route> {
         match &*self.routes {
             [only] => Some(only),
             routes => {
-                let (id, _) = name.split_once('_')?;
+                let (id, _) = SourceId::split_tool(name)?;
                 routes.iter().find(|route| &*route.id == id)
             }
         }
@@ -625,7 +623,7 @@ struct Instructions<'a> {
 
 /// One source to be served by a [`Server`], under its id.
 pub struct Mount {
-    id: Arc<str>,
+    id: SourceId,
     /// Its tools named bare; renamed when routed beside other sources.
     source: Arc<dyn Mounted>,
     facts: Facts,
@@ -651,7 +649,7 @@ impl Mount {
     pub fn late<P: Provider>(id: SourceId, provider: Arc<P>) -> Self {
         Self {
             facts: Facts::of(&id),
-            id: id.into(),
+            id,
             source: Erased::build(provider, None),
             error_context: None,
         }
@@ -665,7 +663,7 @@ impl Mount {
     pub fn broken(id: SourceId) -> Self {
         Self {
             facts: Facts::of(&id),
-            id: id.into(),
+            id,
             source: Arc::new(Broken { prefix: String::new() }),
             error_context: None,
         }
@@ -716,7 +714,7 @@ impl Mount {
 /// A built [`Mount`], as the [`Server`] routes to it.
 #[derive(Clone)]
 struct Route {
-    id: Arc<str>,
+    id: SourceId,
     source: Arc<dyn Mounted>,
     facts: Arc<Facts>,
     error_context: Option<ErrorContext>,
@@ -818,7 +816,7 @@ trait Mounted: Redact + Send + Sync + 'static {
     fn ping(&self) -> BoxFuture<'_, bool>;
     fn shutdown(&self) -> BoxFuture<'_, ()>;
     /// The same source with its tools named for the given id, or bare given `None`.
-    fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted>;
+    fn rename(&self, id: Option<&SourceId>) -> Arc<dyn Mounted>;
 }
 
 const NOT_OPENED: &str = "this source could not be opened; an administrator finds the reason in the server log";
@@ -829,7 +827,7 @@ struct Erased<P: Provider> {
 }
 
 impl<P: Provider> Erased<P> {
-    fn build(provider: Arc<P>, id: Option<&str>) -> Arc<dyn Mounted> {
+    fn build(provider: Arc<P>, id: Option<&SourceId>) -> Arc<dyn Mounted> {
         let tools = match id {
             None => ToolManager::new(),
             Some(id) => ToolManager::named(id, P::Source::BACKEND),
@@ -894,7 +892,7 @@ impl<P: Provider> Mounted for Erased<P> {
         Box::pin(self.provider.shutdown())
     }
 
-    fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted> {
+    fn rename(&self, id: Option<&SourceId>) -> Arc<dyn Mounted> {
         Self::build(Arc::clone(&self.provider), id)
     }
 }
@@ -947,9 +945,7 @@ impl Mounted for Broken {
 
     fn run(&self, name: &str, _: JsonObject) -> Option<(&'static str, BoxFuture<'_, Ran>)> {
         let bare = name.strip_prefix(self.prefix.as_str())?;
-        let tool = ["explain", "objects", "read", "write"]
-            .into_iter()
-            .find(|tool| *tool == bare)?;
+        let tool = TOOLS.into_iter().find(|tool| *tool == bare)?;
         let ran = Ran::Failed {
             outcome: Outcome::Connection,
             gate: None,
@@ -970,8 +966,8 @@ impl Mounted for Broken {
         Box::pin(std::future::ready(()))
     }
 
-    fn rename(&self, id: Option<&str>) -> Arc<dyn Mounted> {
-        let prefix = id.map_or_default(|id| format!("{id}_"));
+    fn rename(&self, id: Option<&SourceId>) -> Arc<dyn Mounted> {
+        let prefix = id.map_or_default(SourceId::tool_prefix);
         Arc::new(Self { prefix })
     }
 }

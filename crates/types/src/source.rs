@@ -45,7 +45,7 @@ impl Source {
 
 /// A valid source id: 1 to 32 of `a-z`, `0-9` and `-`, starting and ending with a letter or digit.
 ///
-/// Tool names join the id with `_`, so it never holds one.
+/// Tool names join the id with `_` ([`tool_prefix`](Self::tool_prefix)), so it never holds one.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceId(Arc<str>);
 
@@ -79,7 +79,24 @@ impl SourceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// What this source's tool names start with beside other sources: the id and `_`.
+    #[must_use]
+    pub fn tool_prefix(&self) -> String {
+        format!("{self}{TOOL_SEPARATOR}")
+    }
+
+    /// Splits a [prefixed](Self::tool_prefix) tool name into its source id and bare tool name.
+    ///
+    /// `None` when `name` holds no `_`; the id part is not checked against the rule.
+    #[must_use]
+    pub fn split_tool(name: &str) -> Option<(&str, &str)> {
+        name.split_once(TOOL_SEPARATOR)
+    }
 }
+
+/// Joins a source id and a bare tool name; never part of a [`SourceId`].
+const TOOL_SEPARATOR: char = '_';
 
 impl Default for SourceId {
     fn default() -> Self {
@@ -149,5 +166,14 @@ mod tests {
     #[test]
     fn default_is_the_default_source_id() {
         assert_eq!(SourceId::default(), Source::DEFAULT_ID);
+    }
+
+    #[test]
+    fn split_tool_undoes_tool_prefix() {
+        let id = SourceId::parse("crm-2").expect("valid id");
+        let name = format!("{}read", id.tool_prefix());
+        assert_eq!(name, "crm-2_read");
+        assert_eq!(SourceId::split_tool(&name), Some(("crm-2", "read")));
+        assert_eq!(SourceId::split_tool("read"), None);
     }
 }

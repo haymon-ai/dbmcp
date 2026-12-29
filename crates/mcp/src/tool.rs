@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use dbmcp_source::types::{ExplainResponse, ListObjectsResponse, ReadResponse, WriteResponse};
 use dbmcp_source::{Mode, Source};
+use dbmcp_types::SourceId;
 use futures_util::future::BoxFuture;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::parse_json_object;
@@ -181,11 +182,11 @@ impl<S: Source> ToolManager<S> {
     }
 
     /// An empty manager naming its tools for source `id` among several.
-    pub(crate) fn named(id: &str, backend: &str) -> Self {
+    pub(crate) fn named(id: &SourceId, backend: &str) -> Self {
         Self {
             tools: BTreeMap::new(),
             naming: Naming {
-                prefix: format!("{id}_"),
+                prefix: id.tool_prefix(),
                 title: format!(" ({id})"),
                 head: format!("Source `{id}` ({backend}).\n\n"),
             },
@@ -302,6 +303,29 @@ pub struct WriteTool;
 #[derive(Debug)]
 pub struct ExplainTool;
 
+impl ObjectsTool {
+    /// Bare tool name.
+    pub const NAME: &'static str = "objects";
+}
+
+impl ReadTool {
+    /// Bare tool name.
+    pub const NAME: &'static str = "read";
+}
+
+impl WriteTool {
+    /// Bare tool name.
+    pub const NAME: &'static str = "write";
+}
+
+impl ExplainTool {
+    /// Bare tool name.
+    pub const NAME: &'static str = "explain";
+}
+
+/// Bare names of the four tools every source shares, sorted.
+pub(crate) const TOOLS: [&str; 4] = [ExplainTool::NAME, ObjectsTool::NAME, ReadTool::NAME, WriteTool::NAME];
+
 fn reading() -> ToolAnnotations {
     ToolAnnotations::new()
         .read_only(true)
@@ -323,7 +347,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ObjectsTool {
     type Error = S::Error;
 
     fn name() -> &'static str {
-        "objects"
+        Self::NAME
     }
 
     fn title() -> &'static str {
@@ -344,7 +368,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ReadTool {
     type Error = S::Error;
 
     fn name() -> &'static str {
-        "read"
+        Self::NAME
     }
 
     fn title() -> &'static str {
@@ -365,7 +389,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for WriteTool {
     type Error = S::Error;
 
     fn name() -> &'static str {
-        "write"
+        Self::NAME
     }
 
     fn title() -> &'static str {
@@ -386,7 +410,7 @@ impl<S: Features + ToolDescription<Self>> ToolDefinition<S> for ExplainTool {
     type Error = S::Error;
 
     fn name() -> &'static str {
-        "explain"
+        Self::NAME
     }
 
     fn title() -> &'static str {
@@ -666,7 +690,7 @@ mod tests {
 
     #[test]
     fn a_named_manager_finds_each_tool_by_its_prefixed_name_only() {
-        let tools = ToolManager::<TestSource>::named("crm", "Echo DB")
+        let tools = ToolManager::<TestSource>::named(&SourceId::parse("crm").expect("valid id"), "Echo DB")
             .register::<ScopedTool, Request>(mode(false, true))
             .register::<FailingTool, Request>(mode(false, true));
 
