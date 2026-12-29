@@ -1137,3 +1137,16 @@ pub async fn test_list_functions_returns_seeded_functions<B: Fixture>() {
         "expected double_it, got {names:?}"
     );
 }
+
+pub async fn test_list_procedures_returns_seeded_procedures<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&source, Kind::Procedure, None).await;
+    assert!(
+        names.contains(&"archive_user".to_string()),
+        "expected seeded archive_user procedure, got {names:?}"
+    );
+    assert!(
+        names.contains(&"touch_post".to_string()),
+        "expected seeded touch_post procedure, got {names:?}"
+    );
+}

@@ -217,6 +217,7 @@ shared_tests!(
     test_list_triggers_returns_seeded_triggers,
     test_list_triggers_empty_for_trigger_less_database,
     test_list_functions_returns_seeded_functions,
+    test_list_procedures_returns_seeded_procedures,
 );
 
 search_tests!(
@@ -253,6 +254,16 @@ search_tests!(
     test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
     test_list_functions_search_paginates_filtered_results: Function, Some(1), &[("calc_order", &[])];
+    test_list_procedures_search_filter_returns_only_matches: Procedure, None,
+        &[("archive_order", &[Lists::Exactly(&["archive_order", "archive_order_history", "archive_order_history"])])];
+    test_list_procedures_search_is_case_insensitive: Procedure, None,
+        &[("ARCHIVE_ORDER", &[Lists::SameAs(Some("archive_order"))])];
+    test_list_procedures_search_no_match_returns_empty: Procedure, None, &[("nonexistent_procedure_xyz", NOTHING)];
+    test_list_procedures_search_supports_wildcard_semantics: Procedure, None,
+        &[("a_chive", &[Lists::Containing("archive")])];
+    test_list_procedures_search_sql_meta_payloads_are_safe: Procedure, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_procedures_search_paginates_filtered_results: Procedure, Some(1), &[("archive_order", &[])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -1221,108 +1232,7 @@ async fn test_list_functions_detailed_paginates() {
     );
 }
 
-#[tokio::test]
-async fn test_list_procedures_returns_seeded_procedures() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, None).await;
-    assert!(
-        names.contains(&"archive_user".to_string()),
-        "expected seeded archive_user procedure, got {names:?}"
-    );
-    assert!(
-        names.contains(&"touch_post".to_string()),
-        "expected seeded touch_post procedure, got {names:?}"
-    );
-}
-
 // === Procedures: search and detailed mode ===
-
-#[tokio::test]
-async fn test_list_procedures_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, Some("archive_order")).await;
-    assert_eq!(
-        names,
-        vec![
-            "archive_order".to_string(),
-            "archive_order_history".to_string(),
-            "archive_order_history".to_string(),
-        ],
-        "expected three archive_order* matches (overload duplication)"
-    );
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::Procedure, Some("archive_order")).await;
-    let upper = names(&source, Kind::Procedure, Some("ARCHIVE_ORDER")).await;
-    assert_eq!(lower, upper);
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &source,
-        Listing {
-            kind: Kind::Procedure,
-            search: Some("nonexistent_procedure_xyz".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(response.objects.as_brief().expect("brief").is_empty());
-    assert!(response.next_cursor.is_none());
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_supports_wildcard_semantics() {
-    // `_` is the ILIKE single-char wildcard. `a_chive` matches `archive` —
-    // a literal-substring contract would not.
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, Some("a_chive")).await;
-    assert!(
-        !names.is_empty(),
-        "expected `_` to be honoured as wildcard; empty result implies literal-substring mode"
-    );
-    assert!(
-        names.iter().all(|n| n.contains("archive")),
-        "all wildcard matches should contain `archive`, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::Procedure,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("list_procedures failed for payload {payload:?}: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_paginates_filtered_results() {
-    let paged = source(false, true, 1);
-    let all = all_names(&paged, Kind::Procedure, Some("archive_order")).await;
-    let single = names(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
-        Kind::Procedure,
-        Some("archive_order"),
-    )
-    .await;
-    assert_eq!(all, single, "paginated traversal should equal single-page result");
-}
 
 #[tokio::test]
 async fn test_list_procedures_excludes_functions_aggregates_and_window() {

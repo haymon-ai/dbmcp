@@ -225,6 +225,7 @@ shared_tests!(
     test_list_triggers_empty_for_trigger_less_database,
     test_list_triggers_detailed_search_narrows_payload,
     test_list_functions_returns_seeded_functions,
+    test_list_procedures_returns_seeded_procedures,
 );
 
 search_tests!(
@@ -261,6 +262,15 @@ search_tests!(
     test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
         &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING), ("'; DROP FUNCTION calc_order_total; --", NOTHING)];
     test_list_functions_search_paginates_filtered_results: Function, Some(2), &[("order", &[])];
+    test_list_procedures_search_filter_returns_only_matches: Procedure, None,
+        &[("archive", &[Lists::Exactly(&["archive_order", "archive_order_history", "archive_user", "purge_order_archive"])])];
+    test_list_procedures_search_is_case_insensitive: Procedure, None,
+        &[("ArChIvE", &[Lists::SameAs(Some("archive"))])];
+    test_list_procedures_search_no_match_returns_empty: Procedure, None, &[("nonexistent_proc_xyz", NOTHING)];
+    test_list_procedures_search_supports_wildcard_semantics: Procedure, None,
+        &[("archive_user", &[Lists::With(&["archive_user"])]), ("%", &[Lists::SameAs(None)])];
+    test_list_procedures_search_sql_meta_payloads_are_safe: Procedure, None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("`", NOTHING), ("\\", NOTHING), ("archive'; DROP PROCEDURE bad; --", NOTHING)];
 );
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -1654,20 +1664,6 @@ async fn test_list_tables_detailed_triggers_use_canonical_definer_form() {
 }
 
 #[tokio::test]
-async fn test_list_procedures_returns_seeded_procedures() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, None).await;
-    assert!(
-        names.contains(&"archive_user".to_string()),
-        "expected seeded archive_user procedure, got {names:?}"
-    );
-    assert!(
-        names.contains(&"touch_post".to_string()),
-        "expected seeded touch_post procedure, got {names:?}"
-    );
-}
-
-#[tokio::test]
 async fn test_list_procedures_excludes_functions() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     let names = names(&source, Kind::Procedure, None).await;
@@ -2487,68 +2483,6 @@ async fn test_list_triggers_and_tables_definer_form_unchanged_after_extraction()
 }
 
 // ----- Procedures: search and detailed mode -----
-
-#[tokio::test]
-async fn test_list_procedures_search_filters_by_substring() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, Some("archive")).await;
-    let expected = [
-        "archive_order".to_string(),
-        "archive_order_history".to_string(),
-        "archive_user".to_string(),
-        "purge_order_archive".to_string(),
-    ];
-    assert_eq!(names, expected, "got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::Procedure, Some("archive")).await;
-    let upper = names(&source, Kind::Procedure, Some("ArChIvE")).await;
-    assert_eq!(lower, upper);
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::Procedure, Some("nonexistent_proc_xyz")).await;
-    assert!(names.is_empty(), "expected empty list, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_keeps_like_wildcards() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let underscore = names(&source, Kind::Procedure, Some("archive_user")).await;
-    assert!(
-        underscore.contains(&"archive_user".to_string()),
-        "underscore wildcard should match archive_user: {underscore:?}"
-    );
-    let pct = names(&source, Kind::Procedure, Some("%")).await;
-    let unfiltered = names(&source, Kind::Procedure, None).await;
-    assert_eq!(pct, unfiltered, "% must match every procedure");
-}
-
-#[tokio::test]
-async fn test_list_procedures_search_resists_sql_meta_chars() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "`", "\\", "archive'; DROP PROCEDURE bad; --"] {
-        let result = try_list(
-            &source,
-            Listing {
-                kind: Kind::Procedure,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await;
-        assert!(
-            result.is_ok(),
-            "adversarial payload {payload:?} must not error: {:?}",
-            result.err()
-        );
-    }
-}
 
 #[tokio::test]
 async fn test_list_procedures_detailed_returns_keyed_object_with_all_fields() {
