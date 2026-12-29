@@ -22,10 +22,9 @@ use dbmcp_sqlite::{SqliteSource, ToolError};
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, all_names, assert_duplicate_names_page,
-    built_privacy, collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed,
-    name_pages, names, read_ok, rows, ruled_read, search_tests, shared_tests, try_explain, try_list, try_read,
-    try_write, write_ok,
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, assert_duplicate_names_page, built_privacy,
+    collect_paged_ids, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, name_pages, names,
+    read_ok, rows, ruled_read, search_tests, shared_tests, try_explain, try_list, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
 
@@ -170,6 +169,9 @@ shared_tests!(
     test_list_tables_detailed_values_have_no_redundant_name_field("post"),
     test_list_tables_detailed_paginates("post", &["post_tags", "posts", "posts_fts"]),
     test_list_tables_detailed_key_order_matches_brief_order("post"),
+    test_list_views_returns_seeded_views,
+    test_list_views_excludes_base_tables,
+    test_list_views_pagination_traverses_pages,
 );
 
 search_tests!(
@@ -517,52 +519,6 @@ async fn test_read_query_temporal_columns_preserved() {
     assert_eq!(arr[0]["date"], "2026-04-20");
     assert_eq!(arr[0]["time"], "14:30:00");
     assert_eq!(arr[0]["timestamp"], "2026-04-20 14:30:00");
-}
-
-#[tokio::test]
-async fn test_list_views_returns_seeded_views() {
-    let source = source(true);
-    let names = names(&source, Kind::View, None).await;
-    assert!(
-        names.contains(&"active_users".to_string()),
-        "expected seeded active_users view, got {names:?}"
-    );
-    assert!(
-        names.contains(&"published_posts".to_string()),
-        "expected seeded published_posts view, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_views_excludes_base_tables() {
-    let source = source(true);
-    let names = names(&source, Kind::View, None).await;
-    for table in ["users", "posts", "tags", "post_tags", "temporal"] {
-        assert!(
-            !names.contains(&table.to_string()),
-            "base table `{table}` must not appear in listViews, got {names:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_views_pagination_traverses_pages() {
-    let source_paged = source_with_page_size(1);
-    let source_full = source(true);
-
-    let all = all_names(&source_paged, Kind::View, None).await;
-
-    let single = listed(
-        &source_full,
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let single_names = single.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(all, single_names, "paginated traversal should equal single page");
 }
 
 #[tokio::test]

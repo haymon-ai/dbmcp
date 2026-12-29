@@ -210,6 +210,10 @@ shared_tests!(
     test_list_tables_detailed_values_have_no_redundant_name_field("order"),
     test_list_tables_detailed_paginates("order", &["erp_orders", "order_items", "orders"]),
     test_list_tables_detailed_key_order_matches_brief_order("order"),
+    test_list_views_returns_seeded_views,
+    test_list_views_excludes_base_tables,
+    test_list_views_empty_for_view_less_database,
+    test_list_views_pagination_traverses_pages,
 );
 
 search_tests!(
@@ -220,6 +224,13 @@ search_tests!(
     test_list_tables_search_supports_wildcard_semantics: Table, None, &[("_rder", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
     test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
     test_list_tables_search_paginates_filtered_results: Table, Some(2), &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
+    test_list_views_search_filter_returns_only_matches: View, None, &[("active", &[Lists::Exactly(&["active_orders", "active_users"])])];
+    test_list_views_search_is_case_insensitive: View, None, &[("ACTIVE", &[Lists::SameAs(Some("active"))])];
+    test_list_views_search_no_match_returns_empty: View, None, &[("nonexistent_view_xyz", NOTHING)];
+    test_list_views_search_supports_wildcard_semantics: View, None,
+        &[("active%users", &[Lists::Exactly(&["active_users"])]), ("a_chived", &[Lists::With(&["archived_orders"])])];
+    test_list_views_search_sql_meta_payloads_are_safe: View, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
+    test_list_views_search_paginates_filtered_results: View, Some(1), &[("active", &[])];
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
@@ -778,153 +789,7 @@ async fn test_read_query_returns_non_null_temporal_columns() {
     );
 }
 
-#[tokio::test]
-async fn test_list_views_returns_seeded_views() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::View, None).await;
-    assert!(
-        names.contains(&"active_users".to_string()),
-        "expected seeded active_users view, got {names:?}"
-    );
-    assert!(
-        names.contains(&"published_posts".to_string()),
-        "expected seeded published_posts view, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_views_excludes_base_tables() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::View, None).await;
-    for table in ["users", "posts", "tags", "post_tags", "temporal"] {
-        assert!(
-            !names.contains(&table.to_string()),
-            "base table `{table}` must not appear in listViews, got {names:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_list_views_empty_for_view_less_database() {
-    let source = source(true, false, database::Config::DEFAULT_PAGE_SIZE);
-    let response = listed(
-        &In(&source, "analytics"),
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    assert!(
-        response.objects.as_brief().expect("brief").is_empty(),
-        "analytics has no views, got {:?}",
-        response.objects
-    );
-}
-
-#[tokio::test]
-async fn test_list_views_pagination_traverses_pages() {
-    let source_paged = source(false, true, 1);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let all = all_names(&source_paged, Kind::View, None).await;
-
-    let single = listed(
-        &source_full,
-        Listing {
-            kind: Kind::View,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let single_names = single.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(all, single_names, "paginated traversal should equal single page");
-}
-
 // === Views: search and detailed mode ===
-
-#[tokio::test]
-async fn test_list_views_search_filter_returns_only_matches() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::View, Some("active")).await;
-    assert_eq!(
-        names,
-        vec!["active_orders".to_string(), "active_users".to_string()],
-        "search=active must return only the two active_* views, got {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_views_search_is_case_insensitive() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let lower = names(&source, Kind::View, Some("active")).await;
-    let upper = names(&source, Kind::View, Some("ACTIVE")).await;
-    assert_eq!(lower, upper, "ILIKE must be case-insensitive");
-}
-
-#[tokio::test]
-async fn test_list_views_search_no_match_returns_empty() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let names = names(&source, Kind::View, Some("nonexistent_view_xyz")).await;
-    assert!(names.is_empty(), "no match must return empty array, got {names:?}");
-}
-
-#[tokio::test]
-async fn test_list_views_search_supports_wildcard_semantics() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let percent = names(&source, Kind::View, Some("active%users")).await;
-    assert_eq!(
-        percent,
-        vec!["active_users".to_string()],
-        "% wildcard must match active_users only"
-    );
-    let underscore = names(&source, Kind::View, Some("a_chived")).await;
-    assert!(
-        underscore.contains(&"archived_orders".to_string()),
-        "_ wildcard must match archived_orders, got {underscore:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_list_views_search_sql_meta_payloads_are_safe() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    for payload in ["'", ";", "--", "\\"] {
-        let response = try_list(
-            &source,
-            Listing {
-                kind: Kind::View,
-                search: Some(payload.into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("search={payload:?} must not raise SQL error: {e:?}"));
-        let names = response.objects.as_brief().expect("brief mode");
-        assert!(names.is_empty(), "payload {payload:?} matched {names:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_list_views_search_paginates_filtered_results() {
-    let paged = source(false, true, 1);
-    let full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let all = all_names(&paged, Kind::View, Some("active")).await;
-
-    let single = listed(
-        &full,
-        Listing {
-            kind: Kind::View,
-            search: Some("active".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let single_names = single.objects.as_brief().expect("brief").to_vec();
-    assert_eq!(all, single_names, "paginated filter must equal single page");
-}
 
 #[tokio::test]
 async fn test_list_views_excludes_materialized_views_and_system_schemas() {

@@ -1021,3 +1021,67 @@ pub async fn test_list_tables_detailed_key_order_matches_brief_order<B: Fixture>
     let detailed_keys: Vec<String> = detailed.keys().cloned().collect();
     assert_eq!(brief, detailed_keys, "detailed key order must match brief string order");
 }
+
+pub async fn test_list_views_returns_seeded_views<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&source, Kind::View, None).await;
+    assert!(
+        names.contains(&"active_users".to_string()),
+        "expected seeded active_users view, got {names:?}"
+    );
+    assert!(
+        names.contains(&"published_posts".to_string()),
+        "expected seeded published_posts view, got {names:?}"
+    );
+}
+
+pub async fn test_list_views_excludes_base_tables<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let names = names(&source, Kind::View, None).await;
+    for table in ["users", "posts", "tags", "post_tags", "temporal"] {
+        assert!(
+            !names.contains(&table.to_string()),
+            "base table `{table}` must not appear in listViews, got {names:?}"
+        );
+    }
+}
+
+pub async fn test_list_views_empty_for_view_less_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(true, false, database::Config::DEFAULT_PAGE_SIZE);
+    let response = listed(
+        &In(&source, "analytics"),
+        Listing {
+            kind: Kind::View,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    assert!(
+        response.objects.as_brief().expect("brief").is_empty(),
+        "analytics has no views, got {:?}",
+        response.objects
+    );
+}
+
+pub async fn test_list_views_pagination_traverses_pages<B: Fixture>() {
+    let source_paged = source::<B>(false, true, 1);
+    let source_full = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let all = all_names(&source_paged, Kind::View, None).await;
+
+    let single = listed(
+        &source_full,
+        Listing {
+            kind: Kind::View,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let single_names = single.objects.as_brief().expect("brief").to_vec();
+    assert_eq!(all, single_names, "paginated traversal should equal single page");
+}
