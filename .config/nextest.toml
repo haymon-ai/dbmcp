@@ -7,6 +7,13 @@ db = { max-threads = 1 }
 filter = 'binary_id(dbmcp::functional_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
 
+# These tests bound the wall time of a `dbmcp` exit, so each one runs with no other test beside it.
+[[profile.default.overrides]]
+filter = '''
+    binary_id(dbmcp::process) & test(/^(log_mode_prints_the_decoded_preview_at_exit_within_two_seconds|sigint_shuts_down_with_the_exit_preview|signal_during_an_endless_query_still_shuts_down_in_time|repeated_sigint_during_shutdown_exits_at_once)$/)
+'''
+threads-required = 'num-test-threads'
+
 # The slowest tests start first, so none of them starts last and sets the wall time.
 [[profile.default.overrides]]
 filter = '''

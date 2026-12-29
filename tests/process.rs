@@ -25,6 +25,17 @@ const SCHEMA: [&str; 2] = [
     "CREATE VIEW active_users AS SELECT id, name, email FROM users",
 ];
 
+/// Returns a `dbmcp` command with no `DBMCP_*` from the test's env, which would beat the settings under test.
+fn dbmcp() -> tokio::process::Command {
+    let mut command = probe::dbmcp();
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("DBMCP_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 /// A seeded `SQLite` file in a temp directory that lives as long as this value.
 struct Database {
     _dir: tempfile::TempDir,
@@ -61,7 +72,7 @@ impl Database {
 
     /// Returns a `dbmcp` command pointed at this database through env vars.
     fn command(&self) -> tokio::process::Command {
-        let mut command = probe::dbmcp();
+        let mut command = dbmcp();
         command
             .env("DBMCP_DB_BACKEND", "sqlite")
             .env("DBMCP_DB_NAME", &self.path);
@@ -148,14 +159,14 @@ async fn test_config_file_and_env_file_set_settings() {
     )
     .expect("write env file");
 
-    let mut command = probe::dbmcp();
+    let mut command = dbmcp();
     command.arg("--env-file").arg(&env_file);
     assert!(
         exposes_write_query_with(command).await,
         "the env file must name the config file and feed its ${{}} values"
     );
 
-    let mut command = probe::dbmcp();
+    let mut command = dbmcp();
     command
         .arg("--env-file")
         .arg(&env_file)
@@ -182,11 +193,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let local = local_dir.join("local.yaml");
     std::fs::write(&local, "database:\n  name: copy.db\n").expect("write local config");
 
-    let mut command = probe::dbmcp();
-    // Inherited DBMCP_* values would beat the config files under test.
-    for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("DBMCP_")) {
-        command.env_remove(name);
-    }
+    let mut command = dbmcp();
     command.arg("--config-file").arg(&base).arg("--config-file").arg(&local);
     let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
     let client = ().serve(transport).await.expect("mcp handshake");
