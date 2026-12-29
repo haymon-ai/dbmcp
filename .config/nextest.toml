@@ -11,6 +11,19 @@ default-filter = 'not (binary_id(dbmcp::functional_*) | binary_id(dbmcp::approva
 filter = 'binary_id(dbmcp::functional_*) | binary_id(dbmcp::approval_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
 
+# The slowest tests start first, so none of them starts last and sets the wall time.
+[[profile.default.overrides]]
+filter = '''
+    (binary_id(dbmcp-app) & test(=probe::tests::a_database_silent_after_the_login_closes_without_a_query_timeout))
+  | (binary_id(dbmcp-privacy) & (test(/^overlap::tests::coverage_invariant_/) | test(=redact::tests::deep_nested_object_no_overflow)))
+  | binary_id(dbmcp-app::extension)
+  | (binary_id(ureq-eyeballs) & test(/^tests::race_outcome_/))
+  | (binary_id(dbmcp-telemetry) & test(/^export::tests::(close_|exit_export_)/))
+  | (binary_id(dbmcp::sources) & test(/_readiness$/))
+  | (binary_id(dbmcp-app) & test(/^lifecycle::tests::an_app_whose_catalog_is_empty_/))
+'''
+priority = 100
+
 [profile.ci]
 fail-fast = false
 failure-output = "immediate-final"

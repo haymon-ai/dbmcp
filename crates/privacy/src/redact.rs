@@ -745,30 +745,38 @@ mod tests {
     }
 
     #[test]
-    fn deep_50000_nested_object_no_overflow() {
+    fn deep_nested_object_no_overflow() {
         let r = Redactor::with_defaults();
-        let mut v = Value::String("x".to_owned());
-        for _ in 0..50_000 {
-            let mut map = serde_json::Map::new();
-            map.insert("a".to_owned(), v);
-            v = Value::Object(map);
-        }
-        let mut rows = vec![v];
-        // Redacted rows and `Err(Internal)` are both fine; a crash or a stack
-        // overflow inside `apply` is not.
-        let outcome = r.apply(&mut rows);
+        // A recursive walk over 20,000 levels overflows a 512 KiB stack.
+        let walked = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let mut v = Value::String("x".to_owned());
+                for _ in 0..20_000 {
+                    let mut map = serde_json::Map::new();
+                    map.insert("a".to_owned(), v);
+                    v = Value::Object(map);
+                }
+                let mut rows = vec![v];
+                // Redacted rows and `Err(Internal)` are both fine; a crash or a stack
+                // overflow inside `apply` is not.
+                let outcome = r.apply(&mut rows);
 
-        // serde_json's derived `Drop for Value` walks recursively; flatten
-        // before scope exit so the deep tree drops level-by-level (each
-        // intermediate `Map` is left empty by the `remove` call below, so its
-        // own `Drop` is shallow).
-        let mut head = rows.pop().expect("one row");
-        while let Value::Object(ref mut m) = head {
-            let Some(child) = m.shift_remove("a") else { break };
-            head = child;
-        }
+                // serde_json's derived `Drop for Value` walks recursively; flatten
+                // before scope exit so the deep tree drops level-by-level (each
+                // intermediate `Map` is left empty by the `remove` call below, so its
+                // own `Drop` is shallow).
+                let mut head = rows.pop().expect("one row");
+                while let Value::Object(ref mut m) = head {
+                    let Some(child) = m.shift_remove("a") else { break };
+                    head = child;
+                }
+                outcome
+            })
+            .expect("thread starts")
+            .join();
 
-        match outcome {
+        match walked.expect("no crash inside apply") {
             Ok(stats) => {
                 assert_eq!(stats.total, 0);
                 assert_eq!(stats.string_leaves_scanned, 1);

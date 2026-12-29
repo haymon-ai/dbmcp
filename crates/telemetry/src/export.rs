@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, oneshot};
 use crate::telemetry::EXPORT_TIMEOUT;
 
 /// Upper bound on the exit export; the SDK's own wait ignores timeouts.
-pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 3000 });
 
 // Room for a failed exit export to log its error inside the bound.
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());
@@ -63,7 +63,7 @@ impl Lane {
             Ok(_) => tracing::debug!("telemetry: exit export failed"),
             Err(_) => tracing::debug!(
                 "telemetry: exit export abandoned after {} s",
-                SHUTDOWN_TIMEOUT.as_secs()
+                SHUTDOWN_TIMEOUT.as_secs_f64()
             ),
         }
     }
@@ -202,7 +202,7 @@ mod tests {
         assert!(elapsed >= SHUTDOWN_TIMEOUT, "{elapsed:?}");
         assert!(elapsed < SHUTDOWN_TIMEOUT + Duration::from_millis(500), "{elapsed:?}");
         let lines = ours(&logs);
-        let abandoned = format!("exit export abandoned after {} s", SHUTDOWN_TIMEOUT.as_secs());
+        let abandoned = format!("exit export abandoned after {} s", SHUTDOWN_TIMEOUT.as_secs_f64());
         assert!(lines.iter().any(|l| l.contains(&abandoned)), "{lines:#?}");
     }
 

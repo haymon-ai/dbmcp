@@ -419,6 +419,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_database_silent_after_the_login_closes_without_a_query_timeout() {
+        // The close comes at the probe's limit plus the backstop grace.
+        dbmcp_sql::testing::set_grace(Duration::from_millis(200));
         let (listener, port) = silent().await;
         let mut source = postgres(port);
         source.database.readonly = false;

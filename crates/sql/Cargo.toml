@@ -20,6 +20,9 @@ sqlx-json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+testing = []
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 

@@ -20,6 +20,14 @@ use crate::{Connection, SqlError};
 /// Also caps the kill of a timed-out or cancelled statement.
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
+fn grace() -> Duration {
+    #[cfg(feature = "testing")]
+    if let Some(grace) = crate::testing::grace() {
+        return grace;
+    }
+    GRACE
+}
+
 const WRONG_NAME: &str = "database.host must be a name in the certificate; \
                           database.ssl_verify_identity: false turns off only this check";
 
@@ -98,7 +106,7 @@ where
     let limit = Duration::from_secs(timeout_secs);
     // `None` for a `0` timeout or one too large for an `Instant`: no timer, no server timeout.
     let deadline = start
-        .checked_add(limit.saturating_add(GRACE))
+        .checked_add(limit.saturating_add(grace()))
         .filter(|_| timeout_secs > 0);
 
     let mut conn = within(deadline, pool.acquire())
@@ -164,7 +172,7 @@ where
                 let _ = sqlx::Connection::close(killer).await;
                 result
             };
-            match tokio::time::timeout(GRACE, kill).await {
+            match tokio::time::timeout(grace(), kill).await {
                 Ok(Ok(())) => debug!(session_id = id, "killed abandoned statement"),
                 Ok(Err(error)) => warn!(%error, session_id = id, "failed to kill abandoned statement"),
                 Err(_) => warn!(session_id = id, "kill of abandoned statement did not finish in time"),
