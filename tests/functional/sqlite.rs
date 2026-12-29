@@ -7,9 +7,15 @@
 //! ./tests/run.sh --filter sqlite
 //! ```
 
+mod common;
 mod rows;
-mod shared;
 
+use common::{
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,
+    detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, masked_rows, names, read_ok, rows,
+    ruled_insert_id, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
+    try_explain, try_read, try_write, write_ok,
+};
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
 use dbmcp_source::Mode;
@@ -21,12 +27,6 @@ use dbmcp_sqlite::types::{ExplainRequest, ObjectKind, ObjectsRequest};
 use dbmcp_sqlite::{SqliteSource, ToolError};
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
-use shared::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,
-    detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, masked_rows, names, read_ok, rows,
-    ruled_insert_id, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
-    try_explain, try_read, try_write, write_ok,
-};
 use std::sync::Arc;
 
 impl Backend for SqliteSource {
@@ -114,23 +114,23 @@ impl Fixture for SqliteSource {
 }
 
 fn new_source(database: &database::Config, privacy: Privacy) -> SqliteSource {
-    shared::new_source(database, privacy)
+    common::new_source(database, privacy)
 }
 
 fn source_with(database: &database::Config) -> SqliteSource {
-    shared::source_with(database)
+    common::source_with(database)
 }
 
 fn source_with_redaction(redact_privacy: bool) -> SqliteSource {
-    shared::source_with_redaction(redact_privacy)
+    common::source_with_redaction(redact_privacy)
 }
 
 fn source_with_operator(operator: privacy::Operator) -> SqliteSource {
-    shared::source_with_operator(operator)
+    common::source_with_operator(operator)
 }
 
 fn source_with_rules(page_size: u16) -> SqliteSource {
-    shared::source_with_rules(page_size)
+    common::source_with_rules(page_size)
 }
 
 shared_tests!(

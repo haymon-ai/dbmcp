@@ -469,7 +469,7 @@ macro_rules! shared_tests {
     ($backend:ty, $($name:ident $(($($argument:expr),* $(,)?))?),* $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
-            $crate::shared::$name::<$backend>($($($argument),*)?).await;
+            $crate::common::$name::<$backend>($($($argument),*)?).await;
         }
     )*};
 }
@@ -501,7 +501,7 @@ macro_rules! search_tests {
     ($backend:ty, $(($name:ident, $kind:expr, $page_size:expr, $rows:expr $(,)?)),* $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
-            $crate::shared::search::<$backend>($kind, $page_size, $rows).await;
+            $crate::common::search::<$backend>($kind, $page_size, $rows).await;
         }
     )*};
 }

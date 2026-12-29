@@ -7,10 +7,16 @@
 //! ```
 
 mod catalog;
+mod common;
 mod probe;
 mod rows;
-mod shared;
 
+use common::{
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok, assert_timed_out,
+    built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys,
+    listed, masked_rows, names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests,
+    stored_k, stored_token, try_analyze, try_explain, try_list, try_read, try_write, write_ok,
+};
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
 use dbmcp_postgres::types::{ObjectKind, ObjectsRequest};
@@ -22,12 +28,6 @@ use dbmcp_source::types::{
 use dbmcp_sql::SqlError;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
-use shared::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok, assert_timed_out,
-    built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys,
-    listed, masked_rows, names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests,
-    stored_k, stored_token, try_analyze, try_explain, try_list, try_read, try_write, write_ok,
-};
 use std::sync::Arc;
 
 fn objects_request(request: Listing) -> ObjectsRequest {
@@ -134,35 +134,35 @@ impl Server for PostgresSource {
 }
 
 fn new_source(database: &database::Config, privacy: Privacy) -> PostgresSource {
-    shared::new_source(database, privacy)
+    common::new_source(database, privacy)
 }
 
 fn source(readonly: bool, pinned: bool, page_size: u16) -> PostgresSource {
-    shared::source(readonly, pinned, page_size)
+    common::source(readonly, pinned, page_size)
 }
 
 fn source_with(database: &database::Config) -> PostgresSource {
-    shared::source_with(database)
+    common::source_with(database)
 }
 
 fn source_with_redaction(redact_privacy: bool) -> PostgresSource {
-    shared::source_with_redaction(redact_privacy)
+    common::source_with_redaction(redact_privacy)
 }
 
 fn source_with_operator(operator: privacy::Operator) -> PostgresSource {
-    shared::source_with_operator(operator)
+    common::source_with_operator(operator)
 }
 
 fn single_connection_config(query_timeout: u64) -> database::Config {
-    shared::single_connection_config::<PostgresSource>(query_timeout)
+    common::single_connection_config::<PostgresSource>(query_timeout)
 }
 
 fn single_connection_source(query_timeout: u64) -> PostgresSource {
-    shared::single_connection_source(query_timeout)
+    common::single_connection_source(query_timeout)
 }
 
 fn source_with_rules(page_size: u16) -> PostgresSource {
-    shared::source_with_rules(page_size)
+    common::source_with_rules(page_size)
 }
 
 shared_tests!(

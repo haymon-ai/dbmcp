@@ -8,10 +8,17 @@
 //! ```
 
 mod catalog;
+mod common;
 mod probe;
 mod rows;
-mod shared;
 
+use common::{
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
+    assert_timed_out, built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key,
+    is_email_token, keys, listed, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
+    ruled_write_refusal, search_tests, shared_tests, stored_token, try_analyze, try_explain, try_list, try_read,
+    try_write, write_ok,
+};
 use dbmcp_miniglob::Segment;
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
 use dbmcp_mysql::{MysqlSource, ToolError};
@@ -26,13 +33,6 @@ use dbmcp_sql::support::Line;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
-use shared::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
-    assert_timed_out, built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key,
-    is_email_token, keys, listed, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
-    ruled_write_refusal, search_tests, shared_tests, stored_token, try_analyze, try_explain, try_list, try_read,
-    try_write, write_ok,
-};
 use std::assert_matches;
 use std::sync::Arc;
 
@@ -143,39 +143,39 @@ impl Server for MysqlSource {
 }
 
 fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
-    shared::new_source(database, privacy)
+    common::new_source(database, privacy)
 }
 
 fn source(readonly: bool, pinned: bool, page_size: u16) -> MysqlSource {
-    shared::source(readonly, pinned, page_size)
+    common::source(readonly, pinned, page_size)
 }
 
 fn source_with(database: &database::Config) -> MysqlSource {
-    shared::source_with(database)
+    common::source_with(database)
 }
 
 fn source_with_redaction(redact_privacy: bool) -> MysqlSource {
-    shared::source_with_redaction(redact_privacy)
+    common::source_with_redaction(redact_privacy)
 }
 
 fn source_with_operator(operator: privacy::Operator) -> MysqlSource {
-    shared::source_with_operator(operator)
+    common::source_with_operator(operator)
 }
 
 fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_privacy: bool) -> MysqlSource {
-    shared::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
+    common::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
 }
 
 fn single_connection_config(query_timeout: u64) -> database::Config {
-    shared::single_connection_config::<MysqlSource>(query_timeout)
+    common::single_connection_config::<MysqlSource>(query_timeout)
 }
 
 fn single_connection_source(query_timeout: u64) -> MysqlSource {
-    shared::single_connection_source(query_timeout)
+    common::single_connection_source(query_timeout)
 }
 
 fn source_with_rules(page_size: u16) -> MysqlSource {
-    shared::source_with_rules(page_size)
+    common::source_with_rules(page_size)
 }
 
 shared_tests!(
