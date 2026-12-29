@@ -693,6 +693,7 @@ mod tests {
 
     use crate::ReloadOutcome;
     use crate::contributions::Contributions;
+    use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
     use crate::storage::{BoxFuture, Storage};
 
     /// The outcome each error kind must count as; a new kind fails to compile here.
@@ -770,41 +771,24 @@ mod tests {
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::reload::Start {
-        use dbmcp_config::{LoadOptions, Sections};
-        use dbmcp_types::{Config, LogLevel, Transport, http, telemetry};
-        use tokio::sync::watch;
+        use dbmcp_types::{Config, Transport, http, telemetry};
 
-        use crate::check::Drafts;
-        use crate::reload::{Start, Watched};
+        use crate::reload::Start;
         use crate::storage::Stored;
 
         let config = Config {
             transport: Transport::Http,
             sources,
             http: Some(http::Config {
-                host: http::Config::DEFAULT_HOST.into(),
-                port: 0,
-                allowed_origins: http::Config::default_allowed_origins(),
-                allowed_hosts: http::Config::default_allowed_hosts(),
-                auth_token: None,
                 allow_unauthenticated: true,
+                ..http_config(0)
             }),
             telemetry: Err(telemetry::Off::Mode),
             hotreload: storage.is_some(),
         };
         Start {
-            drafts: Drafts::new(LoadOptions::default(), Vec::new(), Vec::new()),
-            live: watch::Sender::new(Arc::new(config)),
-            reloads: watch::Sender::new(None),
-            tool_changes: watch::Sender::new(()).subscribe(),
-            log_level: LogLevel::default(),
-            sections: Sections::default(),
-            extensions: Vec::new(),
-            watched: Watched::new(&[]),
             stored: Stored::new(storage, Vec::new()),
-            feed: None,
-            broken: Vec::new(),
-            model: None,
+            ..Start::for_test(config)
         }
     }
 
@@ -826,7 +810,7 @@ mod tests {
         use crate::error::ErrorKind;
 
         let mut app = crate::App::new("dbmcp", "0.0.0");
-        let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(Panicking)));
+        let start = http_start(vec![sqlite("default")], Some(Box::new(Panicking)));
         let ended = tokio::time::timeout(
             Duration::from_secs(10),
             super::serve(&mut app, start, Contributions::default()),
@@ -843,7 +827,7 @@ mod tests {
     async fn built_sources_serve() {
         let mut app = crate::App::new("dbmcp", "0.0.0");
         let mut status = app.status.subscribe();
-        let start = http_start(vec![sqlite("default", None, None)], None);
+        let start = http_start(vec![sqlite("default")], None);
         let serving = tokio::spawn(async move { super::serve(&mut app, start, Contributions::default()).await });
 
         let served = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|now| now.phase().serves())).await;
@@ -856,7 +840,12 @@ mod tests {
     async fn a_failed_build_never_serves() {
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
-        failed_start(&mut app, vec![sqlite("default", None, Some(no_credentials()))], None).await;
+        failed_start(
+            &mut app,
+            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
+            None,
+        )
+        .await;
 
         assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
     }
@@ -1064,7 +1053,7 @@ mod tests {
 
         block_on(failed_start(
             &mut app,
-            vec![sqlite("default", None, Some(no_credentials()))],
+            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
             None,
         ));
 
@@ -1167,7 +1156,7 @@ mod tests {
     async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
-        let start = http_start(vec![sqlite("default", None, None)], Some(Box::new(storage)));
+        let start = http_start(vec![sqlite("default")], Some(Box::new(storage)));
         let serving = tokio::spawn(async move {
             super::serve(&mut crate::App::new("dbmcp", "0.0.0"), start, Contributions::default()).await
         });
@@ -1193,31 +1182,12 @@ mod tests {
         let settled = Arc::clone(&storage.0);
 
         start_failure(
-            vec![sqlite("default", None, Some(no_credentials()))],
+            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
             Some(Box::new(storage)),
         )
         .await;
 
         assert!(settled.lock().expect("settled lock").is_empty());
-    }
-
-    fn sqlite(
-        id: &str,
-        privacy: Option<dbmcp_types::privacy::Config>,
-        ssh: Option<dbmcp_types::ssh::Config>,
-    ) -> dbmcp_types::Source {
-        use dbmcp_types::{Source, SourceId, database};
-
-        Source {
-            id: SourceId::parse(id).expect("valid id"),
-            database: database::Config {
-                backend: database::Backend::Sqlite,
-                name: Some(":memory:".into()),
-                ..database::Config::default()
-            },
-            privacy,
-            ssh,
-        }
     }
 
     /// A bastion without credentials: starting its tunnel fails as SSH.
@@ -1250,8 +1220,8 @@ mod tests {
         };
         let failed = start_failure(
             vec![
-                sqlite("sales", None, Some(no_credentials())),
-                sqlite("crm", Some(bad_model), None),
+                configured("sales", sqlite_memory(), None, Some(no_credentials())),
+                configured("crm", sqlite_memory(), Some(bad_model), None),
             ],
             None,
         )
@@ -1271,13 +1241,17 @@ mod tests {
     async fn a_failing_source_is_named_only_beside_others() {
         let two = start_failure(
             vec![
-                sqlite("sales", None, Some(no_credentials())),
-                sqlite("crm", None, Some(no_credentials())),
+                configured("sales", sqlite_memory(), None, Some(no_credentials())),
+                configured("crm", sqlite_memory(), None, Some(no_credentials())),
             ],
             None,
         )
         .await;
-        let one = start_failure(vec![sqlite("default", None, Some(no_credentials()))], None).await;
+        let one = start_failure(
+            vec![configured("default", sqlite_memory(), None, Some(no_credentials()))],
+            None,
+        )
+        .await;
 
         assert_eq!(
             two.to_string(),
@@ -1372,7 +1346,7 @@ mod tests {
         /// A live process over one in-memory SQLite source with `transport`, and the token that stops it.
         async fn live(transport: Option<JoinHandle<Served>>) -> (Box<Live>, CancellationToken) {
             let stop = CancellationToken::new();
-            let reloader = reloader(vec![sqlite("default", None, None)], None).await;
+            let reloader = reloader(vec![sqlite("default")], None).await;
             (super::super::live(reloader, transport, &stop), stop)
         }
 
@@ -1755,7 +1729,7 @@ mod tests {
         async fn stop_during_a_call(release: Duration) -> (Vec<&'static str>, Duration) {
             let events = Events::default();
             let (held, released) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-            let reloader = observed(vec![sqlite("default", None, None)], None, |_| Holding {
+            let reloader = observed(vec![sqlite("default")], None, |_| Holding {
                 held: Arc::clone(&held),
                 release: Arc::clone(&released),
                 events: Arc::clone(&events),
@@ -1957,7 +1931,7 @@ mod tests {
         async fn a_shutdown_during_a_reload_drops_it_and_stops() {
             let storage = Hanging::default();
             let loading = Arc::clone(&storage.loading);
-            let reloader = reloader(vec![sqlite("default", None, None)], Some(Box::new(storage))).await;
+            let reloader = reloader(vec![sqlite("default")], Some(Box::new(storage))).await;
             let stop = CancellationToken::new();
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
@@ -2016,7 +1990,7 @@ mod tests {
         async fn a_panic_after_a_reload_swapped_drains_closes_the_old_and_new_pools_and_fails() {
             let storage = Settling::default();
             let applied = Arc::clone(&storage.applied);
-            let reloader = reloader(vec![sqlite("default", None, None)], Some(Box::new(storage))).await;
+            let reloader = reloader(vec![sqlite("default")], Some(Box::new(storage))).await;
             let server = reloader.server().clone();
             assert!(server.ping().await, "the pool to replace is open");
             let closing = reloader.sources().closing();

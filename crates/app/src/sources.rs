@@ -601,16 +601,22 @@ pub(crate) mod tests {
     use crate::probe::tests::bastion;
 
     pub(crate) fn configured(
+        id: &str,
         database: database::Config,
         privacy: Option<privacy::Config>,
         ssh: Option<ssh::Config>,
     ) -> Source {
         Source {
-            id: SourceId::default(),
+            id: SourceId::parse(id).expect("valid id"),
             database,
             privacy,
             ssh,
         }
+    }
+
+    /// An in-memory SQLite source without privacy or SSH.
+    pub(crate) fn sqlite(id: &str) -> Source {
+        configured(id, sqlite_memory(), None, None)
     }
 
     pub(crate) fn sqlite_memory() -> database::Config {
@@ -622,10 +628,10 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn http_config() -> http::Config {
+    pub(crate) fn http_config(port: u16) -> http::Config {
         http::Config {
             host: http::Config::DEFAULT_HOST.into(),
-            port: http::Config::DEFAULT_PORT,
+            port,
             allowed_origins: http::Config::default_allowed_origins(),
             allowed_hosts: http::Config::default_allowed_hosts(),
             auth_token: None,
@@ -685,9 +691,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn each_source_settles_its_own_version_check() {
-        let mut replica = configured(sqlite_memory(), None, None);
-        replica.id = SourceId::parse("replica").expect("valid id");
-        let (_, server, metrics) = served(&[configured(sqlite_memory(), None, None), replica]).await;
+        let (_, server, metrics) = served(&[sqlite(Source::DEFAULT_ID), sqlite("replica")]).await;
         let settled = || {
             let check = |id| metrics.source(id).expect("metered").1.settled();
             [check(Source::DEFAULT_ID), check("replica")]
@@ -701,8 +705,9 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_configured_source_is_served_with_its_instructions_and_mode() {
-        let (_, server, _) = served(&[configured(sqlite_memory(), None, None)]).await;
-        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+        let (_, server, _) = served(&[sqlite(Source::DEFAULT_ID)]).await;
+        let mounted = server.clone();
+        let router = crate::http::router(move || mounted.clone(), &http_config(0), &CancellationToken::new());
 
         let initialized = call(
             &router,
@@ -713,15 +718,7 @@ pub(crate) mod tests {
         let instructions = initialized["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("This server is read-only."), "{instructions}");
 
-        let listed = call(&router, "tools/list", "{}").await;
-        let mut names: Vec<&str> = listed["tools"]
-            .as_array()
-            .expect("tools")
-            .iter()
-            .map(|tool| tool["name"].as_str().expect("tool name"))
-            .collect();
-        names.sort_unstable();
-        assert_eq!(names, ["explain", "objects", "read"]);
+        assert_eq!(tools(&server).await, ["explain", "objects", "read"]);
     }
 
     fn fingerprint(source: &Source) -> [u8; 32] {
@@ -733,8 +730,9 @@ pub(crate) mod tests {
         let secret = || Some(value.to_owned().into());
         let mut database = sqlite_memory();
         database.password = secret();
-        let password = configured(database, None, None);
+        let password = configured(Source::DEFAULT_ID, database, None, None);
         let ssh_password = configured(
+            Source::DEFAULT_ID,
             sqlite_memory(),
             None,
             Some(ssh::Config {
@@ -743,6 +741,7 @@ pub(crate) mod tests {
             }),
         );
         let passphrase = configured(
+            Source::DEFAULT_ID,
             sqlite_memory(),
             None,
             Some(ssh::Config {
@@ -751,6 +750,7 @@ pub(crate) mod tests {
             }),
         );
         let key = configured(
+            Source::DEFAULT_ID,
             sqlite_memory(),
             Some(privacy::Config {
                 key: secret(),
@@ -761,18 +761,24 @@ pub(crate) mod tests {
         [password, ssh_password, passphrase, key]
     }
 
+    /// The names `tools/list` answers, sorted.
     pub(crate) async fn tools(server: &Server) -> Vec<String> {
+        let mut names = listed_tools(server).await;
+        names.sort_unstable();
+        names
+    }
+
+    /// The names `tools/list` answers, in its order.
+    pub(crate) async fn listed_tools(server: &Server) -> Vec<String> {
         let server = server.clone();
-        let router = crate::http::router(move || server.clone(), &http_config(), &CancellationToken::new());
+        let router = crate::http::router(move || server.clone(), &http_config(0), &CancellationToken::new());
         let reply = call(&router, "tools/list", "{}").await;
-        let mut names: Vec<String> = reply["tools"]
+        reply["tools"]
             .as_array()
             .expect("tools")
             .iter()
             .map(|tool| tool["name"].as_str().expect("tool name").to_owned())
-            .collect();
-        names.sort_unstable();
-        names
+            .collect()
     }
 
     #[test]
@@ -785,11 +791,11 @@ pub(crate) mod tests {
 
     #[test]
     fn credentials_count_as_how_a_source_connects_and_pool_settings_do_not() {
-        let running = configured(sqlite_memory(), None, None);
+        let running = sqlite(Source::DEFAULT_ID);
         let edited = |edit: fn(&mut database::Config)| {
             let mut database = sqlite_memory();
             edit(&mut database);
-            connection(&configured(database, None, None))
+            connection(&configured(Source::DEFAULT_ID, database, None, None))
         };
 
         assert_ne!(connection(&running), edited(|db| db.user = "other".into()));
@@ -846,13 +852,6 @@ pub(crate) mod tests {
         let (first, second) = (config(), config());
 
         assert_eq!(fingerprint(&first.sources[0]), fingerprint(&second.sources[0]));
-    }
-
-    fn sqlite(id: &str) -> Source {
-        Source {
-            id: SourceId::parse(id).expect("valid id"),
-            ..configured(sqlite_memory(), None, None)
-        }
     }
 
     pub(crate) fn keys(list: &[&str]) -> Vec<String> {

@@ -199,13 +199,14 @@ pub(crate) mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use dbmcp_types::{SourceId, database, ssh};
+    use dbmcp_types::{database, ssh};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::timeout;
     use tower::ServiceExt;
 
     use crate::phase::{self, Phase};
+    use crate::sources::tests::{configured, sqlite_memory};
 
     /// The router's status starts at serving.
     fn scripted(ready: bool, delay: Duration) -> (axum::Router, Arc<AtomicUsize>, watch::Sender<Status>) {
@@ -335,21 +336,12 @@ pub(crate) mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
-    fn draft(database: database::Config) -> Source {
-        Source {
-            id: SourceId::parse("sales").expect("valid id"),
-            database,
-            privacy: None,
-            ssh: None,
-        }
-    }
-
     fn sqlite(name: &str) -> Source {
-        draft(database::Config {
-            backend: database::Backend::Sqlite,
+        let database = database::Config {
             name: Some(name.to_owned()),
-            ..database::Config::default()
-        })
+            ..sqlite_memory()
+        };
+        configured("sales", database, None, None)
     }
 
     #[tokio::test]
@@ -364,13 +356,14 @@ pub(crate) mod tests {
     }
 
     fn postgres(port: u16) -> Source {
-        draft(database::Config {
+        let database = database::Config {
             backend: database::Backend::Postgres,
             host: "127.0.0.1".to_owned(),
             port,
             connection_timeout: Some(1),
             ..database::Config::default()
-        })
+        };
+        configured("sales", database, None, None)
     }
 
     pub(crate) fn bastion(password: Option<&str>, local_port: Option<u16>) -> ssh::Config {

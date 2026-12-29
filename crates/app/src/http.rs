@@ -306,7 +306,7 @@ mod tests {
     use axum::http::{HeaderName, Method, Request, request::Builder};
     use dbmcp_mcp::{CallObserver, CallRecord};
     use dbmcp_policy::Process;
-    use dbmcp_types::{Source, SourceId, database};
+    use dbmcp_types::Source;
     use rmcp::model::Implementation;
     use secrecy::SecretString;
     use tower::ServiceExt;
@@ -316,14 +316,7 @@ mod tests {
     use crate::metrics::Metrics;
     use crate::phase::{self, Phase};
     use crate::sources::Sources;
-
-    fn sqlite_memory_db_config() -> database::Config {
-        database::Config {
-            backend: database::Backend::Sqlite,
-            name: Some(":memory:".into()),
-            ..database::Config::default()
-        }
-    }
+    use crate::sources::tests::{http_config, sqlite};
 
     const TEST_TOKEN: &str = "test-token-123";
 
@@ -351,12 +344,10 @@ mod tests {
         observer: impl CallObserver,
     ) -> axum::Router {
         let http_config = http::Config {
-            host: http::Config::DEFAULT_HOST.into(),
-            port: http::Config::DEFAULT_PORT,
             allowed_origins: origins,
             allowed_hosts: hosts,
             auth_token: auth_token.map(SecretString::from),
-            allow_unauthenticated: false,
+            ..http_config(http::Config::DEFAULT_PORT)
         };
         let server = server(observer).await;
         let cancel = CancellationToken::new();
@@ -373,12 +364,7 @@ mod tests {
     }
 
     async fn server(observer: impl CallObserver) -> Server {
-        let source = Source {
-            id: SourceId::default(),
-            database: sqlite_memory_db_config(),
-            privacy: None,
-            ssh: None,
-        };
+        let source = sqlite(Source::DEFAULT_ID);
         let process = Arc::new(Process::new([]).expect("process builds"));
         let server = Server::new(Implementation::new("test", "0"), observer, Vec::new());
         Sources::configured(&[source], Vec::new(), process, server.clone(), Metrics::default())
@@ -391,12 +377,8 @@ mod tests {
     async fn a_failed_bind_never_reports_listening() {
         let taken = std::net::TcpListener::bind((http::Config::DEFAULT_HOST, 0)).expect("binds");
         let http_config = http::Config {
-            host: http::Config::DEFAULT_HOST.into(),
-            port: taken.local_addr().expect("bound").port(),
-            allowed_origins: http::Config::default_allowed_origins(),
-            allowed_hosts: http::Config::default_allowed_hosts(),
-            auth_token: None,
             allow_unauthenticated: true,
+            ..http_config(taken.local_addr().expect("bound").port())
         };
         let server = server(Metrics::default()).await;
         let mut listening = false;

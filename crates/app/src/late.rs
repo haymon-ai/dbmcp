@@ -208,7 +208,7 @@ pub(crate) mod tests {
     use crate::metrics::Metrics;
     use crate::probe::tests::bastion;
     use crate::reload::tests::free_port;
-    use crate::sources::tests::{call, configured, http_config, sqlite_memory};
+    use crate::sources::tests::{call, configured, http_config, sqlite, sqlite_memory, tools};
 
     fn process() -> Arc<Process> {
         Arc::new(Process::new([]).expect("process builds"))
@@ -221,7 +221,7 @@ pub(crate) mod tests {
     fn serve(mounts: Vec<Mount>) -> (Server, axum::Router) {
         let server = Server::new(Implementation::new("test", "0"), Metrics::default(), mounts);
         let mounted = server.clone();
-        let router = crate::http::router(move || mounted.clone(), &http_config(), &CancellationToken::new());
+        let router = crate::http::router(move || mounted.clone(), &http_config(0), &CancellationToken::new());
         (server, router)
     }
 
@@ -244,7 +244,7 @@ pub(crate) mod tests {
             key: Some(key),
             ..bastion(None, Some(local_port))
         };
-        configured(sqlite_memory(), None, Some(ssh))
+        configured(Source::DEFAULT_ID, sqlite_memory(), None, Some(ssh))
     }
 
     fn late(configured: Source) -> Late<SqliteSource> {
@@ -328,14 +328,14 @@ pub(crate) mod tests {
                 ..database::Config::default()
             };
             mount(
-                configured(database, None, None),
+                configured(Source::DEFAULT_ID, database, None, None),
                 process(),
                 check(),
                 SharedTunnel::default(),
             )
             .0
         };
-        let mut answering = configured(sqlite_memory(), None, None);
+        let mut answering = sqlite(Source::DEFAULT_ID);
         answering.id = SourceId::parse("local").expect("valid id");
         let (_, stalled) = serve(vec![silent()]);
         let (both, _) = serve(vec![
@@ -388,7 +388,7 @@ pub(crate) mod tests {
             let check = check();
             let (server, router) = serve(vec![
                 mount(
-                    configured(database, Some(privacy::Config::default()), ssh),
+                    configured(Source::DEFAULT_ID, database, Some(privacy::Config::default()), ssh),
                     process(),
                     Arc::clone(&check),
                     SharedTunnel::default(),
@@ -396,8 +396,8 @@ pub(crate) mod tests {
                 .0,
             ]);
 
-            let listed = call(&router, "tools/list", "{}").await;
-            assert_eq!(listed["tools"].as_array().map(Vec::len), Some(3), "{listed}");
+            let listed = tools(&server).await;
+            assert_eq!(listed.len(), 3, "{listed:?}");
             assert!(free(local_port), "a listing starts no tunnel");
             assert!(!check.settled(), "a listing connects to nothing");
 
