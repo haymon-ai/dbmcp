@@ -11,6 +11,7 @@ mod check;
 mod contributions;
 mod error;
 mod extension;
+mod fleet;
 mod follower;
 mod http;
 mod hub;
