@@ -25,6 +25,7 @@ use crate::error::ErrorKind;
 use crate::extension::{self, Checker, Extension, ExtensionInit, Plugged};
 use crate::follower::Feed;
 use crate::hub::Hub;
+use crate::lifecycle::Seed;
 use crate::panic;
 use crate::phase::Status;
 use crate::reload::{Start, Watched};
@@ -305,7 +306,7 @@ impl App {
 
     /// Checks the extensions' sections, then initialises the extensions in
     /// plug-in order and reads what they contribute.
-    pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Contributions), ErrorKind> {
+    pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Seed, Contributions), ErrorKind> {
         let Initialise {
             mut options,
             schemas,
@@ -385,25 +386,27 @@ impl App {
             return Err(refused("extension", vec![problem.to_owned()]));
         }
         let spare = self.catalog.is_some() || !loaded.broken.is_empty();
-        let start = Start {
+        let seed = Seed {
             model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
             broken: loaded.broken,
-            drafts,
-            live,
-            reloads,
-            tool_changes,
-            log_level: loaded.log_level,
-            sections,
-            extensions: std::mem::take(&mut self.extensions),
-            watched,
-            stored: Stored::new(self.storage.take(), documents),
             feed: self.catalog.take().map(|Attached(catalog, setup)| Feed {
                 catalog,
                 setup,
                 entries: loaded.entries,
             }),
+            tool_changes,
         };
-        Ok((start, contributions))
+        let start = Start {
+            drafts,
+            live,
+            reloads,
+            log_level: loaded.log_level,
+            sections,
+            extensions: std::mem::take(&mut self.extensions),
+            watched,
+            stored: Stored::new(self.storage.take(), documents),
+        };
+        Ok((start, seed, contributions))
     }
 }
 
@@ -595,9 +598,10 @@ mod tests {
             .map(|(start, _)| start)
     }
 
-    async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Contributions), ErrorKind> {
+    async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Seed), ErrorKind> {
         let init = app.load(options).await?;
-        app.initialise(init).await
+        let (start, seed, _) = app.initialise(init).await?;
+        Ok((start, seed))
     }
 
     fn app() -> App {
@@ -636,11 +640,11 @@ mod tests {
             .expect_err("a check is strict");
         assert!(error.to_string().contains("sources.hr.database.port"), "{error}");
 
-        let (start, _) = runtime()
+        let (start, seed) = runtime()
             .block_on(load_and_initialise(&mut app(), options))
             .expect("the start goes on");
         assert_eq!(start.live.borrow().sources.len(), 1);
-        assert_eq!(start.broken[0].id, "hr");
+        assert_eq!(seed.broken[0].id, "hr");
     }
 
     #[test]
