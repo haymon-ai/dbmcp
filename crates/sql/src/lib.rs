@@ -4,6 +4,8 @@ pub mod connection;
 pub mod pagination;
 pub mod sanitize;
 pub mod support;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod timeout;
 pub mod validation;
 
