@@ -192,8 +192,8 @@ mod tests {
     #[test]
     fn cursor_deserialization_round_trips_through_serde_json() {
         let original = Cursor { offset: 7 };
-        let json = serde_json::to_string(&original).unwrap();
-        let back: Cursor = serde_json::from_str(&json).unwrap();
+        let json = serde_json::to_string(&original).expect("cursor serializes");
+        let back: Cursor = serde_json::from_str(&json).expect("cursor deserializes");
         assert_eq!(back, original);
     }
 
@@ -226,12 +226,12 @@ mod tests {
 
     #[test]
     fn encoded_cursor_payload_uses_offset_key() {
-        let raw = serde_json::to_value(Cursor { offset: 100 }).unwrap();
+        let raw = serde_json::to_value(Cursor { offset: 100 }).expect("cursor serializes");
         let Value::String(s) = raw else {
             panic!("expected string cursor, got {raw:?}");
         };
-        let bytes = URL_SAFE_NO_PAD.decode(s.as_bytes()).unwrap();
-        let payload: Value = serde_json::from_slice(&bytes).unwrap();
+        let bytes = URL_SAFE_NO_PAD.decode(s.as_bytes()).expect("cursor is base64");
+        let payload: Value = serde_json::from_slice(&bytes).expect("payload is JSON");
         let obj = payload.as_object().expect("payload should be a JSON object");
         assert_eq!(
             obj.get("offset").and_then(Value::as_u64),

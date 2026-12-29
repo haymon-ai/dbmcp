@@ -11,7 +11,7 @@ use dbmcp_types::privacy::Entity;
 const KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
 
 fn make_result(et: Entity, start: usize, end: usize) -> RecognizerResult {
-    make_result_scored(et, start, end, Score::new(0.5).unwrap())
+    make_result_scored(et, start, end, Score::new(0.5).expect("0.5 is in range"))
 }
 
 fn make_result_scored(et: Entity, start: usize, end: usize, score: Score) -> RecognizerResult {
@@ -69,8 +69,8 @@ fn us2_2_mask_chars_to_mask_12_from_end_true() {
 
 #[test]
 fn us2_3_partial_overlap_trims_weaker_span() {
-    let s = Score::new(0.5).unwrap();
-    let high = Score::new(0.9).unwrap();
+    let s = Score::new(0.5).expect("0.5 is in range");
+    let high = Score::new(0.9).expect("0.9 is in range");
     let text = "abcdefghij";
     let results = vec![
         make_result_scored(Entity::EmailAddress, 2, 6, s),

@@ -1146,9 +1146,9 @@ mod tests {
 
     #[test]
     fn test_comment_bypass_single_line() {
-        // Either the comment ends at the newline (two statements) or hides the DELETE.
+        // The comment ends at the newline, so `DELETE` is the alias of `1` in one SELECT.
         let result = validate_read("SELECT 1 -- \nDELETE FROM users", Dialect::Mysql);
-        assert!(result.is_ok() || matches!(result, Err(SqlError::MultiStatement)));
+        assert_matches!(result, Ok(StatementKind::Select), "{result:?}");
     }
 
     // === MySQL file access ===
@@ -1203,7 +1203,7 @@ mod tests {
     #[test]
     fn test_malformed_sql_rejected() {
         let result = validate_read("SELEC * FORM users", Dialect::Mysql);
-        assert!(result.is_err());
+        assert_matches!(result, Err(SqlError::Parse(_)), "{result:?}");
     }
 
     // === Every dialect ===
@@ -1310,19 +1310,15 @@ mod tests {
     // === PostgreSQL only ===
 
     #[test]
-    fn postgres_copy_to_blocked() {
-        let result = validate_read("COPY users TO '/tmp/out.csv'", Dialect::Postgres);
-        assert_matches!(
-            result,
-            Err(SqlError::ReadonlyViolation),
-            "Postgres COPY TO should be blocked: {result:?}"
-        );
-    }
-
-    #[test]
-    fn postgres_copy_from_blocked() {
-        let result = validate_read("COPY users FROM '/tmp/in.csv'", Dialect::Postgres);
-        assert!(result.is_err(), "Postgres COPY FROM should be blocked: {result:?}");
+    fn postgres_copy_blocked() {
+        for sql in ["COPY users TO '/tmp/out.csv'", "COPY users FROM '/tmp/in.csv'"] {
+            let result = validate_read(sql, Dialect::Postgres);
+            assert_matches!(
+                result,
+                Err(SqlError::ReadonlyViolation),
+                "Postgres should refuse {sql:?}: {result:?}"
+            );
+        }
     }
 
     // === Unicode separators ===

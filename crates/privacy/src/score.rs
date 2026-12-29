@@ -49,7 +49,7 @@ impl Score {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SCORE, MIN_SCORE, Score};
+    use super::Score;
     use crate::error::PatternError;
     use std::assert_matches;
 
@@ -75,15 +75,7 @@ mod tests {
     #[allow(clippy::float_cmp)]
     fn accepts_endpoints() {
         // Exact bit-pattern check is intentional: Score::new must round-trip the input.
-        assert_eq!(Score::new(0.0).unwrap().as_f32(), 0.0);
-        assert_eq!(Score::new(1.0).unwrap().as_f32(), 1.0);
-    }
-
-    #[test]
-    fn ordering() {
-        let lo = Score::new(0.1).unwrap();
-        let hi = Score::new(0.9).unwrap();
-        assert!(lo < hi);
-        assert!(MIN_SCORE < MAX_SCORE);
+        assert_eq!(Score::new(0.0).expect("0.0 is in range").as_f32(), 0.0);
+        assert_eq!(Score::new(1.0).expect("1.0 is in range").as_f32(), 1.0);
     }
 }

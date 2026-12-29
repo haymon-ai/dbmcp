@@ -234,7 +234,10 @@ mod tests {
             .expect("properties survive generation");
         assert!(properties.contains_key("name"));
         assert!(properties.contains_key("nested"));
-        let name = properties.get("name").and_then(Value::as_object).unwrap();
+        let name = properties
+            .get("name")
+            .and_then(Value::as_object)
+            .expect("name is an object schema");
         assert_eq!(
             name.get("description").and_then(Value::as_str),
             Some("Doc-comment kept on the property — must survive schema generation."),

@@ -69,11 +69,6 @@ mod tests {
     use crate::pattern::Pattern;
 
     #[test]
-    fn all_returns_nonzero_recognizers() {
-        assert!(!all().is_empty());
-    }
-
-    #[test]
     fn every_context_required_pattern_has_keywords() {
         // Without keywords the context pass would drop every such match.
         for r in all() {

@@ -282,7 +282,10 @@ mod tests {
     #[test]
     fn list_objects_response_brief_serializes_with_objects_key() {
         let response = ListObjectsResponse::brief(vec!["a".into()], None);
-        assert_eq!(serde_json::to_value(&response).unwrap(), json!({"objects": ["a"]}));
+        assert_eq!(
+            serde_json::to_value(&response).expect("response serializes"),
+            json!({"objects": ["a"]})
+        );
     }
 
     #[test]
@@ -290,7 +293,7 @@ mod tests {
         let map = IndexMap::from([("a".into(), json!({"kind": "TABLE"}))]);
         let response = ListObjectsResponse::detailed(map, None);
         assert_eq!(
-            serde_json::to_value(&response).unwrap(),
+            serde_json::to_value(&response).expect("response serializes"),
             json!({"objects": {"a": {"kind": "TABLE"}}})
         );
     }

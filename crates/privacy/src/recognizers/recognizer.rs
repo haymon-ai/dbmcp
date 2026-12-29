@@ -250,31 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn default_context_is_empty() {
-        let r = dummy_recognizer();
-        assert!(r.context().is_empty());
-    }
-
-    #[test]
-    fn with_context_overrides_default() {
-        const CTX: &[&str] = &["foo", "bar"];
-        let r = dummy_recognizer().with_context(CTX);
-        assert_eq!(r.context(), CTX);
-    }
-
-    #[test]
-    fn with_context_preserves_order() {
+    fn with_context_replaces_the_keywords_in_order() {
         const CTX: &[&str] = &["alpha", "beta", "gamma"];
-        let r = dummy_recognizer().with_context(CTX);
-        assert_eq!(r.context(), &["alpha", "beta", "gamma"]);
-    }
-
-    #[test]
-    fn with_context_last_call_wins() {
-        const A: &[&str] = &["foo"];
-        const B: &[&str] = &["bar"];
-        let r = dummy_recognizer().with_context(A).with_context(B);
-        assert_eq!(r.context(), B);
+        assert!(dummy_recognizer().context().is_empty());
+        assert_eq!(
+            dummy_recognizer().with_context(&["foo"]).with_context(CTX).context(),
+            CTX
+        );
     }
 
     #[test]
