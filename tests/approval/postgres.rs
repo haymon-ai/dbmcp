@@ -27,7 +27,7 @@ fn server(readonly: bool, pinned: bool) -> Server {
     common::new_server(new_source(&config(readonly, pinned), Privacy::default()))
 }
 
-/// A database config at the default host and port: the pool is lazy and never connects.
+/// The pool is lazy, so no database is needed.
 fn config(readonly: bool, pinned: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Postgres,
@@ -37,7 +37,7 @@ fn config(readonly: bool, pinned: bool) -> database::Config {
     }
 }
 
-/// Serves the database unpinned as `app` beside an in-memory SQLite `local`.
+/// Serves an unpinned `app` beside an in-memory SQLite `local`.
 fn mixed() -> Server {
     common::serve_mounts(vec![
         Mount::new(

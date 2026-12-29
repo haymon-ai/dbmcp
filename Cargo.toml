@@ -189,7 +189,7 @@ dbmcp-app = { workspace = true }
 mimalloc = { workspace = true }
 
 [features]
-# Builds the functional suites, which need the databases `tests/run.sh` or CI starts.
+# Builds the functional suites, which need a running database.
 database-tests = []
 
 [dev-dependencies]

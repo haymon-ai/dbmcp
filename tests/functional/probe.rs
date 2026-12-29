@@ -30,6 +30,18 @@ pub fn dbmcp() -> Command {
     command
 }
 
+/// Returns a `dbmcp` command without inherited `DBMCP_*`, which would beat the settings under test.
+#[allow(dead_code, reason = "used by the database-free targets only")]
+pub fn dbmcp_without_env() -> Command {
+    let mut command = dbmcp();
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("DBMCP_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 /// Returns a `dbmcp` command for `backend` with the test user and the `app` database.
 #[allow(dead_code, reason = "used by the networked backends only")]
 pub fn backend_command(backend: &str, default_user: &str) -> Command {

@@ -21,12 +21,7 @@ const KEY_HR: &str = "hr-key-0123456789abcdef0123456789abcd";
 
 /// Returns a `dbmcp` command reading only `config`: no `DBMCP_*` from the test's env.
 fn command(config: &Path) -> Command {
-    let mut command = probe::dbmcp();
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("DBMCP_") {
-            command.env_remove(name);
-        }
-    }
+    let mut command = probe::dbmcp_without_env();
     command.arg("--config-file").arg(config);
     command
 }

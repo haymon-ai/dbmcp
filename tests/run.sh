@@ -42,15 +42,13 @@ JOBS="${TESTS_JOBS:-3}"
 #
 # The versions are edited by hand together with compose.yml and ci.yml.
 #
-# Test binary names are derived by convention (the approval tests need no
-# database and run in the plain `cargo nextest run`):
+# Test binary names are derived by convention:
 #   functional → functional_$type (e.g. "functional_mysql", "functional_sqlite")
-#   ssh        → functional_ssh, run through the sshd service on the newest
-#                selected version of each mysql/postgres backend only
+#   ssh        → functional_ssh through the sshd service, once per mysql/postgres backend
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
 #                (ssh and policy also run dbmcp-app's ignored late-opening test)
-#   telemetry  → functional_telemetry against the HTTPS collector (functional only)
+#   telemetry  → functional_telemetry against the HTTPS collector
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
     "mariadb_11_4:mysql:3306:"
@@ -298,8 +296,7 @@ run_telemetry() {
     fi
 }
 
-# Space-separated services that run the SSH suite, set in main: the tunnel does
-# not depend on the database version, so it runs once per backend.
+# Services that run the SSH suite: the tunnel does not depend on the database version.
 SSH_SERVICES=""
 
 # Returns space-separated list of test binaries for `service` of `db_type`
@@ -384,12 +381,10 @@ run_entry() {
 
         echo "  Running cargo nextest..."
         for bin in $test_bins; do
-            # Parallel entries take turns on the one sshd, which the SSH suite restarts.
-            local serial=()
-            if [ -n "$ENTRY_DIR" ] && [ "$bin" = functional_ssh ]; then
-                serial=(flock "$ENTRY_DIR/$bin.lock")
-            fi
             if [ "$bin" = "functional_ssh" ]; then
+                # Parallel entries take turns on the one sshd, which the SSH suite restarts.
+                local serial=()
+                [ -n "$ENTRY_DIR" ] && serial=(flock "$ENTRY_DIR/$bin.lock")
                 if ! ensure_sshd; then
                     test_exit=1
                     continue
@@ -423,7 +418,6 @@ run_entry() {
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
                 ) || test_exit=$?
             fi

@@ -1,8 +1,4 @@
-//! Spawns `dbmcp` on a seeded `SQLite` file and checks what the process does:
-//! env and config files, telemetry `log` mode, signals, and HTTP probes.
-//!
-//! Each test seeds its own database in a temp directory, so this target needs
-//! no database server and runs in the default `cargo nextest run`.
+//! Spawns `dbmcp` on a `SQLite` file each test seeds itself: no database server needed.
 
 #[path = "functional/probe.rs"]
 mod probe;
@@ -19,24 +15,12 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The tables and views the tests query; `active_users` reads `users`.
 const SCHEMA: [&str; 2] = [
     "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(100) NOT NULL, email VARCHAR(255) NOT NULL UNIQUE)",
     "CREATE VIEW active_users AS SELECT id, name, email FROM users",
 ];
 
-/// Returns a `dbmcp` command with no `DBMCP_*` from the test's env, which would beat the settings under test.
-fn dbmcp() -> tokio::process::Command {
-    let mut command = probe::dbmcp();
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("DBMCP_") {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// A seeded `SQLite` file in a temp directory that lives as long as this value.
+/// A seeded `SQLite` file; dropping it deletes the file.
 struct Database {
     _dir: tempfile::TempDir,
     path: PathBuf,
@@ -72,7 +56,7 @@ impl Database {
 
     /// Returns a `dbmcp` command pointed at this database through env vars.
     fn command(&self) -> tokio::process::Command {
-        let mut command = dbmcp();
+        let mut command = probe::dbmcp_without_env();
         command
             .env("DBMCP_DB_BACKEND", "sqlite")
             .env("DBMCP_DB_NAME", &self.path);
@@ -125,7 +109,6 @@ async fn test_db_readonly_env_accepts_explicit_values() {
 
 #[tokio::test]
 async fn test_db_readonly_env_rejects_unknown_values() {
-    // The loader unit tests cover the other values; this only proves the env var reaches the same check.
     let db = Database::seeded().await;
     let mut command = db.command();
     command.env("DBMCP_DB_READONLY", "no");
@@ -159,14 +142,14 @@ async fn test_config_file_and_env_file_set_settings() {
     )
     .expect("write env file");
 
-    let mut command = dbmcp();
+    let mut command = probe::dbmcp_without_env();
     command.arg("--env-file").arg(&env_file);
     assert!(
         exposes_write_query_with(command).await,
         "the env file must name the config file and feed its ${{}} values"
     );
 
-    let mut command = dbmcp();
+    let mut command = probe::dbmcp_without_env();
     command
         .arg("--env-file")
         .arg(&env_file)
@@ -193,7 +176,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
     let local = local_dir.join("local.yaml");
     std::fs::write(&local, "database:\n  name: copy.db\n").expect("write local config");
 
-    let mut command = dbmcp();
+    let mut command = probe::dbmcp_without_env();
     command.arg("--config-file").arg(&base).arg("--config-file").arg(&local);
     let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
     let client = ().serve(transport).await.expect("mcp handshake");
@@ -637,9 +620,10 @@ async fn http_probes_answer_without_token() {
 
 #[tokio::test]
 async fn http_readyz_fails_when_database_missing() {
-    let db = Database::seeded().await;
-    let mut command = db.command();
-    command.env("DBMCP_DB_NAME", "/nonexistent-dbmcp-dir/missing.db");
+    let mut command = probe::dbmcp_without_env();
+    command
+        .env("DBMCP_DB_BACKEND", "sqlite")
+        .env("DBMCP_DB_NAME", "/nonexistent-dbmcp-dir/missing.db");
     probe::assert_unready(command).await;
 }
 
@@ -907,10 +891,8 @@ async fn signal_during_an_endless_query_still_shuts_down_in_time() {
 
 #[cfg(unix)]
 #[tokio::test]
-/// Sends `SIGINT` twice during the HTTP drain and checks the second exits at once.
-///
-/// `crates/shutdown/tests/unix.rs` covers a repeated `SIGTERM`.
 async fn repeated_sigint_during_shutdown_exits_at_once() {
+    // `crates/shutdown/tests/unix.rs` covers a repeated `SIGTERM`.
     let signal = libc::SIGINT;
     let db = Database::seeded().await;
     let mut command = db.command();

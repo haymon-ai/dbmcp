@@ -451,7 +451,6 @@ async fn open_stdin_waits_the_grace_after_initialize_then_exits() {
 #[tokio::test]
 async fn argument_values_are_never_echoed_to_the_client() {
     const MARKER: &str = "MARKER-argument-value";
-    // The last field: stderr keeps the full text, marker included.
     for (args, on_stderr) in [
         (vec![format!("--help={MARKER}")], false),
         (vec![format!("-- {MARKER}")], false),

@@ -132,7 +132,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every target but the database suites, which the default filter would skip.
+      # Every database-free target that builds here.
       - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test extension --test ner --test sources
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
@@ -154,7 +154,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every target but the database suites, which the default filter would skip.
+      # Every database-free target that builds here.
       - run: cargo nextest run --workspace --lib --bins --test analyzer --test anonymizer --test context --test extension --test ner --test sources
 
   helm:
