@@ -5,8 +5,9 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use dbmcp_mcp::{CallObserver, CallRecord};
 use dbmcp_sql::support::Check;
-use dbmcp_telemetry::{ReloadError, Server};
+use dbmcp_telemetry::{ReloadError, Server, ToolCall};
 use dbmcp_types::database::Backend;
+use dbmcp_types::privacy::Gate;
 
 type Sources = HashMap<String, (Backend, Arc<Check>)>;
 
@@ -42,6 +43,11 @@ impl Metrics {
     }
 }
 
+/// `None` for a name outside [`Gate::ALL`]: the error data is unchecked.
+fn gate(name: &str) -> Option<Gate> {
+    Gate::ALL.iter().copied().find(|gate| gate.as_str() == name)
+}
+
 fn server(check: &Check) -> Option<Server<'_>> {
     check.observed().map(|observed| Server {
         line: observed.line.as_deref(),
@@ -56,21 +62,21 @@ impl CallObserver for Metrics {
         };
         let server = server(&check);
         let tool = record.tool;
-        if let Some(gate) = record.gate {
+        if let Some(gate) = record.gate.and_then(gate) {
             dbmcp_telemetry::record_refusal(tool.into(), backend, gate);
         }
         if let Some(chars) = record.chars {
             dbmcp_telemetry::tool_output(tool.into(), backend, chars, record.truncated);
         }
-        dbmcp_telemetry::tool_call(
-            tool.into(),
+        dbmcp_telemetry::tool_call(ToolCall {
+            name: tool.into(),
             backend,
             server,
-            record.outcome.error_type(),
-            record.client,
-            record.protocol,
-            record.duration,
-        );
+            error: record.outcome.error_type(),
+            client: record.client,
+            protocol: record.protocol,
+            duration: record.duration,
+        });
     }
 
     fn on_initialized(&self) {
@@ -84,8 +90,9 @@ mod tests {
 
     use dbmcp_sql::support::{Check, Line, Report};
     use dbmcp_types::database::Backend;
+    use dbmcp_types::privacy::Gate;
 
-    use super::{Metrics, server};
+    use super::{Metrics, gate, server};
 
     fn classified(check: &Check, backend: Backend, major: u32, minor: u32) {
         let report = Report::Classified {
@@ -121,5 +128,15 @@ mod tests {
         metrics.insert("default".to_owned(), Backend::Postgres, Arc::new(Check::new(None)));
 
         assert!(metrics.source("other").is_none());
+    }
+
+    #[test]
+    fn only_a_published_gate_name_maps_to_its_gate() {
+        for known in Gate::ALL {
+            assert_eq!(gate(known.as_str()), Some(*known));
+        }
+        for unknown in ["spoof", "", "Wildcard"] {
+            assert_eq!(gate(unknown), None, "{unknown:?}");
+        }
     }
 }

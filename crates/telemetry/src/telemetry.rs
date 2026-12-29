@@ -265,6 +265,7 @@ mod tests {
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
+    use crate::instruments::ToolCall;
 
     /// Set in a child process to the collector URL it exports to.
     const CHILD_URL: &str = "DBMCP_TELEMETRY_TEST_URL";
@@ -482,7 +483,15 @@ mod tests {
     }
 
     fn call(instruments: &Instruments) {
-        instruments.tool_call("read".into(), Backend::Sqlite, None, None, None, None, Duration::ZERO);
+        instruments.tool_call(ToolCall {
+            name: "read".into(),
+            backend: Backend::Sqlite,
+            server: None,
+            error: None,
+            client: None,
+            protocol: None,
+            duration: Duration::ZERO,
+        });
     }
 
     #[test]
